@@ -1,0 +1,28 @@
+[project]
+name = "monolith"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "alembic>=1.18.5",
+    "bashlex>=0.18",
+    "fastapi[standard]>=0.139.0",
+    "openai>=2.45.0",
+    "passlib[bcrypt]>=1.7.4",
+    "psycopg>=3.3.4",
+    "pydantic-settings>=2.14.2",
+    "pyjwt>=2.13.0",
+    "sqlalchemy>=2.0.51",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28.1",
+    "mypy>=2.2.0",
+    "pytest>=9.1.1",
+    "pytest-asyncio>=1.4.0",
+    "respx>=0.23.1",
+    "ruff>=0.15.21",
+    "testcontainers>=4.14.2",
+]
