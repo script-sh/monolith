@@ -1,4 +1,4 @@
-from pydantic import Field, SecretStr, computed_field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -11,7 +11,6 @@ class DatabaseSettings(BaseSettings):
     password: SecretStr = Field(default=SecretStr("monolith"), alias="POSTGRES_PASSWORD")
     db: str = Field(default="monolith", alias="POSTGRES_DB")
 
-    @computed_field  # type: ignore[prop-decorator]
     @property
     def url(self) -> str:
         return (
