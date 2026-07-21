@@ -1,9 +1,11 @@
-from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
 
 class Settings(BaseSettings):
-    backend_port: int = Field(alias="BACKEND_PORT", default=8080) 
+    backend_port: int = Field(default=8000, alias="BACKEND_PORT")
 
-    model_config = SettingsConfigDict(env_file=".env", xtra="forbid")
+    model_config = SettingsConfigDict(env_file=".env", extra="forbid")
+
 
 settings = Settings()
