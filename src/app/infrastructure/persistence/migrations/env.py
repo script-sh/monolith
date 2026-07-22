@@ -5,7 +5,7 @@ from alembic import context
 from sqlalchemy import Connection, pool
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
-import src.app.infrastructure.persistence.sqlalchemy.models  # noqa: F401  register models
+import src.app.infrastructure.persistence.sqlalchemy.models  # noqa: F401
 from src.app.core.config.settings import settings
 from src.app.infrastructure.persistence.sqlalchemy.database import Base
 

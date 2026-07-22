@@ -1,9 +1,3 @@
-"""Translate application errors into HTTP JSON responses.
-
-Every :class:`AppError` subclass is mapped to a status code here so the domain
-and application layers never need to know about HTTP.
-"""
-
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
@@ -47,5 +41,4 @@ async def _handle_app_error(request: Request, exc: Exception) -> JSONResponse:
 
 
 def register_error_handlers(app: FastAPI) -> None:
-    """Register the application error handlers on the FastAPI app."""
     app.add_exception_handler(AppError, _handle_app_error)
