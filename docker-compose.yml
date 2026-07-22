@@ -1,0 +1,34 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-monolith}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-monolith}
+      POSTGRES_DB: ${POSTGRES_DB:-monolith}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-monolith} -d ${POSTGRES_DB:-monolith}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build: .
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+    environment:
+      BACKEND_PORT: 8000
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER:-monolith}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-monolith}
+      POSTGRES_DB: ${POSTGRES_DB:-monolith}
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:
