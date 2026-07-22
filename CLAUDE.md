@@ -1,0 +1,111 @@
+# CLAUDE.md
+
+Guidance for AI agents working in this repository.
+
+## What this project is
+
+**script.sh** — an AI-driven infrastructure-automation platform. Users describe
+a desired server state in natural language; an LLM turns it into strictly-typed
+JSON steps; the backend stores them in a **Content-Addressable Store** (SHA-256,
+deduplicated, immutable) and **compiles** them into safe, idempotent, isolated
+Bash for a target OS, served over an immutable, revocable URL run as
+`curl https://platform/pull/<version_id> | bash`.
+
+- **Full "what/why":** [`docs/PROJECT_DESCRIPTION.md`](docs/PROJECT_DESCRIPTION.md)
+- **Full "how" (schema, pipeline, decisions):** [`docs/DESIGN.md`](docs/DESIGN.md)
+- **DB schema (source of truth):** `docs/DESIGN.md` §3 (a `.drawio` diagram may also live under `.claude/docs/`)
+
+Read `DESIGN.md` before touching data models, the compiler, validation, or the
+pull endpoint.
+
+## Stack
+
+Python **3.14** · FastAPI · Pydantic v2 · SQLAlchemy 2.0 · Alembic · psycopg 3 ·
+PostgreSQL **17** (`jsonb`) · uv · OpenAI (`gpt-4o-mini`, Structured Outputs) ·
+PyJWT · passlib[bcrypt] · bashlex + shellcheck · Redis · Docker/Compose ·
+Traefik · GitHub Actions.
+
+## Architecture — modular monolith, DDD / hexagonal
+
+Layers under `src/app/`, dependencies point **inward**:
+
+```
+presentation → application → domain            (domain depends on nothing framework-specific)
+infrastructure implements application "ports"  (wired via core/di)
+core/ = config, di, errors, logging, types
+```
+
+- `domain/` — entities, value objects, aggregate roots, domain events, repo interfaces (`domain/shared/` has the base types).
+- `application/` — use cases + `common/ports/` (interfaces the app needs).
+- `infrastructure/` — adapters: `persistence/sqlalchemy` (models, mappers, repositories, unit_of_work), `security`, `cache`, `email`, `messaging`.
+- `presentation/api/v1/` — routers, schemas, dependencies, error handlers.
+
+Only the `users` slice is scaffolded today; most domain files are empty stubs.
+Target bounded contexts: **Identity, Playbooks, Generation, CAS/Steps,
+Validation, Compilation, Delivery**.
+
+**Keep the DDD ceremony proportional.** Playbooks/Steps have real invariants and
+deserve it; don't gold-plate trivial CRUD. Domain events are optional for MVP —
+add one only when a second context must react (candidate: `VersionPublished` →
+AI analysis).
+
+## Non-negotiable domain invariants
+
+- **CAS purity:** `steps.payload` is the *pure action only* — never put cwd, env,
+  or secrets in it. `hash_id = sha256(canonical(payload))`. **Context is never
+  part of the hash.** Violating this fragments dedup.
+- **Canonical normalization** (recursive key sort, fixed separators, UTF-8) is
+  load-bearing — the hash is the identity. Change it only with great care and
+  full tests.
+- **Immutable versions:** the pull URL is `playbook_versions.id`, frozen forever.
+  Editing mints a *new* version; never mutate a published one. PK of
+  `playbook_version_steps` is `(version_id, step_index)` — NOT `(version_id,
+  step_id)`.
+- **Context is layered:** `playbooks.context` (defaults) merged under
+  `playbook_version_steps.context` (per-step override); emitted as a subshell
+  prologue (replaces `cd`/`export`, which can't persist across subshells).
+- **Secrets:** placeholders `${NAME}` only; resolved **on the target at
+  runtime**. With a public pull URL, never inject real secret values
+  server-side.
+- **Validation:** deterministic checks (schema + allowlist + bashlex +
+  shellcheck) are **blocking**; the AI validator is **advisory** (stored, shown,
+  never blocks; provider-down → `pending`).
+- **Isolation ≠ sandbox:** subshells prevent state *leakage*, not malicious
+  behavior. Don't describe them as a security boundary.
+- Timestamps are `timestamptz`; soft-delete via `deleted_at`.
+
+## Commands (Makefile)
+
+```
+make install     # uv sync (deps incl. dev)
+make run         # uvicorn with autoreload
+make check       # lint + typecheck + test  ← run before considering work done
+make test        # pytest
+make lint        # ruff check
+make format      # ruff format + --fix
+make typecheck   # mypy (strict)
+make revision m="msg"   # autogenerate Alembic migration
+make migrate     # alembic upgrade head
+make up / down   # docker compose stack
+```
+
+## Conventions
+
+- **uv** for everything Python — never call `pip`. Prefix ad-hoc commands with
+  `uv run`.
+- **ruff** (line length 100) is formatter + linter; **mypy strict** must pass.
+  Both gate CI (on PRs) and pre-commit.
+- Settings come from `src/app/core/config/settings.py` (pydantic-settings, env
+  vars / `.env`); the DB URL is built there and injected into Alembic `env.py`.
+- Migrations live in `src/app/infrastructure/persistence/migrations/versions/`
+  and are excluded from ruff/mypy.
+- Match the existing hexagonal layout: new external dependency → define a **port**
+  in `application/common/ports/`, implement the **adapter** in `infrastructure/`,
+  wire it in `core/di`.
+- Don't add AI attribution trailers to commits. Branch before committing on
+  `main`; commit/push only when asked.
+
+## Current state
+
+Scaffolding: tooling, Docker, CI, settings, and `main.py` are real; domain logic
+is largely unimplemented. The MVP build-out follows `DESIGN.md` §5–§8.
