@@ -77,6 +77,14 @@ AI analysis).
   inline `user_id == current_user.id` in handlers. This keeps future
   multi-tenancy a one-function change. Tenancy itself is **post-MVP — do not
   build tenant tables/columns now** (see `DESIGN.md §11`).
+- **Access control:** playbooks are `public | private` (`playbooks.visibility`)
+  with an IP allow/deny policy (`playbook_ip_rules`, CIDR). Access policy is
+  **live/mutable** (on the playbook), **not** frozen into versions — revoking
+  access applies to every existing pull URL immediately. Evaluate via the same
+  policy fn (`assert_can_pull(request_ctx, playbook)`). IP ≠ identity: allowlist
+  for private, denylist only for public abuse. Resolve client IP from Traefik's
+  **trusted** `X-Forwarded-For` only. Denied private pulls return **404**, not
+  403.
 - **Auth:** every method (password/bcrypt, email OTP via Redis, OAuth
   GitHub/Google **[fast-follow]**) ends by minting our own JWT access+refresh;
   `password_hash`/`username` are nullable for OAuth/OTP-only accounts. OTP codes

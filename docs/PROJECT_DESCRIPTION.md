@@ -68,6 +68,10 @@ guarantee (see §6).
   post-MVP.
 - **Playbooks:** CRUD; choose `os_target`; immutable **versioning**; public,
   revocable pull URL (`/pull/<version_id>`).
+- **Access control:** each playbook is **public or private**, with an **IP
+  allow/deny policy** (CIDR ranges) that refines it — companies can restrict
+  pulls to their office/VPN egress. Works with plain `curl` today; identity-based
+  access (personal access tokens) is a fast-follow.
 - **AI generator:** prompt → array of typed JSON steps (OpenAI, Structured
   Outputs).
 - **CAS store:** normalize JSON (sorted keys) → SHA-256 (`hash_id`) → dedup.
@@ -127,6 +131,9 @@ but users run them at their own risk.** Concretely:
 
 - **OAuth login** — sign in with GitHub (audience fit; sets up the marketplace),
   then Google. Identities modeled now; flow shipped as a fast-follow.
+- **Personal access tokens (PAT)** — identity-based private pulls
+  (`curl -H "Authorization: Bearer …"`); the precursor the CLI reuses verbatim,
+  composing with the IP policy as an AND condition.
 - **Multi-tenancy (orgs/teams)** — shared playbooks with roles under an
   organization. Deliberately late; the schema stays tenancy-ready (shared-schema
   + `tenant_id`) without building it now.

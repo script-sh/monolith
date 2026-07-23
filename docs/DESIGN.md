@@ -121,6 +121,7 @@ CREATE TABLE playbooks (
     user_id            bigint NOT NULL REFERENCES users(id),
     title              text   NOT NULL,
     os_target          varchar(30) NOT NULL,       -- ubuntu | debian | alpine
+    visibility         varchar(10) NOT NULL DEFAULT 'public', -- public | private (LIVE, not frozen)
     context            jsonb  NOT NULL DEFAULT '{}',-- playbook-level default context
     current_version_id uuid,                        -- FK added after versions table
     created_at         timestamptz NOT NULL DEFAULT now(),
@@ -165,11 +166,22 @@ CREATE TABLE version_analyses (
     created_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- Access policy: LIVE (mutable), on the playbook — NOT frozen into a version.
+-- Revoking an IP / flipping visibility takes effect on all existing pull URLs.
+CREATE TABLE playbook_ip_rules (
+    id          bigserial PRIMARY KEY,
+    playbook_id uuid NOT NULL REFERENCES playbooks(id),
+    mode        varchar(5) NOT NULL,     -- allow | deny
+    cidr        cidr       NOT NULL,     -- native pg type; containment via >>=
+    created_at  timestamptz NOT NULL DEFAULT now()
+);
+
 CREATE INDEX ix_playbooks_user        ON playbooks(user_id) WHERE deleted_at IS NULL;
 CREATE INDEX ix_versions_playbook     ON playbook_versions(playbook_id);
 CREATE INDEX ix_version_steps_version ON playbook_version_steps(version_id);
 CREATE INDEX ix_steps_module          ON steps(module_id);
 CREATE INDEX ix_identities_user       ON user_identities(user_id);
+CREATE INDEX ix_ip_rules_playbook     ON playbook_ip_rules(playbook_id);
 ```
 
 ### Why these shapes (decisions, not defaults)
@@ -252,7 +264,13 @@ normalizer is a load-bearing, well-tested unit.
 ### 5.2 Pull (read path) — `GET /pull/{version_id}`
 
 ```
+client_ip = trusted X-Forwarded-For (Traefik) — NEVER socket peer / client XFF
 load version; 404 if missing; 410 if revoked_at IS NOT NULL
+resolve playbook; assert_can_pull(request_ctx, playbook):          # single policy fn (§7)
+  public  → allow, unless client_ip matches a deny rule
+  private → default-deny; allow if client_ip ∈ allow rules
+            (LATER: OR authenticated actor is authorized)
+  denied  → 404 (not 403 — don't reveal a private playbook exists)
   ▼
 for each step in step_index order:
   effective_context = { ...version.context, ...step.context }
@@ -371,6 +389,42 @@ keeps tenancy a later, localized change instead of a codebase-wide hunt for leak
 **Pull endpoint.** Public (unauthenticated capability URL) for MVP; the
 **[post-MVP]** CLI client makes endpoints private.
 
+### Access control — visibility + IP policy
+
+Two **orthogonal** axes; do not conflate them:
+- **Visibility** (`playbooks.visibility` = `public | private`) — the primary switch.
+- **IP policy** (`playbook_ip_rules`, allow/deny CIDRs) — a network-layer refinement.
+
+**IP is not identity.** An allowlist controls *which network* a pull comes from,
+not *who* is pulling — anyone behind an allowlisted egress (office NAT, VPN) can
+pull. So IP policy **refines** visibility; it does not replace identity. It is
+the best access control we can enforce **before PAT/CLI exist**, and the interim
+enforcement for private playbooks. When PAT lands it composes with **AND**
+(authorized actor **and** allowed network), like GitHub org IP allowlists.
+
+**Evaluation** — single policy fn `assert_can_pull(request_ctx, playbook)`:
+- `public`  → allow, unless `client_ip` matches a **deny** rule (abuse-blocking).
+- `private` → **default-deny**; allow if `client_ip` ∈ **allow** rules
+  (LATER: or an authenticated, authorized actor). Denied private pulls return
+  **404, not 403** — don't reveal that a private playbook exists.
+
+**Rules of thumb:** allowlist (default-deny) for private; denylist only for
+abuse-blocking on public. Support **CIDR ranges** (and IPv6 prefixes), not single
+IPs — individuals have dynamic IPs, so this is realistically a *company* feature
+(static egress), not a private-script mechanism for solo devs.
+
+**Access policy is LIVE, not frozen.** Unlike script *content* (immutable per
+version), visibility and IP rules live on the **playbook** and are **mutable** —
+revoking an IP or flipping to private takes effect **immediately on every
+existing pull URL**. That is the desired behavior for access control (the
+opposite of content reproducibility). Per-version visibility is a possible later
+refinement.
+
+**Real client IP is a footgun.** Read it from Traefik's **trusted**
+`X-Forwarded-For`, never the socket peer (that's the proxy) and never a
+client-supplied `XFF` header (spoofable). Misconfiguring this silently allows
+everyone — configure the trusted-proxy hop count explicitly.
+
 ## 8. Compilation backends
 
 `os_target` selects a backend; MVP ships two:
@@ -402,11 +456,12 @@ says so. Unsupported `os_target` → reject at publish time.
 **In MVP:** auth (JWT access+refresh, bcrypt password **+ email OTP**), playbook
 CRUD + immutable versioning, public revocable pull, AI generation, CAS dedup,
 all four step modules + context, deterministic blocking validation + advisory AI
-analysis, apt+apk compilers, ToS/risk banner, generation quota. Email via the
-Gmail SMTP stopgap.
+analysis, apt+apk compilers, ToS/risk banner, generation quota, **public/private
+playbook visibility + IP allow/deny policy**. Email via the Gmail SMTP stopgap.
 
-**Post-MVP:** OAuth login (GitHub → Google); multi-tenancy (orgs/teams); CLI
-client + private endpoints; transactional email provider (SES/Resend/Postmark);
+**Post-MVP:** OAuth login (GitHub → Google); personal access tokens (PAT) for
+identity-based private pulls; multi-tenancy (orgs/teams); CLI client + private
+endpoints; transactional email provider (SES/Resend/Postmark);
 Kafka+ClickHouse telemetry; Airflow/Dagster ETL + local-LLM fine-tuning; pgvector
 RAG; LangGraph AI-antivirus + sandbox; self-healing agents; marketplace;
 `compiled_scripts` audit cache; authenticated secret delivery.
