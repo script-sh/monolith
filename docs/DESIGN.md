@@ -233,6 +233,16 @@ Structured Outputs on generation *and* Pydantic on ingest). `payload` is the
 into the script and resolved **on the target at runtime** (from the target's env
 or a secrets file) — the platform never substitutes real values (§7).
 
+> **Steps are an IR — the platform's center of gravity.** These typed,
+> content-addressed steps are the intermediate representation of desired state.
+> The AI is *one* way to author them (hand-authoring / import is possible later),
+> and Bash is *one* compile target. Because the IR is validated and pinned once,
+> additional targets — Dockerfile, cloud-init, Ansible, systemd **[post-MVP]** —
+> compile *deterministically* and are provably **equivalent** (same IR → same
+> desired state), inheriting the same safety gate. The moat is the compiler + IR
+> + trust stack, **not** the generation (which is a commodity). Keep the compiler
+> deterministic accordingly.
+
 ## 5. The pipeline
 
 ### 5.1 Generate → publish (write path)
@@ -441,6 +451,15 @@ everyone — configure the trusted-proxy hop count explicitly.
 `raw_shell` idempotency is the *user's* responsibility — and the risk banner
 says so. Unsupported `os_target` → reject at publish time.
 
+> **Forward-looking [post-MVP].** The *module* set
+> (`package`/`directory`/`command`/`raw_shell`) grows as a **module library**
+> (`service`, `file`/`template`, `user`, `cron`, `download`, `ufw`, `sysctl`) —
+> each adds schema + backend cases + BATS. And because every backend consumes the
+> same IR, additional **output targets** (Dockerfile, cloud-init, Ansible) are
+> the identical pattern applied to new targets, not a rewrite. Runtime OS
+> auto-detection (emit an apt/apk dispatcher) is a compiler mode over the two
+> existing backends. See `FEATURES.md` for sequencing.
+
 ## 9. Testing strategy
 
 - **Unit** — the JSON normalizer/hasher (canonicality is critical), each compiler
@@ -464,7 +483,10 @@ identity-based private pulls; multi-tenancy (orgs/teams); CLI client + private
 endpoints; transactional email provider (SES/Resend/Postmark);
 Kafka+ClickHouse telemetry; Airflow/Dagster ETL + local-LLM fine-tuning; pgvector
 RAG; LangGraph AI-antivirus + sandbox; self-healing agents; marketplace;
-`compiled_scripts` audit cache; authenticated secret delivery.
+`compiled_scripts` audit cache; authenticated secret delivery; **multi-target
+compilation (steps as IR → Dockerfile / cloud-init / Ansible / systemd)**;
+SBOM/CVE scanning; runtime OS auto-detection. See `FEATURES.md` for the full,
+dependency-ordered sequence.
 
 ## 11. Open items to revisit
 

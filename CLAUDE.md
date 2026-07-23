@@ -58,6 +58,11 @@ AI analysis).
 - **Canonical normalization** (recursive key sort, fixed separators, UTF-8) is
   load-bearing — the hash is the identity. Change it only with great care and
   full tests.
+- **Steps are the IR / center of gravity.** The typed, content-addressed steps
+  are the source of truth; the AI is one way to author them and Bash is one
+  compile target. Keep the compiler **deterministic** — future output targets
+  (Dockerfile/cloud-init/Ansible) and the whole moat rely on same-IR →
+  equivalent, pinnable output.
 - **Immutable versions:** the pull URL is `playbook_versions.id`, frozen forever.
   Editing mints a *new* version; never mutate a published one. PK of
   `playbook_version_steps` is `(version_id, step_index)` — NOT `(version_id,

@@ -68,6 +68,14 @@ The product's reason to exist. This is the critical path.
   package allowlist + `bashlex` parse + `shellcheck`. _Depends on: compiler._
 - 🎯 **`raw_shell` module** — custom scripts, gated by `shellcheck`, isolated in a
   subshell. _Depends on: validation gate (needs shellcheck to be blocking)._
+- 💡 **Module library expansion (own track)** — grow the module set by demand,
+  starting with `service` (systemd) and `file`/`template` (the two you'll miss
+  first), then `user`/`group`, `cron`, `download` (checksum-verified fetch),
+  `ufw`/firewall, `sysctl`. Each = schema + compiler cases + BATS. Runs alongside
+  Phases 2–5. _Depends on: compiler backends._
+- 💡 **Preflight / assertion step** — checks preconditions (OS version, arch, disk
+  space, port free) and aborts early with a clear message; hardens `curl | bash`.
+  _Depends on: step modules._
 - 🎯 **Public pull endpoint** — `GET /pull/<version_id>` (pinned/immutable) +
   `/pull/<playbook_id>` (opt-in "latest"); `revoked_at` kill switch (410);
   `text/x-shellscript` output. _Depends on: compiler, versioning._
@@ -89,6 +97,9 @@ Completes the MVP: the trust story and who-can-pull.
   + `playbook_ip_rules` (CIDR), evaluated live in `assert_can_pull`. Real client
   IP from Traefik's trusted `X-Forwarded-For`.
   _Depends on: pull endpoint, authorization policy function._
+- 💡 **Structured run result** — the emitted script prints a machine-readable
+  per-step summary (JSON trailer); cheap now, and the seed for the run beacon →
+  telemetry → self-healing chain. _Depends on: compiler, pull endpoint._
 
 > **MVP done here.** Phases 0–3 = a user can go prompt → version → working
 > `curl … | bash` on Ubuntu & Alpine, public or private, with AI review.
@@ -110,6 +121,14 @@ Right after MVP; small, high-value, mostly independent of each other.
   changes without applying. _Depends on: compiler backends._
 - ⏩ 💡 **Audit log** — who pulled which version, when. Unlocked once pulls are
   authenticated. _Depends on: PAT / visibility._
+- ⏩ 💡 **Runtime OS auto-detection ("universal" playbook)** — emit a script that
+  detects the OS at runtime and dispatches to apt/apk; removes the `os_target`
+  friction. _Depends on: both compiler backends._
+- ⏩ 💡 **MFA / TOTP** — second factor for accounts; near-free given the OTP/Redis
+  infra already built. _Depends on: users._
+- ⏩ 💡 **Bring-your-own API key / model choice** — users supply their own OpenAI
+  key or pick a model; offloads generation cost (eases the cost-DoS pressure).
+  _Depends on: generation._
 
 ## Phase 5 — Product depth 💡
 
@@ -136,6 +155,18 @@ Reusability and workflow features. Independent; pick by user demand.
 
 Larger investments; several gate on tenancy.
 
+- 🔮 💡 **Multi-target compilation (steps as portable IR) — flagship bet** — compile
+  the same validated, content-addressed IR to **Dockerfile, cloud-init/user-data,
+  Ansible, systemd units**. The moat is **not** generation (commodity — any AI
+  does that) but **determinism + cross-target equivalence + validate-once**: all
+  targets provably describe the *same* desired state, inherit the *same* safety
+  gate, and stay pinnable/auditable. The AI becomes one replaceable way to author
+  IR. _Depends on: a rock-solid single (Bash) backend + validation. Don't start
+  until the one-backend contract is proven._
+- 🔮 💡 **SBOM + CVE scanning** — from `package` steps you know exactly what a
+  playbook installs; cross-reference OSV / a vuln DB and flag known-vulnerable
+  packages. Sibling of the advisory validator / AI-antivirus.
+  _Depends on: package module, advisory validator._
 - 🔮 **Multi-tenancy (orgs/teams)** — shared-schema + `tenant_id`; backfill
   personal tenants; CAS stays global. _Depends on: the single-authz-policy seam._
 - 🔮 **SSO / SAML** — enterprise login. _Depends on: tenancy._
@@ -173,6 +204,12 @@ The "enterprise-level" / thesis extensions.
 
 ## Cross-phase dependency notes
 
+- **The IR is the product's center of gravity, not the AI.** Steps are a
+  validated, content-addressed intermediate representation; the AI is just one
+  way to author them (hand-writing / importing IR is possible later). Every
+  guarantee — dedup, pinning, cross-target equivalence, safety — lives on the IR
+  + deterministic compilers. That is exactly what makes multi-target (Phase 6)
+  defensible versus "ask an AI for a Dockerfile," which is a commodity.
 - The **single authorization policy function** (Phase 0) is the spine for
   visibility, IP policy, PAT, per-account policies, and tenancy — build it first.
 - The **versioning spine** (Phase 1) is what makes version diff, refine-by-chat,

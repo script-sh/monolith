@@ -113,6 +113,12 @@ but users run them at their own risk.** Concretely:
   immutable versions = a pull URL is a permanent, auditable artifact.
 - **Typed, not free-text** — the AI emits a constrained step schema, not raw
   Bash; the compiler owns the dangerous translation to shell.
+- **One validated source of truth, many targets** — the typed steps are a
+  content-addressed IR compiled *deterministically*. The same validated version
+  targets Bash today and (post-MVP) Dockerfile / cloud-init / Ansible — provably
+  the *identical* desired state. The value isn't AI generation (a commodity
+  anyone has); it's determinism, cross-target equivalence, and a safety gate
+  applied once and inherited by every target.
 - **AI safety review as a product feature** — every version ships with an AI
   risk analysis.
 - **Zero-agent delivery** — the target only needs `curl` and `bash`.
@@ -134,6 +140,10 @@ but users run them at their own risk.** Concretely:
 - **Personal access tokens (PAT)** — identity-based private pulls
   (`curl -H "Authorization: Bearer …"`); the precursor the CLI reuses verbatim,
   composing with the IP policy as an AND condition.
+- **Multi-target compilation (flagship)** — compile the same validated IR to
+  Dockerfile / cloud-init / Ansible / systemd, not just Bash; deterministic and
+  equivalence-guaranteed. See `FEATURES.md` for why this is defensible, not just
+  "AI writes a Dockerfile."
 - **Multi-tenancy (orgs/teams)** — shared playbooks with roles under an
   organization. Deliberately late; the schema stays tenancy-ready (shared-schema
   + `tenant_id`) without building it now.
