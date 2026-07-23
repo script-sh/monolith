@@ -13,7 +13,7 @@ Bash for a target OS, served over an immutable, revocable URL run as
 
 - **Full "what/why":** [`docs/PROJECT_DESCRIPTION.md`](docs/PROJECT_DESCRIPTION.md)
 - **Full "how" (schema, pipeline, decisions):** [`docs/DESIGN.md`](docs/DESIGN.md)
-- **DB schema (source of truth):** `docs/DESIGN.md` §3 (a `.drawio` diagram may also live under `.claude/docs/`)
+- **DB schema (source of truth):** `docs/DESIGN.md` §3 (ER diagram: `docs/script.sh.drawio`)
 
 Read `DESIGN.md` before touching data models, the compiler, validation, or the
 pull endpoint.
@@ -72,6 +72,16 @@ AI analysis).
   never blocks; provider-down → `pending`).
 - **Isolation ≠ sandbox:** subshells prevent state *leakage*, not malicious
   behavior. Don't describe them as a security boundary.
+- **One authorization policy:** route every access check through a single policy
+  function (e.g. `assert_can_access_playbook`) in the app/domain layer — never
+  inline `user_id == current_user.id` in handlers. This keeps future
+  multi-tenancy a one-function change. Tenancy itself is **post-MVP — do not
+  build tenant tables/columns now** (see `DESIGN.md §11`).
+- **Auth:** every method (password/bcrypt, email OTP via Redis, OAuth
+  GitHub/Google **[fast-follow]**) ends by minting our own JWT access+refresh;
+  `password_hash`/`username` are nullable for OAuth/OTP-only accounts. OTP codes
+  are hashed + rate-limited in Redis; email goes through the `EmailSender` port
+  (Gmail SMTP stopgap → transactional provider for production).
 - Timestamps are `timestamptz`; soft-delete via `deleted_at`.
 
 ## Commands (Makefile)

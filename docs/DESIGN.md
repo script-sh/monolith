@@ -19,7 +19,8 @@ deferred it is marked **[post-MVP]**.
 | DB driver | psycopg 3 |
 | Database | PostgreSQL **17** (heavy `jsonb` use) |
 | Package manager | uv |
-| Auth | PyJWT (access + refresh), passlib[bcrypt] |
+| Auth | PyJWT (access + refresh), passlib[bcrypt], email OTP (Redis), OAuth `authlib`/`httpx-oauth` **[fast-follow]** |
+| Email | `EmailSender` port; Gmail SMTP **[MVP stopgap]** → SES/Resend/Postmark for production |
 | AI | OpenAI SDK (`gpt-4o-mini`, Structured Outputs) |
 | Shell tooling | `bashlex` (parse), `shellcheck` (lint, system binary), BATS **[test]** |
 | Cache / quota | Redis (infra port present) |
@@ -75,11 +76,21 @@ Conventions: all timestamps `timestamptz`; soft-delete via `deleted_at`;
 CREATE TABLE users (
     id            bigserial PRIMARY KEY,
     email         varchar(70)  NOT NULL UNIQUE,
-    username      varchar(50)  NOT NULL UNIQUE,
-    password_hash text         NOT NULL,
+    username      varchar(50)  UNIQUE,            -- nullable/auto-gen: OAuth/OTP users may have none
+    password_hash text,                           -- nullable: OAuth/OTP-only accounts have no password
     created_at    timestamptz  NOT NULL DEFAULT now(),
     updated_at    timestamptz  NOT NULL DEFAULT now(),
     deleted_at    timestamptz
+);
+
+-- Federated login identities (a user may link several providers) -------------
+CREATE TABLE user_identities (
+    id               bigserial PRIMARY KEY,
+    user_id          bigint NOT NULL REFERENCES users(id),
+    provider         varchar(20) NOT NULL,        -- google | github  (password & email_otp key off users.email)
+    provider_user_id varchar(255) NOT NULL,       -- provider 'sub' / GitHub id — STABLE, never the email
+    created_at       timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (provider, provider_user_id)
 );
 
 CREATE TABLE refresh_tokens (            -- server-side revocation for refresh
@@ -158,6 +169,7 @@ CREATE INDEX ix_playbooks_user        ON playbooks(user_id) WHERE deleted_at IS 
 CREATE INDEX ix_versions_playbook     ON playbook_versions(playbook_id);
 CREATE INDEX ix_version_steps_version ON playbook_version_steps(version_id);
 CREATE INDEX ix_steps_module          ON steps(module_id);
+CREATE INDEX ix_identities_user       ON user_identities(user_id);
 ```
 
 ### Why these shapes (decisions, not defaults)
@@ -310,10 +322,54 @@ at their own risk.** This is made coherent by:
   (OpenAI calls cost money; an open generate endpoint is a cost-DoS). Tracked in
   Redis for MVP.
 
-**Auth.** JWT access + refresh; bcrypt hashing; refresh-token **rotation** with
-server-side revocation via the `refresh_tokens` (`jti`) store. Pull is
-**public** for MVP (unauthenticated capability URL); the **[post-MVP]** CLI
-client makes endpoints private.
+### Authentication & authorization
+
+**Session model (unchanged across all methods).** Every auth method ends the
+same way: verify the user, then **mint our own JWT** — short-lived **access** +
+longer-lived **refresh**, with rotation and server-side revocation via the
+`refresh_tokens` (`jti`) store. OAuth and OTP are just *additional front doors*
+to that same session issuance — they add adapters behind an auth port, not a new
+session system.
+
+**Methods.**
+- **Email + password** (bcrypt) — the confirmed MVP baseline.
+- **Email OTP (passwordless)** — user enters a one-time code emailed to them
+  instead of a password. Codes live in **Redis** (store a *hash*, short TTL
+  ~5–10 min, single-use). **Rate-limit both send and verify**, throttle sends to
+  prevent email-bombing / SMTP-cost abuse, and return identical responses
+  whether or not the account exists (no enumeration). No new table needed.
+- **OAuth — GitHub then Google** **[fast-follow]**. Use a library
+  (`authlib` / `httpx-oauth`), never hand-roll: enforce the `state` param (CSRF)
+  and **PKCE**, an exact redirect-URI allowlist, and **discard the provider's
+  tokens** after fetching the profile (we don't call their APIs). Identities are
+  keyed on the provider's **stable subject id** in `user_identities`, never on
+  email.
+
+**Account-linking policy.** Auto-link an OAuth identity to an existing account
+**only when the provider asserts `email_verified: true`** (for GitHub, fetch a
+**verified, primary** email via `/user/emails`); otherwise require explicit
+linking while logged in. Linking on an *unverified* email is an account-takeover
+vector. Email-OTP inherently verifies the address (entering the code proves
+ownership), which also satisfies the verified-email requirement above.
+
+**Email delivery.** OTP/verification mail goes through the existing `EmailSender`
+port (`infrastructure/email/`). **MVP stopgap: Gmail SMTP** via a dedicated
+account with 2FA + App Password — free and fine for demo/low volume, but capped
+(~500/day) and not a production strategy. **Before real users**, switch the
+adapter (config-only change, thanks to the port) to a transactional provider
+(**Amazon SES** / **Resend** / **Postmark**) on our own domain with
+**SPF/DKIM/DMARC**. Because OTP puts email on the login critical path,
+deliverability is a hard requirement, not a nicety.
+
+**Authorization — one policy, from day one.** Route **every** access decision
+through a single policy function (e.g. `assert_can_access_playbook(actor, pb)`)
+in the application/domain layer — never inline `pb.user_id == current_user.id`
+checks in handlers. Today it only checks ownership; when **multi-tenancy** lands
+(§11) it becomes the *one* place that changes. This is the cheap hedge that
+keeps tenancy a later, localized change instead of a codebase-wide hunt for leaks.
+
+**Pull endpoint.** Public (unauthenticated capability URL) for MVP; the
+**[post-MVP]** CLI client makes endpoints private.
 
 ## 8. Compilation backends
 
@@ -343,15 +399,17 @@ says so. Unsupported `os_target` → reject at publish time.
 
 ## 10. MVP vs post-MVP
 
-**In MVP:** auth (JWT+bcrypt), playbook CRUD + immutable versioning, public
-revocable pull, AI generation, CAS dedup, all four step modules + context,
-deterministic blocking validation + advisory AI analysis, apt+apk compilers,
-ToS/risk banner, generation quota.
+**In MVP:** auth (JWT access+refresh, bcrypt password **+ email OTP**), playbook
+CRUD + immutable versioning, public revocable pull, AI generation, CAS dedup,
+all four step modules + context, deterministic blocking validation + advisory AI
+analysis, apt+apk compilers, ToS/risk banner, generation quota. Email via the
+Gmail SMTP stopgap.
 
-**Post-MVP:** CLI client + private endpoints; Kafka+ClickHouse telemetry;
-Airflow/Dagster ETL + local-LLM fine-tuning; pgvector RAG; LangGraph
-AI-antivirus + sandbox; self-healing agents; marketplace; `compiled_scripts`
-audit cache; authenticated secret delivery.
+**Post-MVP:** OAuth login (GitHub → Google); multi-tenancy (orgs/teams); CLI
+client + private endpoints; transactional email provider (SES/Resend/Postmark);
+Kafka+ClickHouse telemetry; Airflow/Dagster ETL + local-LLM fine-tuning; pgvector
+RAG; LangGraph AI-antivirus + sandbox; self-healing agents; marketplace;
+`compiled_scripts` audit cache; authenticated secret delivery.
 
 ## 11. Open items to revisit
 
@@ -360,3 +418,16 @@ audit cache; authenticated secret delivery.
 - Orphan-step GC / GDPR erasure over shared immutable CAS rows.
 - Draft vs published lifecycle if per-keystroke autosave is ever introduced
   (would otherwise pile up throwaway versions).
+- **Multi-tenancy (orgs/teams)** **[post-MVP, far out — not built now]**.
+  Committed strategy when it lands: **shared schema + `tenant_id` discriminator**
+  (later hardened with Postgres row-level security). Migration path: add a
+  `tenants` table, add nullable `tenant_id` to *owned* tables (`playbooks`,
+  `playbook_versions`, `refresh_tokens`), **backfill one personal tenant per
+  existing user**, then flip to `NOT NULL`. CAS `steps` stay **global** (shared
+  substrate; ownership lives on the assembly layer). The only thing required
+  *today* is the single-authorization-policy convention (§7) so this stays a
+  localized change, not a codebase-wide rewrite.
+- Fully-passwordless consolidation (drop `password_hash`, keep only OAuth +
+  email OTP) once email deliverability is proven.
+- Migrate email off the Gmail SMTP stopgap to a transactional provider
+  (SES/Resend/Postmark) with SPF/DKIM/DMARC before real usage.

@@ -62,7 +62,10 @@ guarantee (see §6).
 
 ## 5. MVP scope (what we are building now)
 
-- **Auth:** register / login, JWT (access + refresh), bcrypt password hashing.
+- **Auth:** register / login with JWT (access + refresh) and bcrypt, **plus
+  passwordless email OTP** (one-time code emailed via the Gmail SMTP stopgap).
+  OAuth (GitHub, then Google) is a planned fast-follow. Multi-tenancy (teams) is
+  post-MVP.
 - **Playbooks:** CRUD; choose `os_target`; immutable **versioning**; public,
   revocable pull URL (`/pull/<version_id>`).
 - **AI generator:** prompt → array of typed JSON steps (OpenAI, Structured
@@ -122,9 +125,16 @@ but users run them at their own risk.** Concretely:
 
 ## 9. Beyond MVP (diploma roadmap)
 
+- **OAuth login** — sign in with GitHub (audience fit; sets up the marketplace),
+  then Google. Identities modeled now; flow shipped as a fast-follow.
+- **Multi-tenancy (orgs/teams)** — shared playbooks with roles under an
+  organization. Deliberately late; the schema stays tenancy-ready (shared-schema
+  + `tenant_id`) without building it now.
 - **CLI client + private endpoints** — log in via a CLI and lock endpoints so
   they're reachable only through the authenticated client (the successor to the
   public pull model).
+- **Production email** — move OTP mail off the Gmail SMTP stopgap to a
+  transactional provider (SES/Resend/Postmark) with SPF/DKIM/DMARC.
 - **Streaming telemetry** — Kafka + ClickHouse for real-time execution events
   (duration, success/fail) from users' servers.
 - **ETL & fine-tuning** — Airflow/Dagster nightly exports, PII scrubbing,
