@@ -13,6 +13,7 @@ Bash for a target OS, served over an immutable, revocable URL run as
 
 - **Full "what/why":** [`docs/PROJECT_DESCRIPTION.md`](docs/PROJECT_DESCRIPTION.md)
 - **Full "how" (schema, pipeline, decisions):** [`docs/DESIGN.md`](docs/DESIGN.md)
+- **Feature roadmap & build sequence:** [`docs/FEATURES.md`](docs/FEATURES.md)
 - **DB schema (source of truth):** `docs/DESIGN.md` §3 (ER diagram: `docs/script.sh.drawio`)
 
 Read `DESIGN.md` before touching data models, the compiler, validation, or the
