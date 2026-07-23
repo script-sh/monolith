@@ -62,9 +62,16 @@ guarantee (see §6).
 
 ## 5. MVP scope (what we are building now)
 
-- **Auth:** register / login, JWT (access + refresh), bcrypt password hashing.
+- **Auth:** register / login with JWT (access + refresh) and bcrypt, **plus
+  passwordless email OTP** (one-time code emailed via the Gmail SMTP stopgap).
+  OAuth (GitHub, then Google) is a planned fast-follow. Multi-tenancy (teams) is
+  post-MVP.
 - **Playbooks:** CRUD; choose `os_target`; immutable **versioning**; public,
   revocable pull URL (`/pull/<version_id>`).
+- **Access control:** each playbook is **public or private**, with an **IP
+  allow/deny policy** (CIDR ranges) that refines it — companies can restrict
+  pulls to their office/VPN egress. Works with plain `curl` today; identity-based
+  access (personal access tokens) is a fast-follow.
 - **AI generator:** prompt → array of typed JSON steps (OpenAI, Structured
   Outputs).
 - **CAS store:** normalize JSON (sorted keys) → SHA-256 (`hash_id`) → dedup.
@@ -106,6 +113,12 @@ but users run them at their own risk.** Concretely:
   immutable versions = a pull URL is a permanent, auditable artifact.
 - **Typed, not free-text** — the AI emits a constrained step schema, not raw
   Bash; the compiler owns the dangerous translation to shell.
+- **One validated source of truth, many targets** — the typed steps are a
+  content-addressed IR compiled *deterministically*. The same validated version
+  targets Bash today and (post-MVP) Dockerfile / cloud-init / Ansible — provably
+  the *identical* desired state. The value isn't AI generation (a commodity
+  anyone has); it's determinism, cross-target equivalence, and a safety gate
+  applied once and inherited by every target.
 - **AI safety review as a product feature** — every version ships with an AI
   risk analysis.
 - **Zero-agent delivery** — the target only needs `curl` and `bash`.
@@ -122,9 +135,23 @@ but users run them at their own risk.** Concretely:
 
 ## 9. Beyond MVP (diploma roadmap)
 
+- **OAuth login** — sign in with GitHub (audience fit; sets up the marketplace),
+  then Google. Identities modeled now; flow shipped as a fast-follow.
+- **Personal access tokens (PAT)** — identity-based private pulls
+  (`curl -H "Authorization: Bearer …"`); the precursor the CLI reuses verbatim,
+  composing with the IP policy as an AND condition.
+- **Multi-target compilation (flagship)** — compile the same validated IR to
+  Dockerfile / cloud-init / Ansible / systemd, not just Bash; deterministic and
+  equivalence-guaranteed. See `FEATURES.md` for why this is defensible, not just
+  "AI writes a Dockerfile."
+- **Multi-tenancy (orgs/teams)** — shared playbooks with roles under an
+  organization. Deliberately late; the schema stays tenancy-ready (shared-schema
+  + `tenant_id`) without building it now.
 - **CLI client + private endpoints** — log in via a CLI and lock endpoints so
   they're reachable only through the authenticated client (the successor to the
   public pull model).
+- **Production email** — move OTP mail off the Gmail SMTP stopgap to a
+  transactional provider (SES/Resend/Postmark) with SPF/DKIM/DMARC.
 - **Streaming telemetry** — Kafka + ClickHouse for real-time execution events
   (duration, success/fail) from users' servers.
 - **ETL & fine-tuning** — Airflow/Dagster nightly exports, PII scrubbing,

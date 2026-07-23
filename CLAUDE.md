@@ -13,7 +13,8 @@ Bash for a target OS, served over an immutable, revocable URL run as
 
 - **Full "what/why":** [`docs/PROJECT_DESCRIPTION.md`](docs/PROJECT_DESCRIPTION.md)
 - **Full "how" (schema, pipeline, decisions):** [`docs/DESIGN.md`](docs/DESIGN.md)
-- **DB schema (source of truth):** `docs/DESIGN.md` §3 (a `.drawio` diagram may also live under `.claude/docs/`)
+- **Feature roadmap & build sequence:** [`docs/FEATURES.md`](docs/FEATURES.md)
+- **DB schema (source of truth):** `docs/DESIGN.md` §3 (ER diagram: `docs/script.sh.drawio`)
 
 Read `DESIGN.md` before touching data models, the compiler, validation, or the
 pull endpoint.
@@ -57,6 +58,11 @@ AI analysis).
 - **Canonical normalization** (recursive key sort, fixed separators, UTF-8) is
   load-bearing — the hash is the identity. Change it only with great care and
   full tests.
+- **Steps are the IR / center of gravity.** The typed, content-addressed steps
+  are the source of truth; the AI is one way to author them and Bash is one
+  compile target. Keep the compiler **deterministic** — future output targets
+  (Dockerfile/cloud-init/Ansible) and the whole moat rely on same-IR →
+  equivalent, pinnable output.
 - **Immutable versions:** the pull URL is `playbook_versions.id`, frozen forever.
   Editing mints a *new* version; never mutate a published one. PK of
   `playbook_version_steps` is `(version_id, step_index)` — NOT `(version_id,
@@ -72,6 +78,24 @@ AI analysis).
   never blocks; provider-down → `pending`).
 - **Isolation ≠ sandbox:** subshells prevent state *leakage*, not malicious
   behavior. Don't describe them as a security boundary.
+- **One authorization policy:** route every access check through a single policy
+  function (e.g. `assert_can_access_playbook`) in the app/domain layer — never
+  inline `user_id == current_user.id` in handlers. This keeps future
+  multi-tenancy a one-function change. Tenancy itself is **post-MVP — do not
+  build tenant tables/columns now** (see `DESIGN.md §11`).
+- **Access control:** playbooks are `public | private` (`playbooks.visibility`)
+  with an IP allow/deny policy (`playbook_ip_rules`, CIDR). Access policy is
+  **live/mutable** (on the playbook), **not** frozen into versions — revoking
+  access applies to every existing pull URL immediately. Evaluate via the same
+  policy fn (`assert_can_pull(request_ctx, playbook)`). IP ≠ identity: allowlist
+  for private, denylist only for public abuse. Resolve client IP from Traefik's
+  **trusted** `X-Forwarded-For` only. Denied private pulls return **404**, not
+  403.
+- **Auth:** every method (password/bcrypt, email OTP via Redis, OAuth
+  GitHub/Google **[fast-follow]**) ends by minting our own JWT access+refresh;
+  `password_hash`/`username` are nullable for OAuth/OTP-only accounts. OTP codes
+  are hashed + rate-limited in Redis; email goes through the `EmailSender` port
+  (Gmail SMTP stopgap → transactional provider for production).
 - Timestamps are `timestamptz`; soft-delete via `deleted_at`.
 
 ## Commands (Makefile)

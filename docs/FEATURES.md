@@ -1,0 +1,220 @@
+# script.sh — Feature Roadmap & Build Sequence
+
+Every feature mentioned across [`PROJECT_DESCRIPTION.md`](./PROJECT_DESCRIPTION.md)
+and [`DESIGN.md`](./DESIGN.md), plus the candidate ideas we've discussed —
+collected here and **ordered by dependency** (what must exist before what).
+
+This is the *sequence*; the *how* stays in `DESIGN.md`. When a feature graduates
+from idea → committed, update its status here.
+
+## Legend
+
+| Mark | Meaning |
+|---|---|
+| ✅ | Scaffolded / partially exists in the repo today |
+| 🎯 | **MVP** — required for first working product |
+| ⏩ | **Fast-follow** — right after MVP |
+| 🔮 | **Post-MVP** — later, non-blocking |
+| 💡 | **Idea** — discussed, not yet committed to a milestone |
+
+Reading rule: implement phases top-to-bottom. Within a phase, respect the
+_Depends on_ notes. A feature never ships before its dependencies.
+
+---
+
+## Phase 0 — Foundation ✅ (mostly done)
+
+The scaffolding already in the repo; finish anything unchecked before Phase 1.
+
+- ✅ **Repo skeleton** — modular-monolith DDD/hexagonal layout (`domain` /
+  `application` / `infrastructure` / `presentation` / `core`).
+- ✅ **Tooling & CI** — uv, ruff, mypy(strict), pytest + testcontainers,
+  pre-commit, GitHub Actions, Docker Compose, Traefik.
+- ✅ **Config & DB wiring** — pydantic-settings, SQLAlchemy 2.0, Alembic, psycopg 3.
+- 🎯 **Single authorization policy function** (`assert_can_access` /
+  `assert_can_pull`) — introduce the *seam* now, even trivial, so visibility, IP
+  policy, PAT, and tenancy all plug into one place later.
+  _Depends on: nothing. Do it first — it's the cheapest lever in the project._
+
+## Phase 1 — Identity & core data model 🎯
+
+Everything downstream needs users, the CAS, and the versioning spine.
+
+- 🎯 **Users + registration/login** — email/username, bcrypt password hashing.
+  _Depends on: Phase 0._
+- 🎯 **JWT sessions** — short access + long refresh, rotation, server-side
+  revocation via `refresh_tokens` (`jti`). _Depends on: users._
+- 🎯 **CAS steps store** — `steps` table, canonical JSON normalization, SHA-256
+  `hash_id`, dedup upsert, `modules` table. _Depends on: DB._
+  _Note: the normalizer is load-bearing — build & test it in isolation first._
+- 🎯 **Playbooks + immutable versioning** — `playbooks`, `playbook_versions`,
+  `playbook_version_steps` (PK `(version_id, step_index)`). Version minted on
+  save/publish. _Depends on: users, CAS._
+
+## Phase 2 — The core pipeline (generate → compile → pull) 🎯
+
+The product's reason to exist. This is the critical path.
+
+- 🎯 **AI generation** — prompt → typed JSON steps via OpenAI Structured
+  Outputs. _Depends on: CAS, versioning._
+- 🎯 **Step modules** — `package`, `directory`, `command` (allowlisted binaries).
+  _Depends on: generation, CAS._
+- 🎯 **`context` block** — layered `playbooks.context` ⊕ per-step override;
+  compiled into a subshell prologue (replaces `cd`/`export`).
+  _Depends on: step modules._
+- 🎯 **Compiler backends** — Ubuntu/Debian (apt) + Alpine (apk); each step in an
+  isolating subshell; idempotent guard-before-act. _Depends on: modules, context._
+- 🎯 **Deterministic validation gate (blocking)** — Pydantic schema + binary/
+  package allowlist + `bashlex` parse + `shellcheck`. _Depends on: compiler._
+- 🎯 **`raw_shell` module** — custom scripts, gated by `shellcheck`, isolated in a
+  subshell. _Depends on: validation gate (needs shellcheck to be blocking)._
+- 💡 **Module library expansion (own track)** — grow the module set by demand,
+  starting with `service` (systemd) and `file`/`template` (the two you'll miss
+  first), then `user`/`group`, `cron`, `download` (checksum-verified fetch),
+  `ufw`/firewall, `sysctl`. Each = schema + compiler cases + BATS. Runs alongside
+  Phases 2–5. _Depends on: compiler backends._
+- 💡 **Preflight / assertion step** — checks preconditions (OS version, arch, disk
+  space, port free) and aborts early with a clear message; hardens `curl | bash`.
+  _Depends on: step modules._
+- 🎯 **Public pull endpoint** — `GET /pull/<version_id>` (pinned/immutable) +
+  `/pull/<playbook_id>` (opt-in "latest"); `revoked_at` kill switch (410);
+  `text/x-shellscript` output. _Depends on: compiler, versioning._
+- 🎯 **ToS / "run at your own risk" banner** — acceptance + banner on pull page
+  and inside emitted script. _Depends on: pull endpoint._
+
+## Phase 3 — Safety, delivery & access control 🎯
+
+Completes the MVP: the trust story and who-can-pull.
+
+- 🎯 **Advisory AI validator** — intent analysis stored in `version_analyses`;
+  never blocks; provider-down → `pending`. _Depends on: generation, versioning._
+- 🎯 **Generation quota / rate limit** — per-user, Redis-backed (cost-DoS
+  guard). _Depends on: generation, Redis._
+- 🎯 **Email OTP (passwordless)** — code emailed, hashed in Redis, TTL,
+  single-use, rate-limited send+verify, no enumeration. Uses `EmailSender` port
+  with the **Gmail SMTP stopgap**. _Depends on: users, Redis, email adapter._
+- 🎯 **Public/private visibility + IP allow/deny policy** — `playbooks.visibility`
+  + `playbook_ip_rules` (CIDR), evaluated live in `assert_can_pull`. Real client
+  IP from Traefik's trusted `X-Forwarded-For`.
+  _Depends on: pull endpoint, authorization policy function._
+- 💡 **Structured run result** — the emitted script prints a machine-readable
+  per-step summary (JSON trailer); cheap now, and the seed for the run beacon →
+  telemetry → self-healing chain. _Depends on: compiler, pull endpoint._
+
+> **MVP done here.** Phases 0–3 = a user can go prompt → version → working
+> `curl … | bash` on Ubuntu & Alpine, public or private, with AI review.
+
+## Phase 4 — Identity expansion & trust features ⏩
+
+Right after MVP; small, high-value, mostly independent of each other.
+
+- ⏩ **OAuth login (GitHub → Google)** — `user_identities`, `state`+PKCE,
+  verified-email-only auto-linking. _Depends on: JWT sessions._
+- ⏩ **Personal Access Tokens (PAT)** — `api_tokens`; identity-based private
+  pulls via `Authorization: Bearer`; composes with IP policy as AND.
+  _Depends on: users, visibility/IP policy._
+- ⏩ 💡 **Explain-this-script** — plain-English AI summary of a version (trust
+  builder; pairs with the advisory validator). _Depends on: generation, versions._
+- ⏩ 💡 **Version diff** — show step/context changes between two versions.
+  _Depends on: immutable versioning._
+- ⏩ 💡 **Dry-run / check mode** — compile a `--check` variant that reports intended
+  changes without applying. _Depends on: compiler backends._
+- ⏩ 💡 **Audit log** — who pulled which version, when. Unlocked once pulls are
+  authenticated. _Depends on: PAT / visibility._
+- ⏩ 💡 **Runtime OS auto-detection ("universal" playbook)** — emit a script that
+  detects the OS at runtime and dispatches to apt/apk; removes the `os_target`
+  friction. _Depends on: both compiler backends._
+- ⏩ 💡 **MFA / TOTP** — second factor for accounts; near-free given the OTP/Redis
+  infra already built. _Depends on: users._
+- ⏩ 💡 **Bring-your-own API key / model choice** — users supply their own OpenAI
+  key or pick a model; offloads generation cost (eases the cost-DoS pressure).
+  _Depends on: generation._
+
+## Phase 5 — Product depth 💡
+
+Reusability and workflow features. Independent; pick by user demand.
+
+- 💡 **Parameterized playbooks (templates)** — `{{ var }}` filled at generation/
+  pull time (same "no secrets on public pull" rule). _Depends on: generation, pull._
+- 💡 **Refine-by-chat** — "also install redis" → new version of an existing
+  playbook. _Depends on: generation, versioning._
+- 💡 **Inverse / rollback generation** — AI produces the undo/uninstall steps.
+  _Depends on: generation._
+- 💡 **Signed scripts** — sign emitted Bash (minisign/cosign) + a verify step;
+  strong trust feature, pairs with private scripts. _Depends on: pull endpoint._
+- 💡 **Tags / labels & search** — organize playbooks. _Depends on: playbooks._
+- 💡 **Fork / clone / remix** — build on someone's playbook (marketplace
+  precursor). _Depends on: playbooks, versioning._
+- 💡 **Per-account module/binary allowlist policies** — org admin restricts which
+  modules/binaries are permitted. _Depends on: authorization policy._
+- 💡 **Webhooks / public API** — programmatic playbook creation. _Depends on: PAT._
+- 💡 **Lightweight run beacon** — script pings success/fail at the end; cheap
+  precursor to full telemetry. _Depends on: pull endpoint._
+
+## Phase 6 — Enterprise & scale 🔮
+
+Larger investments; several gate on tenancy.
+
+- 🔮 💡 **Multi-target compilation (steps as portable IR) — flagship bet** — compile
+  the same validated, content-addressed IR to **Dockerfile, cloud-init/user-data,
+  Ansible, systemd units**. The moat is **not** generation (commodity — any AI
+  does that) but **determinism + cross-target equivalence + validate-once**: all
+  targets provably describe the *same* desired state, inherit the *same* safety
+  gate, and stay pinnable/auditable. The AI becomes one replaceable way to author
+  IR. _Depends on: a rock-solid single (Bash) backend + validation. Don't start
+  until the one-backend contract is proven._
+- 🔮 💡 **SBOM + CVE scanning** — from `package` steps you know exactly what a
+  playbook installs; cross-reference OSV / a vuln DB and flag known-vulnerable
+  packages. Sibling of the advisory validator / AI-antivirus.
+  _Depends on: package module, advisory validator._
+- 🔮 **Multi-tenancy (orgs/teams)** — shared-schema + `tenant_id`; backfill
+  personal tenants; CAS stays global. _Depends on: the single-authz-policy seam._
+- 🔮 **SSO / SAML** — enterprise login. _Depends on: tenancy._
+- 🔮 **CLI client + private endpoints** — log in via CLI; lock endpoints behind
+  it (successor to public pull). _Depends on: PAT._
+- 🔮 **Transactional email provider** — move OTP mail off Gmail SMTP to
+  SES/Resend/Postmark + SPF/DKIM/DMARC (before real usage). _Depends on: email OTP._
+- 🔮 **Fully-passwordless consolidation** — drop `password_hash`, keep OAuth +
+  OTP. _Depends on: proven email deliverability._
+- 🔮 **Authenticated secret delivery** — real secret injection once pull is
+  private. _Depends on: PAT / private pull._
+- 🔮 **Compiled-artifact audit cache** — `compiled_scripts` keyed by
+  `(version, compiler_version)`; byte-exact record of what each pull served.
+  _Depends on: stable compiler._
+- 🔮 💡 **Scheduled pulls / drift detection** — re-run to keep target in desired
+  state. _Depends on: pull endpoint, run beacon._
+
+## Phase 7 — Data engineering & advanced AI 🔮 (diploma capstone)
+
+The "enterprise-level" / thesis extensions.
+
+- 🔮 **Streaming telemetry** — Kafka + ClickHouse for real-time execution events
+  (duration, success/fail). _Depends on: run beacon._
+- 🔮 **ETL & fine-tuning** — Airflow/Dagster nightly exports, PII scrubbing,
+  `.jsonl` datasets to fine-tune a local LLM. _Depends on: telemetry._
+- 🔮 **pgvector + semantic search / RAG** over playbooks. _Depends on: playbooks._
+- 🔮 **AI-antivirus (LangGraph)** — vector-proximity attack detection + sandbox
+  detonation (strace). _Depends on: pgvector, advisory validator._
+- 🔮 **Self-healing agents** — ingest failure logs → auto-generate fixed steps.
+  _Depends on: telemetry, generation._
+- 🔮 **Marketplace** — public catalog of vetted playbooks. _Depends on: OAuth,
+  tags/search, signing, RAG._
+
+---
+
+## Cross-phase dependency notes
+
+- **The IR is the product's center of gravity, not the AI.** Steps are a
+  validated, content-addressed intermediate representation; the AI is just one
+  way to author them (hand-writing / importing IR is possible later). Every
+  guarantee — dedup, pinning, cross-target equivalence, safety — lives on the IR
+  + deterministic compilers. That is exactly what makes multi-target (Phase 6)
+  defensible versus "ask an AI for a Dockerfile," which is a commodity.
+- The **single authorization policy function** (Phase 0) is the spine for
+  visibility, IP policy, PAT, per-account policies, and tenancy — build it first.
+- The **versioning spine** (Phase 1) is what makes version diff, refine-by-chat,
+  compiled-artifact caching, and audit meaningful.
+- **PAT** (Phase 4) is the hinge: it unlocks audit log, the CLI, webhooks, and
+  authenticated secret delivery.
+- The **run beacon** (Phase 5) is the cheap seed that grows into full
+  telemetry → ETL → self-healing (Phase 7).

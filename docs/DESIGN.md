@@ -19,7 +19,8 @@ deferred it is marked **[post-MVP]**.
 | DB driver | psycopg 3 |
 | Database | PostgreSQL **17** (heavy `jsonb` use) |
 | Package manager | uv |
-| Auth | PyJWT (access + refresh), passlib[bcrypt] |
+| Auth | PyJWT (access + refresh), passlib[bcrypt], email OTP (Redis), OAuth `authlib`/`httpx-oauth` **[fast-follow]** |
+| Email | `EmailSender` port; Gmail SMTP **[MVP stopgap]** → SES/Resend/Postmark for production |
 | AI | OpenAI SDK (`gpt-4o-mini`, Structured Outputs) |
 | Shell tooling | `bashlex` (parse), `shellcheck` (lint, system binary), BATS **[test]** |
 | Cache / quota | Redis (infra port present) |
@@ -75,11 +76,21 @@ Conventions: all timestamps `timestamptz`; soft-delete via `deleted_at`;
 CREATE TABLE users (
     id            bigserial PRIMARY KEY,
     email         varchar(70)  NOT NULL UNIQUE,
-    username      varchar(50)  NOT NULL UNIQUE,
-    password_hash text         NOT NULL,
+    username      varchar(50)  UNIQUE,            -- nullable/auto-gen: OAuth/OTP users may have none
+    password_hash text,                           -- nullable: OAuth/OTP-only accounts have no password
     created_at    timestamptz  NOT NULL DEFAULT now(),
     updated_at    timestamptz  NOT NULL DEFAULT now(),
     deleted_at    timestamptz
+);
+
+-- Federated login identities (a user may link several providers) -------------
+CREATE TABLE user_identities (
+    id               bigserial PRIMARY KEY,
+    user_id          bigint NOT NULL REFERENCES users(id),
+    provider         varchar(20) NOT NULL,        -- google | github  (password & email_otp key off users.email)
+    provider_user_id varchar(255) NOT NULL,       -- provider 'sub' / GitHub id — STABLE, never the email
+    created_at       timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (provider, provider_user_id)
 );
 
 CREATE TABLE refresh_tokens (            -- server-side revocation for refresh
@@ -110,6 +121,7 @@ CREATE TABLE playbooks (
     user_id            bigint NOT NULL REFERENCES users(id),
     title              text   NOT NULL,
     os_target          varchar(30) NOT NULL,       -- ubuntu | debian | alpine
+    visibility         varchar(10) NOT NULL DEFAULT 'public', -- public | private (LIVE, not frozen)
     context            jsonb  NOT NULL DEFAULT '{}',-- playbook-level default context
     current_version_id uuid,                        -- FK added after versions table
     created_at         timestamptz NOT NULL DEFAULT now(),
@@ -154,10 +166,22 @@ CREATE TABLE version_analyses (
     created_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- Access policy: LIVE (mutable), on the playbook — NOT frozen into a version.
+-- Revoking an IP / flipping visibility takes effect on all existing pull URLs.
+CREATE TABLE playbook_ip_rules (
+    id          bigserial PRIMARY KEY,
+    playbook_id uuid NOT NULL REFERENCES playbooks(id),
+    mode        varchar(5) NOT NULL,     -- allow | deny
+    cidr        cidr       NOT NULL,     -- native pg type; containment via >>=
+    created_at  timestamptz NOT NULL DEFAULT now()
+);
+
 CREATE INDEX ix_playbooks_user        ON playbooks(user_id) WHERE deleted_at IS NULL;
 CREATE INDEX ix_versions_playbook     ON playbook_versions(playbook_id);
 CREATE INDEX ix_version_steps_version ON playbook_version_steps(version_id);
 CREATE INDEX ix_steps_module          ON steps(module_id);
+CREATE INDEX ix_identities_user       ON user_identities(user_id);
+CREATE INDEX ix_ip_rules_playbook     ON playbook_ip_rules(playbook_id);
 ```
 
 ### Why these shapes (decisions, not defaults)
@@ -209,6 +233,16 @@ Structured Outputs on generation *and* Pydantic on ingest). `payload` is the
 into the script and resolved **on the target at runtime** (from the target's env
 or a secrets file) — the platform never substitutes real values (§7).
 
+> **Steps are an IR — the platform's center of gravity.** These typed,
+> content-addressed steps are the intermediate representation of desired state.
+> The AI is *one* way to author them (hand-authoring / import is possible later),
+> and Bash is *one* compile target. Because the IR is validated and pinned once,
+> additional targets — Dockerfile, cloud-init, Ansible, systemd **[post-MVP]** —
+> compile *deterministically* and are provably **equivalent** (same IR → same
+> desired state), inheriting the same safety gate. The moat is the compiler + IR
+> + trust stack, **not** the generation (which is a commodity). Keep the compiler
+> deterministic accordingly.
+
 ## 5. The pipeline
 
 ### 5.1 Generate → publish (write path)
@@ -240,7 +274,13 @@ normalizer is a load-bearing, well-tested unit.
 ### 5.2 Pull (read path) — `GET /pull/{version_id}`
 
 ```
+client_ip = trusted X-Forwarded-For (Traefik) — NEVER socket peer / client XFF
 load version; 404 if missing; 410 if revoked_at IS NOT NULL
+resolve playbook; assert_can_pull(request_ctx, playbook):          # single policy fn (§7)
+  public  → allow, unless client_ip matches a deny rule
+  private → default-deny; allow if client_ip ∈ allow rules
+            (LATER: OR authenticated actor is authorized)
+  denied  → 404 (not 403 — don't reveal a private playbook exists)
   ▼
 for each step in step_index order:
   effective_context = { ...version.context, ...step.context }
@@ -310,10 +350,90 @@ at their own risk.** This is made coherent by:
   (OpenAI calls cost money; an open generate endpoint is a cost-DoS). Tracked in
   Redis for MVP.
 
-**Auth.** JWT access + refresh; bcrypt hashing; refresh-token **rotation** with
-server-side revocation via the `refresh_tokens` (`jti`) store. Pull is
-**public** for MVP (unauthenticated capability URL); the **[post-MVP]** CLI
-client makes endpoints private.
+### Authentication & authorization
+
+**Session model (unchanged across all methods).** Every auth method ends the
+same way: verify the user, then **mint our own JWT** — short-lived **access** +
+longer-lived **refresh**, with rotation and server-side revocation via the
+`refresh_tokens` (`jti`) store. OAuth and OTP are just *additional front doors*
+to that same session issuance — they add adapters behind an auth port, not a new
+session system.
+
+**Methods.**
+- **Email + password** (bcrypt) — the confirmed MVP baseline.
+- **Email OTP (passwordless)** — user enters a one-time code emailed to them
+  instead of a password. Codes live in **Redis** (store a *hash*, short TTL
+  ~5–10 min, single-use). **Rate-limit both send and verify**, throttle sends to
+  prevent email-bombing / SMTP-cost abuse, and return identical responses
+  whether or not the account exists (no enumeration). No new table needed.
+- **OAuth — GitHub then Google** **[fast-follow]**. Use a library
+  (`authlib` / `httpx-oauth`), never hand-roll: enforce the `state` param (CSRF)
+  and **PKCE**, an exact redirect-URI allowlist, and **discard the provider's
+  tokens** after fetching the profile (we don't call their APIs). Identities are
+  keyed on the provider's **stable subject id** in `user_identities`, never on
+  email.
+
+**Account-linking policy.** Auto-link an OAuth identity to an existing account
+**only when the provider asserts `email_verified: true`** (for GitHub, fetch a
+**verified, primary** email via `/user/emails`); otherwise require explicit
+linking while logged in. Linking on an *unverified* email is an account-takeover
+vector. Email-OTP inherently verifies the address (entering the code proves
+ownership), which also satisfies the verified-email requirement above.
+
+**Email delivery.** OTP/verification mail goes through the existing `EmailSender`
+port (`infrastructure/email/`). **MVP stopgap: Gmail SMTP** via a dedicated
+account with 2FA + App Password — free and fine for demo/low volume, but capped
+(~500/day) and not a production strategy. **Before real users**, switch the
+adapter (config-only change, thanks to the port) to a transactional provider
+(**Amazon SES** / **Resend** / **Postmark**) on our own domain with
+**SPF/DKIM/DMARC**. Because OTP puts email on the login critical path,
+deliverability is a hard requirement, not a nicety.
+
+**Authorization — one policy, from day one.** Route **every** access decision
+through a single policy function (e.g. `assert_can_access_playbook(actor, pb)`)
+in the application/domain layer — never inline `pb.user_id == current_user.id`
+checks in handlers. Today it only checks ownership; when **multi-tenancy** lands
+(§11) it becomes the *one* place that changes. This is the cheap hedge that
+keeps tenancy a later, localized change instead of a codebase-wide hunt for leaks.
+
+**Pull endpoint.** Public (unauthenticated capability URL) for MVP; the
+**[post-MVP]** CLI client makes endpoints private.
+
+### Access control — visibility + IP policy
+
+Two **orthogonal** axes; do not conflate them:
+- **Visibility** (`playbooks.visibility` = `public | private`) — the primary switch.
+- **IP policy** (`playbook_ip_rules`, allow/deny CIDRs) — a network-layer refinement.
+
+**IP is not identity.** An allowlist controls *which network* a pull comes from,
+not *who* is pulling — anyone behind an allowlisted egress (office NAT, VPN) can
+pull. So IP policy **refines** visibility; it does not replace identity. It is
+the best access control we can enforce **before PAT/CLI exist**, and the interim
+enforcement for private playbooks. When PAT lands it composes with **AND**
+(authorized actor **and** allowed network), like GitHub org IP allowlists.
+
+**Evaluation** — single policy fn `assert_can_pull(request_ctx, playbook)`:
+- `public`  → allow, unless `client_ip` matches a **deny** rule (abuse-blocking).
+- `private` → **default-deny**; allow if `client_ip` ∈ **allow** rules
+  (LATER: or an authenticated, authorized actor). Denied private pulls return
+  **404, not 403** — don't reveal that a private playbook exists.
+
+**Rules of thumb:** allowlist (default-deny) for private; denylist only for
+abuse-blocking on public. Support **CIDR ranges** (and IPv6 prefixes), not single
+IPs — individuals have dynamic IPs, so this is realistically a *company* feature
+(static egress), not a private-script mechanism for solo devs.
+
+**Access policy is LIVE, not frozen.** Unlike script *content* (immutable per
+version), visibility and IP rules live on the **playbook** and are **mutable** —
+revoking an IP or flipping to private takes effect **immediately on every
+existing pull URL**. That is the desired behavior for access control (the
+opposite of content reproducibility). Per-version visibility is a possible later
+refinement.
+
+**Real client IP is a footgun.** Read it from Traefik's **trusted**
+`X-Forwarded-For`, never the socket peer (that's the proxy) and never a
+client-supplied `XFF` header (spoofable). Misconfiguring this silently allows
+everyone — configure the trusted-proxy hop count explicitly.
 
 ## 8. Compilation backends
 
@@ -331,6 +451,15 @@ client makes endpoints private.
 `raw_shell` idempotency is the *user's* responsibility — and the risk banner
 says so. Unsupported `os_target` → reject at publish time.
 
+> **Forward-looking [post-MVP].** The *module* set
+> (`package`/`directory`/`command`/`raw_shell`) grows as a **module library**
+> (`service`, `file`/`template`, `user`, `cron`, `download`, `ufw`, `sysctl`) —
+> each adds schema + backend cases + BATS. And because every backend consumes the
+> same IR, additional **output targets** (Dockerfile, cloud-init, Ansible) are
+> the identical pattern applied to new targets, not a rewrite. Runtime OS
+> auto-detection (emit an apt/apk dispatcher) is a compiler mode over the two
+> existing backends. See `FEATURES.md` for sequencing.
+
 ## 9. Testing strategy
 
 - **Unit** — the JSON normalizer/hasher (canonicality is critical), each compiler
@@ -343,15 +472,21 @@ says so. Unsupported `os_target` → reject at publish time.
 
 ## 10. MVP vs post-MVP
 
-**In MVP:** auth (JWT+bcrypt), playbook CRUD + immutable versioning, public
-revocable pull, AI generation, CAS dedup, all four step modules + context,
-deterministic blocking validation + advisory AI analysis, apt+apk compilers,
-ToS/risk banner, generation quota.
+**In MVP:** auth (JWT access+refresh, bcrypt password **+ email OTP**), playbook
+CRUD + immutable versioning, public revocable pull, AI generation, CAS dedup,
+all four step modules + context, deterministic blocking validation + advisory AI
+analysis, apt+apk compilers, ToS/risk banner, generation quota, **public/private
+playbook visibility + IP allow/deny policy**. Email via the Gmail SMTP stopgap.
 
-**Post-MVP:** CLI client + private endpoints; Kafka+ClickHouse telemetry;
-Airflow/Dagster ETL + local-LLM fine-tuning; pgvector RAG; LangGraph
-AI-antivirus + sandbox; self-healing agents; marketplace; `compiled_scripts`
-audit cache; authenticated secret delivery.
+**Post-MVP:** OAuth login (GitHub → Google); personal access tokens (PAT) for
+identity-based private pulls; multi-tenancy (orgs/teams); CLI client + private
+endpoints; transactional email provider (SES/Resend/Postmark);
+Kafka+ClickHouse telemetry; Airflow/Dagster ETL + local-LLM fine-tuning; pgvector
+RAG; LangGraph AI-antivirus + sandbox; self-healing agents; marketplace;
+`compiled_scripts` audit cache; authenticated secret delivery; **multi-target
+compilation (steps as IR → Dockerfile / cloud-init / Ansible / systemd)**;
+SBOM/CVE scanning; runtime OS auto-detection. See `FEATURES.md` for the full,
+dependency-ordered sequence.
 
 ## 11. Open items to revisit
 
@@ -360,3 +495,16 @@ audit cache; authenticated secret delivery.
 - Orphan-step GC / GDPR erasure over shared immutable CAS rows.
 - Draft vs published lifecycle if per-keystroke autosave is ever introduced
   (would otherwise pile up throwaway versions).
+- **Multi-tenancy (orgs/teams)** **[post-MVP, far out — not built now]**.
+  Committed strategy when it lands: **shared schema + `tenant_id` discriminator**
+  (later hardened with Postgres row-level security). Migration path: add a
+  `tenants` table, add nullable `tenant_id` to *owned* tables (`playbooks`,
+  `playbook_versions`, `refresh_tokens`), **backfill one personal tenant per
+  existing user**, then flip to `NOT NULL`. CAS `steps` stay **global** (shared
+  substrate; ownership lives on the assembly layer). The only thing required
+  *today* is the single-authorization-policy convention (§7) so this stays a
+  localized change, not a codebase-wide rewrite.
+- Fully-passwordless consolidation (drop `password_hash`, keep only OAuth +
+  email OTP) once email deliverability is proven.
+- Migrate email off the Gmail SMTP stopgap to a transactional provider
+  (SES/Resend/Postmark) with SPF/DKIM/DMARC before real usage.
