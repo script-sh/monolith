@@ -12,6 +12,7 @@ from idea → committed, update its status here.
 | Mark | Meaning |
 |---|---|
 | ✅ | Scaffolded / partially exists in the repo today |
+| 🚧 | **In progress** — being built on a feature branch right now |
 | 🎯 | **MVP** — required for first working product |
 | ⏩ | **Fast-follow** — right after MVP |
 | 🔮 | **Post-MVP** — later, non-blocking |
@@ -31,19 +32,27 @@ The scaffolding already in the repo; finish anything unchecked before Phase 1.
 - ✅ **Tooling & CI** — uv, ruff, mypy(strict), pytest + testcontainers,
   pre-commit, GitHub Actions, Docker Compose, Traefik.
 - ✅ **Config & DB wiring** — pydantic-settings, SQLAlchemy 2.0, Alembic, psycopg 3.
-- 🎯 **Single authorization policy function** (`assert_can_access` /
+- 🚧 **Single authorization policy function** (`assert_can_access` /
   `assert_can_pull`) — introduce the *seam* now, even trivial, so visibility, IP
   policy, PAT, and tenancy all plug into one place later.
   _Depends on: nothing. Do it first — it's the cheapest lever in the project._
+  _Status: `assert_can_access` ships on `feature/basic-auth`. Nothing owned
+  exists yet, so only its unit test exercises it — that is the point._
 
 ## Phase 1 — Identity & core data model 🎯
 
 Everything downstream needs users, the CAS, and the versioning spine.
 
-- 🎯 **Users + registration/login** — email/username, bcrypt password hashing.
+- 🚧 **Users + registration/login** — email/username, bcrypt password hashing.
   _Depends on: Phase 0._
-- 🎯 **JWT sessions** — short access + long refresh, rotation, server-side
+  _Status: on `feature/basic-auth`. Login is by email only; `username` is
+  optional and cosmetic. Adds `users.email_verified_at` (see `DESIGN.md` §3)._
+- 🚧 **JWT sessions** — short access + long refresh, rotation, server-side
   revocation via `refresh_tokens` (`jti`). _Depends on: users._
+  _Status: on `feature/basic-auth`. Access token in the response body, refresh
+  token in an `HttpOnly` cookie with a request-body fallback for CLI clients;
+  replaying a rotated refresh token revokes every session for that user.
+  **Ships without login throttling** — see Phase 3._
 - 🎯 **CAS steps store** — `steps` table, canonical JSON normalization, SHA-256
   `hash_id`, dedup upsert, `modules` table. _Depends on: DB._
   _Note: the normalizer is load-bearing — build & test it in isolation first._
@@ -93,6 +102,12 @@ Completes the MVP: the trust story and who-can-pull.
 - 🎯 **Email OTP (passwordless)** — code emailed, hashed in Redis, TTL,
   single-use, rate-limited send+verify, no enumeration. Uses `EmailSender` port
   with the **Gmail SMTP stopgap**. _Depends on: users, Redis, email adapter._
+  _Also owns the **password login/refresh throttle** and the **access-token
+  denylist**: both need Redis, which does not exist in the repo yet, so the
+  password baseline deliberately ships without them (bcrypt cost is the only
+  brute-force friction, and `logout` bounds a session via the refresh chain
+  only). Stamping `users.email_verified_at` on a successful OTP is what makes
+  Phase 4 OAuth auto-linking safe._
 - 🎯 **Public/private visibility + IP allow/deny policy** — `playbooks.visibility`
   + `playbook_ip_rules` (CIDR), evaluated live in `assert_can_pull`. Real client
   IP from Traefik's trusted `X-Forwarded-For`.

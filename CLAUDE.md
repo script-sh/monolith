@@ -23,7 +23,7 @@ pull endpoint.
 
 Python **3.14** · FastAPI · Pydantic v2 · SQLAlchemy 2.0 · Alembic · psycopg 3 ·
 PostgreSQL **17** (`jsonb`) · uv · OpenAI (`gpt-4o-mini`, Structured Outputs) ·
-PyJWT · passlib[bcrypt] · bashlex + shellcheck · Redis · Docker/Compose ·
+PyJWT · bcrypt · dishka (DI) · bashlex + shellcheck · Redis · Docker/Compose ·
 Traefik · GitHub Actions.
 
 ## Architecture — modular monolith, DDD / hexagonal
@@ -96,6 +96,17 @@ AI analysis).
   `password_hash`/`username` are nullable for OAuth/OTP-only accounts. OTP codes
   are hashed + rate-limited in Redis; email goes through the `EmailSender` port
   (Gmail SMTP stopgap → transactional provider for production).
+- **Session invariants** (see `DESIGN.md §7`): tokens carry a `token_type` claim
+  that is **checked on decode** — an access token must never work as a refresh
+  token. Refresh revocation is a *conditional* `UPDATE … WHERE jti = :jti AND
+  revoked_at IS NULL RETURNING jti`, never read-then-write; a token that fails to
+  revoke while its row exists is a **replay** → revoke every refresh token for
+  that user. Login is enumeration-blind (identical 401 + dummy hash verify).
+  `JWT_SECRET_KEY` has **no default** — a missing secret must crash startup, not
+  fall back. bcrypt always runs in a worker thread.
+- Every user read filters `deleted_at IS NULL`; a soft-deleted user must not be
+  able to authenticate. `email_verified_at` is NULL for password signups and
+  gates OAuth auto-linking.
 - Timestamps are `timestamptz`; soft-delete via `deleted_at`.
 
 ## Commands (Makefile)
