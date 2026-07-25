@@ -7,9 +7,10 @@ requires-python = ">=3.14"
 dependencies = [
     "alembic>=1.18.5",
     "bashlex>=0.18",
+    "bcrypt>=5.0.0",
+    "dishka>=1.10.1",
     "fastapi[standard]>=0.139.0",
     "openai>=2.45.0",
-    "passlib[bcrypt]>=1.7.4",
     "psycopg>=3.3.4",
     "pydantic-settings>=2.14.2",
     "pyjwt>=2.13.0",
@@ -73,7 +74,7 @@ namespace_packages = true
 explicit_package_bases = true
 
 [[tool.mypy.overrides]]
-module = ["passlib.*", "bashlex.*"]
+module = ["bashlex.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
