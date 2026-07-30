@@ -1,0 +1,57 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Self
+
+from src.app.domain.users.value_objects.token_jti import TokenJti
+
+if TYPE_CHECKING:
+    from src.app.domain.users.value_objects.user_id import UserId
+
+
+@dataclass(kw_only=True)
+class RefreshToken:
+    """Not an Entity: the jti is generated before insert, so this identity is never absent."""
+
+    jti: TokenJti
+    user_id: UserId
+    issued_at: datetime
+    expires_at: datetime
+    revoked_at: datetime | None = None
+
+    def __post_init__(self) -> None:
+        if self.expires_at <= self.issued_at:
+            raise ValueError("A refresh token must expire after it was issued.")
+
+    @classmethod
+    def issue(
+        cls,
+        *,
+        user_id: UserId,
+        ttl_seconds: int,
+        jti: TokenJti | None = None,
+        issued_at: datetime | None = None,
+    ) -> Self:
+        now = issued_at or datetime.now(UTC)
+        return cls(
+            jti=jti or TokenJti.generate(),
+            user_id=user_id,
+            issued_at=now,
+            expires_at=now + timedelta(seconds=ttl_seconds),
+        )
+
+    @property
+    def is_revoked(self) -> bool:
+        return self.revoked_at is not None
+
+    def is_expired(self, at: datetime | None = None) -> bool:
+        return (at or datetime.now(UTC)) >= self.expires_at
+
+    def is_active(self, at: datetime | None = None) -> bool:
+        return not self.is_revoked and not self.is_expired(at)
+
+    def revoke(self, at: datetime | None = None) -> None:
+        if self.is_revoked:
+            return
+        self.revoked_at = at or datetime.now(UTC)

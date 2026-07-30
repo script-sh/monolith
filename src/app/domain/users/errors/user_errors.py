@@ -50,3 +50,14 @@ class InvalidCredentialsError(UnauthorizedError):
 
     def __init__(self) -> None:
         super().__init__("Invalid email or password.")
+
+
+class InvalidRefreshTokenError(UnauthorizedError):
+    code = "invalid_refresh_token"
+
+    def __init__(self) -> None:
+        super().__init__("Invalid or expired refresh token.")
+
+
+class RefreshTokenReuseError(InvalidRefreshTokenError):
+    """Separate type for the security log; inherits code and message so a replay is unobservable."""
