@@ -45,13 +45,13 @@ class RefreshToken:
     def is_revoked(self) -> bool:
         return self.revoked_at is not None
 
-    def is_expired(self, at: datetime | None = None) -> bool:
-        return (at or datetime.now(UTC)) >= self.expires_at
+    def is_expired(self, as_of: datetime | None = None) -> bool:
+        return (as_of or datetime.now(UTC)) >= self.expires_at
 
-    def is_active(self, at: datetime | None = None) -> bool:
-        return not self.is_revoked and not self.is_expired(at)
+    def is_active(self, as_of: datetime | None = None) -> bool:
+        return not self.is_revoked and not self.is_expired(as_of)
 
-    def revoke(self, at: datetime | None = None) -> None:
+    def revoke(self, revoked_at: datetime | None = None) -> None:
         if self.is_revoked:
             return
-        self.revoked_at = at or datetime.now(UTC)
+        self.revoked_at = revoked_at or datetime.now(UTC)

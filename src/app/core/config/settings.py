@@ -52,9 +52,7 @@ class CookieSettings(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    refresh_cookie_name: str = Field(
-        default="refresh_token", alias="REFRESH_COOKIE_NAME", min_length=1
-    )
+    name: str = Field(default="refresh_token", alias="REFRESH_COOKIE_NAME", min_length=1)
     secure: bool = Field(default=True, alias="REFRESH_COOKIE_SECURE")
     samesite: Literal["strict", "lax", "none"] = Field(
         default="strict", alias="REFRESH_COOKIE_SAMESITE"

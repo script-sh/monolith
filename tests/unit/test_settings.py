@@ -82,7 +82,7 @@ def test_access_lifetime_must_be_shorter_than_refresh(monkeypatch: pytest.Monkey
 def test_cookie_defaults_are_same_site_and_scoped_to_the_auth_path() -> None:
     cookies = CookieSettings(_env_file=None)
 
-    assert cookies.refresh_cookie_name == "refresh_token"
+    assert cookies.name == "refresh_token"
     assert cookies.secure is True
     assert cookies.samesite == "strict"
     assert cookies.path == "/api/v1/auth"

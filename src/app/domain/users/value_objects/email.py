@@ -6,7 +6,7 @@ from src.app.domain.users.errors.user_errors import InvalidEmailError
 
 MAX_EMAIL_LENGTH = 70
 
-_STRUCTURE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_STRUCTURE_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,7 +24,7 @@ class Email(ValueObject):
             raise InvalidEmailError(
                 f"An email address may not exceed {MAX_EMAIL_LENGTH} characters."
             )
-        if not _STRUCTURE.match(normalized):
+        if not _STRUCTURE_PATTERN.match(normalized):
             raise InvalidEmailError("This is not a valid email address.")
         object.__setattr__(self, "value", normalized)
 

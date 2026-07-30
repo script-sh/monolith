@@ -14,12 +14,12 @@ from src.app.domain.users.value_objects.token_jti import TokenJti
 from src.app.domain.users.value_objects.user_id import UserId
 
 ISSUED_AT = datetime(2026, 7, 25, 12, 0, tzinfo=UTC)
-TTL = 3600
-USER = UserId(1)
+TTL_SECONDS = 3600
+USER_ID = UserId(1)
 
 
 def make_token() -> RefreshToken:
-    return RefreshToken.issue(user_id=USER, ttl_seconds=TTL, issued_at=ISSUED_AT)
+    return RefreshToken.issue(user_id=USER_ID, ttl_seconds=TTL_SECONDS, issued_at=ISSUED_AT)
 
 
 class TestTokenJti:
@@ -47,7 +47,7 @@ class TestIssue:
         token = make_token()
 
         assert token.issued_at == ISSUED_AT
-        assert token.expires_at == ISSUED_AT + timedelta(seconds=TTL)
+        assert token.expires_at == ISSUED_AT + timedelta(seconds=TTL_SECONDS)
 
     def test_a_fresh_token_is_active(self) -> None:
         token = make_token()
@@ -62,7 +62,7 @@ class TestIssue:
         with pytest.raises(ValueError, match="expire after"):
             RefreshToken(
                 jti=TokenJti.generate(),
-                user_id=USER,
+                user_id=USER_ID,
                 issued_at=ISSUED_AT,
                 expires_at=ISSUED_AT - timedelta(seconds=1),
             )
@@ -100,7 +100,7 @@ class TestRevoke:
         assert token.revoked_at == ISSUED_AT
 
 
-class TestReuseError:
+class TestRefreshTokenReuseError:
     def test_a_replay_is_indistinguishable_on_the_wire(self) -> None:
         replay, invalid = RefreshTokenReuseError(), InvalidRefreshTokenError()
 

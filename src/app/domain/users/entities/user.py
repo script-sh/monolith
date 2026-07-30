@@ -54,20 +54,18 @@ class User(Entity[UserId]):
     def is_email_verified(self) -> bool:
         return self.email_verified_at is not None
 
-    def verify_email(self, at: datetime | None = None) -> None:
+    def verify_email(self, verified_at: datetime | None = None) -> None:
         if self.is_email_verified:
             return
-        now = at or datetime.now(UTC)
-        self.email_verified_at = now
-        self.updated_at = now
+        self.email_verified_at = self.updated_at = verified_at or datetime.now(UTC)
 
-    def change_password(self, password_hash: PasswordHash, at: datetime | None = None) -> None:
+    def change_password(
+        self, password_hash: PasswordHash, changed_at: datetime | None = None
+    ) -> None:
         self.password_hash = password_hash
-        self.updated_at = at or datetime.now(UTC)
+        self.updated_at = changed_at or datetime.now(UTC)
 
-    def soft_delete(self, at: datetime | None = None) -> None:
+    def soft_delete(self, deleted_at: datetime | None = None) -> None:
         if not self.is_active:
             return
-        now = at or datetime.now(UTC)
-        self.deleted_at = now
-        self.updated_at = now
+        self.deleted_at = self.updated_at = deleted_at or datetime.now(UTC)
