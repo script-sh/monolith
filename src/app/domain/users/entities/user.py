@@ -1,0 +1,73 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Self
+
+from src.app.domain.shared.entity import Entity
+from src.app.domain.users.value_objects.user_id import UserId
+
+if TYPE_CHECKING:
+    from src.app.domain.users.value_objects.email import Email
+    from src.app.domain.users.value_objects.password import PasswordHash
+    from src.app.domain.users.value_objects.username import Username
+
+
+@dataclass(eq=False, kw_only=True)
+class User(Entity[UserId]):
+    email: Email
+    password_hash: PasswordHash | None = None
+    username: Username | None = None
+    email_verified_at: datetime | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+    deleted_at: datetime | None = None
+
+    @classmethod
+    def register(
+        cls,
+        *,
+        email: Email,
+        password_hash: PasswordHash,
+        username: Username | None = None,
+        registered_at: datetime | None = None,
+    ) -> Self:
+        """Leaves email_verified_at unset: nothing here proves the address is owned."""
+        now = registered_at or datetime.now(UTC)
+        return cls(
+            email=email,
+            password_hash=password_hash,
+            username=username,
+            created_at=now,
+            updated_at=now,
+        )
+
+    @property
+    def is_active(self) -> bool:
+        return self.deleted_at is None
+
+    @property
+    def has_password(self) -> bool:
+        return self.password_hash is not None
+
+    @property
+    def is_email_verified(self) -> bool:
+        return self.email_verified_at is not None
+
+    def verify_email(self, at: datetime | None = None) -> None:
+        if self.is_email_verified:
+            return
+        now = at or datetime.now(UTC)
+        self.email_verified_at = now
+        self.updated_at = now
+
+    def change_password(self, password_hash: PasswordHash, at: datetime | None = None) -> None:
+        self.password_hash = password_hash
+        self.updated_at = at or datetime.now(UTC)
+
+    def soft_delete(self, at: datetime | None = None) -> None:
+        if not self.is_active:
+            return
+        now = at or datetime.now(UTC)
+        self.deleted_at = now
+        self.updated_at = now

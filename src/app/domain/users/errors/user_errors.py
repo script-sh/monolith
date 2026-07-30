@@ -1,0 +1,52 @@
+from src.app.core.errors.base import (
+    ConflictError,
+    NotFoundError,
+    UnauthorizedError,
+    ValidationError,
+)
+
+
+class InvalidEmailError(ValidationError):
+    code = "invalid_email"
+
+
+class InvalidUsernameError(ValidationError):
+    code = "invalid_username"
+
+
+class WeakPasswordError(ValidationError):
+    code = "weak_password"
+
+
+class InvalidUserIdError(ValidationError):
+    code = "invalid_user_id"
+
+
+class UserNotFoundError(NotFoundError):
+    code = "user_not_found"
+
+    def __init__(self) -> None:
+        super().__init__("User not found.")
+
+
+class EmailAlreadyTakenError(ConflictError):
+    code = "email_already_taken"
+
+    def __init__(self) -> None:
+        super().__init__("This email is already registered.")
+
+
+class UsernameAlreadyTakenError(ConflictError):
+    code = "username_already_taken"
+
+    def __init__(self) -> None:
+        super().__init__("This username is already taken.")
+
+
+class InvalidCredentialsError(UnauthorizedError):
+    """One fixed message for every failure mode, so it cannot reveal whether an account exists."""
+
+    code = "invalid_credentials"
+
+    def __init__(self) -> None:
+        super().__init__("Invalid email or password.")
