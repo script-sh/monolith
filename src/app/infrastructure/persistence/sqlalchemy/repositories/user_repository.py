@@ -1,0 +1,73 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from sqlalchemy import Select, select
+from sqlalchemy.exc import IntegrityError
+
+from src.app.domain.users.errors.user_errors import (
+    EmailAlreadyTakenError,
+    UsernameAlreadyTakenError,
+)
+from src.app.domain.users.repositories.user_repository import UserRepository
+from src.app.domain.users.value_objects.user_id import UserId
+from src.app.infrastructure.persistence.sqlalchemy.mappers.user_mapper import to_domain, to_model
+from src.app.infrastructure.persistence.sqlalchemy.models.user_model import UserModel
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+    from sqlalchemy.sql.elements import ColumnElement
+
+    from src.app.domain.users.entities.user import User
+    from src.app.domain.users.value_objects.email import Email
+    from src.app.domain.users.value_objects.username import Username
+
+_CONSTRAINT_ERRORS = {
+    "uq_users_email": EmailAlreadyTakenError,
+    "uq_users_username": UsernameAlreadyTakenError,
+}
+
+
+def translate_integrity_error(exc: IntegrityError) -> Exception:
+    """Covers the race a use-case pre-check cannot: two concurrent registrations."""
+    constraint = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
+    error = _CONSTRAINT_ERRORS.get(str(constraint))
+    return error() if error else exc
+
+
+class SqlAlchemyUserRepository(UserRepository):
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def get_by_id(self, user_id: UserId) -> User | None:
+        return await self._fetch_active(select(UserModel).where(UserModel.id == user_id.value))
+
+    async def get_by_email(self, email: Email) -> User | None:
+        return await self._fetch_active(select(UserModel).where(UserModel.email == email.value))
+
+    async def email_exists(self, email: Email) -> bool:
+        """Includes soft-deleted rows: the constraint is global, so their address stays taken."""
+        return await self._exists(UserModel.email == email.value)
+
+    async def username_exists(self, username: Username) -> bool:
+        return await self._exists(UserModel.username == username.value)
+
+    async def add(self, user: User) -> User:
+        model = to_model(user)
+        self._session.add(model)
+        try:
+            await self._session.flush()
+        except IntegrityError as exc:
+            raise translate_integrity_error(exc) from exc
+        user.id = UserId(model.id)
+        return user
+
+    async def _fetch_active(self, statement: Select[tuple[UserModel]]) -> User | None:
+        """Filtered here, not per query, so no read can forget to hide deleted users."""
+        active = statement.where(UserModel.deleted_at.is_(None))
+        model = (await self._session.scalars(active)).first()
+        return to_domain(model) if model else None
+
+    async def _exists(self, criterion: ColumnElement[bool]) -> bool:
+        statement = select(select(UserModel.id).where(criterion).exists())
+        return bool(await self._session.scalar(statement))
