@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING
 
 import pytest
 from dishka import Scope
-from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from src.app.application.common.ports.password_hasher import PasswordHasher
@@ -18,10 +17,10 @@ from src.app.application.users.use_cases.logout import Logout
 from src.app.application.users.use_cases.logout_everywhere import LogoutEverywhere
 from src.app.application.users.use_cases.refresh_session import RefreshSession
 from src.app.application.users.use_cases.register_user import RegisterUser
-from src.app.core.config.settings import DatabaseSettings, Settings
 from src.app.core.di.container import make_container
 from src.app.domain.users.repositories.refresh_token_repository import RefreshTokenRepository
 from src.app.domain.users.repositories.user_repository import UserRepository
+from tests.conftest import settings_for
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -38,28 +37,6 @@ USE_CASES = [
     LogoutEverywhere,
     GetUser,
 ]
-
-
-def settings_for(url: str) -> Settings:
-    """Rebuilt from the container URL, since testcontainers picks a random host port."""
-    _, _, credentials_and_host = url.partition("://")
-    credentials, _, host_and_db = credentials_and_host.partition("@")
-    user, _, password = credentials.partition(":")
-    host_port, _, database = host_and_db.partition("/")
-    host, _, port = host_port.partition(":")
-    return Settings(
-        _env_file=None,
-        JWT_SECRET_KEY=SecretStr("c" * 32),
-        BCRYPT_ROUNDS=4,
-        database=DatabaseSettings(
-            _env_file=None,
-            POSTGRES_HOST=host,
-            POSTGRES_PORT=int(port),
-            POSTGRES_USER=user,
-            POSTGRES_PASSWORD=SecretStr(password),
-            POSTGRES_DB=database,
-        ),
-    )
 
 
 @pytest.fixture

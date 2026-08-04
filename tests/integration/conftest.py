@@ -1,44 +1,16 @@
 from __future__ import annotations
 
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-from alembic import command
-from alembic.config import Config
 from sqlalchemy import create_engine, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from testcontainers.postgres import PostgresContainer
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Iterator
 
     from sqlalchemy import Engine
     from sqlalchemy.ext.asyncio import AsyncSession
-
-REPO_ROOT = Path(__file__).resolve().parents[2]
-
-
-def alembic_config(url: str) -> Config:
-    """Both paths are absolute because alembic.ini resolves script_location against the cwd."""
-    config = Config(str(REPO_ROOT / "alembic.ini"))
-    config.set_main_option(
-        "script_location", str(REPO_ROOT / "src/app/infrastructure/persistence/migrations")
-    )
-    config.set_main_option("sqlalchemy.url", url)
-    return config
-
-
-@pytest.fixture(scope="session")
-def postgres_url() -> Iterator[str]:
-    with PostgresContainer("postgres:17-alpine", driver="psycopg") as container:
-        yield container.get_connection_url()
-
-
-@pytest.fixture(scope="session")
-def migrated_url(postgres_url: str) -> str:
-    command.upgrade(alembic_config(postgres_url), "head")
-    return postgres_url
 
 
 @pytest.fixture(scope="session")

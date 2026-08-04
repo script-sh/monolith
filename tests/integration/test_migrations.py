@@ -6,7 +6,7 @@ import pytest
 from alembic import command
 from sqlalchemy import DateTime, inspect, text
 
-from tests.integration.conftest import alembic_config
+from tests.conftest import alembic_config
 
 if TYPE_CHECKING:
     from sqlalchemy import Engine
