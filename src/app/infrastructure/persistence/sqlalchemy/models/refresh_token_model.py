@@ -1,0 +1,28 @@
+from datetime import datetime
+from uuid import UUID
+
+from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, Uuid, func, text
+from sqlalchemy.orm import Mapped, mapped_column
+
+from src.app.infrastructure.persistence.sqlalchemy.database import Base
+
+
+class RefreshTokenModel(Base):
+    __tablename__ = "refresh_tokens"
+
+    jti: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id"), nullable=False)
+    issued_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        # Partial index: revoke-all only ever touches a user's unrevoked tokens.
+        Index(
+            "ix_refresh_tokens_user_id_unrevoked",
+            "user_id",
+            postgresql_where=text("revoked_at IS NULL"),
+        ),
+    )

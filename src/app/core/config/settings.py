@@ -1,3 +1,4 @@
+from functools import lru_cache
 from typing import Literal, Self
 
 from pydantic import Field, SecretStr, field_validator, model_validator
@@ -88,4 +89,7 @@ class Settings(BaseSettings):
     cookies: CookieSettings = Field(default_factory=CookieSettings)
 
 
-settings = Settings()
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Lazy so that importing this module has no side effect and needs no environment."""
+    return Settings()

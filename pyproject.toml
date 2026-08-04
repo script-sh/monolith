@@ -58,7 +58,17 @@ ignore = [
 "tests/**" = ["S101"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["src"]
+known-first-party = ["src", "tests"]
+
+[tool.ruff.lint.flake8-type-checking]
+# These bases resolve annotations at runtime, so their imports must not be moved
+# into a type-checking block: doing so raises NameError when the class is created.
+runtime-evaluated-base-classes = [
+    "pydantic.BaseModel",
+    "pydantic_settings.BaseSettings",
+    "sqlalchemy.orm.DeclarativeBase",
+    "src.app.infrastructure.persistence.sqlalchemy.database.Base",
+]
 
 [tool.mypy]
 python_version = "3.14"
@@ -74,7 +84,7 @@ namespace_packages = true
 explicit_package_bases = true
 
 [[tool.mypy.overrides]]
-module = ["bashlex.*"]
+module = ["bashlex.*", "testcontainers.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
@@ -82,6 +92,7 @@ asyncio_mode = "auto"
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-ra"
+markers = ["integration: needs a Docker daemon for testcontainers"]
 filterwarnings = [
     "ignore:Using `httpx` with `starlette.testclient` is deprecated:UserWarning",
 ]

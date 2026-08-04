@@ -16,11 +16,11 @@ if TYPE_CHECKING:
 @dataclass(eq=False, kw_only=True)
 class User(Entity[UserId]):
     email: Email
+    created_at: datetime
+    updated_at: datetime
     password_hash: PasswordHash | None = None
     username: Username | None = None
     email_verified_at: datetime | None = None
-    created_at: datetime | None = None
-    updated_at: datetime | None = None
     deleted_at: datetime | None = None
 
     @classmethod
