@@ -1,0 +1,120 @@
+"""In-memory doubles, so the use-case tests exercise policy rather than SQL.
+
+The refresh-token fake reproduces the one behaviour the real repository is relied on
+for: revoke() reports whether *this* call performed the revocation.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING
+
+from src.app.application.common.ports.password_hasher import PasswordHasher
+from src.app.application.common.ports.unit_of_work import UnitOfWork
+from src.app.domain.users.errors.user_errors import (
+    EmailAlreadyTakenError,
+    UsernameAlreadyTakenError,
+)
+from src.app.domain.users.repositories.refresh_token_repository import RefreshTokenRepository
+from src.app.domain.users.repositories.user_repository import UserRepository
+from src.app.domain.users.value_objects.password import PasswordHash
+from src.app.domain.users.value_objects.user_id import UserId
+
+if TYPE_CHECKING:
+    from src.app.domain.users.entities.refresh_token import RefreshToken
+    from src.app.domain.users.entities.user import User
+    from src.app.domain.users.value_objects.email import Email
+    from src.app.domain.users.value_objects.password import RawPassword
+    from src.app.domain.users.value_objects.token_jti import TokenJti
+    from src.app.domain.users.value_objects.username import Username
+
+
+class FakeUserRepository(UserRepository):
+    def __init__(self) -> None:
+        self.rows: list[User] = []
+        self._next_id = 1
+
+    async def get_by_id(self, user_id: UserId) -> User | None:
+        return next(
+            (u for u in self.rows if u.id == user_id and u.deleted_at is None),
+            None,
+        )
+
+    async def get_by_email(self, email: Email) -> User | None:
+        return next(
+            (u for u in self.rows if u.email == email and u.deleted_at is None),
+            None,
+        )
+
+    async def email_exists(self, email: Email) -> bool:
+        return any(u.email == email for u in self.rows)
+
+    async def username_exists(self, username: Username) -> bool:
+        return any(u.username == username for u in self.rows)
+
+    async def add(self, user: User) -> User:
+        if any(u.email == user.email for u in self.rows):
+            raise EmailAlreadyTakenError
+        if user.username and any(u.username == user.username for u in self.rows):
+            raise UsernameAlreadyTakenError
+        user.id = UserId(self._next_id)
+        self._next_id += 1
+        self.rows.append(user)
+        return user
+
+
+class FakeRefreshTokenRepository(RefreshTokenRepository):
+    def __init__(self) -> None:
+        self.rows: dict[TokenJti, RefreshToken] = {}
+
+    async def add(self, token: RefreshToken) -> None:
+        self.rows[token.jti] = token
+
+    async def get(self, jti: TokenJti) -> RefreshToken | None:
+        return self.rows.get(jti)
+
+    async def revoke(self, jti: TokenJti) -> bool:
+        token = self.rows.get(jti)
+        if token is None or token.is_revoked:
+            return False
+        token.revoke(datetime.now(UTC))
+        return True
+
+    async def revoke_all_for_user(self, user_id: UserId) -> int:
+        active = [t for t in self.rows.values() if t.user_id == user_id and not t.is_revoked]
+        for token in active:
+            token.revoke(datetime.now(UTC))
+        return len(active)
+
+    def active_count(self, user_id: UserId) -> int:
+        return sum(1 for t in self.rows.values() if t.user_id == user_id and not t.is_revoked)
+
+
+class FakePasswordHasher(PasswordHasher):
+    """Reversible on purpose, so a wrong password is detectable without real bcrypt cost."""
+
+    def __init__(self) -> None:
+        self.dummy_calls = 0
+        self.verify_calls = 0
+
+    async def hash(self, password: RawPassword) -> PasswordHash:
+        return PasswordHash(f"hashed:{password.value}")
+
+    async def verify(self, password: RawPassword, password_hash: PasswordHash) -> bool:
+        self.verify_calls += 1
+        return password_hash.value == f"hashed:{password.value}"
+
+    async def verify_dummy(self) -> None:
+        self.dummy_calls += 1
+
+
+class FakeUnitOfWork(UnitOfWork):
+    def __init__(self) -> None:
+        self.commits = 0
+        self.rollbacks = 0
+
+    async def commit(self) -> None:
+        self.commits += 1
+
+    async def rollback(self) -> None:
+        self.rollbacks += 1

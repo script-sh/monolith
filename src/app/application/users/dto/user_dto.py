@@ -1,0 +1,16 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from datetime import datetime
+
+
+@dataclass(frozen=True, slots=True)
+class UserDTO:
+    id: int
+    email: str
+    username: str | None
+    email_verified_at: datetime | None
+    created_at: datetime

@@ -1,0 +1,24 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from src.app.application.common.ports.unit_of_work import UnitOfWork
+    from src.app.domain.users.repositories.refresh_token_repository import (
+        RefreshTokenRepository,
+    )
+    from src.app.domain.users.value_objects.user_id import UserId
+
+
+class LogoutEverywhere:
+    def __init__(
+        self, refresh_tokens: RefreshTokenRepository, unit_of_work: UnitOfWork
+    ) -> None:
+        self._refresh_tokens = refresh_tokens
+        self._unit_of_work = unit_of_work
+
+    async def execute(self, user_id: UserId) -> int:
+        """Returns how many sessions were ended."""
+        revoked = await self._refresh_tokens.revoke_all_for_user(user_id)
+        await self._unit_of_work.commit()
+        return revoked

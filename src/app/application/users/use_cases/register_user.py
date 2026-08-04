@@ -1,0 +1,59 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from src.app.domain.users.entities.user import User
+from src.app.domain.users.errors.user_errors import (
+    EmailAlreadyTakenError,
+    UsernameAlreadyTakenError,
+)
+from src.app.domain.users.value_objects.email import Email
+from src.app.domain.users.value_objects.password import RawPassword
+from src.app.domain.users.value_objects.username import Username
+
+if TYPE_CHECKING:
+    from src.app.application.common.ports.password_hasher import PasswordHasher
+    from src.app.application.common.ports.unit_of_work import UnitOfWork
+    from src.app.application.users.dto.session_dto import SessionDTO
+    from src.app.application.users.services.session_issuer import SessionIssuer
+    from src.app.domain.users.repositories.user_repository import UserRepository
+
+
+class RegisterUser:
+    def __init__(
+        self,
+        users: UserRepository,
+        hasher: PasswordHasher,
+        sessions: SessionIssuer,
+        unit_of_work: UnitOfWork,
+    ) -> None:
+        self._users = users
+        self._hasher = hasher
+        self._sessions = sessions
+        self._unit_of_work = unit_of_work
+
+    async def execute(
+        self, email: str, password: str, username: str | None = None
+    ) -> SessionDTO:
+        parsed_email = Email(email)
+        parsed_username = Username(username) if username else None
+        raw_password = RawPassword(password)
+
+        # Pre-checked for a clean 409; the repository still translates the
+        # constraint violation if a concurrent registration wins the race.
+        if await self._users.email_exists(parsed_email):
+            raise EmailAlreadyTakenError
+        if parsed_username and await self._users.username_exists(parsed_username):
+            raise UsernameAlreadyTakenError
+
+        user = await self._users.add(
+            User.register(
+                email=parsed_email,
+                password_hash=await self._hasher.hash(raw_password),
+                username=parsed_username,
+            )
+        )
+        assert user.id is not None
+        session = await self._sessions.issue(user.id)
+        await self._unit_of_work.commit()
+        return session
