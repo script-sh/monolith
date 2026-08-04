@@ -1,17 +1,65 @@
+"""Shared database fixtures, session-scoped and lazy so a unit-only run starts no container."""
+
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-from fastapi.testclient import TestClient
+from alembic import command
+from alembic.config import Config
+from pydantic import SecretStr
+from testcontainers.postgres import PostgresContainer
 
-from src.app.main import app
+from src.app.core.config.settings import DatabaseSettings, Settings
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+REPO_ROOT = Path(__file__).resolve().parents[1]
+TEST_SECRET = SecretStr("t" * 32)
 
-@pytest.fixture
-def client() -> Iterator[TestClient]:
-    with TestClient(app) as test_client:
-        yield test_client
+
+def alembic_config(url: str) -> Config:
+    """Both paths are absolute because alembic.ini resolves script_location against the cwd."""
+    config = Config(str(REPO_ROOT / "alembic.ini"))
+    config.set_main_option(
+        "script_location", str(REPO_ROOT / "src/app/infrastructure/persistence/migrations")
+    )
+    config.set_main_option("sqlalchemy.url", url)
+    return config
+
+
+def settings_for(url: str, *, secure_cookies: bool = True) -> Settings:
+    """Rebuilt from the container URL, since testcontainers picks a random host port."""
+    _, _, credentials_and_host = url.partition("://")
+    credentials, _, host_and_db = credentials_and_host.partition("@")
+    user, _, password = credentials.partition(":")
+    host_port, _, database = host_and_db.partition("/")
+    host, _, port = host_port.partition(":")
+    return Settings(
+        _env_file=None,
+        JWT_SECRET_KEY=TEST_SECRET,
+        BCRYPT_ROUNDS=4,
+        REFRESH_COOKIE_SECURE=secure_cookies,
+        database=DatabaseSettings(
+            _env_file=None,
+            POSTGRES_HOST=host,
+            POSTGRES_PORT=int(port),
+            POSTGRES_USER=user,
+            POSTGRES_PASSWORD=SecretStr(password),
+            POSTGRES_DB=database,
+        ),
+    )
+
+
+@pytest.fixture(scope="session")
+def postgres_url() -> Iterator[str]:
+    with PostgresContainer("postgres:17-alpine", driver="psycopg") as container:
+        yield container.get_connection_url()
+
+
+@pytest.fixture(scope="session")
+def migrated_url(postgres_url: str) -> str:
+    command.upgrade(alembic_config(postgres_url), "head")
+    return postgres_url

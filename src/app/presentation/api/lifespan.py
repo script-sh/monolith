@@ -4,7 +4,6 @@ from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
 
 from src.app.core.logging.logger import configure_logging, get_logger
-from src.app.infrastructure.persistence.sqlalchemy.database import engine
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -21,5 +20,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
-        await engine.dispose()
+        # Closing the container disposes the engine pool it owns.
+        await app.state.dishka_container.close()
         logger.info("Application shutdown complete")

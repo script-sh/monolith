@@ -34,9 +34,12 @@ def _status_for(error: AppError) -> int:
 
 async def _handle_app_error(request: Request, exc: Exception) -> JSONResponse:
     error = exc if isinstance(exc, AppError) else AppError(str(exc))
+    status_code = _status_for(error)
     return JSONResponse(
-        status_code=_status_for(error),
+        status_code=status_code,
         content={"error": {"code": error.code, "message": error.message}},
+        # RFC 9110 requires this on a 401, and it is what tells a client to authenticate.
+        headers={"WWW-Authenticate": "Bearer"} if status_code == 401 else None,
     )
 
 

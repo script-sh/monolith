@@ -6,11 +6,15 @@ from sqlalchemy import Connection, pool
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
 import src.app.infrastructure.persistence.sqlalchemy.models  # noqa: F401
-from src.app.core.config.settings import settings
+from src.app.core.config.settings import DatabaseSettings
 from src.app.infrastructure.persistence.sqlalchemy.database import Base
 
 config = context.config
-config.set_main_option("sqlalchemy.url", settings.database.url)
+# Only derive the URL when a caller has not supplied one, so tests can migrate a
+# throwaway database. DatabaseSettings alone, not Settings: a migration runner has no
+# use for the signing key and must not require it.
+if not config.get_main_option("sqlalchemy.url", None):
+    config.set_main_option("sqlalchemy.url", DatabaseSettings().url)
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)

@@ -7,9 +7,10 @@ requires-python = ">=3.14"
 dependencies = [
     "alembic>=1.18.5",
     "bashlex>=0.18",
+    "bcrypt>=5.0.0",
+    "dishka>=1.10.1",
     "fastapi[standard]>=0.139.0",
     "openai>=2.45.0",
-    "passlib[bcrypt]>=1.7.4",
     "psycopg>=3.3.4",
     "pydantic-settings>=2.14.2",
     "pyjwt>=2.13.0",
@@ -55,9 +56,25 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101"]
+# FastAPI resolves route and dependency annotations at runtime to build the request
+# model, so deferring these imports would break every endpoint.
+"src/app/presentation/api/v1/routers/*" = ["TC001", "TC002", "TC003"]
+"src/app/presentation/api/v1/dependencies/*" = ["TC001", "TC002", "TC003"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["src"]
+known-first-party = ["src", "tests"]
+
+[tool.ruff.lint.flake8-type-checking]
+# These bases resolve annotations at runtime, so their imports must not be moved
+# into a type-checking block: doing so raises NameError when the class is created.
+runtime-evaluated-base-classes = [
+    "pydantic.BaseModel",
+    "pydantic_settings.BaseSettings",
+    "sqlalchemy.orm.DeclarativeBase",
+    "src.app.infrastructure.persistence.sqlalchemy.database.Base",
+]
+# dishka resolves provider signatures when building the container, so the same applies.
+runtime-evaluated-decorators = ["dishka.provide"]
 
 [tool.mypy]
 python_version = "3.14"
@@ -73,7 +90,7 @@ namespace_packages = true
 explicit_package_bases = true
 
 [[tool.mypy.overrides]]
-module = ["passlib.*", "bashlex.*"]
+module = ["bashlex.*", "testcontainers.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
@@ -81,6 +98,7 @@ asyncio_mode = "auto"
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-ra"
+markers = ["integration: needs a Docker daemon for testcontainers"]
 filterwarnings = [
     "ignore:Using `httpx` with `starlette.testclient` is deprecated:UserWarning",
 ]

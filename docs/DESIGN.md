@@ -19,7 +19,8 @@ deferred it is marked **[post-MVP]**.
 | DB driver | psycopg 3 |
 | Database | PostgreSQL **17** (heavy `jsonb` use) |
 | Package manager | uv |
-| Auth | PyJWT (access + refresh), passlib[bcrypt], email OTP (Redis), OAuth `authlib`/`httpx-oauth` **[fast-follow]** |
+| DI container | `dishka` (APP + REQUEST scopes) |
+| Auth | PyJWT (access + refresh), `bcrypt`, email OTP (Redis), OAuth `authlib`/`httpx-oauth` **[fast-follow]** |
 | Email | `EmailSender` port; Gmail SMTP **[MVP stopgap]** → SES/Resend/Postmark for production |
 | AI | OpenAI SDK (`gpt-4o-mini`, Structured Outputs) |
 | Shell tooling | `bashlex` (parse), `shellcheck` (lint, system binary), BATS **[test]** |
@@ -29,6 +30,19 @@ deferred it is marked **[post-MVP]**.
 
 > Note: the concept doc says Python 3.11+/PG16+; the repo pins 3.14/PG17 — the
 > repo wins.
+
+> Note on hashing: `passlib[bcrypt]` was dropped in favour of the maintained
+> `bcrypt` package used directly behind the `PasswordHasher` port. passlib 1.7.4
+> (2020) is unmaintained, warns/breaks against `bcrypt ≥ 4.1`, and leans on the
+> `crypt` module removed in Python 3.13 — untenable on a 3.14 target. bcrypt
+> itself remains the hashing choice. Both `hash` and `verify` run in a worker
+> thread: 12 rounds blocks ~250 ms, which would otherwise stall the event loop
+> for every concurrent request.
+
+> Note on DI: `dishka` provides the container. Its REQUEST scope is what gives
+> each request one `AsyncSession` + `UnitOfWork`; APP scope holds the engine,
+> hasher and token service. Engine lifetime belongs to the container, **not** to
+> a module-level import side effect.
 
 ## 2. Architecture — modular monolith, DDD / hexagonal
 
@@ -78,6 +92,7 @@ CREATE TABLE users (
     email         varchar(70)  NOT NULL UNIQUE,
     username      varchar(50)  UNIQUE,            -- nullable/auto-gen: OAuth/OTP users may have none
     password_hash text,                           -- nullable: OAuth/OTP-only accounts have no password
+    email_verified_at timestamptz,                -- NULL until ownership is proven; gates OAuth auto-linking (§7)
     created_at    timestamptz  NOT NULL DEFAULT now(),
     updated_at    timestamptz  NOT NULL DEFAULT now(),
     deleted_at    timestamptz
@@ -186,6 +201,20 @@ CREATE INDEX ix_ip_rules_playbook     ON playbook_ip_rules(playbook_id);
 
 ### Why these shapes (decisions, not defaults)
 
+- **`users.email_verified_at`** — §7 permits OAuth auto-linking *only* on a
+  provider-asserted verified email, but there was no column to record
+  verification, leaving that rule unimplementable (or, worse, implemented by
+  assuming every stored email is verified — an account-takeover path: register
+  with someone else's address, wait for them to log in via GitHub, get linked
+  into your account). Password registration proves nothing and leaves it
+  **NULL**; email OTP and any verification flow stamp it. It is a timestamp, not
+  a boolean, because *when* ownership was proven is audit-relevant.
+- **`UNIQUE(email)` + `deleted_at`** — a soft-deleted account keeps its address
+  reserved, so re-registering the same email requires an admin hard-delete. This
+  is accepted deliberately: the alternative (a partial unique index `WHERE
+  deleted_at IS NULL`) frees the address but lets one email accumulate unbounded
+  dead rows. Consequence for implementors: **every** user read must filter
+  `deleted_at IS NULL` — a soft-deleted user must not be able to authenticate.
 - **`step_id varchar(64)`** references `steps.hash_id` — matching types. (The
   original diagram had an `int` FK onto a `varchar(64)` PK; that was a bug.)
 - **PK `(version_id, step_index)`**, not `(version_id, step_id)` — CAS collapses
@@ -359,6 +388,52 @@ longer-lived **refresh**, with rotation and server-side revocation via the
 to that same session issuance — they add adapters behind an auth port, not a new
 session system.
 
+**Session mechanics (settled with the password baseline; all methods inherit them).**
+
+- **Transport.** The **access** token is returned in the JSON response body and
+  sent back as `Authorization: Bearer`. The **refresh** token is set as an
+  `HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth` cookie, so it is
+  unreachable from JavaScript and `SameSite=Strict` alone defeats CSRF on
+  `/auth/refresh` — no CSRF token needed. Cookie attributes are settings-driven,
+  so serving a *cross-site* frontend later is a config change plus a
+  double-submit-token commit. `/auth/refresh` and `/auth/logout` read the cookie
+  first and **fall back to the request body**, so `curl` and the future CLI can
+  maintain a session; this concedes nothing, because an XSS attacker can already
+  *use* an `HttpOnly` cookie via `credentials: include` — they merely cannot read
+  it.
+- **Claims.** HS256 over `sub`, `jti`, `iat`, `exp`, `token_type`
+  (`access | refresh`); access TTL 15 min, refresh TTL 30 days. `token_type` is
+  **enforced on decode**, so an access token can never be presented as a refresh
+  token or vice versa. It is named `token_type` rather than `typ` to avoid
+  colliding with the registered JOSE header parameter.
+- **Rotation & replay.** Every refresh rotates. Revocation is a *conditional*
+  update — `UPDATE refresh_tokens SET revoked_at = now() WHERE jti = :jti AND
+  revoked_at IS NULL RETURNING jti` — never a read-then-write, so two concurrent
+  refreshes through the same token cannot both succeed. A token that fails to
+  revoke **while its row still exists** is therefore a **replay**: revoke *every*
+  refresh token for that user, log a security warning, return 401. Worst case a
+  legitimate user re-authenticates; the alternative leaves a thief's rotated
+  chain alive indefinitely.
+- **No enumeration on login.** Unknown email, wrong password, an account with no
+  `password_hash`, and a soft-deleted user all return an **identical** 401 — and
+  the unknown-email path runs a dummy hash verification so response *timing* does
+  not distinguish them either. Registration still returns **409** on a duplicate
+  email; blind registration would require email delivery, so it waits for the
+  email adapter.
+- **`JWT_SECRET_KEY` has no default — a missing secret is a startup crash, not a
+  fallback.** A default signing key committed to the source is not a secret: in
+  any environment that failed to inject the real key (compose not passing it
+  through, a typo'd var name, a fresh host) the app would boot happily, log
+  nothing unusual, and sign every token with a value anyone reading the repo
+  knows — letting them forge a valid token for any `user_id`. Both the
+  misconfiguration *and* the resulting requests are indistinguishable from
+  correct ones, so there is nothing to detect. A required field turns that silent
+  compromise into a crash-looping container.
+- **Not yet, by decision:** login/refresh **throttling** (needs Redis — ships with
+  email OTP below) and **access-token revocation before `exp`** (needs a
+  denylist). `logout` / `logout-all` kill the *refresh* chain, which is what
+  bounds a session; a live access token remains valid for at most 15 minutes.
+
 **Methods.**
 - **Email + password** (bcrypt) — the confirmed MVP baseline.
 - **Email OTP (passwordless)** — user enters a one-time code emailed to them
@@ -379,6 +454,12 @@ session system.
 linking while logged in. Linking on an *unverified* email is an account-takeover
 vector. Email-OTP inherently verifies the address (entering the code proves
 ownership), which also satisfies the verified-email requirement above.
+
+Concretely, that decision reads `users.email_verified_at`: auto-link only when it
+is non-NULL (or when the provider itself asserts a verified address for a *new*
+account). **Password registration leaves it NULL** — nothing in the password flow
+proves the registrant owns the mailbox — so a password-created account must never
+be auto-linked on email alone.
 
 **Email delivery.** OTP/verification mail goes through the existing `EmailSender`
 port (`infrastructure/email/`). **MVP stopgap: Gmail SMTP** via a dedicated
