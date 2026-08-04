@@ -9,7 +9,7 @@ MAX_PASSWORD_BYTES = 72
 
 @dataclass(frozen=True, slots=True, repr=False)
 class RawPassword(ValueObject):
-    """Bounds are measured in UTF-8 bytes because bcrypt silently truncates past 72 of them."""
+    """Bounds are in UTF-8 bytes because bcrypt refuses input past 72 of them."""
 
     value: str
 

@@ -48,7 +48,7 @@ def test_the_secret_is_not_exposed_by_repr(monkeypatch: pytest.MonkeyPatch) -> N
     assert VALID_SECRET not in str(security)
 
 
-@pytest.mark.parametrize("algorithm", ["none", "RS256", "hs256", ""])
+@pytest.mark.parametrize("algorithm", ["none", "RS256", "hs256", "", "HS512", "HS384"])
 def test_unsupported_algorithms_are_rejected(
     monkeypatch: pytest.MonkeyPatch, algorithm: str
 ) -> None:

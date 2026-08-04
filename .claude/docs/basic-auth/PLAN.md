@@ -54,7 +54,7 @@ the doc is amended in **C1** so docs and code never disagree.
 | 16 | **Unit tests per commit** + a dedicated commit for testcontainers integration and full-flow e2e | `tests/conftest.py` currently binds `TestClient` to an import-time engine and must be reworked |
 | 17 | **Same-site cookie:** `HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth`; attributes in settings | `SameSite=Strict` alone defeats CSRF on `/refresh` — no CSRF token needed. Settings-driven so a cross-site frontend is a config change + one CSRF commit |
 | — | **bcrypt runs in a worker thread** (`asyncio.to_thread`) for both hash and verify | 12 rounds blocks ~250 ms; in-coroutine it stalls every concurrent request on a fully async stack |
-| — | **Password: 8–72 bytes** (validated after UTF-8 encode), no NUL byte, no composition rules (NIST SP 800-63B) | bcrypt truncates at 72 bytes and a multi-byte passphrase reaches that sooner than expected |
+| — | **Password: 8–72 bytes** (validated after UTF-8 encode), no NUL byte, no composition rules (NIST SP 800-63B) | bcrypt 5 rejects input past 72 bytes (it does not truncate), and a multi-byte passphrase reaches that sooner than expected |
 
 ### Non-obvious correctness points baked into the plan
 
@@ -284,7 +284,7 @@ register factory and soft-delete state, typed user errors deriving from the
 shared error hierarchy, and the UserRepository port.
 
 RawPassword enforces 8 to 72 bytes measured after UTF-8 encoding rather than
-in characters, because bcrypt truncates at 72 bytes and a multi-byte
+in characters, because bcrypt 5 rejects anything longer and a multi-byte
 passphrase reaches that limit well before 72 characters. Strict RFC email
 validation stays at the API boundary so the domain keeps no library
 dependency.

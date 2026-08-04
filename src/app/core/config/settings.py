@@ -28,9 +28,9 @@ class SecuritySettings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     jwt_secret_key: SecretStr = Field(alias="JWT_SECRET_KEY", min_length=32)
-    jwt_algorithm: Literal["HS256", "HS384", "HS512"] = Field(
-        default="HS256", alias="JWT_ALGORITHM"
-    )
+    # Single-value literal: it forbids `none` while keeping the secret-length
+    # requirement fixed, since HS384/HS512 want a longer key than min_length above.
+    jwt_algorithm: Literal["HS256"] = Field(default="HS256", alias="JWT_ALGORITHM")
     access_token_ttl_seconds: int = Field(default=900, alias="ACCESS_TOKEN_TTL_SECONDS", gt=0)
     refresh_token_ttl_seconds: int = Field(
         default=2_592_000, alias="REFRESH_TOKEN_TTL_SECONDS", gt=0

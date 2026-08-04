@@ -69,7 +69,7 @@ class TestRawPassword:
             RawPassword("a" * length)
 
     def test_the_limit_is_bytes_not_characters(self) -> None:
-        """37 two-byte characters is 37 characters but 74 bytes, which bcrypt would truncate."""
+        """37 two-byte characters is 37 characters but 74 bytes, which bcrypt refuses."""
         passphrase = "é" * 37
 
         assert len(passphrase) < 72
