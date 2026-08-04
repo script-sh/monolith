@@ -1,0 +1,19 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from dishka import make_async_container
+
+from src.app.core.config.settings import Settings
+from src.app.core.di.providers import AppProvider, RequestProvider
+
+if TYPE_CHECKING:
+    from dishka import AsyncContainer
+
+
+def make_container(settings: Settings) -> AsyncContainer:
+    """Settings are a parameter, not a global, so tests can build a container against a
+    throwaway database."""
+    return make_async_container(
+        AppProvider(), RequestProvider(), context={Settings: settings}
+    )

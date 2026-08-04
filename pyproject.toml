@@ -69,6 +69,8 @@ runtime-evaluated-base-classes = [
     "sqlalchemy.orm.DeclarativeBase",
     "src.app.infrastructure.persistence.sqlalchemy.database.Base",
 ]
+# dishka resolves provider signatures when building the container, so the same applies.
+runtime-evaluated-decorators = ["dishka.provide"]
 
 [tool.mypy]
 python_version = "3.14"

@@ -20,4 +20,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        # Closing the container disposes the engine pool it owns.
+        await app.state.dishka_container.close()
         logger.info("Application shutdown complete")
