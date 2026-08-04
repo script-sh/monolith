@@ -97,9 +97,7 @@ class TestAuthenticatedAccess:
         assert response.json()["username"] == "marat"
         assert response.json()["email_verified_at"] is None
 
-    async def test_the_profile_leaks_no_password_material(
-        self, client: httpx.AsyncClient
-    ) -> None:
+    async def test_the_profile_leaks_no_password_material(self, client: httpx.AsyncClient) -> None:
         created = await register(client)
 
         body = (await client.get(ME, headers=bearer(created))).text
@@ -168,9 +166,7 @@ class TestLogin:
 
 
 class TestRotation:
-    async def test_the_cookie_alone_is_enough_to_refresh(
-        self, client: httpx.AsyncClient
-    ) -> None:
+    async def test_the_cookie_alone_is_enough_to_refresh(self, client: httpx.AsyncClient) -> None:
         created = await register(client)
         first_cookie = client.cookies["refresh_token"]
 
@@ -316,9 +312,7 @@ class TestLogoutEverywhere:
     ) -> None:
         created = await register(client)
         async with bare_client as other_device:
-            await other_device.post(
-                f"{AUTH}/login", json={"email": EMAIL, "password": PASSWORD}
-            )
+            await other_device.post(f"{AUTH}/login", json={"email": EMAIL, "password": PASSWORD})
 
             response = await client.post(f"{AUTH}/logout-all", headers=bearer(created))
 

@@ -45,9 +45,7 @@ class JwtTokenService(TokenService):
         token, jti, issued_at, expires_at = self._encode(
             user_id, TokenType.REFRESH, self._refresh_ttl
         )
-        return IssuedRefreshToken(
-            token=token, jti=jti, issued_at=issued_at, expires_at=expires_at
-        )
+        return IssuedRefreshToken(token=token, jti=jti, issued_at=issued_at, expires_at=expires_at)
 
     def decode_access(self, token: str) -> AccessTokenClaims:
         payload = self._decode(token, TokenType.ACCESS, InvalidCredentialsError)
@@ -79,9 +77,7 @@ class JwtTokenService(TokenService):
         )
         return token, jti, issued_at, expires_at
 
-    def _decode(
-        self, token: str, expected: TokenType, error: type[Exception]
-    ) -> dict[str, Any]:
+    def _decode(self, token: str, expected: TokenType, error: type[Exception]) -> dict[str, Any]:
         try:
             payload: dict[str, Any] = jwt.decode(
                 token,

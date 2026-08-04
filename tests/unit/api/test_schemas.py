@@ -17,9 +17,7 @@ class TestRegisterRequest:
     def test_passwords_at_the_bounds_are_accepted(self, length: int) -> None:
         assert RegisterRequest(email="user@example.com", password="a" * length)
 
-    @pytest.mark.parametrize(
-        "length", [MIN_PASSWORD_BYTES - 1, MAX_PASSWORD_BYTES + 1, 0, 100_000]
-    )
+    @pytest.mark.parametrize("length", [MIN_PASSWORD_BYTES - 1, MAX_PASSWORD_BYTES + 1, 0, 100_000])
     def test_passwords_outside_the_bounds_are_rejected(self, length: int) -> None:
         """The upper bound also stops a megabyte of text becoming bcrypt CPU cost."""
         with pytest.raises(ValidationError):
@@ -52,16 +50,12 @@ class TestRegisterRequest:
 
 class TestLoginRequest:
     @pytest.mark.parametrize("email", ["", "not-an-email", "user@"])
-    def test_a_malformed_email_is_accepted_so_the_use_case_can_answer_401(
-        self, email: str
-    ) -> None:
+    def test_a_malformed_email_is_accepted_so_the_use_case_can_answer_401(self, email: str) -> None:
         """A 422 here would tell an attacker which addresses are worth trying."""
         assert LoginRequest(email=email, password="correct-horse")
 
     @pytest.mark.parametrize("password", ["", "short", "a" * 73])
-    def test_an_out_of_bounds_password_is_accepted_for_the_same_reason(
-        self, password: str
-    ) -> None:
+    def test_an_out_of_bounds_password_is_accepted_for_the_same_reason(self, password: str) -> None:
         assert LoginRequest(email="user@example.com", password=password)
 
     def test_an_absurdly_long_password_is_still_refused(self) -> None:

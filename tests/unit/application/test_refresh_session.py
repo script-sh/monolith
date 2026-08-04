@@ -48,9 +48,7 @@ async def test_the_presented_token_is_revoked(
     assert refresh_tokens.active_count(USER_ID) == 1
 
 
-async def test_rotation_can_be_repeated(
-    refresh: RefreshSession, sessions: SessionIssuer
-) -> None:
+async def test_rotation_can_be_repeated(refresh: RefreshSession, sessions: SessionIssuer) -> None:
     session = await sessions.issue(USER_ID)
 
     for _ in range(3):
@@ -132,9 +130,7 @@ class TestReplay:
 
 class TestRejectedTokens:
     @pytest.mark.parametrize("token", ["", "garbage", "a.b.c"])
-    async def test_a_malformed_token_is_rejected(
-        self, refresh: RefreshSession, token: str
-    ) -> None:
+    async def test_a_malformed_token_is_rejected(self, refresh: RefreshSession, token: str) -> None:
         with pytest.raises(InvalidRefreshTokenError):
             await refresh.execute(token)
 

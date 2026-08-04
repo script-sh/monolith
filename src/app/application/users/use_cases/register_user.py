@@ -32,9 +32,7 @@ class RegisterUser:
         self._sessions = sessions
         self._unit_of_work = unit_of_work
 
-    async def execute(
-        self, email: str, password: str, username: str | None = None
-    ) -> SessionDTO:
+    async def execute(self, email: str, password: str, username: str | None = None) -> SessionDTO:
         parsed_email = Email(email)
         parsed_username = Username(username) if username else None
         raw_password = RawPassword(password)

@@ -42,6 +42,4 @@ async def client(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
 @pytest.fixture
 def bare_client(app: FastAPI) -> httpx.AsyncClient:
     """Shares the app but keeps no cookies, for exercising the request-body fallback."""
-    return httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="https://testserver"
-    )
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://testserver")

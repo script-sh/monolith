@@ -11,9 +11,7 @@ if TYPE_CHECKING:
 
 
 class LogoutEverywhere:
-    def __init__(
-        self, refresh_tokens: RefreshTokenRepository, unit_of_work: UnitOfWork
-    ) -> None:
+    def __init__(self, refresh_tokens: RefreshTokenRepository, unit_of_work: UnitOfWork) -> None:
         self._refresh_tokens = refresh_tokens
         self._unit_of_work = unit_of_work
 

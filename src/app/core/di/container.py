@@ -14,6 +14,4 @@ if TYPE_CHECKING:
 def make_container(settings: Settings) -> AsyncContainer:
     """Settings are a parameter, not a global, so tests can build a container against a
     throwaway database."""
-    return make_async_container(
-        AppProvider(), RequestProvider(), context={Settings: settings}
-    )
+    return make_async_container(AppProvider(), RequestProvider(), context={Settings: settings})

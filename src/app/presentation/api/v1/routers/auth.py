@@ -82,9 +82,7 @@ async def refresh(
     )
 
 
-@router.post(
-    "/logout", status_code=status.HTTP_204_NO_CONTENT, summary="End the current session"
-)
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT, summary="End the current session")
 async def logout(
     response: Response,
     logout_use_case: FromDishka[Logout],
@@ -98,9 +96,7 @@ async def logout(
     clear_refresh_cookie(response, settings.cookies)
 
 
-@router.post(
-    "/logout-all", status_code=status.HTTP_204_NO_CONTENT, summary="End every session"
-)
+@router.post("/logout-all", status_code=status.HTTP_204_NO_CONTENT, summary="End every session")
 async def logout_all(
     response: Response,
     current_user: CurrentUser,

@@ -37,13 +37,9 @@ def unit_of_work() -> FakeUnitOfWork:
 @pytest.fixture
 def tokens() -> JwtTokenService:
     """A real token service: the use cases depend on genuine encode/decode behaviour."""
-    return JwtTokenService(
-        SecuritySettings(_env_file=None, JWT_SECRET_KEY=SecretStr("t" * 32))
-    )
+    return JwtTokenService(SecuritySettings(_env_file=None, JWT_SECRET_KEY=SecretStr("t" * 32)))
 
 
 @pytest.fixture
-def sessions(
-    tokens: JwtTokenService, refresh_tokens: FakeRefreshTokenRepository
-) -> SessionIssuer:
+def sessions(tokens: JwtTokenService, refresh_tokens: FakeRefreshTokenRepository) -> SessionIssuer:
     return SessionIssuer(tokens, refresh_tokens)

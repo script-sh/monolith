@@ -163,9 +163,7 @@ class TestExpiry:
 
 class TestMissingClaims:
     @pytest.mark.parametrize("dropped", ["sub", "exp", "iat", "jti", "token_type"])
-    def test_every_required_claim_is_enforced(
-        self, service: JwtTokenService, dropped: str
-    ) -> None:
+    def test_every_required_claim_is_enforced(self, service: JwtTokenService, dropped: str) -> None:
         with pytest.raises(InvalidCredentialsError):
             service.decode_access(forge(age_seconds=-300, omit=dropped))
 
