@@ -1,5 +1,8 @@
 .DEFAULT_GOAL := help
-.PHONY: help install run test lint format typecheck check migrate revision up down
+.PHONY: help install run test lint format typecheck check migrate revision up down secrets
+
+SECRETS_DIR := secrets
+SECRET_FILES := postgres_password postgres_app_password redis_password jwt_secret_key
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -32,7 +35,22 @@ migrate: ## Apply all pending Alembic migrations
 revision: ## Autogenerate a new migration: make revision m="message"
 	uv run alembic revision --autogenerate -m "$(m)"
 
-up: ## Start the Docker Compose stack
+secrets: ## Generate any missing Compose secret files under ./secrets (never overwrites)
+	@mkdir -p $(SECRETS_DIR)
+	@chmod 700 $(SECRETS_DIR)
+	@for name in $(SECRET_FILES); do \
+		if [ -s "$(SECRETS_DIR)/$$name" ]; then \
+			echo "  keep     $(SECRETS_DIR)/$$name"; \
+		else \
+			openssl rand -hex 32 | tr -d '\n' > "$(SECRETS_DIR)/$$name"; \
+			echo "  generate $(SECRETS_DIR)/$$name"; \
+		fi; \
+		chmod 644 "$(SECRETS_DIR)/$$name"; \
+	done
+	@echo "  files are 0644 so non-root containers can read the bind mount;"
+	@echo "  the 0700 directory is what keeps other host users out."
+
+up: secrets ## Start the Docker Compose stack
 	docker compose up -d --build
 
 down: ## Stop the Docker Compose stack
