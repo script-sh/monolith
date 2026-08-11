@@ -1,35 +1,64 @@
+import os
 from functools import lru_cache
-from typing import Literal, Self
+from pathlib import Path
+from typing import Annotated, Final, Literal, Self
+from urllib.parse import quote
 
 from pydantic import Field, SecretStr, field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+_DEFAULT_SECRETS_DIR: Final = "/run/secrets"
+_ENV_FILE: Final = ".env"
+
+SslMode = Literal["disable", "allow", "prefer", "require", "verify-ca", "verify-full"]
+
+
+def _resolve_secrets_dir() -> str | None:
+    configured = os.environ.get("SECRETS_DIR", _DEFAULT_SECRETS_DIR)
+    return configured if Path(configured).is_dir() else None
+
+
+# None when absent, because pydantic-settings warns on a missing directory.
+_SECRETS_DIR: Final = _resolve_secrets_dir()
 
 
 class DatabaseSettings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
 
     host: str = Field(default="localhost", alias="POSTGRES_HOST")
     port: int = Field(default=5432, alias="POSTGRES_PORT")
     user: str = Field(default="monolith", alias="POSTGRES_USER")
     password: SecretStr = Field(default=SecretStr("monolith"), alias="POSTGRES_PASSWORD")
     db: str = Field(default="monolith", alias="POSTGRES_DB")
+    sslmode: SslMode = Field(default="prefer", alias="POSTGRES_SSLMODE")
+    migrator_user: str | None = Field(default=None, alias="POSTGRES_MIGRATOR_USER")
+    migrator_password: SecretStr | None = Field(default=None, alias="POSTGRES_MIGRATOR_PASSWORD")
 
     @property
     def url(self) -> str:
+        return self._url_for(self.user, self.password)
+
+    @property
+    def migrator_url(self) -> str:
+        """DDL belongs to the schema owner; falls back to the runtime role when unset."""
+        if self.migrator_user is None or self.migrator_password is None:
+            return self.url
+        return self._url_for(self.migrator_user, self.migrator_password)
+
+    def _url_for(self, user: str, password: SecretStr) -> str:
         return (
-            f"postgresql+psycopg://{self.user}:{self.password.get_secret_value()}"
-            f"@{self.host}:{self.port}/{self.db}"
+            f"postgresql+psycopg://{quote(user, safe='')}"
+            f":{quote(password.get_secret_value(), safe='')}"
+            f"@{self.host}:{self.port}/{quote(self.db, safe='')}?sslmode={self.sslmode}"
         )
 
 
 class SecuritySettings(BaseSettings):
     """JWT_SECRET_KEY has no default: a missing secret must crash startup, not fall back."""
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
 
     jwt_secret_key: SecretStr = Field(alias="JWT_SECRET_KEY", min_length=32)
-    # Single-value literal: it forbids `none` while keeping the secret-length
-    # requirement fixed, since HS384/HS512 want a longer key than min_length above.
     jwt_algorithm: Literal["HS256"] = Field(default="HS256", alias="JWT_ALGORITHM")
     access_token_ttl_seconds: int = Field(default=900, alias="ACCESS_TOKEN_TTL_SECONDS", gt=0)
     refresh_token_ttl_seconds: int = Field(
@@ -51,7 +80,7 @@ class SecuritySettings(BaseSettings):
 class CookieSettings(BaseSettings):
     """Defaults assume a same-site frontend, where SameSite=Strict alone defeats CSRF."""
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
 
     name: str = Field(default="refresh_token", alias="REFRESH_COOKIE_NAME", min_length=1)
     secure: bool = Field(default=True, alias="REFRESH_COOKIE_SECURE")
@@ -80,13 +109,45 @@ class CookieSettings(BaseSettings):
         return self
 
 
+class PlatformSettings(BaseSettings):
+    """Every default here fails loudly when wrong rather than quietly exposing something."""
+
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
+
+    # NoDecode, or pydantic-settings JSON-parses the value before any validator runs.
+    allowed_hosts: Annotated[tuple[str, ...], NoDecode] = Field(
+        default=("localhost", "127.0.0.1"), alias="ALLOWED_HOSTS"
+    )
+    enable_api_docs: bool = Field(default=False, alias="ENABLE_API_DOCS")
+    enable_hsts: bool = Field(default=True, alias="ENABLE_HSTS")
+    max_request_bytes: int = Field(default=1_048_576, alias="MAX_REQUEST_BYTES", gt=0)
+    trusted_proxy_hops: int = Field(default=0, alias="TRUSTED_PROXY_HOPS", ge=0)
+
+    @field_validator("allowed_hosts", mode="before")
+    @classmethod
+    def _split_comma_separated(cls, value: object) -> object:
+        if isinstance(value, str):
+            return tuple(part.strip() for part in value.split(",") if part.strip())
+        return value
+
+    @model_validator(mode="after")
+    def _allowed_hosts_must_not_be_empty(self) -> Self:
+        if not self.allowed_hosts:
+            raise ValueError(
+                "ALLOWED_HOSTS must list at least one host: an empty list would reject "
+                "every request, and defaulting to '*' would disable Host validation."
+            )
+        return self
+
+
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
 
     backend_port: int = Field(default=8000, alias="BACKEND_PORT")
     database: DatabaseSettings = Field(default_factory=DatabaseSettings)
     security: SecuritySettings = Field(default_factory=SecuritySettings)
     cookies: CookieSettings = Field(default_factory=CookieSettings)
+    platform: PlatformSettings = Field(default_factory=PlatformSettings)
 
 
 @lru_cache(maxsize=1)

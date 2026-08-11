@@ -14,7 +14,9 @@ config = context.config
 # throwaway database. DatabaseSettings alone, not Settings: a migration runner has no
 # use for the signing key and must not require it.
 if not config.get_main_option("sqlalchemy.url", None):
-    config.set_main_option("sqlalchemy.url", DatabaseSettings().url)
+    # migrator_url, not url: DDL belongs to the schema owner, and the runtime role is
+    # granted DML only. Falls back to the runtime role when no migrator is configured.
+    config.set_main_option("sqlalchemy.url", DatabaseSettings().migrator_url)
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)

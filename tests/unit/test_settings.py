@@ -3,9 +3,15 @@
 from __future__ import annotations
 
 import pytest
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
-from src.app.core.config.settings import CookieSettings, SecuritySettings, Settings
+from src.app.core.config.settings import (
+    CookieSettings,
+    DatabaseSettings,
+    PlatformSettings,
+    SecuritySettings,
+    Settings,
+)
 
 VALID_SECRET = "x" * 32
 
@@ -126,3 +132,79 @@ def test_settings_compose_every_section() -> None:
     assert loaded.security.jwt_algorithm == "HS256"
     assert loaded.security.bcrypt_rounds == 4
     assert loaded.cookies.samesite == "strict"
+    assert loaded.platform.enable_api_docs is False
+
+
+def test_the_database_url_carries_the_sslmode() -> None:
+    database = DatabaseSettings(_env_file=None, POSTGRES_SSLMODE="require")
+
+    assert database.url.endswith("?sslmode=require")
+
+
+@pytest.mark.parametrize("mode", ["", "yes", "required", "verify", "TRUE"])
+def test_an_unknown_sslmode_is_rejected(mode: str) -> None:
+    with pytest.raises(ValidationError):
+        DatabaseSettings(_env_file=None, POSTGRES_SSLMODE=mode)
+
+
+def test_url_credentials_are_percent_encoded() -> None:
+    """An unquoted @ or / in a generated password silently reshapes the whole URL."""
+    database = DatabaseSettings(
+        _env_file=None,
+        POSTGRES_USER="app@tenant",
+        POSTGRES_PASSWORD=SecretStr("p@ss/w:rd?x"),
+    )
+
+    assert "app%40tenant:p%40ss%2Fw%3Ard%3Fx@" in database.url
+
+
+def test_the_migrator_url_falls_back_to_the_runtime_role_when_unset() -> None:
+    database = DatabaseSettings(_env_file=None)
+
+    assert database.migrator_url == database.url
+
+
+def test_the_migrator_url_uses_the_owner_when_configured() -> None:
+    database = DatabaseSettings(
+        _env_file=None,
+        POSTGRES_USER="app_role",
+        POSTGRES_MIGRATOR_USER="owner_role",
+        POSTGRES_MIGRATOR_PASSWORD=SecretStr("owner-secret"),
+    )
+
+    assert "owner_role:owner-secret@" in database.migrator_url
+    assert "app_role" not in database.migrator_url
+
+
+def test_platform_defaults_are_the_closed_ones(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ALLOWED_HOSTS", raising=False)
+
+    platform = PlatformSettings(_env_file=None)
+
+    assert platform.enable_api_docs is False
+    assert platform.trusted_proxy_hops == 0
+    assert platform.allowed_hosts == ("localhost", "127.0.0.1")
+
+
+def test_allowed_hosts_accepts_a_comma_separated_list_with_whitespace() -> None:
+    platform = PlatformSettings(_env_file=None, ALLOWED_HOSTS=" api.script.sh , script.sh ,, ")
+
+    assert platform.allowed_hosts == ("api.script.sh", "script.sh")
+
+
+@pytest.mark.parametrize("value", ["", "   ", ",", " , , "])
+def test_an_effectively_empty_allowed_hosts_is_rejected(value: str) -> None:
+    with pytest.raises(ValidationError, match="at least one host"):
+        PlatformSettings(_env_file=None, ALLOWED_HOSTS=value)
+
+
+@pytest.mark.parametrize("hops", ["-1", "-10"])
+def test_a_negative_proxy_hop_count_is_rejected(hops: str) -> None:
+    with pytest.raises(ValidationError):
+        PlatformSettings(_env_file=None, TRUSTED_PROXY_HOPS=hops)
+
+
+@pytest.mark.parametrize("size", ["0", "-1"])
+def test_a_non_positive_body_limit_is_rejected(size: str) -> None:
+    with pytest.raises(ValidationError):
+        PlatformSettings(_env_file=None, MAX_REQUEST_BYTES=size)
