@@ -4,21 +4,48 @@ from typing import TYPE_CHECKING
 
 from dishka.integrations.fastapi import setup_dishka
 from fastapi import FastAPI
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from src.app.core.config.settings import get_settings
 from src.app.core.di.container import make_container
 from src.app.presentation.api.errors.handlers import register_error_handlers
 from src.app.presentation.api.lifespan import lifespan
+from src.app.presentation.api.middleware.body_limit import BodySizeLimitMiddleware
+from src.app.presentation.api.middleware.request_id import RequestIdMiddleware
+from src.app.presentation.api.middleware.security_headers import SecurityHeadersMiddleware
 from src.app.presentation.api.v1.router import router as api_router
 
 if TYPE_CHECKING:
-    from src.app.core.config.settings import Settings
+    from src.app.core.config.settings import PlatformSettings, Settings
+
+
+def _add_middleware(app: FastAPI, platform: PlatformSettings) -> None:
+    """Starlette wraps in reverse registration order, so the last added is outermost:
+    request-id, then headers, then host validation, then the body cap."""
+    app.add_middleware(BodySizeLimitMiddleware, max_bytes=platform.max_request_bytes)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(platform.allowed_hosts))
+    app.add_middleware(
+        SecurityHeadersMiddleware,
+        docs_enabled=platform.enable_api_docs,
+        hsts_enabled=platform.enable_hsts,
+        behind_proxy=platform.trusted_proxy_hops > 0,
+    )
+    app.add_middleware(RequestIdMiddleware)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
-    """Takes settings so tests can build an app against a throwaway database."""
-    app = FastAPI(title="Monolith API", lifespan=lifespan)
+    resolved = settings or get_settings()
+    docs_enabled = resolved.platform.enable_api_docs
+
+    app = FastAPI(
+        title="Monolith API",
+        lifespan=lifespan,
+        docs_url="/docs" if docs_enabled else None,
+        redoc_url="/redoc" if docs_enabled else None,
+        openapi_url="/openapi.json" if docs_enabled else None,
+    )
     register_error_handlers(app)
     app.include_router(api_router)
-    setup_dishka(make_container(settings or get_settings()), app)
+    _add_middleware(app, resolved.platform)
+    setup_dishka(make_container(resolved), app)
     return app
