@@ -51,8 +51,49 @@ Everything downstream needs users, the CAS, and the versioning spine.
   revocation via `refresh_tokens` (`jti`). _Depends on: users._
   _Done. Access token in the response body, refresh token in an `HttpOnly` cookie
   with a request-body fallback for CLI clients; replaying a rotated refresh token
-  revokes every session for that user. **Shipped without login throttling** and
-  without access-token revocation — see Phase 3._
+  revokes every session for that user. The original "shipped without throttling or
+  access-token revocation" caveat is retired — both are now specified in
+  `AUTH_HARDENING.md` and land in Phase 1b below._
+### Phase 1b — Auth & security hardening 🎯
+
+Closes the gaps left by the password baseline. Full contract:
+[`AUTH_HARDENING.md`](./AUTH_HARDENING.md) (decisions **D1–D21**). Slice 1 is
+domain-free and can ship immediately; the rest is dependency-ordered there.
+
+- 🎯 **Platform & container hardening** — non-root multi-stage image,
+  digest-pinned bases, `cap_drop`/`no-new-privileges`/read-only rootfs/limits,
+  Postgres & Redis unpublished, file-based secrets, split
+  `monolith_migrator`/`monolith_app` DB roles, security headers, `TrustedHost`,
+  gated API docs, request-id, body cap, `sslmode`. _Depends on: nothing — do it
+  first, it is the largest security win per line changed._
+- 🎯 **Redis + rate limiting** — `Cache`/`RateLimiter` adapters; layered per-IP +
+  per-account throttle with progressive backoff; fail-closed on `/login` and
+  `/register`, open on `/refresh`; one shared trusted-`X-Forwarded-For` resolver
+  that `assert_can_pull` reuses later. _Depends on: Redis._
+- 🎯 **JWT keyring (`kid`) + access-token denylist** — rotatable signing keys, and
+  revocation before `exp` on logout/logout-all/password-change.
+  _Depends on: Redis._
+- 🎯 **Email verification, password reset, change password** — via the
+  `EmailSender` port (Gmail SMTP stopgap, console adapter in dev).
+  `email_verified_at` gates OAuth auto-linking, holding a public profile, and
+  publishing publicly. _Depends on: Redis, email adapter._
+- 🎯 **Account lifecycle** — deactivate; reactivation triggered by a login attempt
+  and delivered by email behind a send cooldown; 30-day grace then hard delete;
+  public published versions reassigned to a system owner.
+  _Depends on: email, username policy._
+- 🎯 **Job runner** — `python -m src.app.jobs`: account purge + expired-token
+  prune, advisory-locked, externally triggered. _Depends on: account lifecycle._
+- 🎯 **Username as public identity** — mandatory at signup, one-time claim for
+  generated handles, no renames, reserved-route list, confusable check,
+  `retired_usernames`, and `GET /api/v1/users/{username}` behind the `/u/<username>`
+  URI. _Depends on: nothing._
+- 🎯 **Session management** — `refresh_tokens` metadata plus list/revoke
+  endpoints. _Depends on: denylist._
+- 🎯 **Audit events + breach screening** — structured JSON auth events; HIBP
+  k-anonymity check on register and password-change. _Depends on: platform slice._
+
+## Phase 1 (continued) — core data model 🎯
+
 - 🎯 **CAS steps store** — `steps` table, canonical JSON normalization, SHA-256
   `hash_id`, dedup upsert, `modules` table. _Depends on: DB._
   _Note: the normalizer is load-bearing — build & test it in isolation first._
@@ -102,12 +143,10 @@ Completes the MVP: the trust story and who-can-pull.
 - 🎯 **Email OTP (passwordless)** — code emailed, hashed in Redis, TTL,
   single-use, rate-limited send+verify, no enumeration. Uses `EmailSender` port
   with the **Gmail SMTP stopgap**. _Depends on: users, Redis, email adapter._
-  _Also owns the **password login/refresh throttle** and the **access-token
-  denylist**: both need Redis, which does not exist in the repo yet, so the
-  password baseline deliberately ships without them (bcrypt cost is the only
-  brute-force friction, and `logout` bounds a session via the refresh chain
-  only). Stamping `users.email_verified_at` on a successful OTP is what makes
-  Phase 4 OAuth auto-linking safe._
+  _No longer owns the password throttle or the access-token denylist — both moved
+  earlier to Phase 1b, along with Redis itself and the email adapter. What remains
+  here is the OTP flow proper. Stamping `users.email_verified_at` on a successful
+  OTP is what makes Phase 4 OAuth auto-linking safe._
 - 🎯 **Public/private visibility + IP allow/deny policy** — `playbooks.visibility`
   + `playbook_ip_rules` (CIDR), evaluated live in `assert_can_pull`. Real client
   IP from Traefik's trusted `X-Forwarded-For`.
@@ -141,6 +180,10 @@ Right after MVP; small, high-value, mostly independent of each other.
   friction. _Depends on: both compiler backends._
 - ⏩ 💡 **MFA / TOTP** — second factor for accounts; near-free given the OTP/Redis
   infra already built. _Depends on: users._
+  _Deliberately deferred past MVP (`AUTH_HARDENING.md` D20): `SessionIssuer` is
+  already the seam a second factor slots into, so waiting costs nothing
+  structurally. Real scope is enrollment + QR provisioning + recovery codes + a
+  partial-auth state, and every recovery flow must then respect it._
 - ⏩ 💡 **Bring-your-own API key / model choice** — users supply their own OpenAI
   key or pick a model; offloads generation cost (eases the cost-DoS pressure).
   _Depends on: generation._

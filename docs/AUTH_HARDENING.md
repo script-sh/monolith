@@ -1,0 +1,605 @@
+# script.sh — Auth & Security Hardening Spec
+
+The implementation contract for closing the gaps in the password-baseline auth
+slice. Audience: whoever implements it (human or agent).
+
+Status: **spec — approved decisions, no code written yet.**
+Decisions taken in a design interview on **2026-08-04**.
+
+Relationship to the other docs: [`DESIGN.md`](./DESIGN.md) remains the source of
+truth for *how the system works*. This document is the delta that gets us there;
+§17 lists the precise amendments DESIGN.md and
+[`FEATURES.md`](./FEATURES.md) need, several of which contradict what they
+currently say.
+
+---
+
+## 1. Standing constraints
+
+1. **MVP-sized, but nothing expensive to reverse.** Multi-tenancy, orgs, SSO and
+   MFA are explicitly *not* built now. What matters is that no decision here
+   makes them costly later.
+2. **Hexagonal layering holds.** Every new external dependency gets a **port** in
+   `application/common/ports/`, an **adapter** in `infrastructure/`, and wiring in
+   `core/di`. No `redis`, `httpx` or `smtplib` import anywhere in `domain/` or
+   `application/`.
+3. **Existing CLAUDE.md invariants are unchanged** unless §17 amends them
+   explicitly.
+4. Tests weight toward **boundaries and odd behaviour**, not happy paths (§14).
+
+## 2. What was missing (gap analysis)
+
+The password baseline shipped correct primitives with no surrounding machinery.
+
+**Dead code — entity methods with no caller and no flow:**
+
+| Exists | Never invoked | Consequence |
+|---|---|---|
+| `User.verify_email()`, `email_verified_at` | no verification flow | column is permanently NULL; anyone can register with someone else's address; DESIGN §7's "auto-link only on a verified email" rule is unimplementable |
+| `User.change_password()` | no change or reset flow | a user who forgets their password is locked out permanently |
+| `User.soft_delete()` | no endpoint | no way to leave the platform |
+| `Cache` port, `redis_cache.py` | `redis` absent from `pyproject.toml` | the port has no importable adapter, so throttling, OTP and quota are all unbuildable |
+
+**Session & auth:** no throttling anywhere — `/register` is the sharp one, being
+unauthenticated and burning ~250 ms of bcrypt CPU per call (a cheap
+CPU-exhaustion vector *and* unlimited account spam). No `kid`, so rotating
+`JWT_SECRET_KEY` is a platform-wide logout. `refresh_tokens` grows without bound.
+No session metadata, so "list and revoke my devices" is impossible. No breach
+screening; minimum password is 8 bytes.
+
+**HTTP/platform** — `presentation/api/middleware/` contains only `__init__.py`:
+no security headers, no Host validation, no request-size limit, no request-id.
+`/docs` and `/openapi.json` are open in every environment. The DB URL carries no
+`sslmode`, so Postgres traffic is plaintext.
+
+**Containers:** the Dockerfile runs as **root**; `AS base` is the only stage, so
+`uv` and the whole build context ship in the runtime image; base images are
+unpinned; Postgres publishes 5432 on all host interfaces; secrets arrive via
+`environment:` and are readable through `docker inspect` and `/proc/1/environ`;
+no `cap_drop`, `no-new-privileges`, read-only rootfs, resource limits, healthcheck
+or restart policy; and one Postgres **superuser** owns the schema, runs migrations
+*and* serves every request.
+
+**Username as a public URI:** no reserved-name list (`admin`, `api`, `pull`,
+`health` are all registrable), a pattern that permits `---` and leading hyphens
+and all-digit handles, no confusable handling, no rename story, and `/pull/<id>`
+already occupying the root namespace that `/<username>` would want.
+
+## 3. Decision register
+
+Each decision records what was chosen, why, and what was rejected. Referenced as
+**D<n>** throughout.
+
+### Infrastructure
+
+**D1 — Redis lands now, full scope.** Add the dependency, a compose service, and
+a working adapter behind the existing `Cache` port. *Why:* throttling, email
+verification, password reset, the access-token denylist and the Phase-3 quota all
+require it; without it four of the decisions below are unimplementable and the
+rest sit on a half-built layer.
+
+**D15 — Secrets arrive as files, not environment variables.** Compose `secrets:`
+mounts them under `/run/secrets/`; pydantic-settings reads them via
+`secrets_dir`, which is a one-line config change. *Why:* environment variables
+are visible in `docker inspect`, `/proc/1/environ`, crash dumps and every child
+process. *Rejected:* `env_file:`, which relocates the secret without protecting
+it.
+
+**D16 — Split database roles.** `monolith_migrator` owns the schema and runs
+Alembic; `monolith_app` holds only DML on the tables it needs.
+`ALTER DEFAULT PRIVILEGES` keeps grants automatic as tables are added. *Why:* the
+official `postgres` image creates `POSTGRES_USER` as a **superuser**, so the API
+currently holds full cluster authority — every other control added here has a
+single bypass sitting behind it. This downgrades a SQL-injection or container
+compromise from "schema dropped, everything exfiltrated" to "bounded to granted
+DML".
+
+### Verification & registration
+
+**D2 — Verification gates capabilities, not login.** `/register` still returns a
+session; a verification email goes out. `email_verified_at` gates OAuth
+auto-linking (already required by DESIGN §7), holding a public profile, and
+publishing a public playbook. *Why:* no dead-end account states, and email
+delivery never becomes a signup outage — which matters especially on the Gmail
+SMTP stopgap. *Rejected:* a hard gate, which puts the stopgap SMTP account on the
+critical path of every signup.
+
+**D3 — `/register` keeps its 409, mitigated by throttling.** *Why:* returning a
+session on register (D2) makes blindness impossible — on a duplicate address
+there is no user to issue a session for, so blindness would require fabricating
+one. GitHub and Google make the same trade. Because `/login` stays blind, the
+oracle reveals only that an address is registered, never that it is crackable.
+
+### Throttling
+
+**D4 — Layered per-IP *and* per-account limits with progressive backoff.**
+`/login` is limited on both axes; `/register` and `/refresh` per-IP. Trips return
+**429** with `Retry-After`. *Why:* per-IP alone is defeated outright by a
+distributed botnet (every IP gets a fresh budget); per-account alone lets one host
+walk thousands of accounts. Backoff rather than hard lockout, because hard
+lockout is a DoS primitive — anyone who knows your address could lock you out on
+demand. Requires resolving the real client IP from Traefik's **trusted**
+`X-Forwarded-For` (§11), which `assert_can_pull` will reuse verbatim later.
+
+**D5 — Redis down: fail closed on `/login` and `/register`, open on `/refresh`.**
+*Why:* if the brute-forceable endpoints served unprotected, knocking Redis over
+*would be* the brute-force exploit. `/refresh` stays open because it already
+requires possession of a valid rotating token with replay detection, so the
+throttle adds little — and this keeps live sessions alive through a Redis blip
+instead of causing a mass logout. *Rejected:* fail-closed everywhere, which turns
+a cache outage into a total outage once the 15-minute access TTL lapses.
+
+### Account lifecycle
+
+**D6 — Reactivation is triggered by a login attempt and delivered by email.**
+Submitting a deactivated account's address to `/login` returns the **identical
+blind 401**, and as a side effect sends a reactivation email to the real mailbox
+owner. The link restores the account. *Why:* nothing leaks to an attacker — the
+response is byte-identical and the mail reaches only the owner — and it works
+even if the password was forgotten. **Non-negotiable:** a per-address send
+cooldown (§8), or any stranger who knows a deactivated address has an
+email-bombing primitive aimed at that mailbox.
+
+**D7 — 30-day grace, then hard `DELETE`.** `deleted_at` is the deactivation
+timestamp; the purge job removes the row at `deleted_at + 30 days`.
+
+**D8 — Public published versions detach to a system owner; everything else
+cascades.** *Why:* erasure obligations cover *personal data*; a compiled Bash
+playbook is not personal data, and third parties' CI should not break because an
+author left. The user row is still genuinely hard-deleted — this is not the
+ghost-user model.
+
+**D9 — A dedicated entrypoint, triggered externally.**
+`python -m src.app.jobs purge-accounts` (and `prune-tokens`), invoked by a systemd
+timer / compose profile / K8s CronJob, guarded by a Postgres advisory lock. *Why:*
+the logic stays a normal use case in the application layer — unit-testable, no SQL
+duplication — and it cannot duplicate work across API replicas. *Rejected:*
+APScheduler in-process (runs in every replica, actively fights the multi-replica
+future); pg_cron (moves domain logic into SQL, and `postgres:17-alpine` doesn't
+ship it).
+
+### Username & public identity
+
+**D10 — The public profile URI is `/u/<username>`.** *Why:* `/pull/<version_id>`
+already occupies root and DESIGN pins it there. A bare-root handle would mortgage
+the entire root namespace permanently, requiring a forever-maintained blocklist,
+and shipping a new top-level route could break a live user's profile link. The
+API surface is `GET /api/v1/users/{username}` regardless; `/u/` is the shareable
+frontend route the reserved list must protect.
+
+**D11 — Username is mandatory at password signup, auto-generated for OAuth/OTP.**
+The column stays nullable in the DB, as DESIGN §3 pins, but every creation path
+populates it.
+
+**D12 — No renames.** A claimed handle is frozen forever.
+
+**D21 — "Claim" is distinct from "rename".** A one-time change is permitted *only*
+while the handle is still system-generated. *Why:* this is coherent rather than a
+loophole — a generated handle was never a public identity anyone linked to, so the
+impersonation and retirement concerns behind D12 don't apply to it. Without this,
+D11 and D12 together would freeze every future OAuth user into a permanent
+`user-a3f9k2` public URL.
+
+**D13 — Purged handles are retired permanently.** Because D7 hard-deletes the row
+that would otherwise hold the reservation, this needs a `retired_usernames`
+table. *Why:* consistent with D12 and with security-first — nobody ever inherits a
+departed user's identity, along with every link that pointed at it.
+
+### Sessions & tokens
+
+**D14 — Frontend is same-origin behind Traefik** (`script.sh` +
+`script.sh/api/v1`). Consequence: **no CORS configuration, no CSRF token**, and
+`SameSite=Strict` stays. This is the bet DESIGN §7 already makes. (Worth
+recording: subdomains would have been nearly as cheap, since `SameSite` keys on
+the registrable domain, not the origin — `app.` and `api.` are cross-*origin* but
+same-*site*, so only CORS would have been owed. A fully separate domain is the
+only shape that forfeits SameSite and requires a double-submit token.)
+
+**D17 — Access tokens are revocable before `exp`, via a Redis `jti` denylist**, on
+logout, logout-all and password-change. *Why:* the marginal cost is near zero —
+`get_current_user` already makes a DB round-trip per request — and password-change
+in particular means "cut off whoever has my session, now", which today silently
+doesn't happen for 15 minutes. **Note:** deactivation is *already* instant,
+because `get_current_user` re-reads the user and `_fetch_active` filters
+`deleted_at`; the residual window only ever affected logout and password-change.
+
+**D18 — `kid` in the JWT header plus a keyring.** Sign with the primary key,
+accept any key in the ring during rollover. *Why:* without it, emergency rotation
+*is* a platform-wide logout, and that cost is precisely why teams quietly never
+rotate. `JWT_SECRET_KEY` keeps working as a single-key ring so existing
+deployments don't break.
+
+**D19 — Session metadata + list/revoke; structured audit log; breach screening.**
+`refresh_tokens` gains `user_agent`, `created_ip`, `last_used_at`, with
+`GET`/`DELETE /api/v1/auth/sessions`. Auth events are emitted as **structured JSON
+to stdout** (D19a) — no schema, no write on the auth path, and when companies
+demand queryable in-product audit the event shapes already exist. HIBP
+k-anonymity screening on register and password-change, with the minimum raised
+above 8 bytes; NIST 800-63B prefers breach screening to composition rules.
+*Rejected for the audit sink:* a `security_events` table, which would add a DB
+write to every **failed** login — exactly the traffic an attacker floods.
+
+**D20 — MFA/TOTP deferred.** `SessionIssuer` is already the correct seam to insert
+a second factor, so deferring costs nothing structurally. FEATURES.md Phase 4
+keeps it.
+
+## 4. Data model changes
+
+```sql
+-- One-time-claim marker (D21). NULL = handle is still system-generated and may be
+-- claimed once; non-NULL = frozen forever.
+ALTER TABLE users ADD COLUMN username_claimed_at timestamptz;
+
+-- Session metadata (D19).
+ALTER TABLE refresh_tokens ADD COLUMN user_agent  text;
+ALTER TABLE refresh_tokens ADD COLUMN created_ip  inet;
+ALTER TABLE refresh_tokens ADD COLUMN last_used_at timestamptz;
+
+-- REQUIRED by D7: the FK currently has no ondelete, so it defaults to NO ACTION
+-- and a hard DELETE of any user holding token rows fails on a FK violation.
+ALTER TABLE refresh_tokens DROP CONSTRAINT fk_refresh_tokens_user_id_users;
+ALTER TABLE refresh_tokens ADD  CONSTRAINT fk_refresh_tokens_user_id_users
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
+
+-- Drives the prune sweep (D9).
+CREATE INDEX ix_refresh_tokens_expires_at ON refresh_tokens(expires_at);
+
+-- Finds purge candidates without a full scan (D7).
+CREATE INDEX ix_users_deleted_at ON users(deleted_at) WHERE deleted_at IS NOT NULL;
+
+-- Holds handle reservations after the user row is gone (D13).
+CREATE TABLE retired_usernames (
+    username   varchar(50) PRIMARY KEY,
+    retired_at timestamptz NOT NULL DEFAULT now()
+);
+```
+
+**Uniqueness spans two tables.** A handle is available only if it is absent from
+*both* `users.username` and `retired_usernames`, and absent from the reserved list
+(§9). No single DB constraint expresses that, so the application checks all three
+and the two unique indexes remain the backstop for races — the same
+pre-check-plus-constraint-translation pattern `SqlAlchemyUserRepository` already
+uses.
+
+**System owner (D8).** A migration seeds one system user to be the detach target.
+It has `password_hash IS NULL`, so the existing `user.password_hash is None` branch
+in `AuthenticateUser` already makes it unauthenticatable. Its handle goes in the
+reserved list. The detach step is inert until `playbooks` exists (Phase 1), but the
+row is seeded now so the FK target is there when it does.
+
+## 5. Settings additions
+
+All via pydantic-settings, following the existing nested-`BaseSettings` shape.
+
+| Group | Keys |
+|---|---|
+| Redis | `REDIS_URL` (required once D5 is fail-closed) |
+| Throttle | `LOGIN_RATE_LIMIT_PER_IP`, `LOGIN_RATE_LIMIT_PER_ACCOUNT`, `REGISTER_RATE_LIMIT_PER_IP`, `REFRESH_RATE_LIMIT_PER_IP`, `RATE_LIMIT_BACKOFF_BASE_SECONDS`, `RATE_LIMIT_BACKOFF_MAX_SECONDS` |
+| Email | `EMAIL_BACKEND` (`smtp`\|`console`), `SMTP_HOST/PORT/USER/PASSWORD`, `EMAIL_FROM` |
+| Token TTLs | `EMAIL_VERIFICATION_TTL_SECONDS` (86400), `PASSWORD_RESET_TTL_SECONDS` (3600), `REACTIVATION_TTL_SECONDS` (86400), `REACTIVATION_SEND_COOLDOWN_SECONDS` (900) |
+| Lifecycle | `ACCOUNT_GRACE_PERIOD_DAYS` (30) |
+| JWT keyring | `JWT_KEYS` (`kid:secret` pairs), `JWT_ACTIVE_KID`; `JWT_SECRET_KEY` still accepted as a single-key ring |
+| Platform | `ALLOWED_HOSTS`, `ENABLE_API_DOCS` (default **false**), `MAX_REQUEST_BYTES`, `TRUSTED_PROXY_HOPS` |
+| Database | `POSTGRES_SSLMODE`; separate migrator credentials used only by Alembic |
+| Breach check | `HIBP_ENABLED`, `HIBP_TIMEOUT_SECONDS` |
+
+`SecuritySettings` keeps its "no default, crash on missing" discipline for
+signing material. The existing `_access_must_expire_before_refresh` validator
+stays; add one asserting the active `kid` is present in the ring.
+
+## 6. API surface
+
+**New**
+
+| Method | Path | Notes |
+|---|---|---|
+| `POST` | `/api/v1/auth/verify-email/request` | authenticated; 202; throttled |
+| `POST` | `/api/v1/auth/verify-email/confirm` | `{token}` → 204; stamps `email_verified_at` |
+| `POST` | `/api/v1/auth/password/forgot` | `{email}` → **always 202**, blind |
+| `POST` | `/api/v1/auth/password/reset` | `{token, new_password}` → 204; revokes all sessions |
+| `POST` | `/api/v1/auth/password/change` | authenticated, `{current_password, new_password}` → 204; revokes all sessions + denylists the presenting access token |
+| `POST` | `/api/v1/auth/reactivate/confirm` | `{token}` → 204; clears `deleted_at` |
+| `GET` | `/api/v1/auth/sessions` | authenticated; lists `jti`, UA, IP, issued/last-used |
+| `DELETE` | `/api/v1/auth/sessions/{jti}` | authenticated; ownership via `assert_can_access` |
+| `POST` | `/api/v1/users/me/deactivate` | authenticated, `{password}` → 204; revokes all sessions |
+| `POST` | `/api/v1/users/me/username` | authenticated; the **one-time claim** (D21); 409 once claimed |
+| `GET` | `/api/v1/users/{username}` | public projection: **username + join date only** — never email, never `email_verified_at` |
+
+**Changed**
+
+- `POST /auth/register` — `username` now required; sends verification mail; throttled per-IP; fail-closed on Redis down.
+- `POST /auth/login` — throttled on both axes; fail-closed; fires the D6 reactivation mail as a side effect.
+- `POST /auth/logout`, `/auth/logout-all` — additionally denylist the presenting access token (D17).
+
+### The D6 lookup, stated precisely
+
+`AuthenticateUser` continues to use the **active-only** `get_by_email` for the
+credential decision, so a deactivated user can never obtain a session. The
+reactivation side effect uses a **separate, side-effect-only** repository read
+that includes deactivated rows. This is why DESIGN §3's invariant must be
+reworded (§17): the guarantee is "no soft-deleted user may obtain a session", not
+"no query may ever see a soft-deleted row". The extra read happens only on the
+failure path, and the 401 response is byte-identical either way.
+
+## 7. Ports and adapters
+
+| Port (`application/common/ports/`) | Adapter (`infrastructure/`) |
+|---|---|
+| `rate_limiter.py` | `cache/redis_rate_limiter.py` |
+| `token_denylist.py` | `cache/redis_token_denylist.py` |
+| `one_time_token.py` (verification / reset / reactivation) | `cache/redis_one_time_token.py` |
+| `email_sender.py` *(exists)* | `email/smtp_email_sender.py` + `email/console_email_sender.py` for dev/test |
+| `breach_checker.py` | `external/hibp_breach_checker.py` |
+| `audit_log.py` | `logging/structured_audit_log.py` |
+| `clock.py` *(optional)* | — needed only if purge tests want injected time |
+
+New use cases in `application/users/use_cases/`: `request_email_verification`,
+`confirm_email_verification`, `request_password_reset`, `reset_password`,
+`change_password`, `deactivate_account`, `confirm_reactivation`, `list_sessions`,
+`revoke_session`, `claim_username`, `get_public_profile`. Purge and prune live in
+`application/jobs/`, with the CLI shim at `src/app/jobs/__main__.py`.
+
+Everything is wired explicitly in `core/di/providers.py`, matching the existing
+"construct by hand, don't introspect" note in that module.
+
+## 8. Redis keyspace
+
+```
+rl:login:ip:<ip>              sliding-window counter
+rl:login:acct:<email_sha256>  sliding-window counter
+rl:register:ip:<ip>           sliding-window counter
+rl:refresh:ip:<ip>            sliding-window counter
+bkoff:login:acct:<email_sha256>  next-allowed timestamp (progressive backoff)
+deny:at:<jti>                 access-token denylist; TTL = token's remaining life
+ott:verify:<token_sha256>     -> user_id
+ott:reset:<token_sha256>      -> user_id
+ott:react:<token_sha256>      -> user_id
+cool:react:<email_sha256>     reactivation send cooldown (D6)
+```
+
+Two rules, both load-bearing:
+
+- **Tokens are stored hashed.** Generate 32 bytes from `secrets.token_urlsafe`,
+  mail the plaintext, persist only `sha256`. A Redis dump then leaks no usable
+  token.
+- **Single-use is atomic.** Consume with `GETDEL`, never `GET` then `DEL` — the
+  same read-then-write hazard the refresh-token `revoke()` already avoids with a
+  conditional `UPDATE`.
+
+Email addresses are hashed in keys rather than embedded, so raw PII never lands
+in Redis keyspace or `MONITOR` output.
+
+## 9. Username policy
+
+**Pattern.** 3–50 chars, lowercase, starts and ends alphanumeric, no doubled
+separators:
+
+```
+^[a-z0-9](?:[a-z0-9]|[_-](?![_-]))*[a-z0-9]$
+```
+
+**Additional rejections:**
+- all-digit handles (`^\d+$`) — they collide with numeric-id style lookups.
+- anything in the reserved list.
+- present in `users.username` or `retired_usernames`.
+
+**Confusables.** Store a `confusable_skeleton` alongside the handle with a unique
+index, computed by a small, documented, tested mapping (`0↔o`, `1↔l↔i`, `5↔s`,
+`2↔z`). Deliberately **not** included: multi-character folds like `rn→m`, which
+reject too many legitimate names. Full UTS #39 is out of scope; the pattern is
+ASCII-only, so the entire non-ASCII homoglyph class is already excluded.
+
+**Reserved list** (protects both `/u/<name>` and every current or plausible root
+route): `admin`, `administrator`, `api`, `auth`, `login`, `logout`, `register`,
+`signup`, `signin`, `me`, `self`, `user`, `users`, `u`, `pull`, `playbook`,
+`playbooks`, `step`, `steps`, `health`, `healthz`, `status`, `docs`, `redoc`,
+`openapi`, `static`, `assets`, `public`, `settings`, `account`, `billing`,
+`pricing`, `support`, `help`, `about`, `terms`, `privacy`, `security`, `legal`,
+`blog`, `news`, `root`, `system`, `script-sh`, `scriptsh`, `official`, `staff`,
+`mod`, `moderator`, `null`, `undefined`, `true`, `false`, `new`, `edit`, `delete`,
+`create`, `search`, `explore`, `feed`, `notifications`, `messages`, `invite`,
+`oauth`, `callback`, `webhook`, `webhooks`, `cdn`, `img`, `images`, `css`, `js`,
+`favicon`, `robots`, `sitemap`, `well-known`.
+
+Keep it as a sorted frozenset in `domain/users/` with a test asserting every
+mounted route prefix appears in it — so adding a root route without reserving it
+fails CI rather than colliding with a live profile.
+
+## 10. Job runner
+
+`python -m src.app.jobs <command>`, sharing the app's DI container.
+
+**`purge-accounts`** — for each user with `deleted_at < now() - grace`, batched,
+one transaction per user:
+1. reassign public published versions to the system owner (inert pre-Phase-1);
+2. insert `username` into `retired_usernames` (D13);
+3. `DELETE` the user row — cascading `refresh_tokens` and private content.
+
+**`prune-tokens`** — delete `refresh_tokens` where
+`expires_at < now() - interval '7 days'`, batched. The seven-day tail preserves a
+short window for replay forensics; pruning to exactly `expires_at` would make an
+expired-token replay indistinguishable from an unknown token.
+
+Both wrap in `pg_try_advisory_lock` and **exit cleanly without running** if the
+lock is held, so overlapping triggers are safe. Both are idempotent, log counts as
+audit events, and are driven by injected time so tests don't sleep.
+
+## 11. Platform & HTTP hardening
+
+- **Security headers middleware** — HSTS (`max-age=31536000; includeSubDomains`,
+  emitted only when TLS terminates upstream), `X-Content-Type-Options: nosniff`,
+  `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, a minimal
+  `Permissions-Policy`, and `Content-Security-Policy: default-src 'none';
+  frame-ancestors 'none'` for API responses. **Note:** that CSP breaks Swagger UI,
+  so it must relax when `ENABLE_API_DOCS` is on.
+- **TrustedHostMiddleware** over `ALLOWED_HOSTS`.
+- **Request-id middleware** — accept an inbound `X-Request-ID` or mint one, bind
+  it to the logging context, echo it on the response. Every audit event carries it.
+- **Body-size limit** at `MAX_REQUEST_BYTES`. Traefik should also cap this; do
+  both, since the app must not depend on the proxy for its own safety.
+- **Docs gated** — `docs_url`, `redoc_url` and `openapi_url` all `None` unless
+  `ENABLE_API_DOCS`.
+- **Client IP resolution** — one shared utility that walks
+  `X-Forwarded-For` using `TRUSTED_PROXY_HOPS`, never trusting a
+  client-supplied value and never falling back to the socket peer. D4 needs it
+  now; `assert_can_pull` needs the identical function later, and DESIGN §7 already
+  calls misconfiguring this a footgun that "silently allows everyone".
+- **`sslmode`** on the database URL.
+
+## 12. Container & compose
+
+**Dockerfile** — real two-stage build:
+- `builder`: `uv sync --frozen --no-dev` into `/app/.venv`.
+- `runtime`: digest-pinned `python:3.14-slim`, `libpq5`, a non-root `app` user
+  (uid 10001), copy the venv and `src/` only, then `USER app`. No `uv` in the
+  runtime image. Pin the `uv` image by version **and** digest. Add `HEALTHCHECK`.
+
+**Compose**
+- `db` — stop publishing 5432 (a dev-only profile may bind `127.0.0.1:5432`),
+  `no-new-privileges`, `cap_drop: [ALL]` plus the caps Postgres genuinely needs
+  (`CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETGID`, `SETUID`), an init script creating
+  `monolith_app` with grants and `ALTER DEFAULT PRIVILEGES` (D16).
+- `api` — `read_only: true` with a `tmpfs` for `/tmp`, `cap_drop: [ALL]`,
+  `no-new-privileges`, `mem_limit`/`cpus`/`pids_limit`, healthcheck,
+  `restart: unless-stopped`.
+- `redis` — not published, password via secret. **Enable AOF**, because the
+  denylist (D17) losing state on restart silently un-revokes tokens for up to the
+  access TTL. One-time tokens are fine to lose — the user re-requests.
+- `migrator` — one-shot service running Alembic as `monolith_migrator`.
+- `traefik` — TLS termination plus explicit trusted-forwarded-headers config, which
+  is what makes §11's IP resolution trustworthy.
+- `secrets:` for JWT keys, both DB passwords, and the SMTP password (D15).
+- All images pinned by digest.
+
+**Two gotchas found while implementing this, both worth keeping:**
+
+- **Secret files must be `0644`, inside a `0700` directory.** Compose bind-mounts a
+  `file:`-backed secret with its *host* permissions, so `0600` owned by the developer's
+  uid is unreadable to a container running as uid 10001. The directory mode is what keeps
+  other host users out; the file mode only governs the container. `make secrets` enforces
+  both.
+- **Dropping `DAC_OVERRIDE` means even root cannot bypass file permissions.** This is the
+  point of dropping it, but it makes the two facts above interact: a root-user container
+  with `cap_drop: [ALL]` fails to read another uid's `0600` file *and* fails to write a
+  volume owned by a different user. Redis therefore keeps `CHOWN`/`DAC_OVERRIDE`/`SETGID`/
+  `SETUID` and runs through its own entrypoint, which chowns `/data` and then drops to the
+  `redis` user itself.
+
+## 13. Audit events
+
+Structured JSON to stdout (D19a), one shape per event, each carrying
+`request_id`, `client_ip`, `user_id` where known, and a UTC timestamp:
+
+`user.registered`, `user.login_succeeded`, `user.login_failed`,
+`user.login_throttled`, `email.verification_requested`, `email.verified`,
+`password.reset_requested`, `password.reset_completed`, `password.changed`,
+`session.refreshed`, `session.revoked`, `session.replay_detected`,
+`account.deactivated`, `account.reactivation_requested`, `account.reactivated`,
+`account.purged`, `username.claimed`.
+
+`session.replay_detected` replaces the current bare `logger.warning` in
+`RefreshSession._handle_failed_revocation` — which is the only reason
+`RefreshTokenReuseError` exists as a distinct type today.
+
+**Never logged:** passwords, raw tokens, token hashes, or full email addresses in
+event bodies (use the user id).
+
+## 14. Testing
+
+Weighted to boundaries and odd behaviour. Non-exhaustive, but these are required:
+
+**Throttle** — exactly at the limit, limit + 1, backoff growth across successive
+failures, window rollover, and Redis unreachable → 503 on `/login` and
+`/register` but 200 on `/refresh` (D5).
+
+**Reactivation (D6)** — the 401 body and headers are **identical** for unknown vs
+deactivated addresses; the cooldown suppresses a second send; a deactivated user
+with the *correct* password still cannot obtain a session.
+
+**Purge (D7–D9)** — a user holding unrevoked refresh tokens hard-deletes cleanly
+(the FK cascade — this fails today); the handle lands in `retired_usernames`;
+re-registering a retired handle 409s; running the job twice is idempotent; a held
+advisory lock makes it exit without acting.
+
+**Username (D10–D13, D21)** — reserved words rejected; `a--b`, `-ab`, `ab_`
+rejected; `12345` rejected; 2 and 51 chars rejected; confusable collision
+rejected; claim succeeds once then 409s; a route prefix missing from the reserved
+list fails the guard test.
+
+**Denylist (D17)** — a token is rejected immediately after logout, and the entry
+expires with the token's own remaining lifetime, not later.
+
+**Keyring (D18)** — a token signed with a retired `kid` still verifies during
+rollover; an unknown `kid` is rejected; a token with no `kid` is rejected;
+`JWT_SECRET_KEY` alone still produces a working single-key ring.
+
+**One-time tokens** — second use of a reset token 401s (atomic `GETDEL`); an
+expired token 401s; a successful reset revokes every session.
+
+**Verification (D2)** — `email_verified_at` stamps once and a second confirm does
+not re-stamp; capability gates actually deny while it is NULL.
+
+## 15. Implementation slices
+
+Ordered by dependency. `make check` must pass at every boundary.
+
+| # | Slice | Depends on |
+|---|---|---|
+| 1 | ✔ **Done** — Platform + container hardening (§11, §12) | — |
+| 2 | Redis, `RateLimiter`/`Cache` adapters, throttle, trusted client IP, fail-closed policy | 1 |
+| 3 | JWT keyring (`kid`) + access-token denylist | 2 |
+| 4 | Email adapter + verification + password reset + change-password | 2 |
+| 5 | Username policy, mandatory at signup, one-time claim, reserved list, `retired_usernames`, public profile endpoint | — |
+| 6 | Account lifecycle: deactivate, reactivation-by-email, system-user seed | 4, 5 |
+| 7 | Job runner: purge + token prune + advisory lock | 6 |
+| 8 | Session metadata + list/revoke | 3 |
+| 9 | Audit events + request-id + breach screening | 1 |
+| 10 | Doc amendments (§17) | all |
+
+Slice 1 is deliberately first and domain-free: it is the largest security win per
+line changed, and it can ship while the rest is still being designed.
+
+## 16. Flagged — not yet decided
+
+1. **`MAX_EMAIL_LENGTH = 70`** (and `varchar(70)`, pinned in DESIGN §3) rejects
+   legitimate addresses; RFC 5321 permits 254. Recommend raising to 254. Left
+   alone pending a call, because it is a documented decision rather than an
+   oversight.
+2. **CI security gates** — recommend `pip-audit`, `bandit`, `gitleaks` and
+   `trivy`, blocking on PRs except `trivy` (advisory initially). Confirm whether
+   all four should start advisory.
+3. **Redis AOF** for denylist durability (§12) — accepted as recommended, but it
+   is a real durability/latency trade worth an explicit nod.
+
+## 17. Amendments required to the other docs
+
+**`DESIGN.md`**
+- **§3** — reword the soft-delete invariant. Current text ("every user read must
+  filter `deleted_at IS NULL`") is contradicted by D6, which needs one
+  side-effect-only read that sees deactivated rows. The real guarantee is **"no
+  soft-deleted user may obtain a session."**
+- **§3** — add `users.username_claimed_at`, the three `refresh_tokens` metadata
+  columns, `ON DELETE CASCADE` on `refresh_tokens.user_id`, the two new indexes,
+  and the `retired_usernames` table. Record that handle availability spans two
+  tables plus the reserved list.
+- **§3** — the "`UNIQUE(email)` + `deleted_at` means an admin hard-delete is
+  required" note is now resolved by D7: the purge job frees the address after the
+  grace period.
+- **§7** — delete the "**Not yet, by decision**" paragraph. Both items it defers
+  (login/refresh throttling, access-token revocation) now ship, per D4 and D17.
+- **§7** — the blind-registration note ("waits for the email adapter") is now
+  settled by D3: it stays 409 permanently, because D2 forecloses blindness.
+- **§7** — add the keyring/`kid` rotation model (D18), the D6 reactivation flow,
+  the D15 secrets mechanism, and the D16 role split.
+- **§7** — record D14 explicitly, including *why* subdomains would not have
+  required a CSRF token.
+- **§11** — resolve "GDPR erasure over shared immutable CAS rows" with D7+D8.
+  Keep the orphan-step GC item open; it is genuinely still open.
+
+**`FEATURES.md`**
+- Phase 1 — the JWT-sessions entry's "**Shipped without login throttling** and
+  without access-token revocation" caveat is retired.
+- Phase 3 — email OTP no longer "owns" the password throttle and the denylist;
+  both move earlier. Add the account-lifecycle and username/profile work as
+  🎯 MVP items with their dependencies.
+- Phase 4 — MFA/TOTP stays, with a note that `SessionIssuer` is the seam (D20).
