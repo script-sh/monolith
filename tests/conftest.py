@@ -10,8 +10,9 @@ from alembic import command
 from alembic.config import Config
 from pydantic import SecretStr
 from testcontainers.postgres import PostgresContainer
+from testcontainers.redis import RedisContainer
 
-from src.app.core.config.settings import DatabaseSettings, Settings
+from src.app.core.config.settings import DatabaseSettings, RedisSettings, Settings
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -30,7 +31,13 @@ def alembic_config(url: str) -> Config:
     return config
 
 
-def settings_for(url: str, *, secure_cookies: bool = True) -> Settings:
+def settings_for(
+    url: str,
+    *,
+    secure_cookies: bool = True,
+    redis_host: str = "localhost",
+    redis_port: int = 6379,
+) -> Settings:
     """Rebuilt from the container URL, since testcontainers picks a random host port."""
     _, _, credentials_and_host = url.partition("://")
     credentials, _, host_and_db = credentials_and_host.partition("@")
@@ -50,6 +57,7 @@ def settings_for(url: str, *, secure_cookies: bool = True) -> Settings:
             POSTGRES_PASSWORD=SecretStr(password),
             POSTGRES_DB=database,
         ),
+        redis=RedisSettings(_env_file=None, REDIS_HOST=redis_host, REDIS_PORT=redis_port),
     )
 
 
@@ -63,3 +71,9 @@ def postgres_url() -> Iterator[str]:
 def migrated_url(postgres_url: str) -> str:
     command.upgrade(alembic_config(postgres_url), "head")
     return postgres_url
+
+
+@pytest.fixture(scope="session")
+def redis_endpoint() -> Iterator[tuple[str, int]]:
+    with RedisContainer("redis:8-alpine") as container:
+        yield container.get_container_host_ip(), int(container.get_exposed_port(6379))
