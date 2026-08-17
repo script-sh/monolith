@@ -53,6 +53,55 @@ class DatabaseSettings(BaseSettings):
         )
 
 
+class RedisSettings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
+
+    host: str = Field(default="localhost", alias="REDIS_HOST")
+    port: int = Field(default=6379, alias="REDIS_PORT")
+    password: SecretStr | None = Field(default=None, alias="REDIS_PASSWORD")
+    db: int = Field(default=0, alias="REDIS_DB", ge=0)
+    ssl: bool = Field(default=False, alias="REDIS_SSL")
+
+    @property
+    def url(self) -> str:
+        scheme = "rediss" if self.ssl else "redis"
+        credentials = (
+            f":{quote(self.password.get_secret_value(), safe='')}@" if self.password else ""
+        )
+        return f"{scheme}://{credentials}{self.host}:{self.port}/{self.db}"
+
+
+class ThrottleSettings(BaseSettings):
+    """Per-IP windows bound spray; the per-account counter bounds stuffing against one
+    address. Backoff rather than lockout, so knowing an address cannot lock its owner out."""
+
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
+
+    login_per_ip: int = Field(default=20, alias="LOGIN_RATE_LIMIT_PER_IP", gt=0)
+    login_window_seconds: int = Field(default=900, alias="LOGIN_RATE_LIMIT_WINDOW_SECONDS", gt=0)
+    login_max_account_failures: int = Field(default=5, alias="LOGIN_MAX_ACCOUNT_FAILURES", gt=0)
+    login_backoff_base_seconds: int = Field(default=1, alias="LOGIN_BACKOFF_BASE_SECONDS", gt=0)
+    login_backoff_max_seconds: int = Field(default=900, alias="LOGIN_BACKOFF_MAX_SECONDS", gt=0)
+    register_per_ip: int = Field(default=5, alias="REGISTER_RATE_LIMIT_PER_IP", gt=0)
+    register_window_seconds: int = Field(
+        default=3600, alias="REGISTER_RATE_LIMIT_WINDOW_SECONDS", gt=0
+    )
+    refresh_per_ip: int = Field(default=60, alias="REFRESH_RATE_LIMIT_PER_IP", gt=0)
+    refresh_window_seconds: int = Field(
+        default=900, alias="REFRESH_RATE_LIMIT_WINDOW_SECONDS", gt=0
+    )
+
+    @model_validator(mode="after")
+    def _backoff_must_not_exceed_its_cap(self) -> Self:
+        if self.login_backoff_base_seconds > self.login_backoff_max_seconds:
+            raise ValueError(
+                "LOGIN_BACKOFF_BASE_SECONDS must not exceed LOGIN_BACKOFF_MAX_SECONDS, "
+                "or the very first penalty would already be capped and backoff would be "
+                "a fixed delay rather than progressive."
+            )
+        return self
+
+
 class SecuritySettings(BaseSettings):
     """JWT_SECRET_KEY has no default: a missing secret must crash startup, not fall back."""
 
@@ -145,9 +194,11 @@ class Settings(BaseSettings):
 
     backend_port: int = Field(default=8000, alias="BACKEND_PORT")
     database: DatabaseSettings = Field(default_factory=DatabaseSettings)
+    redis: RedisSettings = Field(default_factory=RedisSettings)
     security: SecuritySettings = Field(default_factory=SecuritySettings)
     cookies: CookieSettings = Field(default_factory=CookieSettings)
     platform: PlatformSettings = Field(default_factory=PlatformSettings)
+    throttle: ThrottleSettings = Field(default_factory=ThrottleSettings)
 
 
 @lru_cache(maxsize=1)

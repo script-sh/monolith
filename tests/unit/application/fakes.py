@@ -9,7 +9,13 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
+from src.app.application.common.ports.cache import Cache, CacheUnavailableError
 from src.app.application.common.ports.password_hasher import PasswordHasher
+from src.app.application.common.ports.rate_limiter import (
+    RateLimitDecision,
+    RateLimiter,
+    RateLimiterUnavailableError,
+)
 from src.app.application.common.ports.unit_of_work import UnitOfWork
 from src.app.domain.users.errors.user_errors import (
     EmailAlreadyTakenError,
@@ -118,3 +124,60 @@ class FakeUnitOfWork(UnitOfWork):
 
     async def rollback(self) -> None:
         self.rollbacks += 1
+
+
+class FakeCache(Cache):
+    """Set `unavailable` to make every call raise, which is how the fail-closed and
+    best-effort paths are exercised without a real Redis."""
+
+    def __init__(self) -> None:
+        self.values: dict[str, str] = {}
+        self.expiries: dict[str, int] = {}
+        self.unavailable = False
+
+    def _guard(self) -> None:
+        if self.unavailable:
+            raise CacheUnavailableError("fake cache is unavailable")
+
+    async def get(self, key: str) -> str | None:
+        self._guard()
+        return self.values.get(key)
+
+    async def set(self, key: str, value: str, ttl_seconds: int) -> None:
+        self._guard()
+        self.values[key] = value
+        self.expiries[key] = ttl_seconds
+
+    async def increment(self, key: str, ttl_seconds: int) -> int:
+        self._guard()
+        count = int(self.values.get(key, "0")) + 1
+        self.values[key] = str(count)
+        if count == 1:
+            self.expiries[key] = ttl_seconds
+        return count
+
+    async def ttl(self, key: str) -> int | None:
+        self._guard()
+        return self.expiries.get(key)
+
+    async def delete(self, *keys: str) -> None:
+        self._guard()
+        for key in keys:
+            self.values.pop(key, None)
+            self.expiries.pop(key, None)
+
+
+class FakeRateLimiter(RateLimiter):
+    def __init__(self) -> None:
+        self.hits: dict[str, int] = {}
+        self.unavailable = False
+        self.retry_after_seconds = 42
+
+    async def consume(self, key: str, *, limit: int, window_seconds: int) -> RateLimitDecision:
+        if self.unavailable:
+            raise RateLimiterUnavailableError("fake limiter is unavailable")
+        used = self.hits.get(key, 0)
+        if used >= limit:
+            return RateLimitDecision(allowed=False, retry_after_seconds=self.retry_after_seconds)
+        self.hits[key] = used + 1
+        return RateLimitDecision(allowed=True, retry_after_seconds=0)

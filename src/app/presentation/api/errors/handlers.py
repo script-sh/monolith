@@ -9,6 +9,8 @@ from src.app.core.errors.base import (
     ConflictError,
     ForbiddenError,
     NotFoundError,
+    ServiceUnavailableError,
+    TooManyRequestsError,
     UnauthorizedError,
     ValidationError,
 )
@@ -22,6 +24,8 @@ _STATUS_BY_ERROR: list[tuple[type[AppError], int]] = [
     (ValidationError, 422),
     (UnauthorizedError, 401),
     (ForbiddenError, 403),
+    (TooManyRequestsError, 429),
+    (ServiceUnavailableError, 503),
 ]
 
 
@@ -32,14 +36,22 @@ def _status_for(error: AppError) -> int:
     return 500
 
 
+def _headers_for(error: AppError, status_code: int) -> dict[str, str] | None:
+    # RFC 9110 requires this on a 401, and it is what tells a client to authenticate.
+    if status_code == 401:
+        return {"WWW-Authenticate": "Bearer"}
+    if isinstance(error, TooManyRequestsError):
+        return {"Retry-After": str(error.retry_after_seconds)}
+    return None
+
+
 async def _handle_app_error(request: Request, exc: Exception) -> JSONResponse:
     error = exc if isinstance(exc, AppError) else AppError(str(exc))
     status_code = _status_for(error)
     return JSONResponse(
         status_code=status_code,
         content={"error": {"code": error.code, "message": error.message}},
-        # RFC 9110 requires this on a 401, and it is what tells a client to authenticate.
-        headers={"WWW-Authenticate": "Bearer"} if status_code == 401 else None,
+        headers=_headers_for(error, status_code),
     )
 
 

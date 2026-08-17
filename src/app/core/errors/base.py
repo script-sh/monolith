@@ -27,3 +27,15 @@ class UnauthorizedError(AppError):
 
 class ForbiddenError(AppError):
     code = "forbidden"
+
+
+class TooManyRequestsError(AppError):
+    code = "too_many_requests"
+
+    def __init__(self, message: str, retry_after_seconds: int) -> None:
+        super().__init__(message)
+        self.retry_after_seconds = retry_after_seconds
+
+
+class ServiceUnavailableError(AppError):
+    code = "service_unavailable"

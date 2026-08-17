@@ -9,8 +9,10 @@ from src.app.core.config.settings import (
     CookieSettings,
     DatabaseSettings,
     PlatformSettings,
+    RedisSettings,
     SecuritySettings,
     Settings,
+    ThrottleSettings,
 )
 
 VALID_SECRET = "x" * 32
@@ -208,3 +210,42 @@ def test_a_negative_proxy_hop_count_is_rejected(hops: str) -> None:
 def test_a_non_positive_body_limit_is_rejected(size: str) -> None:
     with pytest.raises(ValidationError):
         PlatformSettings(_env_file=None, MAX_REQUEST_BYTES=size)
+
+
+def test_the_redis_url_has_no_credentials_when_no_password_is_set() -> None:
+    redis = RedisSettings(_env_file=None, REDIS_HOST="cache", REDIS_PORT=6380, REDIS_DB=2)
+
+    assert redis.url == "redis://cache:6380/2"
+
+
+def test_the_redis_password_is_percent_encoded() -> None:
+    redis = RedisSettings(_env_file=None, REDIS_PASSWORD=SecretStr("p@ss/w:rd"))
+
+    assert "://:p%40ss%2Fw%3Ard@localhost:6379/0" in redis.url
+
+
+def test_redis_tls_switches_the_scheme() -> None:
+    assert RedisSettings(_env_file=None, REDIS_SSL=True).url.startswith("rediss://")
+
+
+def test_a_backoff_base_above_its_cap_is_rejected() -> None:
+    """Otherwise the first penalty is already capped and backoff is a fixed delay."""
+    with pytest.raises(ValidationError, match="must not exceed"):
+        ThrottleSettings(
+            _env_file=None, LOGIN_BACKOFF_BASE_SECONDS=60, LOGIN_BACKOFF_MAX_SECONDS=10
+        )
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "LOGIN_RATE_LIMIT_PER_IP",
+        "LOGIN_MAX_ACCOUNT_FAILURES",
+        "REGISTER_RATE_LIMIT_PER_IP",
+        "REFRESH_RATE_LIMIT_PER_IP",
+    ],
+)
+def test_a_limit_of_zero_is_rejected(field: str) -> None:
+    """A zero limit would lock everyone out rather than reading as 'unlimited'."""
+    with pytest.raises(ValidationError):
+        ThrottleSettings.model_validate({field: 0})
