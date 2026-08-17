@@ -546,7 +546,7 @@ Ordered by dependency. `make check` must pass at every boundary.
 | # | Slice | Depends on |
 |---|---|---|
 | 1 | ✔ **Done** — Platform + container hardening (§11, §12) | — |
-| 2 | Redis, `RateLimiter`/`Cache` adapters, throttle, trusted client IP, fail-closed policy | 1 |
+| 2 | ✔ **Done** — Redis, `RateLimiter`/`Cache` adapters, throttle, fail-closed policy | 1 |
 | 3 | JWT keyring (`kid`) + access-token denylist | 2 |
 | 4 | Email adapter + verification + password reset + change-password | 2 |
 | 5 | Username policy, mandatory at signup, one-time claim, reserved list, `retired_usernames`, public profile endpoint | — |
@@ -558,6 +558,27 @@ Ordered by dependency. `make check` must pass at every boundary.
 
 Slice 1 is deliberately first and domain-free: it is the largest security win per
 line changed, and it can ship while the rest is still being designed.
+
+### Notes from implementing the throttle (slice 2)
+
+- **The policy lives in the use cases**, with `client_ip` passed down from
+  `resolve_client_ip`. A route dependency was rejected: it runs before the handler, so it
+  cannot see whether the password was wrong, which is what progressive backoff needs.
+  Splitting check from record would also mean two places deriving the same key.
+- **Keys use the normalized `Email`**, hashed. Keying on the raw request string would let
+  `A@B.com` and `a@b.com` occupy separate buckets and defeat the per-account limit.
+- **Failures are recorded for addresses that do not exist.** If only real accounts
+  accumulated failures, reaching a 429 would prove an address was registered — an
+  enumeration oracle in exactly the place `verify_dummy()` exists to close.
+- **`resolve_client_ip` returning `None` means two different things.** With no proxy
+  configured it is a missing socket peer (a test transport), so the IP dimension is
+  skipped; with `TRUSTED_PROXY_HOPS > 0` the configured proxy always sets the header, so
+  its absence is a misconfiguration and the request is refused. Treating them alike would
+  either break local runs or silently disable the limit in production.
+- **Sorted-set members carry a random suffix.** Two hits in the same millisecond would
+  otherwise collapse onto one member and the second would go uncounted.
+- **`increment` sets its TTL on first write only.** Extending it on every hit would let a
+  steady stream of attempts keep a block alive indefinitely.
 
 ## 16. Flagged — not yet decided
 
