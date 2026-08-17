@@ -3,11 +3,14 @@ from __future__ import annotations
 import pytest
 from pydantic import SecretStr
 
+from src.app.application.users.services.auth_throttle import AuthThrottle
 from src.app.application.users.services.session_issuer import SessionIssuer
-from src.app.core.config.settings import SecuritySettings
+from src.app.core.config.settings import SecuritySettings, ThrottleSettings
 from src.app.infrastructure.security.jwt_provider import JwtTokenService
 from tests.unit.application.fakes import (
+    FakeCache,
     FakePasswordHasher,
+    FakeRateLimiter,
     FakeRefreshTokenRepository,
     FakeUnitOfWork,
     FakeUserRepository,
@@ -43,3 +46,26 @@ def tokens() -> JwtTokenService:
 @pytest.fixture
 def sessions(tokens: JwtTokenService, refresh_tokens: FakeRefreshTokenRepository) -> SessionIssuer:
     return SessionIssuer(tokens, refresh_tokens)
+
+
+@pytest.fixture
+def cache() -> FakeCache:
+    return FakeCache()
+
+
+@pytest.fixture
+def limiter() -> FakeRateLimiter:
+    return FakeRateLimiter()
+
+
+@pytest.fixture
+def throttle_settings() -> ThrottleSettings:
+    return ThrottleSettings(_env_file=None)
+
+
+@pytest.fixture
+def throttle(
+    limiter: FakeRateLimiter, cache: FakeCache, throttle_settings: ThrottleSettings
+) -> AuthThrottle:
+    """The real policy over fakes, so the use-case tests exercise genuine throttling."""
+    return AuthThrottle(limiter, cache, throttle_settings, require_client_ip=False)
