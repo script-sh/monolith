@@ -12,6 +12,7 @@ from src.app.domain.users.errors.user_errors import (
 from src.app.domain.users.value_objects.user_id import UserId
 
 if TYPE_CHECKING:
+    from src.app.application.users.services.auth_throttle import AuthThrottle
     from src.app.application.users.services.session_issuer import SessionIssuer
     from src.app.infrastructure.security.jwt_provider import JwtTokenService
     from tests.unit.application.fakes import FakeRefreshTokenRepository, FakeUnitOfWork
@@ -24,9 +25,10 @@ def refresh(
     tokens: JwtTokenService,
     refresh_tokens: FakeRefreshTokenRepository,
     sessions: SessionIssuer,
+    throttle: AuthThrottle,
     unit_of_work: FakeUnitOfWork,
 ) -> RefreshSession:
-    return RefreshSession(tokens, refresh_tokens, sessions, unit_of_work)
+    return RefreshSession(tokens, refresh_tokens, sessions, throttle, unit_of_work)
 
 
 async def test_it_returns_a_new_pair(refresh: RefreshSession, sessions: SessionIssuer) -> None:

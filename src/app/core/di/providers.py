@@ -9,6 +9,7 @@ module may import its own types.
 from collections.abc import AsyncIterator
 
 from dishka import Provider, Scope, from_context, provide
+from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -16,9 +17,12 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+from src.app.application.common.ports.cache import Cache
 from src.app.application.common.ports.password_hasher import PasswordHasher
+from src.app.application.common.ports.rate_limiter import RateLimiter
 from src.app.application.common.ports.token_service import TokenService
 from src.app.application.common.ports.unit_of_work import UnitOfWork
+from src.app.application.users.services.auth_throttle import AuthThrottle
 from src.app.application.users.services.session_issuer import SessionIssuer
 from src.app.application.users.use_cases.authenticate_user import AuthenticateUser
 from src.app.application.users.use_cases.get_user import GetUser
@@ -29,6 +33,8 @@ from src.app.application.users.use_cases.register_user import RegisterUser
 from src.app.core.config.settings import Settings
 from src.app.domain.users.repositories.refresh_token_repository import RefreshTokenRepository
 from src.app.domain.users.repositories.user_repository import UserRepository
+from src.app.infrastructure.cache.redis_cache import RedisCache
+from src.app.infrastructure.cache.redis_rate_limiter import RedisRateLimiter
 from src.app.infrastructure.persistence.sqlalchemy.repositories.refresh_token_repository import (
     SqlAlchemyRefreshTokenRepository,
 )
@@ -64,6 +70,31 @@ class AppProvider(Provider):
     @provide
     def token_service(self, settings: Settings) -> TokenService:
         return JwtTokenService(settings.security)
+
+    @provide
+    async def redis_client(self, settings: Settings) -> AsyncIterator[Redis]:
+        """decode_responses so the cache port can deal in str; the pool lives and dies with
+        the container, exactly as the database engine does."""
+        created: Redis = Redis.from_url(settings.redis.url, decode_responses=True)
+        yield created
+        await created.aclose()
+
+    @provide
+    def cache(self, client: Redis) -> Cache:
+        return RedisCache(client)
+
+    @provide
+    def rate_limiter(self, client: Redis) -> RateLimiter:
+        return RedisRateLimiter(client)
+
+    @provide
+    def auth_throttle(self, limiter: RateLimiter, cache: Cache, settings: Settings) -> AuthThrottle:
+        return AuthThrottle(
+            limiter,
+            cache,
+            settings.throttle,
+            require_client_ip=settings.platform.trusted_proxy_hops > 0,
+        )
 
 
 class RequestProvider(Provider):
@@ -102,9 +133,10 @@ class RequestProvider(Provider):
         users: UserRepository,
         hasher: PasswordHasher,
         sessions: SessionIssuer,
+        throttle: AuthThrottle,
         unit_of_work: UnitOfWork,
     ) -> RegisterUser:
-        return RegisterUser(users, hasher, sessions, unit_of_work)
+        return RegisterUser(users, hasher, sessions, throttle, unit_of_work)
 
     @provide
     def authenticate_user(
@@ -112,9 +144,10 @@ class RequestProvider(Provider):
         users: UserRepository,
         hasher: PasswordHasher,
         sessions: SessionIssuer,
+        throttle: AuthThrottle,
         unit_of_work: UnitOfWork,
     ) -> AuthenticateUser:
-        return AuthenticateUser(users, hasher, sessions, unit_of_work)
+        return AuthenticateUser(users, hasher, sessions, throttle, unit_of_work)
 
     @provide
     def refresh_session(
@@ -122,9 +155,10 @@ class RequestProvider(Provider):
         tokens: TokenService,
         refresh_tokens: RefreshTokenRepository,
         sessions: SessionIssuer,
+        throttle: AuthThrottle,
         unit_of_work: UnitOfWork,
     ) -> RefreshSession:
-        return RefreshSession(tokens, refresh_tokens, sessions, unit_of_work)
+        return RefreshSession(tokens, refresh_tokens, sessions, throttle, unit_of_work)
 
     @provide
     def logout(

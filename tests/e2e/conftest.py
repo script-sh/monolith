@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 
 import httpx
 import pytest
+from redis import Redis
 from sqlalchemy import create_engine, text
 
 from src.app.bootstrap import create_app
@@ -16,14 +17,24 @@ if TYPE_CHECKING:
 
 
 @pytest.fixture
-def app(migrated_url: str) -> FastAPI:
+def app(migrated_url: str, redis_endpoint: tuple[str, int]) -> FastAPI:
+    """Redis is flushed alongside the tables. Throttle state that survived between tests
+    would make whichever login test ran sixth fail, intermittently and confusingly."""
     engine = create_engine(migrated_url)
     try:
         with engine.begin() as connection:
             connection.execute(text("TRUNCATE refresh_tokens, users RESTART IDENTITY CASCADE"))
     finally:
         engine.dispose()
-    return create_app(settings_for(migrated_url))
+
+    host, port = redis_endpoint
+    cache = Redis(host=host, port=port)
+    try:
+        cache.flushdb()
+    finally:
+        cache.close()
+
+    return create_app(settings_for(migrated_url, redis_host=host, redis_port=port))
 
 
 @pytest.fixture

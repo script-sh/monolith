@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from src.app.application.common.ports.password_hasher import PasswordHasher
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.application.users.dto.session_dto import SessionDTO
+    from src.app.application.users.services.auth_throttle import AuthThrottle
     from src.app.application.users.services.session_issuer import SessionIssuer
     from src.app.domain.users.repositories.user_repository import UserRepository
 
@@ -25,14 +26,26 @@ class RegisterUser:
         users: UserRepository,
         hasher: PasswordHasher,
         sessions: SessionIssuer,
+        throttle: AuthThrottle,
         unit_of_work: UnitOfWork,
     ) -> None:
         self._users = users
         self._hasher = hasher
         self._sessions = sessions
+        self._throttle = throttle
         self._unit_of_work = unit_of_work
 
-    async def execute(self, email: str, password: str, username: str | None = None) -> SessionDTO:
+    async def execute(
+        self,
+        email: str,
+        password: str,
+        username: str | None = None,
+        *,
+        client_ip: str | None = None,
+    ) -> SessionDTO:
+        # First, so an unauthenticated caller cannot spend bcrypt time without a budget.
+        await self._throttle.check_register(client_ip=client_ip)
+
         parsed_email = Email(email)
         parsed_username = Username(username) if username else None
         raw_password = RawPassword(password)

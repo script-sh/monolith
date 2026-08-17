@@ -14,44 +14,58 @@ if TYPE_CHECKING:
     from src.app.application.common.ports.password_hasher import PasswordHasher
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.application.users.dto.session_dto import SessionDTO
+    from src.app.application.users.services.auth_throttle import AuthThrottle
     from src.app.application.users.services.session_issuer import SessionIssuer
     from src.app.domain.users.repositories.user_repository import UserRepository
 
 
 class AuthenticateUser:
     """Enumeration-blind: an unknown address, a malformed one, an account with no
-    password and a wrong password all cost a hash verification and raise the same error."""
+    password and a wrong password all cost a hash verification and raise the same error.
+
+    Failures are recorded for addresses that do not exist as well, or the eventual 429
+    would reveal which ones do."""
 
     def __init__(
         self,
         users: UserRepository,
         hasher: PasswordHasher,
         sessions: SessionIssuer,
+        throttle: AuthThrottle,
         unit_of_work: UnitOfWork,
     ) -> None:
         self._users = users
         self._hasher = hasher
         self._sessions = sessions
+        self._throttle = throttle
         self._unit_of_work = unit_of_work
 
-    async def execute(self, email: str, password: str) -> SessionDTO:
+    async def execute(
+        self, email: str, password: str, *, client_ip: str | None = None
+    ) -> SessionDTO:
         try:
             parsed_email = Email(email)
             raw_password = RawPassword(password)
         except (InvalidEmailError, WeakPasswordError) as exc:
             # Rejecting these as 422 would reveal which inputs are even worth trying.
+            await self._throttle.check_login(client_ip=client_ip, email=None)
             await self._hasher.verify_dummy()
             raise InvalidCredentialsError from exc
+
+        await self._throttle.check_login(client_ip=client_ip, email=parsed_email)
 
         user = await self._users.get_by_email(parsed_email)
         if user is None or user.password_hash is None:
             await self._hasher.verify_dummy()
+            await self._throttle.record_login_failure(email=parsed_email)
             raise InvalidCredentialsError
 
         if not await self._hasher.verify(raw_password, user.password_hash):
+            await self._throttle.record_login_failure(email=parsed_email)
             raise InvalidCredentialsError
 
         assert user.id is not None
+        await self._throttle.clear_login_failures(email=parsed_email)
         session = await self._sessions.issue(user.id)
         await self._unit_of_work.commit()
         return session

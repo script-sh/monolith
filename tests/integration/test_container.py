@@ -8,7 +8,9 @@ import pytest
 from dishka import Scope
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from src.app.application.common.ports.cache import Cache
 from src.app.application.common.ports.password_hasher import PasswordHasher
+from src.app.application.common.ports.rate_limiter import RateLimiter
 from src.app.application.common.ports.token_service import TokenService
 from src.app.application.common.ports.unit_of_work import UnitOfWork
 from src.app.application.users.use_cases.authenticate_user import AuthenticateUser
@@ -40,8 +42,11 @@ USE_CASES = [
 
 
 @pytest.fixture
-async def container(migrated_url: str) -> AsyncIterator[AsyncContainer]:
-    built = make_container(settings_for(migrated_url))
+async def container(
+    migrated_url: str, redis_endpoint: tuple[str, int]
+) -> AsyncIterator[AsyncContainer]:
+    host, port = redis_endpoint
+    built = make_container(settings_for(migrated_url, redis_host=host, redis_port=port))
     try:
         yield built
     finally:
@@ -61,6 +66,8 @@ async def test_the_ports_resolve_to_their_adapters(container: AsyncContainer) ->
         assert isinstance(await request_scope.get(UnitOfWork), UnitOfWork)
         assert isinstance(await request_scope.get(PasswordHasher), PasswordHasher)
         assert isinstance(await request_scope.get(TokenService), TokenService)
+        assert isinstance(await request_scope.get(Cache), Cache)
+        assert isinstance(await request_scope.get(RateLimiter), RateLimiter)
 
 
 async def test_one_request_shares_a_single_session(container: AsyncContainer) -> None:

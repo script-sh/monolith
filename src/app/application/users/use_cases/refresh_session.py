@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from src.app.application.common.ports.token_service import TokenService
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.application.users.dto.session_dto import SessionDTO
+    from src.app.application.users.services.auth_throttle import AuthThrottle
     from src.app.application.users.services.session_issuer import SessionIssuer
     from src.app.domain.users.repositories.refresh_token_repository import (
         RefreshTokenRepository,
@@ -28,14 +29,17 @@ class RefreshSession:
         tokens: TokenService,
         refresh_tokens: RefreshTokenRepository,
         sessions: SessionIssuer,
+        throttle: AuthThrottle,
         unit_of_work: UnitOfWork,
     ) -> None:
         self._tokens = tokens
         self._refresh_tokens = refresh_tokens
         self._sessions = sessions
+        self._throttle = throttle
         self._unit_of_work = unit_of_work
 
-    async def execute(self, refresh_token: str) -> SessionDTO:
+    async def execute(self, refresh_token: str, *, client_ip: str | None = None) -> SessionDTO:
+        await self._throttle.check_refresh(client_ip=client_ip)
         claims = self._tokens.decode_refresh(refresh_token)
 
         if not await self._refresh_tokens.revoke(claims.jti):
