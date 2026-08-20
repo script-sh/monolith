@@ -520,6 +520,23 @@ adapter (config-only change, thanks to the port) to a transactional provider
 **SPF/DKIM/DMARC**. Because OTP puts email on the login critical path,
 deliverability is a hard requirement, not a nicety.
 
+### Implemented endpoints (identity)
+
+`/auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout`, `/auth/logout-all`,
+`/auth/verify-email/request`, `/auth/verify-email/confirm`, `/auth/password/forgot`,
+`/auth/password/reset`, `/auth/password/change`, `/users/me`. The frontend-facing contract
+for these is [`FRONTEND_INTEGRATION.md`](./FRONTEND_INTEGRATION.md).
+
+One-time links (verification, reset) live in Redis as a **sha256 of the token** and are
+consumed with `GETDEL`, so a link cannot be redeemed twice and a dump of the store yields
+nothing usable. Purposes are namespaced: a verification link cannot set a password.
+
+**Access-token revocation has two granularities.** Logout denylists the presented token by
+`jti`. A password reset or change cannot — a reset arrives unauthenticated, so there is no
+`jti` in hand — and instead records a **per-user cutoff**: every access token issued before
+that moment is refused for one access lifetime. Without it a reset would leave alive the
+very session it was meant to lock out.
+
 ### Account lifecycle — deactivate, then purge
 
 **Deleting an account is a deactivation followed by a scheduled hard delete.**
@@ -584,9 +601,10 @@ state.
   count. Throttling needs it now and `assert_can_pull` needs the identical function
   later — misconfiguring it silently allows everyone, so there must be exactly one
   implementation.
-- **Auth events are emitted as structured JSON** (login success/failure, throttle,
-  replay, password change, deactivation, reactivation, purge). Never log passwords,
-  raw tokens, or token hashes.
+- **Auth events are logged** (login success/failure, throttle, replay, password change)
+  and every line carries the request id. Never log passwords, raw tokens, or token hashes.
+  Emitting them as **structured JSON** is specified but **not yet built** — see
+  `AUTH_HARDENING.md` D19a and its slice 9.
 
 **Authorization — one policy, from day one.** Route **every** access decision
 through a single policy function (e.g. `assert_can_access_playbook(actor, pb)`)

@@ -54,26 +54,27 @@ Everything downstream needs users, the CAS, and the versioning spine.
   revokes every session for that user. The original "shipped without throttling or
   access-token revocation" caveat is retired — both are now specified in
   `AUTH_HARDENING.md` and land in Phase 1b below._
+
 ### Phase 1b — Auth & security hardening 🎯
 
 Closes the gaps left by the password baseline. Full contract:
-[`AUTH_HARDENING.md`](./AUTH_HARDENING.md) (decisions **D1–D21**). Slice 1 is
-domain-free and can ship immediately; the rest is dependency-ordered there.
+[`AUTH_HARDENING.md`](./AUTH_HARDENING.md) (decisions **D1–D21**). The first four items
+below are **done**; the rest are outstanding, in the order given there.
 
-- 🎯 **Platform & container hardening** — non-root multi-stage image,
+- ✔ **Platform & container hardening** — non-root multi-stage image,
   digest-pinned bases, `cap_drop`/`no-new-privileges`/read-only rootfs/limits,
   Postgres & Redis unpublished, file-based secrets, split
   `monolith_migrator`/`monolith_app` DB roles, security headers, `TrustedHost`,
   gated API docs, request-id, body cap, `sslmode`. _Depends on: nothing — do it
   first, it is the largest security win per line changed._
-- 🎯 **Redis + rate limiting** — `Cache`/`RateLimiter` adapters; layered per-IP +
+- ✔ **Redis + rate limiting** — `Cache`/`RateLimiter` adapters; layered per-IP +
   per-account throttle with progressive backoff; fail-closed on `/login` and
   `/register`, open on `/refresh`; one shared trusted-`X-Forwarded-For` resolver
   that `assert_can_pull` reuses later. _Depends on: Redis._
-- 🎯 **JWT keyring (`kid`) + access-token denylist** — rotatable signing keys, and
+- ✔ **JWT keyring (`kid`) + access-token denylist** — rotatable signing keys, and
   revocation before `exp` on logout/logout-all/password-change.
   _Depends on: Redis._
-- 🎯 **Email verification, password reset, change password** — via the
+- ✔ **Email verification, password reset, change password** — via the
   `EmailSender` port (Gmail SMTP stopgap, console adapter in dev).
   `email_verified_at` gates OAuth auto-linking, holding a public profile, and
   publishing publicly. _Depends on: Redis, email adapter._

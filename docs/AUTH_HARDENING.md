@@ -3,7 +3,7 @@
 The implementation contract for closing the gaps in the password-baseline auth
 slice. Audience: whoever implements it (human or agent).
 
-Status: **spec — approved decisions, no code written yet.**
+Status: **slices 1–4 implemented and reviewed; 5–10 outstanding** (see §15).
 Decisions taken in a design interview on **2026-08-04**.
 
 Relationship to the other docs: [`DESIGN.md`](./DESIGN.md) remains the source of
@@ -601,6 +601,39 @@ line changed, and it can ship while the rest is still being designed.
 - **The denylist check fails open** in the auth dependency (a Redis outage would otherwise
   take the whole API down), while revocation itself is best effort (a user must always be
   able to log out).
+
+### Deviations from this document, recorded deliberately
+
+A review of slices 1–4 found these differences between the spec above and the code. The
+code is right and the spec text is left as written, so the reasoning stays legible.
+
+- **Per-account login control counts failures; it is not a second sliding window.** §8
+  pins `rl:login:acct:<hash>` plus `bkoff:login:acct:<hash>`; the code uses
+  `authn:login:fail:<hash>` and `authn:login:block:<hash>`, and §5's
+  `LOGIN_RATE_LIMIT_PER_ACCOUNT` / `RATE_LIMIT_BACKOFF_*` became
+  `LOGIN_MAX_ACCOUNT_FAILURES` / `LOGIN_BACKOFF_*`. Net effect: *successful* request volume
+  against one address is bounded per-IP only. Accepted — the threat being bounded is
+  guessing, and failures are what guessing produces.
+- **A mail-dispatch limit was added** (`rl:email:ip:<ip>`, fail-closed) beyond D4's three
+  endpoints. The per-address cooldown lives in the cache and fails open, so without this a
+  Redis outage turned verification and reset into an unmetered way to mail a stranger.
+- **`POSTGRES_SSLMODE` defaults to `prefer`,** which still accepts an unencrypted
+  connection, so the default does not by itself close §2's plaintext gap. Deliberate: it
+  keeps a local stack working. Deployments must set `require` or stronger.
+- **The mailer's cooldown keys on user id, not `<email_sha256>`** as §8 specifies. Fine for
+  these two flows, but D6's reactivation has no user in hand at that point and will need
+  the address-keyed form.
+- **`traefik` is not in the compose file** (§12). TLS termination and the trusted-hop
+  configuration remain to be added; until then `TRUSTED_PROXY_HOPS` stays 0 and the socket
+  peer is used.
+- **`UserRepository.update()` writes `deleted_at`** and does not filter on it, so it can in
+  principle resurrect a soft-deleted row. Intentional — D6's reactivation is exactly that
+  write — but it means the "no soft-deleted user may obtain a session" invariant rests on
+  the read path alone.
+
+Known follow-ups that are tidying, not defects: the `try/except RedisError` translation is
+repeated across the four cache adapters, the ASGI header scan across the three
+middlewares, and the e2e helpers across the four e2e modules.
 
 ## 16. Flagged — not yet decided
 
