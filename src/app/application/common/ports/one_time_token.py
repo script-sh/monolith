@@ -8,6 +8,7 @@ class TokenPurpose(StrEnum):
 
     EMAIL_VERIFICATION = "verify"
     PASSWORD_RESET = "reset"
+    ACCOUNT_REACTIVATION = "react"
 
 
 class OneTimeTokenUnavailableError(Exception):

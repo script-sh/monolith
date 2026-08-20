@@ -82,6 +82,14 @@ class User(Entity[UserId]):
         self.updated_at = changed_at or datetime.now(UTC)
 
     def soft_delete(self, deleted_at: datetime | None = None) -> None:
+        """Deactivation, not erasure: the row survives its grace period so the owner can
+        come back, and is hard-deleted afterwards."""
         if not self.is_active:
             return
         self.deleted_at = self.updated_at = deleted_at or datetime.now(UTC)
+
+    def reactivate(self, reactivated_at: datetime | None = None) -> None:
+        if self.is_active:
+            return
+        self.deleted_at = None
+        self.updated_at = reactivated_at or datetime.now(UTC)

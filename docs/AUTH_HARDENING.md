@@ -550,7 +550,7 @@ Ordered by dependency. `make check` must pass at every boundary.
 | 3 | ✔ **Done** — JWT keyring (`kid`) + access-token denylist | 2 |
 | 4 | ✔ **Done** — Email adapter + verification + password reset + change-password | 2 |
 | 5 | ✔ **Done** (bar the claim endpoint, see below) — username policy, reserved list, `retired_usernames`, public profile | — |
-| 6 | Account lifecycle: deactivate, reactivation-by-email, system-user seed | 4, 5 |
+| 6 | ✔ **Done** (bar the system-user seed, which slice 7 needs) — deactivate, reactivation-by-email | 4, 5 |
 | 7 | Job runner: purge + token prune + advisory lock | 6 |
 | 8 | Session metadata + list/revoke | 3 |
 | 9 | Audit events + request-id + breach screening | 1 |
@@ -603,6 +603,16 @@ line changed, and it can ship while the rest is still being designed.
   able to log out).
 
 ### Deviations from this document, recorded deliberately
+
+- **The reactivation mail is sent inline, which leaves a narrow timing signal.** The login
+  response is byte-identical for a deactivated and an unknown address, but the deactivated
+  path does one extra query and, on the first attempt per cooldown window, an SMTP send -
+  so a patient attacker could distinguish them by latency. Accepted: the alternative is a
+  fire-and-forget task, which would make delivery failures invisible and the tests racy,
+  and the fact leaked is the weaker one (the address exists but cannot be used). Worth
+  revisiting if a job queue ever exists.
+- **The system-user seed of D8 is not built.** Nothing is owned yet, so there is nothing to
+  reassign; it belongs with the purge job in slice 7, which is where the detach step runs.
 
 - **The one-time claim endpoint (D21) is not built.** Username is mandatory at signup, so
   every account today claims its handle at creation and `POST /users/me/username` could

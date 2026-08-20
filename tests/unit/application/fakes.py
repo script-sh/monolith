@@ -72,6 +72,18 @@ class FakeUserRepository(UserRepository):
             None,
         )
 
+    async def find_deactivated_by_email(self, email: Email) -> User | None:
+        return next(
+            (u for u in self.rows if u.email == email and u.deleted_at is not None),
+            None,
+        )
+
+    async def find_deactivated_by_id(self, user_id: UserId) -> User | None:
+        return next(
+            (u for u in self.rows if u.id == user_id and u.deleted_at is not None),
+            None,
+        )
+
     async def username_retired(self, username: Username) -> bool:
         return username.value in self.retired
 

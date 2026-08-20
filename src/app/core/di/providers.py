@@ -30,6 +30,10 @@ from src.app.application.users.services.account_mailer import AccountMailer
 from src.app.application.users.services.auth_throttle import AuthThrottle
 from src.app.application.users.services.session_issuer import SessionIssuer
 from src.app.application.users.services.username_policy import UsernamePolicy
+from src.app.application.users.use_cases.account_lifecycle import (
+    ConfirmReactivation,
+    DeactivateAccount,
+)
 from src.app.application.users.use_cases.authenticate_user import AuthenticateUser
 from src.app.application.users.use_cases.change_password import ChangePassword
 from src.app.application.users.use_cases.get_public_profile import GetPublicProfile
@@ -199,9 +203,10 @@ class RequestProvider(Provider):
         hasher: PasswordHasher,
         sessions: SessionIssuer,
         throttle: AuthThrottle,
+        mailer: AccountMailer,
         unit_of_work: UnitOfWork,
     ) -> AuthenticateUser:
-        return AuthenticateUser(users, hasher, sessions, throttle, unit_of_work)
+        return AuthenticateUser(users, hasher, sessions, throttle, mailer, unit_of_work)
 
     @provide
     def refresh_session(
@@ -244,6 +249,23 @@ class RequestProvider(Provider):
     @provide
     def get_public_profile(self, users: UserRepository) -> GetPublicProfile:
         return GetPublicProfile(users)
+
+    @provide
+    def deactivate_account(
+        self,
+        users: UserRepository,
+        refresh_tokens: RefreshTokenRepository,
+        hasher: PasswordHasher,
+        access_revoker: AccessRevoker,
+        unit_of_work: UnitOfWork,
+    ) -> DeactivateAccount:
+        return DeactivateAccount(users, refresh_tokens, hasher, access_revoker, unit_of_work)
+
+    @provide
+    def confirm_reactivation(
+        self, users: UserRepository, tokens: OneTimeTokens, unit_of_work: UnitOfWork
+    ) -> ConfirmReactivation:
+        return ConfirmReactivation(users, tokens, unit_of_work)
 
     @provide
     def request_email_verification(

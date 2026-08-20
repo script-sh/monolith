@@ -78,7 +78,7 @@ below are **done**; the rest are outstanding, in the order given there.
   `EmailSender` port (Gmail SMTP stopgap, console adapter in dev).
   `email_verified_at` gates OAuth auto-linking, holding a public profile, and
   publishing publicly. _Depends on: Redis, email adapter._
-- 🎯 **Account lifecycle** — deactivate; reactivation triggered by a login attempt
+- ✔ **Account lifecycle** — deactivate; reactivation triggered by a login attempt
   and delivered by email behind a send cooldown; 30-day grace then hard delete;
   public published versions reassigned to a system owner.
   _Depends on: email, username policy._

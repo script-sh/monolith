@@ -46,3 +46,9 @@ class PublicProfileResponse(BaseModel):
 
     username: str
     joined_at: datetime
+
+
+class DeactivateRequest(BaseModel):
+    """The password is re-checked, so losing an account needs more than a stolen token."""
+
+    password: str = Field(max_length=1024)

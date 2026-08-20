@@ -3,6 +3,7 @@ from typing import Annotated
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, Cookie, Request, Response, status
 
+from src.app.application.users.use_cases.account_lifecycle import ConfirmReactivation
 from src.app.application.users.use_cases.authenticate_user import AuthenticateUser
 from src.app.application.users.use_cases.change_password import ChangePassword
 from src.app.application.users.use_cases.logout import Logout
@@ -217,3 +218,16 @@ async def change_password(
         presented_access_token(request),
     )
     clear_refresh_cookie(response, settings.cookies)
+
+
+@router.post(
+    "/reactivate/confirm",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Restore a deactivated account",
+)
+async def confirm_reactivation(
+    payload: TokenSubmission,
+    confirm: FromDishka[ConfirmReactivation],
+) -> None:
+    """No session is issued: the link proves the mailbox, then the owner logs in."""
+    await confirm.execute(payload.token)

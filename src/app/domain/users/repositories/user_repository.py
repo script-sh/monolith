@@ -26,6 +26,19 @@ class UserRepository(ABC):
     async def username_exists(self, username: Username) -> bool: ...
 
     @abstractmethod
+    async def find_deactivated_by_email(self, email: Email) -> User | None:
+        """Deliberately sees what every other read hides.
+
+        The guarantee is that no soft-deleted user obtains a *session*, not that no query
+        may see one: reactivation has to recognise the address in order to mail its owner.
+        Never let the result influence a response - it would leak that the account exists.
+        """
+
+    @abstractmethod
+    async def find_deactivated_by_id(self, user_id: UserId) -> User | None:
+        """Used to restore an account, which is unreachable through the active-only reads."""
+
+    @abstractmethod
     async def username_retired(self, username: Username) -> bool:
         """A handle whose account was purged is never reissued, so availability spans two
         tables and no single constraint can express it."""

@@ -61,6 +61,12 @@ class SqlAlchemyUserRepository(UserRepository):
             select(UserModel).where(UserModel.username == username.value)
         )
 
+    async def find_deactivated_by_email(self, email: Email) -> User | None:
+        return await self._fetch_deactivated(UserModel.email == email.value)
+
+    async def find_deactivated_by_id(self, user_id: UserId) -> User | None:
+        return await self._fetch_deactivated(UserModel.id == user_id.value)
+
     async def username_retired(self, username: Username) -> bool:
         statement = select(
             select(RetiredUsernameModel.username)
@@ -115,6 +121,13 @@ class SqlAlchemyUserRepository(UserRepository):
             raise translate_integrity_error(exc) from exc
         user.id = UserId(model.id)
         return user
+
+    async def _fetch_deactivated(self, criterion: ColumnElement[bool]) -> User | None:
+        """The one query shape that looks past the soft delete, kept beside _fetch_active so
+        the pair is visible together."""
+        statement = select(UserModel).where(criterion, UserModel.deleted_at.is_not(None))
+        model = (await self._session.scalars(statement)).first()
+        return to_domain(model) if model else None
 
     async def _fetch_active(self, statement: Select[tuple[UserModel]]) -> User | None:
         """Filtered here, not per query, so no read can forget to hide deleted users."""

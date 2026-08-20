@@ -91,3 +91,10 @@ class UsernameRetiredError(ConflictError):
 
     def __init__(self) -> None:
         super().__init__("This username is no longer available.")
+
+
+class InvalidReactivationTokenError(UnauthorizedError):
+    code = "invalid_reactivation_token"
+
+    def __init__(self) -> None:
+        super().__init__("This reactivation link is invalid or has expired.")

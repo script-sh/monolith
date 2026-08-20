@@ -155,6 +155,8 @@ class TokenTtlSettings(BaseSettings):
         default=86_400, alias="EMAIL_VERIFICATION_TTL_SECONDS", gt=0
     )
     password_reset_seconds: int = Field(default=3_600, alias="PASSWORD_RESET_TTL_SECONDS", gt=0)
+    reactivation_seconds: int = Field(default=86_400, alias="REACTIVATION_TTL_SECONDS", gt=0)
+    grace_period_days: int = Field(default=30, alias="ACCOUNT_GRACE_PERIOD_DAYS", gt=0)
     send_cooldown_seconds: int = Field(default=900, alias="EMAIL_SEND_COOLDOWN_SECONDS", gt=0)
 
 

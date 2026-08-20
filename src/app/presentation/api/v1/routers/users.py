@@ -1,9 +1,14 @@
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
-from fastapi import APIRouter
+from fastapi import APIRouter, Request, Response, status
 
+from src.app.application.users.use_cases.account_lifecycle import DeactivateAccount
 from src.app.application.users.use_cases.get_public_profile import GetPublicProfile
-from src.app.presentation.api.v1.dependencies.auth import CurrentUser
+from src.app.core.config.settings import Settings
+from src.app.domain.users.value_objects.user_id import UserId
+from src.app.presentation.api.v1.cookies import clear_refresh_cookie
+from src.app.presentation.api.v1.dependencies.auth import CurrentUser, presented_access_token
 from src.app.presentation.api.v1.schemas.user_schemas import (
+    DeactivateRequest,
     PublicProfileResponse,
     UserResponse,
 )
@@ -22,7 +27,27 @@ async def read_current_user(current_user: CurrentUser) -> UserResponse:
     )
 
 
-# Declared after /me so the literal route wins; a handle could never be "me" anyway,
+@router.post(
+    "/me/deactivate",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Deactivate the account",
+)
+async def deactivate_account(
+    request: Request,
+    response: Response,
+    current_user: CurrentUser,
+    payload: DeactivateRequest,
+    deactivate: FromDishka[DeactivateAccount],
+    settings: FromDishka[Settings],
+) -> None:
+    """Reversible for a grace period, then a job deletes the row. Every session ends now."""
+    await deactivate.execute(
+        UserId(current_user.id), payload.password, presented_access_token(request)
+    )
+    clear_refresh_cookie(response, settings.cookies)
+
+
+# Declared after /me so the literal routes win; a handle could never be "me" anyway,
 # since it is reserved.
 @router.get("/{username}", summary="A user's public profile")
 async def read_public_profile(

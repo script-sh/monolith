@@ -36,6 +36,18 @@ current password still works and nobody has been told whether this address is re
 """
 
 
+_REACTIVATE_SUBJECT: Final = "Restore your account"
+_REACTIVATE_BODY: Final = """Somebody tried to sign in to your deactivated account.
+
+If that was you, this link restores it:
+
+{link}
+
+The link expires in {hours} hour(s). If it was not you, ignore this email - the account
+stays deactivated and will be deleted on schedule.
+"""
+
+
 class AccountMailer:
     """Issues a one-time link and mails it, behind a per-purpose cooldown; a send failure is
     logged rather than raised, so a 500 cannot betray whether an address exists."""
@@ -72,6 +84,16 @@ class AccountMailer:
             path="/reset-password",
             subject=_RESET_SUBJECT,
             template=_RESET_BODY,
+        )
+
+    async def send_reactivation(self, user: User) -> None:
+        await self._deliver(
+            user,
+            purpose=TokenPurpose.ACCOUNT_REACTIVATION,
+            ttl_seconds=self._ttls.reactivation_seconds,
+            path="/reactivate",
+            subject=_REACTIVATE_SUBJECT,
+            template=_REACTIVATE_BODY,
         )
 
     async def _deliver(

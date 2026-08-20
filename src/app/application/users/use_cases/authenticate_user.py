@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from src.app.application.common.ports.password_hasher import PasswordHasher
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.application.users.dto.session_dto import SessionDTO
+    from src.app.application.users.services.account_mailer import AccountMailer
     from src.app.application.users.services.auth_throttle import AuthThrottle
     from src.app.application.users.services.session_issuer import SessionIssuer
     from src.app.domain.users.repositories.user_repository import UserRepository
@@ -32,13 +33,24 @@ class AuthenticateUser:
         hasher: PasswordHasher,
         sessions: SessionIssuer,
         throttle: AuthThrottle,
+        mailer: AccountMailer,
         unit_of_work: UnitOfWork,
     ) -> None:
         self._users = users
         self._hasher = hasher
         self._sessions = sessions
         self._throttle = throttle
+        self._mailer = mailer
         self._unit_of_work = unit_of_work
+
+    async def _offer_reactivation(self, email: Email) -> None:
+        """A deactivated account cannot be told apart from an unknown one in the response, so
+        the offer travels by email instead - it reaches only whoever holds the mailbox, which
+        is a stronger proof of ownership than the password would have been."""
+        deactivated = await self._users.find_deactivated_by_email(email)
+        if deactivated is None:
+            return
+        await self._mailer.send_reactivation(deactivated)
 
     async def execute(
         self, email: str, password: str, *, client_ip: str | None = None
@@ -58,6 +70,7 @@ class AuthenticateUser:
         if user is None or user.password_hash is None:
             await self._hasher.verify_dummy()
             await self._throttle.record_login_failure(email=parsed_email)
+            await self._offer_reactivation(parsed_email)
             raise InvalidCredentialsError
 
         if not await self._hasher.verify(raw_password, user.password_hash):

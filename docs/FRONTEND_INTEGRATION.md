@@ -74,6 +74,8 @@ the user out.
 | | `POST` | `/auth/password/forgot` | `{email}` | `202` **always** |
 | | `POST` | `/auth/password/reset` | `{token, new_password}` | `204` |
 | A | `POST` | `/auth/password/change` | `{current_password, new_password}` | `204` |
+| A | `POST` | `/users/me/deactivate` | `{password}` | `204` |
+| | `POST` | `/auth/reactivate/confirm` | `{token}` | `204` |
 
 **Session response** (register / login / refresh):
 
@@ -143,7 +145,8 @@ status first.
 | `503` | Redis unreachable on a protected endpoint | see below |
 
 Error codes you may branch on: `invalid_credentials`, `invalid_refresh_token`,
-`invalid_verification_token`, `invalid_reset_token`, `email_already_taken`,
+`invalid_verification_token`, `invalid_reset_token`, `invalid_reactivation_token`,
+`email_already_taken`,
 `username_already_taken`, `username_retired`, `weak_password`, `invalid_email`,
 `invalid_username`,
 `too_many_requests`, `service_unavailable`, `payload_too_large`, `not_found`, `forbidden`.
@@ -209,6 +212,23 @@ and send the user to login. Do not try to keep them signed in.
 **Logout.** Ends the refresh chain and revokes the access token that called it, so it takes
 effect at once rather than 15 minutes later. `logout-all` does the same for every session.
 
+**Deactivate.** `POST /users/me/deactivate` with the current password — required even
+though the caller is authenticated, so a stolen token cannot lose somebody their account.
+On `204` every session is dead: clear local state and go to the login screen. The account
+is recoverable for 30 days, then deleted for good, and the public profile 404s immediately.
+
+**Reactivate.** There is no "reactivate" button to build, because a deactivated user cannot
+authenticate. Instead, a login attempt on a deactivated address mails a restore link, and
+the response is the **same blind 401** as any other failed login — so the UI must not
+say anything about deactivation. The mailed link lands on a third frontend route:
+
+| Link the user receives | The page must POST to |
+|---|---|
+| `{PUBLIC_BASE_URL}/reactivate?token=…` | `/auth/reactivate/confirm` |
+
+Confirming restores the account but issues **no session** — the user then logs in normally.
+A per-address cooldown means a second login attempt inside ~15 minutes mails nothing.
+
 ## 7. Local development
 
 ```bash
@@ -229,7 +249,6 @@ elsewhere — the schema enumerates every endpoint and payload.
 
 No endpoint exists for any of this; do not build UI against it:
 
-- **Account deactivation / deletion**, and reactivation by email.
 - **Session management** — listing active devices, revoking one.
 - **Claiming a generated handle** — `POST /users/me/username`. Specified, but no creation
   path produces a generated handle yet, so it would be dead code until OAuth lands.

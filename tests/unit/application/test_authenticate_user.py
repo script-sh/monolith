@@ -12,6 +12,7 @@ from src.app.domain.users.value_objects.email import Email
 from src.app.domain.users.value_objects.password import PasswordHash
 
 if TYPE_CHECKING:
+    from src.app.application.users.services.account_mailer import AccountMailer
     from src.app.application.users.services.auth_throttle import AuthThrottle
     from src.app.application.users.services.session_issuer import SessionIssuer
     from tests.unit.application.fakes import (
@@ -32,9 +33,10 @@ def login(
     hasher: FakePasswordHasher,
     sessions: SessionIssuer,
     throttle: AuthThrottle,
+    mailer: AccountMailer,
     unit_of_work: FakeUnitOfWork,
 ) -> AuthenticateUser:
-    return AuthenticateUser(users, hasher, sessions, throttle, unit_of_work)
+    return AuthenticateUser(users, hasher, sessions, throttle, mailer, unit_of_work)
 
 
 async def store_user(
