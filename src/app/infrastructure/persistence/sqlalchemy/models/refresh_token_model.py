@@ -11,7 +11,11 @@ class RefreshTokenModel(Base):
     __tablename__ = "refresh_tokens"
 
     jti: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
-    user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id"), nullable=False)
+    # CASCADE is load-bearing, not tidiness: the purge job hard-deletes users, and the
+    # default NO ACTION makes that fail outright for anyone who ever logged in.
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
     issued_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -25,4 +29,6 @@ class RefreshTokenModel(Base):
             "user_id",
             postgresql_where=text("revoked_at IS NULL"),
         ),
+        # Drives the prune sweep, which scans by age.
+        Index("ix_refresh_tokens_expires_at", "expires_at"),
     )

@@ -560,6 +560,14 @@ so third parties' `curl … | bash` in CI does not break because an author left.
 This still satisfies erasure: the obligation covers *personal data*, and a compiled
 Bash playbook is not personal data.
 
+**The purge is a job, not a timer.** `python -m src.app.jobs purge-accounts` and
+`prune-tokens`, invoked externally (a systemd timer, a compose profile, a CronJob). An
+in-process scheduler would run in every API replica and duplicate the work. Both take a
+Postgres **advisory lock** and exit without acting if another run holds it, commit per
+batch so an interrupted sweep keeps its progress, and are idempotent. Token pruning keeps a
+**seven-day tail** past expiry: pruning to the exact moment would make a replayed expired
+token indistinguishable from an unknown one.
+
 **Retired handles are never reused.** Usernames cannot be renamed once claimed, and
 a purged handle moves to `retired_usernames` permanently — because the row that
 would otherwise hold the reservation is gone. Reuse would let someone inherit a

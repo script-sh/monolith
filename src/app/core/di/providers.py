@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+from src.app.application.common.ports.advisory_lock import AdvisoryLock
 from src.app.application.common.ports.cache import Cache
 from src.app.application.common.ports.email_sender import EmailSender
 from src.app.application.common.ports.one_time_token import OneTimeTokens
@@ -25,6 +26,8 @@ from src.app.application.common.ports.rate_limiter import RateLimiter
 from src.app.application.common.ports.token_denylist import TokenDenylist
 from src.app.application.common.ports.token_service import TokenService
 from src.app.application.common.ports.unit_of_work import UnitOfWork
+from src.app.application.jobs.prune_tokens import PruneRefreshTokens
+from src.app.application.jobs.purge_accounts import PurgeAccounts
 from src.app.application.users.services.access_revoker import AccessRevoker
 from src.app.application.users.services.account_mailer import AccountMailer
 from src.app.application.users.services.auth_throttle import AuthThrottle
@@ -59,6 +62,7 @@ from src.app.infrastructure.cache.redis_rate_limiter import RedisRateLimiter
 from src.app.infrastructure.cache.redis_token_denylist import RedisTokenDenylist
 from src.app.infrastructure.email.console_email_sender import ConsoleEmailSender
 from src.app.infrastructure.email.smtp_email_sender import SmtpEmailSender
+from src.app.infrastructure.persistence.sqlalchemy.advisory_lock import PostgresAdvisoryLock
 from src.app.infrastructure.persistence.sqlalchemy.repositories.refresh_token_repository import (
     SqlAlchemyRefreshTokenRepository,
 )
@@ -164,6 +168,29 @@ class RequestProvider(Provider):
     ) -> AsyncIterator[AsyncSession]:
         async with session_factory() as opened:
             yield opened
+
+    @provide
+    def advisory_lock(self, session: AsyncSession) -> AdvisoryLock:
+        return PostgresAdvisoryLock(session)
+
+    @provide
+    def purge_accounts(
+        self,
+        users: UserRepository,
+        lock: AdvisoryLock,
+        settings: Settings,
+        unit_of_work: UnitOfWork,
+    ) -> PurgeAccounts:
+        return PurgeAccounts(users, lock, unit_of_work, settings.token_ttls.grace_period_days)
+
+    @provide
+    def prune_tokens(
+        self,
+        refresh_tokens: RefreshTokenRepository,
+        lock: AdvisoryLock,
+        unit_of_work: UnitOfWork,
+    ) -> PruneRefreshTokens:
+        return PruneRefreshTokens(refresh_tokens, lock, unit_of_work)
 
     @provide
     def unit_of_work(self, session: AsyncSession) -> UnitOfWork:

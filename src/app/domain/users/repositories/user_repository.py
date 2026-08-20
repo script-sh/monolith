@@ -4,6 +4,8 @@ from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from src.app.domain.users.entities.user import User
     from src.app.domain.users.value_objects.email import Email
     from src.app.domain.users.value_objects.user_id import UserId
@@ -54,6 +56,18 @@ class UserRepository(ABC):
     async def update(self, user: User) -> None:
         """Persists a mutated entity. Required because a repository returns a detached
         object, not a tracked row, so changing it has no effect on its own."""
+
+    @abstractmethod
+    async def list_purgeable(self, cutoff: datetime, limit: int) -> list[User]:
+        """Deactivated longer ago than the cutoff, oldest first."""
+
+    @abstractmethod
+    async def hard_delete(self, user_id: UserId) -> None:
+        """Erases the row for good; refresh tokens cascade with it."""
+
+    @abstractmethod
+    async def retire_username(self, username: Username) -> None:
+        """Holds a handle after its row is gone, so a departed identity is never reissued."""
 
     @abstractmethod
     async def add(self, user: User) -> User:

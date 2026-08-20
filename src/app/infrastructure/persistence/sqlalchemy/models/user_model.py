@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import BigInteger, DateTime, String, Text, func
+from sqlalchemy import BigInteger, DateTime, Index, String, Text, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.app.infrastructure.persistence.sqlalchemy.database import Base
@@ -8,6 +8,14 @@ from src.app.infrastructure.persistence.sqlalchemy.database import Base
 
 class UserModel(Base):
     __tablename__ = "users"
+    __table_args__ = (
+        # Partial: the purge sweep only ever looks for deactivated rows.
+        Index(
+            "ix_users_deleted_at",
+            "deleted_at",
+            postgresql_where=text("deleted_at IS NOT NULL"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     email: Mapped[str] = mapped_column(String(70), nullable=False, unique=True)

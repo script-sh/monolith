@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import func, update
+from sqlalchemy import delete, func, select, update
 
 from src.app.domain.users.repositories.refresh_token_repository import RefreshTokenRepository
 from src.app.infrastructure.persistence.sqlalchemy.mappers.refresh_token_mapper import (
@@ -14,6 +14,8 @@ from src.app.infrastructure.persistence.sqlalchemy.models.refresh_token_model im
 )
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from src.app.domain.users.entities.refresh_token import RefreshToken
@@ -45,6 +47,22 @@ class SqlAlchemyRefreshTokenRepository(RefreshTokenRepository):
             .returning(RefreshTokenModel.jti)
         )
         return revoked.scalar_one_or_none() is not None
+
+    async def delete_expired_before(self, cutoff: datetime, limit: int) -> int:
+        """Batched through a subquery, so a long-neglected table is swept in slices rather
+        than one statement holding a lock over every dead row."""
+        doomed = (
+            select(RefreshTokenModel.jti)
+            .where(RefreshTokenModel.expires_at < cutoff)
+            .limit(limit)
+            .scalar_subquery()
+        )
+        deleted = await self._session.execute(
+            delete(RefreshTokenModel)
+            .where(RefreshTokenModel.jti.in_(doomed))
+            .returning(RefreshTokenModel.jti)
+        )
+        return len(deleted.scalars().all())
 
     async def revoke_all_for_user(self, user_id: UserId) -> int:
         revoked = await self._session.execute(

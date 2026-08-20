@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Select, select, update
+from sqlalchemy import Select, delete, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 
 from src.app.domain.users.errors.user_errors import (
@@ -18,6 +19,8 @@ from src.app.infrastructure.persistence.sqlalchemy.models.retired_username_model
 from src.app.infrastructure.persistence.sqlalchemy.models.user_model import UserModel
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from sqlalchemy.ext.asyncio import AsyncSession
     from sqlalchemy.sql.elements import ColumnElement
 
@@ -111,6 +114,26 @@ class SqlAlchemyUserRepository(UserRepository):
             await self._session.execute(statement)
         except IntegrityError as exc:
             raise translate_integrity_error(exc) from exc
+
+    async def list_purgeable(self, cutoff: datetime, limit: int) -> list[User]:
+        statement = (
+            select(UserModel)
+            .where(UserModel.deleted_at.is_not(None), UserModel.deleted_at < cutoff)
+            .order_by(UserModel.deleted_at)
+            .limit(limit)
+        )
+        return [to_domain(model) for model in (await self._session.scalars(statement)).all()]
+
+    async def hard_delete(self, user_id: UserId) -> None:
+        await self._session.execute(delete(UserModel).where(UserModel.id == user_id.value))
+
+    async def retire_username(self, username: Username) -> None:
+        """ON CONFLICT DO NOTHING keeps a re-run from failing on a handle already retired."""
+        await self._session.execute(
+            pg_insert(RetiredUsernameModel)
+            .values(username=username.value, confusable_skeleton=username.skeleton)
+            .on_conflict_do_nothing(index_elements=["username"])
+        )
 
     async def add(self, user: User) -> User:
         model = to_model(user)

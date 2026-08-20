@@ -82,7 +82,7 @@ below are **done**; the rest are outstanding, in the order given there.
   and delivered by email behind a send cooldown; 30-day grace then hard delete;
   public published versions reassigned to a system owner.
   _Depends on: email, username policy._
-- 🎯 **Job runner** — `python -m src.app.jobs`: account purge + expired-token
+- ✔ **Job runner** — `python -m src.app.jobs`: account purge + expired-token
   prune, advisory-locked, externally triggered. _Depends on: account lifecycle._
 - ✔ **Username as public identity** — mandatory at signup, one-time claim for
   generated handles, no renames, reserved-route list, confusable check,

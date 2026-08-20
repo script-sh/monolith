@@ -551,7 +551,7 @@ Ordered by dependency. `make check` must pass at every boundary.
 | 4 | ✔ **Done** — Email adapter + verification + password reset + change-password | 2 |
 | 5 | ✔ **Done** (bar the claim endpoint, see below) — username policy, reserved list, `retired_usernames`, public profile | — |
 | 6 | ✔ **Done** (bar the system-user seed, which slice 7 needs) — deactivate, reactivation-by-email | 4, 5 |
-| 7 | Job runner: purge + token prune + advisory lock | 6 |
+| 7 | ✔ **Done** — job runner: purge + token prune + advisory lock | 6 |
 | 8 | Session metadata + list/revoke | 3 |
 | 9 | Audit events + request-id + breach screening | 1 |
 | 10 | Doc amendments (§17) | all |
@@ -603,6 +603,12 @@ line changed, and it can ship while the rest is still being designed.
   able to log out).
 
 ### Deviations from this document, recorded deliberately
+
+- **The purge does not reassign public published versions (D8), and no system user is
+  seeded.** There is no `playbooks` table yet, so there is nothing owned to detach and the
+  step would be dead code. The purge deletes the user row and lets `refresh_tokens`
+  cascade; the detach step belongs with the Playbooks slice, which is when a system owner
+  first has a job to do.
 
 - **The reactivation mail is sent inline, which leaves a narrow timing signal.** The login
   response is byte-identical for a deactivated and an unknown address, but the deactivated

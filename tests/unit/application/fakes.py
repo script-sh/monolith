@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
+from src.app.application.common.ports.advisory_lock import AdvisoryLock
 from src.app.application.common.ports.cache import Cache, CacheUnavailableError
 from src.app.application.common.ports.password_hasher import PasswordHasher
 from src.app.application.common.ports.rate_limiter import (
@@ -98,6 +99,17 @@ class FakeUserRepository(UserRepository):
         if not any(u.id == user.id for u in self.rows):
             raise UserNotFoundError
 
+    async def list_purgeable(self, cutoff: datetime, limit: int) -> list[User]:
+        stale = [u for u in self.rows if u.deleted_at is not None and u.deleted_at < cutoff]
+        return sorted(stale, key=lambda u: u.deleted_at or cutoff)[:limit]
+
+    async def hard_delete(self, user_id: UserId) -> None:
+        self.rows = [u for u in self.rows if u.id != user_id]
+
+    async def retire_username(self, username: Username) -> None:
+        self.retired.add(username.value)
+        self.retired_skeletons.add(username.skeleton)
+
     async def add(self, user: User) -> User:
         if any(u.email == user.email for u in self.rows):
             raise EmailAlreadyTakenError
@@ -125,6 +137,12 @@ class FakeRefreshTokenRepository(RefreshTokenRepository):
             return False
         token.revoke(datetime.now(UTC))
         return True
+
+    async def delete_expired_before(self, cutoff: datetime, limit: int) -> int:
+        doomed = [jti for jti, t in self.rows.items() if t.expires_at < cutoff][:limit]
+        for jti in doomed:
+            del self.rows[jti]
+        return len(doomed)
 
     async def revoke_all_for_user(self, user_id: UserId) -> int:
         active = [t for t in self.rows.values() if t.user_id == user_id and not t.is_revoked]
@@ -248,3 +266,13 @@ class FakeTokenDenylist(TokenDenylist):
         if self.unavailable:
             raise TokenDenylistUnavailableError("fake denylist is unavailable")
         return self.cutoffs.get(subject)
+
+
+class FakeAdvisoryLock(AdvisoryLock):
+    def __init__(self, *, available: bool = True) -> None:
+        self.available = available
+        self.requested: list[str] = []
+
+    async def try_acquire(self, name: str) -> bool:
+        self.requested.append(name)
+        return self.available

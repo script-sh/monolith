@@ -146,6 +146,36 @@ services:
     cpus: ${API_CPUS:-2}
     pids_limit: 256
 
+  # Not started with the stack: an in-process scheduler would run in every replica and
+  # duplicate the work. Invoke it from a systemd timer, a CronJob, or by hand:
+  #   docker compose run --rm jobs purge-accounts
+  jobs:
+    image: monolith-api:latest
+    build: .
+    entrypoint: [python, -m, src.app.jobs]
+    command: [purge-accounts]
+    profiles: [jobs]
+    environment:
+      <<: *db_env
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      ACCOUNT_GRACE_PERIOD_DAYS: ${ACCOUNT_GRACE_PERIOD_DAYS:-30}
+    secrets:
+      - source: postgres_app_password
+        target: POSTGRES_PASSWORD
+      - source: jwt_secret_key
+        target: JWT_SECRET_KEY
+      - source: redis_password
+        target: REDIS_PASSWORD
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    read_only: true
+
 volumes:
   pgdata:
   redisdata:
