@@ -53,7 +53,12 @@ class AuthenticateUser:
         await self._mailer.send_reactivation(deactivated)
 
     async def execute(
-        self, email: str, password: str, *, client_ip: str | None = None
+        self,
+        email: str,
+        password: str,
+        *,
+        client_ip: str | None = None,
+        user_agent: str | None = None,
     ) -> SessionDTO:
         try:
             parsed_email = Email(email)
@@ -79,6 +84,6 @@ class AuthenticateUser:
 
         assert user.id is not None
         await self._throttle.clear_login_failures(email=parsed_email)
-        session = await self._sessions.issue(user.id)
+        session = await self._sessions.issue(user.id, user_agent=user_agent, client_ip=client_ip)
         await self._unit_of_work.commit()
         return session

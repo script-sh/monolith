@@ -1,7 +1,8 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, Uuid, func, text
+from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, String, Uuid, func, text
+from sqlalchemy.dialects.postgresql import INET
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.app.infrastructure.persistence.sqlalchemy.database import Base
@@ -21,6 +22,10 @@ class RefreshTokenModel(Base):
     )
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Truncated on the way in: a UA header is attacker-controlled and unbounded.
+    user_agent: Mapped[str | None] = mapped_column(String(400))
+    created_ip: Mapped[str | None] = mapped_column(INET)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     __table_args__ = (
         # Partial index: revoke-all only ever touches a user's unrevoked tokens.

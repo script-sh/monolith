@@ -552,7 +552,7 @@ Ordered by dependency. `make check` must pass at every boundary.
 | 5 | ✔ **Done** (bar the claim endpoint, see below) — username policy, reserved list, `retired_usernames`, public profile | — |
 | 6 | ✔ **Done** (bar the system-user seed, which slice 7 needs) — deactivate, reactivation-by-email | 4, 5 |
 | 7 | ✔ **Done** — job runner: purge + token prune + advisory lock | 6 |
-| 8 | Session metadata + list/revoke | 3 |
+| 8 | ✔ **Done** — session metadata + list/revoke | 3 |
 | 9 | Audit events + request-id + breach screening | 1 |
 | 10 | Doc amendments (§17) | all |
 
@@ -603,6 +603,13 @@ line changed, and it can ship while the rest is still being designed.
   able to log out).
 
 ### Deviations from this document, recorded deliberately
+
+- **Revoking a session does not go through `assert_can_access`,** which CLAUDE.md asks for.
+  Ownership is a predicate in the `UPDATE` instead - `WHERE jti = :jti AND user_id = :uid
+  AND revoked_at IS NULL` - which is the access check and the atomicity in one statement.
+  Loading the row, asserting, then writing would reintroduce exactly the read-then-write
+  race the refresh-token revocation is deliberately built to avoid, and would let a jti
+  belonging to someone else be told apart from one that does not exist.
 
 - **The purge does not reassign public published versions (D8), and no system user is
   seeded.** There is no `playbooks` table yet, so there is nothing owned to detach and the

@@ -43,6 +43,7 @@ from src.app.application.users.use_cases.get_public_profile import GetPublicProf
 from src.app.application.users.use_cases.get_user import GetUser
 from src.app.application.users.use_cases.logout import Logout
 from src.app.application.users.use_cases.logout_everywhere import LogoutEverywhere
+from src.app.application.users.use_cases.manage_sessions import ListSessions, RevokeSession
 from src.app.application.users.use_cases.refresh_session import RefreshSession
 from src.app.application.users.use_cases.register_user import RegisterUser
 from src.app.application.users.use_cases.reset_password import (
@@ -268,6 +269,16 @@ class RequestProvider(Provider):
     @provide
     def usernames(self, users: UserRepository) -> UsernamePolicy:
         return UsernamePolicy(users)
+
+    @provide
+    def list_sessions(self, refresh_tokens: RefreshTokenRepository) -> ListSessions:
+        return ListSessions(refresh_tokens)
+
+    @provide
+    def revoke_session(
+        self, refresh_tokens: RefreshTokenRepository, unit_of_work: UnitOfWork
+    ) -> RevokeSession:
+        return RevokeSession(refresh_tokens, unit_of_work)
 
     @provide
     def get_user(self, users: UserRepository) -> GetUser:

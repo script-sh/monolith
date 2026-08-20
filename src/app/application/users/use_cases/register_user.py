@@ -45,6 +45,7 @@ class RegisterUser:
         username: str,
         *,
         client_ip: str | None = None,
+        user_agent: str | None = None,
     ) -> SessionDTO:
         # First, so an unauthenticated caller cannot spend bcrypt time without a budget.
         await self._throttle.check_register(client_ip=client_ip)
@@ -67,7 +68,7 @@ class RegisterUser:
             )
         )
         assert user.id is not None
-        session = await self._sessions.issue(user.id)
+        session = await self._sessions.issue(user.id, user_agent=user_agent, client_ip=client_ip)
         await self._unit_of_work.commit()
         # After the commit: the account exists whether or not the mail goes out, and the
         # address is unproven until the link is followed.

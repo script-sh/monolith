@@ -76,6 +76,8 @@ the user out.
 | A | `POST` | `/auth/password/change` | `{current_password, new_password}` | `204` |
 | A | `POST` | `/users/me/deactivate` | `{password}` | `204` |
 | | `POST` | `/auth/reactivate/confirm` | `{token}` | `204` |
+| A | `GET` | `/auth/sessions` | — | `200` + session list |
+| A | `DELETE` | `/auth/sessions/{jti}` | — | `204` |
 
 **Session response** (register / login / refresh):
 
@@ -89,6 +91,20 @@ the user out.
 { "id": 1, "email": "a@b.co", "username": "marat",
   "email_verified_at": null, "created_at": "2026-08-20T10:00:00Z" }
 ```
+
+**Session list** (`GET /auth/sessions`) — the account's live sessions, newest first:
+
+```json
+[ { "jti": "9f1c…", "user_agent": "Mozilla/5.0 …", "created_ip": "203.0.113.7",
+    "issued_at": "2026-08-20T10:00:00Z", "last_used_at": "2026-08-20T10:15:00Z",
+    "expires_at": "2026-09-19T10:00:00Z", "is_current": true } ]
+```
+
+`is_current` marks the caller's own session, so a "sign out this device" row can be
+labelled instead of guessed at. `DELETE /auth/sessions/{jti}` ends one; a `jti` belonging
+to another account answers the same `404` as one that does not exist. Note it ends only the
+refresh chain — that device's access token keeps working for the rest of its 15 minutes,
+because the denylist is keyed per token and this is not the one being presented.
 
 **Public profile response** (`GET /users/{username}`) — no auth, and deliberately narrow:
 
@@ -149,7 +165,11 @@ Error codes you may branch on: `invalid_credentials`, `invalid_refresh_token`,
 `email_already_taken`,
 `username_already_taken`, `username_retired`, `weak_password`, `invalid_email`,
 `invalid_username`,
-`too_many_requests`, `service_unavailable`, `payload_too_large`, `not_found`, `forbidden`.
+`too_many_requests`, `service_unavailable`, `payload_too_large`, `session_not_found`,
+`not_found`, `forbidden`.
+
+**Send a `User-Agent`.** It is recorded against the session and is the only handle a user
+has on "which one is my phone" in the device list. It is truncated to 400 characters.
 
 Every response also carries `X-Request-ID` — echoed if you send one, generated otherwise.
 Include it in bug reports; it ties the request to the backend logs.
@@ -249,7 +269,6 @@ elsewhere — the schema enumerates every endpoint and payload.
 
 No endpoint exists for any of this; do not build UI against it:
 
-- **Session management** — listing active devices, revoking one.
 - **Claiming a generated handle** — `POST /users/me/username`. Specified, but no creation
   path produces a generated handle yet, so it would be dead code until OAuth lands.
 - **OAuth** (GitHub, Google), **MFA/TOTP**, breach-password warnings.

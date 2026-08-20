@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from src.app.core.logging.logger import get_logger
@@ -38,14 +39,24 @@ class RefreshSession:
         self._throttle = throttle
         self._unit_of_work = unit_of_work
 
-    async def execute(self, refresh_token: str, *, client_ip: str | None = None) -> SessionDTO:
+    async def execute(
+        self,
+        refresh_token: str,
+        *,
+        client_ip: str | None = None,
+        user_agent: str | None = None,
+    ) -> SessionDTO:
         await self._throttle.check_refresh(client_ip=client_ip)
         claims = self._tokens.decode_refresh(refresh_token)
 
         if not await self._refresh_tokens.revoke(claims.jti):
             await self._handle_failed_revocation(claims.jti, claims.user_id)
+        # Stamped on the row just consumed: it is the last moment this device was seen.
+        await self._refresh_tokens.touch(claims.jti, datetime.now(UTC))
 
-        session = await self._sessions.issue(claims.user_id)
+        session = await self._sessions.issue(
+            claims.user_id, user_agent=user_agent, client_ip=client_ip
+        )
         await self._unit_of_work.commit()
         return session
 

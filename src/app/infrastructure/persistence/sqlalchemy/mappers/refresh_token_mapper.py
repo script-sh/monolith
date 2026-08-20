@@ -13,6 +13,11 @@ def to_domain(model: RefreshTokenModel) -> RefreshToken:
         issued_at=model.issued_at,
         expires_at=model.expires_at,
         revoked_at=model.revoked_at,
+        user_agent=model.user_agent,
+        # psycopg hands back an IPv4Address/IPv6Address for an inet column; the domain
+        # deals in strings and must not learn a driver type.
+        created_ip=str(model.created_ip) if model.created_ip is not None else None,
+        last_used_at=model.last_used_at,
     )
 
 
@@ -23,4 +28,7 @@ def to_model(token: RefreshToken) -> RefreshTokenModel:
         issued_at=token.issued_at,
         expires_at=token.expires_at,
         revoked_at=token.revoked_at,
+        user_agent=token.user_agent,
+        created_ip=token.created_ip,
+        last_used_at=token.last_used_at,
     )

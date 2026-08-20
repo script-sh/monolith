@@ -88,7 +88,7 @@ below are **done**; the rest are outstanding, in the order given there.
   generated handles, no renames, reserved-route list, confusable check,
   `retired_usernames`, and `GET /api/v1/users/{username}` behind the `/u/<username>`
   URI. _Depends on: nothing._
-- 🎯 **Session management** — `refresh_tokens` metadata plus list/revoke
+- ✔ **Session management** — `refresh_tokens` metadata plus list/revoke
   endpoints. _Depends on: denylist._
 - 🎯 **Audit events + breach screening** — structured JSON auth events; HIBP
   k-anonymity check on register and password-change. _Depends on: platform slice._

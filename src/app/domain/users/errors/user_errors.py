@@ -98,3 +98,12 @@ class InvalidReactivationTokenError(UnauthorizedError):
 
     def __init__(self) -> None:
         super().__init__("This reactivation link is invalid or has expired.")
+
+
+class SessionNotFoundError(NotFoundError):
+    """Also the answer for somebody else's session, which must not be distinguishable."""
+
+    code = "session_not_found"
+
+    def __init__(self) -> None:
+        super().__init__("No such session.")

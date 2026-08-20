@@ -1,13 +1,16 @@
+from contextlib import suppress
 from typing import Annotated
 
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, Cookie, Request, Response, status
 
+from src.app.application.common.ports.token_service import TokenService
 from src.app.application.users.use_cases.account_lifecycle import ConfirmReactivation
 from src.app.application.users.use_cases.authenticate_user import AuthenticateUser
 from src.app.application.users.use_cases.change_password import ChangePassword
 from src.app.application.users.use_cases.logout import Logout
 from src.app.application.users.use_cases.logout_everywhere import LogoutEverywhere
+from src.app.application.users.use_cases.manage_sessions import ListSessions, RevokeSession
 from src.app.application.users.use_cases.refresh_session import RefreshSession
 from src.app.application.users.use_cases.register_user import RegisterUser
 from src.app.application.users.use_cases.reset_password import (
@@ -20,6 +23,7 @@ from src.app.application.users.use_cases.verify_email import (
 )
 from src.app.core.config.settings import Settings
 from src.app.domain.users.errors.user_errors import InvalidRefreshTokenError
+from src.app.domain.users.value_objects.token_jti import TokenJti
 from src.app.domain.users.value_objects.user_id import UserId
 from src.app.presentation.api.client_ip import resolve_client_ip
 from src.app.presentation.api.v1.cookies import clear_refresh_cookie, set_refresh_cookie
@@ -30,6 +34,7 @@ from src.app.presentation.api.v1.schemas.auth_schemas import (
     PasswordChangeRequest,
     PasswordResetRequest,
     RefreshRequest,
+    SessionResponse,
     TokenSubmission,
 )
 from src.app.presentation.api.v1.schemas.user_schemas import LoginRequest, RegisterRequest
@@ -68,6 +73,7 @@ async def register(
         password=payload.password,
         username=payload.username,
         client_ip=resolve_client_ip(request, settings.platform.trusted_proxy_hops),
+        user_agent=request.headers.get("user-agent"),
     )
     return _respond_with_session(
         response, settings, session.access_token, session.expires_in, session.refresh_token
@@ -86,6 +92,7 @@ async def login(
         email=payload.email,
         password=payload.password,
         client_ip=resolve_client_ip(request, settings.platform.trusted_proxy_hops),
+        user_agent=request.headers.get("user-agent"),
     )
     return _respond_with_session(
         response, settings, session.access_token, session.expires_in, session.refresh_token
@@ -105,7 +112,9 @@ async def refresh(
     if not presented:
         raise InvalidRefreshTokenError
     session = await refresh_session.execute(
-        presented, client_ip=resolve_client_ip(request, settings.platform.trusted_proxy_hops)
+        presented,
+        client_ip=resolve_client_ip(request, settings.platform.trusted_proxy_hops),
+        user_agent=request.headers.get("user-agent"),
     )
     return _respond_with_session(
         response, settings, session.access_token, session.expires_in, session.refresh_token
@@ -231,3 +240,46 @@ async def confirm_reactivation(
 ) -> None:
     """No session is issued: the link proves the mailbox, then the owner logs in."""
     await confirm.execute(payload.token)
+
+
+@router.get("/sessions", summary="Live sessions on this account")
+async def list_sessions(
+    current_user: CurrentUser,
+    sessions: FromDishka[ListSessions],
+    tokens: FromDishka[TokenService],
+    refresh_token: RefreshCookie = None,
+) -> list[SessionResponse]:
+    """The refresh cookie is scoped to this path, so it is here to be read - which is what
+    lets the caller's own session be marked rather than guessed at."""
+    current_jti = None
+    if refresh_token:
+        with suppress(InvalidRefreshTokenError):
+            current_jti = tokens.decode_refresh(refresh_token).jti
+
+    described = await sessions.execute(UserId(current_user.id), current_jti)
+    return [
+        SessionResponse(
+            jti=session.jti,
+            user_agent=session.user_agent,
+            created_ip=session.created_ip,
+            issued_at=session.issued_at,
+            last_used_at=session.last_used_at,
+            expires_at=session.expires_at,
+            is_current=session.is_current,
+        )
+        for session in described
+    ]
+
+
+@router.delete(
+    "/sessions/{jti}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="End one session",
+)
+async def revoke_session(
+    jti: str,
+    current_user: CurrentUser,
+    revoke: FromDishka[RevokeSession],
+) -> None:
+    """Somebody else's session answers 404, exactly as a nonexistent one does."""
+    await revoke.execute(UserId(current_user.id), TokenJti.parse(jti))

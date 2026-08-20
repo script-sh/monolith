@@ -48,6 +48,40 @@ class SqlAlchemyRefreshTokenRepository(RefreshTokenRepository):
         )
         return revoked.scalar_one_or_none() is not None
 
+    async def list_active_for_user(self, user_id: UserId) -> list[RefreshToken]:
+        statement = (
+            select(RefreshTokenModel)
+            .where(
+                RefreshTokenModel.user_id == user_id.value,
+                RefreshTokenModel.revoked_at.is_(None),
+                RefreshTokenModel.expires_at > func.now(),
+            )
+            .order_by(RefreshTokenModel.issued_at.desc())
+        )
+        return [to_domain(model) for model in (await self._session.scalars(statement)).all()]
+
+    async def revoke_for_user(self, jti: TokenJti, user_id: UserId) -> bool:
+        """Scoped to the owner, so one user cannot end another's session, and a jti that is
+        not theirs is indistinguishable from one that does not exist."""
+        revoked = await self._session.execute(
+            update(RefreshTokenModel)
+            .where(
+                RefreshTokenModel.jti == jti.value,
+                RefreshTokenModel.user_id == user_id.value,
+                RefreshTokenModel.revoked_at.is_(None),
+            )
+            .values(revoked_at=func.now())
+            .returning(RefreshTokenModel.jti)
+        )
+        return revoked.scalar_one_or_none() is not None
+
+    async def touch(self, jti: TokenJti, used_at: datetime) -> None:
+        await self._session.execute(
+            update(RefreshTokenModel)
+            .where(RefreshTokenModel.jti == jti.value)
+            .values(last_used_at=used_at)
+        )
+
     async def delete_expired_before(self, cutoff: datetime, limit: int) -> int:
         """Batched through a subquery, so a long-neglected table is swept in slices rather
         than one statement holding a lock over every dead row."""

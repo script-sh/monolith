@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -39,3 +40,16 @@ class PasswordResetRequest(TokenSubmission):
 class PasswordChangeRequest(BaseModel):
     current_password: str = Field(max_length=1024)
     new_password: str = Field(min_length=MIN_PASSWORD_BYTES, max_length=MAX_PASSWORD_BYTES)
+
+
+class SessionResponse(BaseModel):
+    """One live session. `is_current` is what lets a UI avoid offering "sign out this
+    device" as if it were a remote one."""
+
+    jti: str
+    user_agent: str | None
+    created_ip: str | None
+    issued_at: datetime
+    last_used_at: datetime | None
+    expires_at: datetime
+    is_current: bool

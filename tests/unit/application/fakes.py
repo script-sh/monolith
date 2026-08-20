@@ -138,6 +138,22 @@ class FakeRefreshTokenRepository(RefreshTokenRepository):
         token.revoke(datetime.now(UTC))
         return True
 
+    async def list_active_for_user(self, user_id: UserId) -> list[RefreshToken]:
+        live = [t for t in self.rows.values() if t.user_id == user_id and not t.is_revoked]
+        return sorted(live, key=lambda t: t.issued_at, reverse=True)
+
+    async def revoke_for_user(self, jti: TokenJti, user_id: UserId) -> bool:
+        token = self.rows.get(jti)
+        if token is None or token.user_id != user_id or token.is_revoked:
+            return False
+        token.revoke(datetime.now(UTC))
+        return True
+
+    async def touch(self, jti: TokenJti, used_at: datetime) -> None:
+        token = self.rows.get(jti)
+        if token is not None:
+            token.last_used_at = used_at
+
     async def delete_expired_before(self, cutoff: datetime, limit: int) -> int:
         doomed = [jti for jti, t in self.rows.items() if t.expires_at < cutoff][:limit]
         for jti in doomed:

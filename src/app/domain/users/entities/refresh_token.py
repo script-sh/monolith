@@ -19,6 +19,11 @@ class RefreshToken:
     issued_at: datetime
     expires_at: datetime
     revoked_at: datetime | None = None
+    # Recorded so a session can be recognised in a device list, and nothing else: a UA
+    # string and an address are the only handles a user has on "which one is my phone".
+    user_agent: str | None = None
+    created_ip: str | None = None
+    last_used_at: datetime | None = None
 
     def __post_init__(self) -> None:
         if self.expires_at <= self.issued_at:
@@ -32,6 +37,8 @@ class RefreshToken:
         ttl_seconds: int,
         jti: TokenJti | None = None,
         issued_at: datetime | None = None,
+        user_agent: str | None = None,
+        created_ip: str | None = None,
     ) -> Self:
         now = issued_at or datetime.now(UTC)
         return cls(
@@ -39,6 +46,9 @@ class RefreshToken:
             user_id=user_id,
             issued_at=now,
             expires_at=now + timedelta(seconds=ttl_seconds),
+            user_agent=user_agent,
+            created_ip=created_ip,
+            last_used_at=now,
         )
 
     @property
