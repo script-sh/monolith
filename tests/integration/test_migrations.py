@@ -19,6 +19,8 @@ EXPECTED_USER_COLUMNS = {
     "username": True,
     "password_hash": True,
     "email_verified_at": True,
+    "username_claimed_at": True,
+    "confusable_skeleton": True,
     "created_at": False,
     "updated_at": False,
     "deleted_at": True,
@@ -29,7 +31,7 @@ def test_it_creates_both_identity_tables(engine: Engine) -> None:
     with engine.connect() as connection:
         tables = set(inspect(connection).get_table_names())
 
-    assert {"users", "refresh_tokens"} <= tables
+    assert {"users", "refresh_tokens", "retired_usernames"} <= tables
 
 
 def test_users_has_the_designed_columns_and_nullability(engine: Engine) -> None:
@@ -70,7 +72,7 @@ def test_unique_and_primary_constraints_use_the_naming_convention(engine: Engine
         users_pk = inspector.get_pk_constraint("users")["name"]
         tokens_pk = inspector.get_pk_constraint("refresh_tokens")["name"]
 
-    assert unique == {"uq_users_email", "uq_users_username"}
+    assert unique == {"uq_users_email", "uq_users_username", "uq_users_confusable_skeleton"}
     assert users_pk == "pk_users"
     assert tokens_pk == "pk_refresh_tokens"
 

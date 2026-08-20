@@ -16,6 +16,9 @@ class UserModel(Base):
     password_hash: Mapped[str | None] = mapped_column(Text)
     # Stays NULL for password signups, which prove nothing about the address.
     email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    username_claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Unique so two handles cannot look alike to a reader who is not checking closely.
+    confusable_skeleton: Mapped[str | None] = mapped_column(String(50), unique=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

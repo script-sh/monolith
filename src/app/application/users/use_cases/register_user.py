@@ -3,10 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from src.app.domain.users.entities.user import User
-from src.app.domain.users.errors.user_errors import (
-    EmailAlreadyTakenError,
-    UsernameAlreadyTakenError,
-)
+from src.app.domain.users.errors.user_errors import EmailAlreadyTakenError
 from src.app.domain.users.value_objects.email import Email
 from src.app.domain.users.value_objects.password import RawPassword
 from src.app.domain.users.value_objects.username import Username
@@ -18,6 +15,7 @@ if TYPE_CHECKING:
     from src.app.application.users.services.account_mailer import AccountMailer
     from src.app.application.users.services.auth_throttle import AuthThrottle
     from src.app.application.users.services.session_issuer import SessionIssuer
+    from src.app.application.users.services.username_policy import UsernamePolicy
     from src.app.domain.users.repositories.user_repository import UserRepository
 
 
@@ -29,6 +27,7 @@ class RegisterUser:
         sessions: SessionIssuer,
         throttle: AuthThrottle,
         mailer: AccountMailer,
+        usernames: UsernamePolicy,
         unit_of_work: UnitOfWork,
     ) -> None:
         self._users = users
@@ -36,13 +35,14 @@ class RegisterUser:
         self._sessions = sessions
         self._throttle = throttle
         self._mailer = mailer
+        self._usernames = usernames
         self._unit_of_work = unit_of_work
 
     async def execute(
         self,
         email: str,
         password: str,
-        username: str | None = None,
+        username: str,
         *,
         client_ip: str | None = None,
     ) -> SessionDTO:
@@ -50,15 +50,14 @@ class RegisterUser:
         await self._throttle.check_register(client_ip=client_ip)
 
         parsed_email = Email(email)
-        parsed_username = Username(username) if username else None
+        parsed_username = Username(username)
         raw_password = RawPassword(password)
 
         # Pre-checked for a clean 409; the repository still translates the
         # constraint violation if a concurrent registration wins the race.
         if await self._users.email_exists(parsed_email):
             raise EmailAlreadyTakenError
-        if parsed_username and await self._users.username_exists(parsed_username):
-            raise UsernameAlreadyTakenError
+        await self._usernames.assert_available(parsed_username)
 
         user = await self._users.add(
             User.register(

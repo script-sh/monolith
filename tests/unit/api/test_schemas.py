@@ -15,27 +15,30 @@ VALID = {"email": "user@example.com", "password": "correct-horse"}
 class TestRegisterRequest:
     @pytest.mark.parametrize("length", [MIN_PASSWORD_BYTES, MAX_PASSWORD_BYTES])
     def test_passwords_at_the_bounds_are_accepted(self, length: int) -> None:
-        assert RegisterRequest(email="user@example.com", password="a" * length)
+        assert RegisterRequest(email="user@example.com", password="a" * length, username="marat")
 
     @pytest.mark.parametrize("length", [MIN_PASSWORD_BYTES - 1, MAX_PASSWORD_BYTES + 1, 0, 100_000])
     def test_passwords_outside_the_bounds_are_rejected(self, length: int) -> None:
         """The upper bound also stops a megabyte of text becoming bcrypt CPU cost."""
         with pytest.raises(ValidationError):
-            RegisterRequest(email="user@example.com", password="a" * length)
+            RegisterRequest(email="user@example.com", password="a" * length, username="marat")
 
     @pytest.mark.parametrize(
         "email", ["", "no-at-sign", "user@", "@example.com", "a b@example.com"]
     )
     def test_a_malformed_email_is_rejected(self, email: str) -> None:
         with pytest.raises(ValidationError):
-            RegisterRequest(email=email, password="correct-horse")
+            RegisterRequest(email=email, password="correct-horse", username="marat")
 
     def test_an_email_longer_than_the_column_is_rejected(self) -> None:
         with pytest.raises(ValidationError):
-            RegisterRequest(email=f"{'a' * 70}@example.com", password="correct-horse")
+            RegisterRequest(
+                email=f"{'a' * 70}@example.com", password="correct-horse", username="marat"
+            )
 
     def test_a_username_is_optional(self) -> None:
-        assert RegisterRequest(**VALID).username is None
+        with pytest.raises(ValidationError):
+            RegisterRequest(**VALID)
 
     @pytest.mark.parametrize("username", ["ab", "a" * 51, "has space", "has.dot", "has@sign", ""])
     def test_a_malformed_username_is_rejected(self, username: str) -> None:

@@ -549,7 +549,7 @@ Ordered by dependency. `make check` must pass at every boundary.
 | 2 | ✔ **Done** — Redis, `RateLimiter`/`Cache` adapters, throttle, fail-closed policy | 1 |
 | 3 | ✔ **Done** — JWT keyring (`kid`) + access-token denylist | 2 |
 | 4 | ✔ **Done** — Email adapter + verification + password reset + change-password | 2 |
-| 5 | Username policy, mandatory at signup, one-time claim, reserved list, `retired_usernames`, public profile endpoint | — |
+| 5 | ✔ **Done** (bar the claim endpoint, see below) — username policy, reserved list, `retired_usernames`, public profile | — |
 | 6 | Account lifecycle: deactivate, reactivation-by-email, system-user seed | 4, 5 |
 | 7 | Job runner: purge + token prune + advisory lock | 6 |
 | 8 | Session metadata + list/revoke | 3 |
@@ -603,6 +603,13 @@ line changed, and it can ship while the rest is still being designed.
   able to log out).
 
 ### Deviations from this document, recorded deliberately
+
+- **The one-time claim endpoint (D21) is not built.** Username is mandatory at signup, so
+  every account today claims its handle at creation and `POST /users/me/username` could
+  never succeed - it would be dead code, which is the defect this pass has been removing.
+  The column, the entity method and the `has_claimed_username` check all exist, so the
+  endpoint is a thin addition the moment OAuth or OTP creates an account without a chosen
+  handle.
 
 A review of slices 1–4 found these differences between the spec above and the code. The
 code is right and the spec text is left as written, so the reasoning stays legible.

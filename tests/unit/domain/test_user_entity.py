@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+import pytest
+
 from src.app.domain.users.entities.user import User
+from src.app.domain.users.errors.user_errors import UsernameAlreadyClaimedError
 from src.app.domain.users.value_objects.email import Email
 from src.app.domain.users.value_objects.password import PasswordHash
 from src.app.domain.users.value_objects.user_id import UserId
@@ -118,3 +121,36 @@ class TestIdentity:
         assert one == one
         assert one != another
         assert len({one, another}) == 2
+
+
+class TestUsernameClaim:
+    def test_a_handle_chosen_at_registration_counts_as_claimed(self) -> None:
+        user = User.register(
+            email=Email("a@b.co"),
+            password_hash=PasswordHash("x"),
+            username=Username("marat"),
+        )
+
+        assert user.has_claimed_username
+
+    def test_a_generated_handle_may_be_claimed_once(self) -> None:
+        """An account created without a chosen handle - OAuth, later - gets one exactly once."""
+        user = User.register(email=Email("a@b.co"), password_hash=PasswordHash("x"))
+        assert not user.has_claimed_username
+
+        user.claim_username(Username("marat"))
+
+        assert user.username == Username("marat")
+        assert user.has_claimed_username
+
+    def test_a_claimed_handle_is_permanent(self) -> None:
+        user = User.register(
+            email=Email("a@b.co"),
+            password_hash=PasswordHash("x"),
+            username=Username("marat"),
+        )
+
+        with pytest.raises(UsernameAlreadyClaimedError):
+            user.claim_username(Username("someone-else"))
+
+        assert user.username == Username("marat")

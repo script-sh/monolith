@@ -12,6 +12,9 @@ from src.app.domain.users.errors.user_errors import (
 from src.app.domain.users.repositories.user_repository import UserRepository
 from src.app.domain.users.value_objects.user_id import UserId
 from src.app.infrastructure.persistence.sqlalchemy.mappers.user_mapper import to_domain, to_model
+from src.app.infrastructure.persistence.sqlalchemy.models.retired_username_model import (
+    RetiredUsernameModel,
+)
 from src.app.infrastructure.persistence.sqlalchemy.models.user_model import UserModel
 
 if TYPE_CHECKING:
@@ -25,6 +28,7 @@ if TYPE_CHECKING:
 _CONSTRAINT_ERRORS = {
     "uq_users_email": EmailAlreadyTakenError,
     "uq_users_username": UsernameAlreadyTakenError,
+    "uq_users_confusable_skeleton": UsernameAlreadyTakenError,
 }
 
 
@@ -52,6 +56,31 @@ class SqlAlchemyUserRepository(UserRepository):
     async def username_exists(self, username: Username) -> bool:
         return await self._exists(UserModel.username == username.value)
 
+    async def get_by_username(self, username: Username) -> User | None:
+        return await self._fetch_active(
+            select(UserModel).where(UserModel.username == username.value)
+        )
+
+    async def username_retired(self, username: Username) -> bool:
+        statement = select(
+            select(RetiredUsernameModel.username)
+            .where(RetiredUsernameModel.username == username.value)
+            .exists()
+        )
+        return bool(await self._session.scalar(statement))
+
+    async def confusable_exists(self, username: Username) -> bool:
+        """Checked against both tables: a retired handle's look-alike would still be taken
+        for the departed account."""
+        if await self._exists(UserModel.confusable_skeleton == username.skeleton):
+            return True
+        statement = select(
+            select(RetiredUsernameModel.username)
+            .where(RetiredUsernameModel.confusable_skeleton == username.skeleton)
+            .exists()
+        )
+        return bool(await self._session.scalar(statement))
+
     async def update(self, user: User) -> None:
         """Writes the mutable columns of an already-persisted user. to_domain() hands back a
         detached entity rather than a tracked row, so without this an in-place change - a new
@@ -66,6 +95,8 @@ class SqlAlchemyUserRepository(UserRepository):
                 username=user.username.value if user.username else None,
                 password_hash=user.password_hash.value if user.password_hash else None,
                 email_verified_at=user.email_verified_at,
+                username_claimed_at=user.username_claimed_at,
+                confusable_skeleton=user.username.skeleton if user.username else None,
                 updated_at=user.updated_at,
                 deleted_at=user.deleted_at,
             )

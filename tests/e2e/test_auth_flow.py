@@ -11,6 +11,8 @@ from src.app.domain.users.value_objects.password import MAX_PASSWORD_BYTES, MIN_
 if TYPE_CHECKING:
     import httpx
 
+from tests.e2e.conftest import registration
+
 pytestmark = pytest.mark.integration
 
 EMAIL = "user@example.com"
@@ -20,9 +22,7 @@ ME = "/api/v1/users/me"
 
 
 async def register(client: httpx.AsyncClient, **overrides: Any) -> httpx.Response:
-    return await client.post(
-        f"{AUTH}/register", json={"email": EMAIL, "password": PASSWORD, **overrides}
-    )
+    return await client.post(f"{AUTH}/register", json=registration(**overrides))
 
 
 def bearer(response: httpx.Response) -> dict[str, str]:
@@ -265,7 +265,8 @@ class TestReplay:
         await client.post(f"{AUTH}/refresh")
         async with bare_client as bare:
             bystander = await bare.post(
-                f"{AUTH}/register", json={"email": "other@example.com", "password": PASSWORD}
+                f"{AUTH}/register",
+                json=registration(email="other@example.com", username="bystander"),
             )
             await bare.post(f"{AUTH}/refresh", json={"refresh_token": stolen})
 
@@ -295,11 +296,12 @@ class TestLogout:
         async with bare_client as bare:
             assert (await bare.post(f"{AUTH}/logout")).status_code == 204
 
-    async def test_the_access_token_still_works_until_it_expires(
+    async def test_a_logout_that_presents_no_access_token_cannot_revoke_one(
         self, client: httpx.AsyncClient
     ) -> None:
-        """A documented limitation: revoking a live access token needs a denylist, which
-        arrives with Redis. Logout bounds the session by ending the refresh chain."""
+        """Revocation is per token, so a logout sent without the bearer header ends only the
+        refresh chain. A client that sends the header - as the UI does - kills it outright,
+        which test_access_revocation covers."""
         created = await register(client)
         await client.post(f"{AUTH}/logout")
 

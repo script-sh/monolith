@@ -8,6 +8,7 @@ from src.app.application.users.services.access_revoker import AccessRevoker
 from src.app.application.users.services.account_mailer import AccountMailer
 from src.app.application.users.services.auth_throttle import AuthThrottle
 from src.app.application.users.services.session_issuer import SessionIssuer
+from src.app.application.users.services.username_policy import UsernamePolicy
 from src.app.core.config.settings import (
     EmailSettings,
     SecuritySettings,
@@ -138,3 +139,8 @@ def mailer(
         EmailSettings(_env_file=None),
         TokenTtlSettings(_env_file=None),
     )
+
+
+@pytest.fixture
+def usernames(users: FakeUserRepository) -> UsernamePolicy:
+    return UsernamePolicy(users)

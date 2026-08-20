@@ -26,6 +26,18 @@ class UserRepository(ABC):
     async def username_exists(self, username: Username) -> bool: ...
 
     @abstractmethod
+    async def username_retired(self, username: Username) -> bool:
+        """A handle whose account was purged is never reissued, so availability spans two
+        tables and no single constraint can express it."""
+
+    @abstractmethod
+    async def confusable_exists(self, username: Username) -> bool:
+        """True when an existing or retired handle merely looks like this one."""
+
+    @abstractmethod
+    async def get_by_username(self, username: Username) -> User | None: ...
+
+    @abstractmethod
     async def update(self, user: User) -> None:
         """Persists a mutated entity. Required because a repository returns a detached
         object, not a tracked row, so changing it has no effect on its own."""

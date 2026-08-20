@@ -29,8 +29,10 @@ from src.app.application.users.services.access_revoker import AccessRevoker
 from src.app.application.users.services.account_mailer import AccountMailer
 from src.app.application.users.services.auth_throttle import AuthThrottle
 from src.app.application.users.services.session_issuer import SessionIssuer
+from src.app.application.users.services.username_policy import UsernamePolicy
 from src.app.application.users.use_cases.authenticate_user import AuthenticateUser
 from src.app.application.users.use_cases.change_password import ChangePassword
+from src.app.application.users.use_cases.get_public_profile import GetPublicProfile
 from src.app.application.users.use_cases.get_user import GetUser
 from src.app.application.users.use_cases.logout import Logout
 from src.app.application.users.use_cases.logout_everywhere import LogoutEverywhere
@@ -185,9 +187,10 @@ class RequestProvider(Provider):
         sessions: SessionIssuer,
         throttle: AuthThrottle,
         mailer: AccountMailer,
+        usernames: UsernamePolicy,
         unit_of_work: UnitOfWork,
     ) -> RegisterUser:
-        return RegisterUser(users, hasher, sessions, throttle, mailer, unit_of_work)
+        return RegisterUser(users, hasher, sessions, throttle, mailer, usernames, unit_of_work)
 
     @provide
     def authenticate_user(
@@ -231,8 +234,16 @@ class RequestProvider(Provider):
         return LogoutEverywhere(refresh_tokens, access_revoker, unit_of_work)
 
     @provide
+    def usernames(self, users: UserRepository) -> UsernamePolicy:
+        return UsernamePolicy(users)
+
+    @provide
     def get_user(self, users: UserRepository) -> GetUser:
         return GetUser(users)
+
+    @provide
+    def get_public_profile(self, users: UserRepository) -> GetPublicProfile:
+        return GetPublicProfile(users)
 
     @provide
     def request_email_verification(

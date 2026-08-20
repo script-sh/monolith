@@ -95,3 +95,15 @@ def mailbox() -> Iterator[Mailbox]:
         yield handler
     finally:
         logger.removeHandler(handler)
+
+
+EMAIL = "user@example.com"
+PASSWORD = "correct-horse"
+USERNAME = "marat"
+AUTH = "/api/v1/auth"
+ME = "/api/v1/users/me"
+
+
+def registration(**overrides: object) -> dict[str, object]:
+    """One place builds the payload, so a new required field lands in every e2e test."""
+    return {"email": EMAIL, "password": PASSWORD, "username": USERNAME} | overrides

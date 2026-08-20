@@ -75,3 +75,19 @@ class InvalidResetTokenError(UnauthorizedError):
 
     def __init__(self) -> None:
         super().__init__("This reset link is invalid or has expired.")
+
+
+class UsernameAlreadyClaimedError(ConflictError):
+    """A claimed handle is permanent: it is a public identity others may already link to."""
+
+    code = "username_already_claimed"
+
+    def __init__(self) -> None:
+        super().__init__("This account already has a username, which cannot be changed.")
+
+
+class UsernameRetiredError(ConflictError):
+    code = "username_retired"
+
+    def __init__(self) -> None:
+        super().__init__("This username is no longer available.")

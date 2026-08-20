@@ -11,6 +11,8 @@ if TYPE_CHECKING:
 
     from tests.e2e.conftest import Mailbox
 
+from tests.e2e.conftest import registration
+
 pytestmark = pytest.mark.integration
 
 EMAIL = "user@example.com"
@@ -21,7 +23,7 @@ ME = "/api/v1/users/me"
 
 
 async def register(client: httpx.AsyncClient) -> httpx.Response:
-    return await client.post(f"{AUTH}/register", json={"email": EMAIL, "password": PASSWORD})
+    return await client.post(f"{AUTH}/register", json=registration())
 
 
 def bearer(response: httpx.Response) -> dict[str, str]:

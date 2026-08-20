@@ -9,6 +9,8 @@ import pytest
 if TYPE_CHECKING:
     import httpx
 
+from tests.e2e.conftest import registration
+
 pytestmark = pytest.mark.integration
 
 EMAIL = "user@example.com"
@@ -18,7 +20,7 @@ MAX_FAILURES = 5
 
 
 async def register(client: httpx.AsyncClient) -> httpx.Response:
-    return await client.post(f"{AUTH}/register", json={"email": EMAIL, "password": PASSWORD})
+    return await client.post(f"{AUTH}/register", json=registration())
 
 
 async def attempt_login(
@@ -90,12 +92,12 @@ async def test_registering_is_capped_per_window(client: httpx.AsyncClient) -> No
     for index in range(5):
         response = await client.post(
             f"{AUTH}/register",
-            json={"email": f"user{index}@example.com", "password": PASSWORD},
+            json=registration(email=f"user{index}@example.com", username=f"handle{index}"),
         )
         assert response.status_code == 201
 
     refused = await client.post(
-        f"{AUTH}/register", json={"email": "user6@example.com", "password": PASSWORD}
+        f"{AUTH}/register", json=registration(email="user6@example.com", username="handle6")
     )
 
     assert refused.status_code == 429

@@ -62,12 +62,13 @@ the user out.
 
 | | Method | Path | Body | Success |
 |---|---|---|---|---|
-| | `POST` | `/auth/register` | `{email, password, username?}` | `201` + session |
+| | `POST` | `/auth/register` | `{email, password, username}` | `201` + session |
 | | `POST` | `/auth/login` | `{email, password}` | `200` + session |
 | | `POST` | `/auth/refresh` | — (cookie) | `200` + session |
 | | `POST` | `/auth/logout` | — (cookie) | `204` |
 | A | `POST` | `/auth/logout-all` | — | `204` |
 | A | `GET` | `/users/me` | — | `200` + user |
+| | `GET` | `/users/{username}` | — | `200` + public profile |
 | A | `POST` | `/auth/verify-email/request` | — | `202` |
 | | `POST` | `/auth/verify-email/confirm` | `{token}` | `204` |
 | | `POST` | `/auth/password/forgot` | `{email}` | `202` **always** |
@@ -87,8 +88,29 @@ the user out.
   "email_verified_at": null, "created_at": "2026-08-20T10:00:00Z" }
 ```
 
-**Field rules.** Password 8–72 bytes (bcrypt's own ceiling). Username optional today,
-3–50 chars of `[A-Za-z0-9_-]`. Email max 70 chars — short, and a known limitation.
+**Public profile response** (`GET /users/{username}`) — no auth, and deliberately narrow:
+
+```json
+{ "username": "marat", "joined_at": "2026-08-20T10:00:00Z" }
+```
+
+**Field rules.** Password 8–72 bytes (bcrypt's own ceiling). Email max 70 chars — short,
+and a known limitation.
+
+**Username is required at signup and can never be changed.** It is a public identity, so
+the rules are strict: 3–50 chars, lowercase letters, digits, `_` and `-`, must start and
+end alphanumeric, no repeated separator, not all digits, not a reserved word (`admin`,
+`api`, `pull`, `me`, `docs`, …). Two further rejections are worth handling in the UI
+because they are not guessable from the input alone:
+
+- A handle that merely **looks like** an existing one is refused — `paypa1` beside
+  `paypal`. It answers `409 username_already_taken`, the same as a plain collision, and
+  deliberately does not say which handle it resembles.
+- A handle **retired with a purged account** is never reissued: `409 username_retired`.
+
+So a signup form should validate the shape client-side, then still be ready for a `409` on
+submit. Note the shape rules produce `422` (FastAPI's `detail` shape) while collisions
+produce `409` (our `error` envelope).
 
 ## 4. Errors — two different shapes
 
@@ -165,6 +187,10 @@ concurrent refreshes (see §2).
 | `{PUBLIC_BASE_URL}/verify-email?token=…` | `/auth/verify-email/confirm` |
 | `{PUBLIC_BASE_URL}/reset-password?token=…` | `/auth/password/reset` |
 
+A third route is yours to own: **`/u/<username>`** is the canonical shareable profile
+page, and it reads `GET /api/v1/users/{username}`. The backend deliberately does not sit
+at the root, so adding a top-level page later cannot break a live profile link.
+
 Both tokens are **single use** and purpose-bound; a verification token cannot reset a
 password. Verification links last 24 h, reset links 1 h. A used or expired one answers
 `401` — show "this link is no longer valid, request a new one", not a crash.
@@ -204,7 +230,8 @@ No endpoint exists for any of this; do not build UI against it:
 
 - **Account deactivation / deletion**, and reactivation by email.
 - **Session management** — listing active devices, revoking one.
-- **Public profiles** — `/u/<username>`. Username is still optional and cosmetic.
+- **Claiming a generated handle** — `POST /users/me/username`. Specified, but no creation
+  path produces a generated handle yet, so it would be dead code until OAuth lands.
 - **OAuth** (GitHub, Google), **MFA/TOTP**, breach-password warnings.
 - **Everything past identity**: playbooks, generation, the CAS, the `/pull/<version_id>`
   script endpoint. The API is auth-only today.

@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Self
 
 from src.app.domain.shared.entity import Entity
+from src.app.domain.users.errors.user_errors import UsernameAlreadyClaimedError
 from src.app.domain.users.value_objects.user_id import UserId
 
 if TYPE_CHECKING:
@@ -21,6 +22,7 @@ class User(Entity[UserId]):
     password_hash: PasswordHash | None = None
     username: Username | None = None
     email_verified_at: datetime | None = None
+    username_claimed_at: datetime | None = None
     deleted_at: datetime | None = None
 
     @classmethod
@@ -32,12 +34,14 @@ class User(Entity[UserId]):
         username: Username | None = None,
         registered_at: datetime | None = None,
     ) -> Self:
-        """Leaves email_verified_at unset: nothing here proves the address is owned."""
+        """Leaves email_verified_at unset: nothing here proves the address is owned. A handle
+        chosen here counts as claimed, so it can never be changed again."""
         now = registered_at or datetime.now(UTC)
         return cls(
             email=email,
             password_hash=password_hash,
             username=username,
+            username_claimed_at=now if username else None,
             created_at=now,
             updated_at=now,
         )
@@ -58,6 +62,18 @@ class User(Entity[UserId]):
         if self.is_email_verified:
             return
         self.email_verified_at = self.updated_at = verified_at or datetime.now(UTC)
+
+    @property
+    def has_claimed_username(self) -> bool:
+        return self.username_claimed_at is not None
+
+    def claim_username(self, username: Username, claimed_at: datetime | None = None) -> None:
+        """One-time only. A system-generated handle was never a public identity anyone
+        linked to, so it may be replaced once; a claimed one is frozen for good."""
+        if self.has_claimed_username:
+            raise UsernameAlreadyClaimedError
+        self.username = username
+        self.username_claimed_at = self.updated_at = claimed_at or datetime.now(UTC)
 
     def change_password(
         self, password_hash: PasswordHash, changed_at: datetime | None = None

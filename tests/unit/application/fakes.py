@@ -43,6 +43,8 @@ if TYPE_CHECKING:
 class FakeUserRepository(UserRepository):
     def __init__(self) -> None:
         self.rows: list[User] = []
+        self.retired: set[str] = set()
+        self.retired_skeletons: set[str] = set()
         self.updates = 0
         self._next_id = 1
 
@@ -63,6 +65,19 @@ class FakeUserRepository(UserRepository):
 
     async def username_exists(self, username: Username) -> bool:
         return any(u.username == username for u in self.rows)
+
+    async def get_by_username(self, username: Username) -> User | None:
+        return next(
+            (u for u in self.rows if u.username == username and u.deleted_at is None),
+            None,
+        )
+
+    async def username_retired(self, username: Username) -> bool:
+        return username.value in self.retired
+
+    async def confusable_exists(self, username: Username) -> bool:
+        skeletons = {u.username.skeleton for u in self.rows if u.username}
+        return username.skeleton in skeletons | self.retired_skeletons
 
     async def update(self, user: User) -> None:
         """The real repository writes columns; here the entity is already the stored object,

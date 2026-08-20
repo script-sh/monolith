@@ -84,7 +84,7 @@ below are **done**; the rest are outstanding, in the order given there.
   _Depends on: email, username policy._
 - 🎯 **Job runner** — `python -m src.app.jobs`: account purge + expired-token
   prune, advisory-locked, externally triggered. _Depends on: account lifecycle._
-- 🎯 **Username as public identity** — mandatory at signup, one-time claim for
+- ✔ **Username as public identity** — mandatory at signup, one-time claim for
   generated handles, no renames, reserved-route list, confusable check,
   `retired_usernames`, and `GET /api/v1/users/{username}` behind the `/u/<username>`
   URI. _Depends on: nothing._
