@@ -16,6 +16,10 @@ from src.app.application.common.ports.rate_limiter import (
     RateLimiter,
     RateLimiterUnavailableError,
 )
+from src.app.application.common.ports.token_denylist import (
+    TokenDenylist,
+    TokenDenylistUnavailableError,
+)
 from src.app.application.common.ports.unit_of_work import UnitOfWork
 from src.app.domain.users.errors.user_errors import (
     EmailAlreadyTakenError,
@@ -181,3 +185,19 @@ class FakeRateLimiter(RateLimiter):
             return RateLimitDecision(allowed=False, retry_after_seconds=self.retry_after_seconds)
         self.hits[key] = used + 1
         return RateLimitDecision(allowed=True, retry_after_seconds=0)
+
+
+class FakeTokenDenylist(TokenDenylist):
+    def __init__(self) -> None:
+        self.blocked: dict[str, int] = {}
+        self.unavailable = False
+
+    async def block(self, jti: str, ttl_seconds: int) -> None:
+        if self.unavailable:
+            raise TokenDenylistUnavailableError("fake denylist is unavailable")
+        self.blocked[jti] = ttl_seconds
+
+    async def is_blocked(self, jti: str) -> bool:
+        if self.unavailable:
+            raise TokenDenylistUnavailableError("fake denylist is unavailable")
+        return jti in self.blocked

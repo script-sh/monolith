@@ -1,4 +1,5 @@
 import os
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Final, Literal, Self
@@ -9,6 +10,11 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 _DEFAULT_SECRETS_DIR: Final = "/run/secrets"
 _ENV_FILE: Final = ".env"
+
+MIN_SIGNING_KEY_LENGTH: Final = 32
+# Used when only JWT_SECRET_KEY is set, so a single-key deployment needs no kid of its own.
+DEFAULT_KID: Final = "k1"
+_KID_PATTERN: Final = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 
 SslMode = Literal["disable", "allow", "prefer", "require", "verify-ca", "verify-full"]
 
@@ -103,17 +109,74 @@ class ThrottleSettings(BaseSettings):
 
 
 class SecuritySettings(BaseSettings):
-    """JWT_SECRET_KEY has no default: a missing secret must crash startup, not fall back."""
+    """A signing key has no default: a missing secret must crash startup, not fall back."""
 
     model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
 
-    jwt_secret_key: SecretStr = Field(alias="JWT_SECRET_KEY", min_length=32)
+    jwt_secret_key: SecretStr | None = Field(
+        default=None, alias="JWT_SECRET_KEY", min_length=MIN_SIGNING_KEY_LENGTH
+    )
+    # "kid:secret,kid:secret". Verification accepts every entry while signing uses one, so a
+    # key can be retired one refresh lifetime after it stops being active.
+    jwt_keys: SecretStr | None = Field(default=None, alias="JWT_KEYS")
+    jwt_active_kid: str | None = Field(default=None, alias="JWT_ACTIVE_KID")
     jwt_algorithm: Literal["HS256"] = Field(default="HS256", alias="JWT_ALGORITHM")
     access_token_ttl_seconds: int = Field(default=900, alias="ACCESS_TOKEN_TTL_SECONDS", gt=0)
     refresh_token_ttl_seconds: int = Field(
         default=2_592_000, alias="REFRESH_TOKEN_TTL_SECONDS", gt=0
     )
     bcrypt_rounds: int = Field(default=12, alias="BCRYPT_ROUNDS", ge=4, le=31)
+
+    @property
+    def keyring(self) -> dict[str, str]:
+        """Every key a token may be verified against, by kid."""
+        keys: dict[str, str] = {}
+        if self.jwt_keys is not None:
+            for entry in self.jwt_keys.get_secret_value().split(","):
+                if not entry.strip():
+                    continue
+                kid, separator, secret = entry.strip().partition(":")
+                if not separator:
+                    raise ValueError(f"JWT_KEYS entry {kid!r} must be written as kid:secret.")
+                keys[kid.strip()] = secret.strip()
+        if self.jwt_secret_key is not None:
+            keys.setdefault(DEFAULT_KID, self.jwt_secret_key.get_secret_value())
+        return keys
+
+    @property
+    def active_kid(self) -> str:
+        """The key tokens are signed with. Defaults to the first configured entry, so adding
+        a key to the ring never silently changes which one signs."""
+        if self.jwt_active_kid is not None:
+            return self.jwt_active_kid
+        return next(iter(self.keyring), DEFAULT_KID)
+
+    @model_validator(mode="after")
+    def _a_signing_key_must_be_configured(self) -> Self:
+        keys = self.keyring
+        if not keys:
+            raise ValueError(
+                "JWT_SECRET_KEY or JWT_KEYS must be set. A default signing key committed to "
+                "the source is not a secret: any environment that failed to inject the real "
+                "one would boot happily and sign tokens anyone reading the repo could forge."
+            )
+        for kid, secret in keys.items():
+            if not _KID_PATTERN.match(kid):
+                raise ValueError(
+                    f"JWT_KEYS kid {kid!r} must be 1-32 characters of letters, digits, "
+                    "underscores or hyphens: it travels in the token header."
+                )
+            if len(secret) < MIN_SIGNING_KEY_LENGTH:
+                raise ValueError(
+                    f"The signing key for kid {kid!r} is shorter than "
+                    f"{MIN_SIGNING_KEY_LENGTH} characters."
+                )
+        if self.active_kid not in keys:
+            raise ValueError(
+                f"JWT_ACTIVE_KID {self.active_kid!r} is not in the keyring, so nothing could "
+                "sign a token."
+            )
+        return self
 
     @model_validator(mode="after")
     def _access_must_expire_before_refresh(self) -> Self:

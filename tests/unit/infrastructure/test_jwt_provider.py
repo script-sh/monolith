@@ -6,7 +6,7 @@ import jwt
 import pytest
 from pydantic import SecretStr
 
-from src.app.core.config.settings import SecuritySettings
+from src.app.core.config.settings import DEFAULT_KID, SecuritySettings
 from src.app.domain.users.errors.user_errors import (
     InvalidCredentialsError,
     InvalidRefreshTokenError,
@@ -41,8 +41,12 @@ def forge(
     secret: str = SECRET,
     algorithm: str = "HS256",
     omit: str | None = None,
+    kid: str | None = DEFAULT_KID,
 ) -> str:
-    """Builds a token the service would never issue, to probe what it accepts."""
+    """Builds a token the service would never issue, to probe what it accepts.
+
+    The kid is set by default, so a test that expects a rejection is proving the claim it
+    names rather than passing merely because the header was absent."""
     expires_at = datetime.now(UTC) - timedelta(seconds=age_seconds)
     claims: dict[str, object] = {
         "sub": sub,
@@ -53,7 +57,8 @@ def forge(
     }
     if omit:
         del claims[omit]
-    return jwt.encode(claims, secret, algorithm=algorithm)
+    headers = {"kid": kid} if kid is not None else None
+    return jwt.encode(claims, secret, algorithm=algorithm, headers=headers)
 
 
 @pytest.fixture
@@ -184,3 +189,67 @@ class TestMalformedSubject:
 
 def test_the_secret_does_not_appear_in_the_token(service: JwtTokenService) -> None:
     assert SECRET not in service.issue_access(USER_ID).token
+
+
+class TestKeyRotation:
+    """The header carries a kid so a key can be rotated without ending every live session."""
+
+    def test_an_issued_token_names_the_active_key(self, service: JwtTokenService) -> None:
+        issued = service.issue_access(USER_ID)
+
+        assert jwt.get_unverified_header(issued.token)["kid"] == DEFAULT_KID
+
+    def test_a_token_signed_with_a_retired_key_still_verifies_during_rollover(self) -> None:
+        old = JwtTokenService(
+            SecuritySettings(
+                _env_file=None,
+                JWT_KEYS=SecretStr(f"old:{SECRET},new:{OTHER_SECRET}"),
+                JWT_ACTIVE_KID="old",
+            )
+        )
+        rotated = JwtTokenService(
+            SecuritySettings(
+                _env_file=None,
+                JWT_KEYS=SecretStr(f"old:{SECRET},new:{OTHER_SECRET}"),
+                JWT_ACTIVE_KID="new",
+            )
+        )
+        issued_before_rotation = old.issue_access(USER_ID)
+
+        assert rotated.decode_access(issued_before_rotation.token).user_id == USER_ID
+        assert jwt.get_unverified_header(rotated.issue_access(USER_ID).token)["kid"] == "new"
+
+    def test_a_token_naming_a_key_we_do_not_hold_is_rejected(
+        self, service: JwtTokenService
+    ) -> None:
+        with pytest.raises(InvalidCredentialsError):
+            service.decode_access(forge(kid="borrowed-from-elsewhere"))
+
+    def test_a_token_with_no_kid_is_rejected(self, service: JwtTokenService) -> None:
+        """Accepting one would mean guessing which key to verify against."""
+        with pytest.raises(InvalidCredentialsError):
+            service.decode_access(forge(kid=None))
+
+    def test_a_key_retired_from_the_ring_stops_verifying(self) -> None:
+        issued = JwtTokenService(
+            SecuritySettings(
+                _env_file=None,
+                JWT_KEYS=SecretStr(f"old:{SECRET},new:{OTHER_SECRET}"),
+                JWT_ACTIVE_KID="old",
+            )
+        ).issue_access(USER_ID)
+        after_retirement = JwtTokenService(
+            SecuritySettings(_env_file=None, JWT_KEYS=SecretStr(f"new:{OTHER_SECRET}"))
+        )
+
+        with pytest.raises(InvalidCredentialsError):
+            after_retirement.decode_access(issued.token)
+
+    def test_the_signature_is_still_what_decides(self) -> None:
+        """A matching kid must not be mistaken for authorisation."""
+        service = JwtTokenService(
+            SecuritySettings(_env_file=None, JWT_SECRET_KEY=SecretStr(SECRET))
+        )
+
+        with pytest.raises(InvalidCredentialsError):
+            service.decode_access(forge(secret=OTHER_SECRET, kid=DEFAULT_KID))

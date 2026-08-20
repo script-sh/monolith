@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 from pydantic import SecretStr
 
+from src.app.application.users.services.access_revoker import AccessRevoker
 from src.app.application.users.services.auth_throttle import AuthThrottle
 from src.app.application.users.services.session_issuer import SessionIssuer
 from src.app.core.config.settings import SecuritySettings, ThrottleSettings
@@ -12,6 +13,7 @@ from tests.unit.application.fakes import (
     FakePasswordHasher,
     FakeRateLimiter,
     FakeRefreshTokenRepository,
+    FakeTokenDenylist,
     FakeUnitOfWork,
     FakeUserRepository,
 )
@@ -69,3 +71,13 @@ def throttle(
 ) -> AuthThrottle:
     """The real policy over fakes, so the use-case tests exercise genuine throttling."""
     return AuthThrottle(limiter, cache, throttle_settings, require_client_ip=False)
+
+
+@pytest.fixture
+def denylist() -> FakeTokenDenylist:
+    return FakeTokenDenylist()
+
+
+@pytest.fixture
+def access_revoker(tokens: JwtTokenService, denylist: FakeTokenDenylist) -> AccessRevoker:
+    return AccessRevoker(tokens, denylist)

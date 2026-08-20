@@ -6,6 +6,7 @@ import pytest
 from pydantic import SecretStr, ValidationError
 
 from src.app.core.config.settings import (
+    DEFAULT_KID,
     CookieSettings,
     DatabaseSettings,
     PlatformSettings,
@@ -25,7 +26,7 @@ def test_security_settings_read_from_the_environment(monkeypatch: pytest.MonkeyP
 
     security = SecuritySettings(_env_file=None)
 
-    assert security.jwt_secret_key.get_secret_value() == VALID_SECRET
+    assert security.keyring == {DEFAULT_KID: VALID_SECRET}
     assert security.access_token_ttl_seconds == 60
     assert security.bcrypt_rounds == 5
     assert security.jwt_algorithm == "HS256"

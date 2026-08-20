@@ -20,8 +20,10 @@ from sqlalchemy.ext.asyncio import (
 from src.app.application.common.ports.cache import Cache
 from src.app.application.common.ports.password_hasher import PasswordHasher
 from src.app.application.common.ports.rate_limiter import RateLimiter
+from src.app.application.common.ports.token_denylist import TokenDenylist
 from src.app.application.common.ports.token_service import TokenService
 from src.app.application.common.ports.unit_of_work import UnitOfWork
+from src.app.application.users.services.access_revoker import AccessRevoker
 from src.app.application.users.services.auth_throttle import AuthThrottle
 from src.app.application.users.services.session_issuer import SessionIssuer
 from src.app.application.users.use_cases.authenticate_user import AuthenticateUser
@@ -35,6 +37,7 @@ from src.app.domain.users.repositories.refresh_token_repository import RefreshTo
 from src.app.domain.users.repositories.user_repository import UserRepository
 from src.app.infrastructure.cache.redis_cache import RedisCache
 from src.app.infrastructure.cache.redis_rate_limiter import RedisRateLimiter
+from src.app.infrastructure.cache.redis_token_denylist import RedisTokenDenylist
 from src.app.infrastructure.persistence.sqlalchemy.repositories.refresh_token_repository import (
     SqlAlchemyRefreshTokenRepository,
 )
@@ -86,6 +89,14 @@ class AppProvider(Provider):
     @provide
     def rate_limiter(self, client: Redis) -> RateLimiter:
         return RedisRateLimiter(client)
+
+    @provide
+    def token_denylist(self, client: Redis) -> TokenDenylist:
+        return RedisTokenDenylist(client)
+
+    @provide
+    def access_revoker(self, tokens: TokenService, denylist: TokenDenylist) -> AccessRevoker:
+        return AccessRevoker(tokens, denylist)
 
     @provide
     def auth_throttle(self, limiter: RateLimiter, cache: Cache, settings: Settings) -> AuthThrottle:
@@ -165,15 +176,19 @@ class RequestProvider(Provider):
         self,
         tokens: TokenService,
         refresh_tokens: RefreshTokenRepository,
+        access_revoker: AccessRevoker,
         unit_of_work: UnitOfWork,
     ) -> Logout:
-        return Logout(tokens, refresh_tokens, unit_of_work)
+        return Logout(tokens, refresh_tokens, access_revoker, unit_of_work)
 
     @provide
     def logout_everywhere(
-        self, refresh_tokens: RefreshTokenRepository, unit_of_work: UnitOfWork
+        self,
+        refresh_tokens: RefreshTokenRepository,
+        access_revoker: AccessRevoker,
+        unit_of_work: UnitOfWork,
     ) -> LogoutEverywhere:
-        return LogoutEverywhere(refresh_tokens, unit_of_work)
+        return LogoutEverywhere(refresh_tokens, access_revoker, unit_of_work)
 
     @provide
     def get_user(self, users: UserRepository) -> GetUser:

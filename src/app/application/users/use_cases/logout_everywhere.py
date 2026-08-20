@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from src.app.application.common.ports.unit_of_work import UnitOfWork
+    from src.app.application.users.services.access_revoker import AccessRevoker
     from src.app.domain.users.repositories.refresh_token_repository import (
         RefreshTokenRepository,
     )
@@ -11,12 +12,20 @@ if TYPE_CHECKING:
 
 
 class LogoutEverywhere:
-    def __init__(self, refresh_tokens: RefreshTokenRepository, unit_of_work: UnitOfWork) -> None:
+    def __init__(
+        self,
+        refresh_tokens: RefreshTokenRepository,
+        access_revoker: AccessRevoker,
+        unit_of_work: UnitOfWork,
+    ) -> None:
         self._refresh_tokens = refresh_tokens
+        self._access_revoker = access_revoker
         self._unit_of_work = unit_of_work
 
-    async def execute(self, user_id: UserId) -> int:
-        """Returns how many sessions were ended."""
+    async def execute(self, user_id: UserId, access_token: str | None = None) -> int:
+        """Returns how many sessions were ended. Only the caller's own access token can be
+        denylisted; other live ones are bounded by their own short lifetime."""
         revoked = await self._refresh_tokens.revoke_all_for_user(user_id)
+        await self._access_revoker.revoke(access_token)
         await self._unit_of_work.commit()
         return revoked

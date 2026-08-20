@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from src.app.application.common.ports.cache import Cache
 from src.app.application.common.ports.password_hasher import PasswordHasher
 from src.app.application.common.ports.rate_limiter import RateLimiter
+from src.app.application.common.ports.token_denylist import TokenDenylist
 from src.app.application.common.ports.token_service import TokenService
 from src.app.application.common.ports.unit_of_work import UnitOfWork
 from src.app.application.users.use_cases.authenticate_user import AuthenticateUser
@@ -68,6 +69,7 @@ async def test_the_ports_resolve_to_their_adapters(container: AsyncContainer) ->
         assert isinstance(await request_scope.get(TokenService), TokenService)
         assert isinstance(await request_scope.get(Cache), Cache)
         assert isinstance(await request_scope.get(RateLimiter), RateLimiter)
+        assert isinstance(await request_scope.get(TokenDenylist), TokenDenylist)
 
 
 async def test_one_request_shares_a_single_session(container: AsyncContainer) -> None:

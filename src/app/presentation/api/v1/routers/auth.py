@@ -13,7 +13,7 @@ from src.app.domain.users.errors.user_errors import InvalidRefreshTokenError
 from src.app.domain.users.value_objects.user_id import UserId
 from src.app.presentation.api.client_ip import resolve_client_ip
 from src.app.presentation.api.v1.cookies import clear_refresh_cookie, set_refresh_cookie
-from src.app.presentation.api.v1.dependencies.auth import CurrentUser
+from src.app.presentation.api.v1.dependencies.auth import CurrentUser, presented_access_token
 from src.app.presentation.api.v1.schemas.auth_schemas import AccessTokenResponse, RefreshRequest
 from src.app.presentation.api.v1.schemas.user_schemas import LoginRequest, RegisterRequest
 
@@ -97,6 +97,7 @@ async def refresh(
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT, summary="End the current session")
 async def logout(
+    request: Request,
     response: Response,
     logout_use_case: FromDishka[Logout],
     settings: FromDishka[Settings],
@@ -104,17 +105,17 @@ async def logout(
     refresh_token: RefreshCookie = None,
 ) -> None:
     presented = refresh_token or (payload.refresh_token if payload else None)
-    if presented:
-        await logout_use_case.execute(presented)
+    await logout_use_case.execute(presented, presented_access_token(request))
     clear_refresh_cookie(response, settings.cookies)
 
 
 @router.post("/logout-all", status_code=status.HTTP_204_NO_CONTENT, summary="End every session")
 async def logout_all(
+    request: Request,
     response: Response,
     current_user: CurrentUser,
     logout_everywhere: FromDishka[LogoutEverywhere],
     settings: FromDishka[Settings],
 ) -> None:
-    await logout_everywhere.execute(UserId(current_user.id))
+    await logout_everywhere.execute(UserId(current_user.id), presented_access_token(request))
     clear_refresh_cookie(response, settings.cookies)
