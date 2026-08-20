@@ -6,6 +6,7 @@ from src.app.application.common.ports.one_time_token import TokenPurpose
 from src.app.domain.users.errors.user_errors import (
     InvalidEmailError,
     InvalidResetTokenError,
+    InvalidUserIdError,
 )
 from src.app.domain.users.value_objects.email import Email
 from src.app.domain.users.value_objects.password import RawPassword
@@ -15,7 +16,9 @@ if TYPE_CHECKING:
     from src.app.application.common.ports.one_time_token import OneTimeTokens
     from src.app.application.common.ports.password_hasher import PasswordHasher
     from src.app.application.common.ports.unit_of_work import UnitOfWork
+    from src.app.application.users.services.access_revoker import AccessRevoker
     from src.app.application.users.services.account_mailer import AccountMailer
+    from src.app.application.users.services.auth_throttle import AuthThrottle
     from src.app.domain.users.repositories.refresh_token_repository import (
         RefreshTokenRepository,
     )
@@ -26,11 +29,15 @@ class RequestPasswordReset:
     """Enumeration-blind: a malformed address, an unknown one and an account with no
     password all return without a word, so the caller learns nothing either way."""
 
-    def __init__(self, users: UserRepository, mailer: AccountMailer) -> None:
+    def __init__(
+        self, users: UserRepository, mailer: AccountMailer, throttle: AuthThrottle
+    ) -> None:
         self._users = users
         self._mailer = mailer
+        self._throttle = throttle
 
-    async def execute(self, email: str) -> None:
+    async def execute(self, email: str, *, client_ip: str | None = None) -> None:
+        await self._throttle.check_email_dispatch(client_ip=client_ip)
         try:
             parsed = Email(email)
         except InvalidEmailError:
@@ -48,24 +55,25 @@ class ResetPassword:
         refresh_tokens: RefreshTokenRepository,
         tokens: OneTimeTokens,
         hasher: PasswordHasher,
+        access_revoker: AccessRevoker,
         unit_of_work: UnitOfWork,
     ) -> None:
         self._users = users
         self._refresh_tokens = refresh_tokens
         self._tokens = tokens
         self._hasher = hasher
+        self._access_revoker = access_revoker
         self._unit_of_work = unit_of_work
 
     async def execute(self, token: str, new_password: str) -> None:
-        """Every session dies with the reset. Whoever prompted it may be locked out of an
-        account they still hold a live token for, and leaving those alive would defeat the
-        point of resetting."""
+        """Every session dies: refresh tokens are revoked and access tokens issued before
+        now are refused, or a reset would leave the very holder it was meant to lock out."""
         raw_password = RawPassword(new_password)
         subject = await self._tokens.consume(TokenPurpose.PASSWORD_RESET, token)
         if subject is None:
             raise InvalidResetTokenError
 
-        user = await self._users.get_by_id(UserId(int(subject)))
+        user = await self._users.get_by_id(_parsed_subject(subject))
         if user is None:
             raise InvalidResetTokenError
 
@@ -73,4 +81,13 @@ class ResetPassword:
         await self._users.update(user)
         assert user.id is not None
         await self._refresh_tokens.revoke_all_for_user(user.id)
+        await self._access_revoker.revoke_all_for(user.id)
         await self._unit_of_work.commit()
+
+
+def _parsed_subject(subject: str) -> UserId:
+    """A stored subject we cannot read is a corrupt entry, not a server fault."""
+    try:
+        return UserId(int(subject))
+    except (TypeError, ValueError, InvalidUserIdError) as exc:
+        raise InvalidResetTokenError from exc

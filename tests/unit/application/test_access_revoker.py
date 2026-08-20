@@ -28,7 +28,7 @@ async def test_the_entry_expires_with_the_token_rather_than_outliving_it(
     """A longer TTL would pile up dead entries; a shorter one would un-revoke the token."""
     issued = tokens.issue_access(USER_ID)
 
-    await AccessRevoker(tokens, denylist).revoke(issued.token)
+    await AccessRevoker(tokens, denylist, 900).revoke(issued.token)
 
     ttl = next(iter(denylist.blocked.values()))
     assert 0 < ttl <= issued.expires_in
@@ -67,3 +67,20 @@ async def test_revocation_is_best_effort_when_the_denylist_is_down(
     denylist.unavailable = True
 
     await access_revoker.revoke(tokens.issue_access(USER_ID).token)
+
+
+async def test_revoking_everything_records_a_cutoff(
+    access_revoker: AccessRevoker, denylist: FakeTokenDenylist
+) -> None:
+    """A reset arrives unauthenticated, so age is the only handle on a live token."""
+    await access_revoker.revoke_all_for(USER_ID)
+
+    assert str(USER_ID.value) in denylist.cutoffs
+
+
+async def test_a_cutoff_is_best_effort_when_the_denylist_is_down(
+    access_revoker: AccessRevoker, denylist: FakeTokenDenylist
+) -> None:
+    denylist.unavailable = True
+
+    await access_revoker.revoke_all_for(USER_ID)

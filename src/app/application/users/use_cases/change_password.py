@@ -49,10 +49,8 @@ class ChangePassword:
         if user is None or user.password_hash is None:
             raise InvalidCredentialsError
 
-        # Re-checked even though the caller is authenticated: a stolen access token must not
-        # be enough to take the account over permanently. A current password too short to be
-        # valid is simply wrong, not a validation error, or the status code would differ
-        # from an ordinary mismatch.
+        # Re-checked even though the caller is authenticated, so a stolen access token cannot
+        # take the account over for good; a too-short one is wrong, not invalid input.
         try:
             presented = RawPassword(current_password)
         except WeakPasswordError as exc:
@@ -63,5 +61,6 @@ class ChangePassword:
         user.change_password(await self._hasher.hash(raw_new))
         await self._users.update(user)
         await self._refresh_tokens.revoke_all_for_user(user_id)
+        await self._access_revoker.revoke_all_for(user_id)
         await self._access_revoker.revoke(access_token)
         await self._unit_of_work.commit()

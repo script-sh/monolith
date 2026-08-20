@@ -12,12 +12,8 @@ if TYPE_CHECKING:
 
 
 class SmtpEmailSender(EmailSender):
-    """smtplib runs in a worker thread: it is blocking, and a slow or unreachable SMTP
-    server would otherwise stall the event loop for every concurrent request.
-
-    The Gmail stopgap of DESIGN §7 lives behind this adapter; swapping in a transactional
-    provider is a config change plus one class.
-    """
+    """smtplib runs in a worker thread: blocking on a slow SMTP server would otherwise stall
+    the event loop for every concurrent request."""
 
     def __init__(self, settings: EmailSettings) -> None:
         self._settings = settings

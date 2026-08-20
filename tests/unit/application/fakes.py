@@ -199,6 +199,7 @@ class FakeRateLimiter(RateLimiter):
 class FakeTokenDenylist(TokenDenylist):
     def __init__(self) -> None:
         self.blocked: dict[str, int] = {}
+        self.cutoffs: dict[str, datetime] = {}
         self.unavailable = False
 
     async def block(self, jti: str, ttl_seconds: int) -> None:
@@ -210,3 +211,13 @@ class FakeTokenDenylist(TokenDenylist):
         if self.unavailable:
             raise TokenDenylistUnavailableError("fake denylist is unavailable")
         return jti in self.blocked
+
+    async def block_issued_before(self, subject: str, cutoff: datetime, ttl_seconds: int) -> None:
+        if self.unavailable:
+            raise TokenDenylistUnavailableError("fake denylist is unavailable")
+        self.cutoffs[subject] = cutoff
+
+    async def cutoff_for(self, subject: str) -> datetime | None:
+        if self.unavailable:
+            raise TokenDenylistUnavailableError("fake denylist is unavailable")
+        return self.cutoffs.get(subject)

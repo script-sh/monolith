@@ -35,6 +35,7 @@ class IssuedRefreshToken:
 class AccessTokenClaims:
     user_id: UserId
     jti: TokenJti
+    issued_at: datetime
     expires_at: datetime
 
 

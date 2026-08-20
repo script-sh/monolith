@@ -57,6 +57,7 @@ class JwtTokenService(TokenService):
         return AccessTokenClaims(
             user_id=self._user_id(payload, InvalidCredentialsError),
             jti=self._jti(payload, InvalidCredentialsError),
+            issued_at=datetime.fromtimestamp(int(payload["iat"]), tz=UTC),
             expires_at=datetime.fromtimestamp(int(payload["exp"]), tz=UTC),
         )
 
@@ -104,9 +105,8 @@ class JwtTokenService(TokenService):
         return payload
 
     def _key_for(self, token: str, error: type[Exception]) -> str:
-        """The kid selects which key verifies the signature; it never grants anything on its
-        own, since an unmatched key still fails verification. A token with no kid, or one
-        naming a key we do not hold, is rejected rather than tried against every key."""
+        """The kid only selects a key - the signature still decides - so an absent or unknown
+        one is rejected rather than tried against every key in turn."""
         try:
             kid = jwt.get_unverified_header(token).get("kid")
         except jwt.InvalidTokenError as exc:

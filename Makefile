@@ -2,7 +2,7 @@
 .PHONY: help install run test lint format typecheck check migrate revision up down secrets
 
 SECRETS_DIR := secrets
-SECRET_FILES := postgres_password postgres_app_password redis_password jwt_secret_key
+SECRET_FILES := postgres_password postgres_app_password redis_password jwt_secret_key smtp_password
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \

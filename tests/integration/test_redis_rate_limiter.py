@@ -7,7 +7,9 @@ from typing import TYPE_CHECKING
 import pytest
 from redis.asyncio import Redis
 
+from src.app.application.common.ports.one_time_token import TokenPurpose
 from src.app.infrastructure.cache.redis_cache import RedisCache
+from src.app.infrastructure.cache.redis_one_time_token import RedisOneTimeTokens
 from src.app.infrastructure.cache.redis_rate_limiter import RedisRateLimiter
 
 if TYPE_CHECKING:
@@ -124,3 +126,49 @@ async def test_set_get_and_delete_round_trip(cache: RedisCache, key: str) -> Non
 
 async def test_deleting_nothing_is_harmless(cache: RedisCache) -> None:
     await cache.delete()
+
+
+class TestOneTimeTokens:
+    @pytest.fixture
+    def tokens(self, client: Redis) -> RedisOneTimeTokens:
+        return RedisOneTimeTokens(client)
+
+    async def test_a_token_round_trips_once(self, tokens: RedisOneTimeTokens) -> None:
+        issued = await tokens.issue(TokenPurpose.PASSWORD_RESET, "7", 60)
+
+        assert await tokens.consume(TokenPurpose.PASSWORD_RESET, issued) == "7"
+        assert await tokens.consume(TokenPurpose.PASSWORD_RESET, issued) is None
+
+    async def test_an_expired_token_is_refused(self, tokens: RedisOneTimeTokens) -> None:
+        issued = await tokens.issue(TokenPurpose.PASSWORD_RESET, "7", 1)
+        await asyncio.sleep(1.2)
+
+        assert await tokens.consume(TokenPurpose.PASSWORD_RESET, issued) is None
+
+    async def test_a_purpose_cannot_be_crossed(self, tokens: RedisOneTimeTokens) -> None:
+        issued = await tokens.issue(TokenPurpose.EMAIL_VERIFICATION, "7", 60)
+
+        assert await tokens.consume(TokenPurpose.PASSWORD_RESET, issued) is None
+        assert await tokens.consume(TokenPurpose.EMAIL_VERIFICATION, issued) == "7"
+
+    async def test_only_a_hash_of_the_token_is_stored(
+        self, tokens: RedisOneTimeTokens, client: Redis
+    ) -> None:
+        """A dump of the store must not yield anything a caller could redeem."""
+        issued = await tokens.issue(TokenPurpose.PASSWORD_RESET, "7", 60)
+
+        keys = [key async for key in client.scan_iter(match="ott:*")]
+
+        assert keys and all(issued not in key for key in keys)
+
+    async def test_concurrent_redemptions_yield_one_winner(
+        self, tokens: RedisOneTimeTokens
+    ) -> None:
+        """GETDEL rather than GET then DEL is what makes this true."""
+        issued = await tokens.issue(TokenPurpose.PASSWORD_RESET, "7", 60)
+
+        results = await asyncio.gather(
+            *(tokens.consume(TokenPurpose.PASSWORD_RESET, issued) for _ in range(20))
+        )
+
+        assert [r for r in results if r is not None] == ["7"]

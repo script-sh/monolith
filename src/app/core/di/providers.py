@@ -110,8 +110,10 @@ class AppProvider(Provider):
         return RedisTokenDenylist(client)
 
     @provide
-    def access_revoker(self, tokens: TokenService, denylist: TokenDenylist) -> AccessRevoker:
-        return AccessRevoker(tokens, denylist)
+    def access_revoker(
+        self, tokens: TokenService, denylist: TokenDenylist, settings: Settings
+    ) -> AccessRevoker:
+        return AccessRevoker(tokens, denylist, settings.security.access_token_ttl_seconds)
 
     @provide
     def one_time_tokens(self, client: Redis) -> OneTimeTokens:
@@ -182,9 +184,10 @@ class RequestProvider(Provider):
         hasher: PasswordHasher,
         sessions: SessionIssuer,
         throttle: AuthThrottle,
+        mailer: AccountMailer,
         unit_of_work: UnitOfWork,
     ) -> RegisterUser:
-        return RegisterUser(users, hasher, sessions, throttle, unit_of_work)
+        return RegisterUser(users, hasher, sessions, throttle, mailer, unit_of_work)
 
     @provide
     def authenticate_user(
@@ -233,9 +236,9 @@ class RequestProvider(Provider):
 
     @provide
     def request_email_verification(
-        self, users: UserRepository, mailer: AccountMailer
+        self, users: UserRepository, mailer: AccountMailer, throttle: AuthThrottle
     ) -> RequestEmailVerification:
-        return RequestEmailVerification(users, mailer)
+        return RequestEmailVerification(users, mailer, throttle)
 
     @provide
     def confirm_email_verification(
@@ -245,9 +248,9 @@ class RequestProvider(Provider):
 
     @provide
     def request_password_reset(
-        self, users: UserRepository, mailer: AccountMailer
+        self, users: UserRepository, mailer: AccountMailer, throttle: AuthThrottle
     ) -> RequestPasswordReset:
-        return RequestPasswordReset(users, mailer)
+        return RequestPasswordReset(users, mailer, throttle)
 
     @provide
     def reset_password(
@@ -256,9 +259,10 @@ class RequestProvider(Provider):
         refresh_tokens: RefreshTokenRepository,
         tokens: OneTimeTokens,
         hasher: PasswordHasher,
+        access_revoker: AccessRevoker,
         unit_of_work: UnitOfWork,
     ) -> ResetPassword:
-        return ResetPassword(users, refresh_tokens, tokens, hasher, unit_of_work)
+        return ResetPassword(users, refresh_tokens, tokens, hasher, access_revoker, unit_of_work)
 
     @provide
     def change_password(

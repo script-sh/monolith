@@ -37,12 +37,8 @@ current password still works and nobody has been told whether this address is re
 
 
 class AccountMailer:
-    """Issues a one-time link and mails it.
-
-    Two rules hold for every message here. A send failure is logged, never raised: whether
-    an address exists must not be inferable from a 500. And each address has a cooldown,
-    without which anyone could point the endpoint at a stranger's mailbox and flood it.
-    """
+    """Issues a one-time link and mails it, behind a per-purpose cooldown; a send failure is
+    logged rather than raised, so a 500 cannot betray whether an address exists."""
 
     def __init__(
         self,

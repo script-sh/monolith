@@ -151,11 +151,14 @@ class TestPasswordReset:
     ) -> None:
         """Without a cooldown, anyone knowing an address could flood that mailbox."""
         await register(client)
+        # Counted as a delta: registering already mails a verification link.
+        before = len(mailbox.links)
         await bare_client.post(f"{AUTH}/password/forgot", json={"email": EMAIL})
         after_first = len(mailbox.links)
         await bare_client.post(f"{AUTH}/password/forgot", json={"email": EMAIL})
 
-        assert after_first == len(mailbox.links) == 1
+        assert after_first - before == 1
+        assert len(mailbox.links) == after_first
 
 
 class TestPasswordChange:
@@ -216,3 +219,25 @@ class TestPasswordChange:
         )
 
         assert response.status_code == 422
+
+
+class TestRegistrationMail:
+    async def test_registering_mails_a_verification_link(
+        self, client: httpx.AsyncClient, mailbox: Mailbox
+    ) -> None:
+        """D2: the account is usable immediately, but the address still has to be proven."""
+        await register(client)
+
+        assert len(mailbox.links) == 1
+
+    async def test_the_link_from_registration_verifies_the_address(
+        self, client: httpx.AsyncClient, mailbox: Mailbox
+    ) -> None:
+        headers = bearer(await register(client))
+
+        confirmed = await client.post(
+            f"{AUTH}/verify-email/confirm", json={"token": mailbox.last_token()}
+        )
+
+        assert confirmed.status_code == 204
+        assert (await client.get(ME, headers=headers)).json()["email_verified_at"] is not None

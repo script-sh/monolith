@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from src.app.application.common.ports.password_hasher import PasswordHasher
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.application.users.dto.session_dto import SessionDTO
+    from src.app.application.users.services.account_mailer import AccountMailer
     from src.app.application.users.services.auth_throttle import AuthThrottle
     from src.app.application.users.services.session_issuer import SessionIssuer
     from src.app.domain.users.repositories.user_repository import UserRepository
@@ -27,12 +28,14 @@ class RegisterUser:
         hasher: PasswordHasher,
         sessions: SessionIssuer,
         throttle: AuthThrottle,
+        mailer: AccountMailer,
         unit_of_work: UnitOfWork,
     ) -> None:
         self._users = users
         self._hasher = hasher
         self._sessions = sessions
         self._throttle = throttle
+        self._mailer = mailer
         self._unit_of_work = unit_of_work
 
     async def execute(
@@ -67,4 +70,7 @@ class RegisterUser:
         assert user.id is not None
         session = await self._sessions.issue(user.id)
         await self._unit_of_work.commit()
+        # After the commit: the account exists whether or not the mail goes out, and the
+        # address is unproven until the link is followed.
+        await self._mailer.send_email_verification(user)
         return session

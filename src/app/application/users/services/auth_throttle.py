@@ -19,13 +19,14 @@ logger = get_logger(__name__)
 _LOGIN_IP: Final = "rl:login:ip:{}"
 _REGISTER_IP: Final = "rl:register:ip:{}"
 _REFRESH_IP: Final = "rl:refresh:ip:{}"
+_EMAIL_IP: Final = "rl:email:ip:{}"
 _LOGIN_FAILURES: Final = "authn:login:fail:{}"
 _LOGIN_BLOCK: Final = "authn:login:block:{}"
 
 _THROTTLED_MESSAGE: Final = "Too many attempts. Try again later."
 _UNAVAILABLE_MESSAGE: Final = "Authentication is temporarily unavailable."
 
-_UNAVAILABLE = (CacheUnavailableError, RateLimiterUnavailableError)
+_DEPENDENCY_OUTAGES = (CacheUnavailableError, RateLimiterUnavailableError)
 
 
 def _account_digest(email: Email) -> str:
@@ -62,7 +63,7 @@ class AuthThrottle:
                 limit=self._settings.login_per_ip,
                 window_seconds=self._settings.login_window_seconds,
             )
-        except _UNAVAILABLE as exc:
+        except _DEPENDENCY_OUTAGES as exc:
             raise ServiceUnavailableError(_UNAVAILABLE_MESSAGE) from exc
 
     async def check_register(self, *, client_ip: str | None) -> None:
@@ -73,7 +74,20 @@ class AuthThrottle:
                 limit=self._settings.register_per_ip,
                 window_seconds=self._settings.register_window_seconds,
             )
-        except _UNAVAILABLE as exc:
+        except _DEPENDENCY_OUTAGES as exc:
+            raise ServiceUnavailableError(_UNAVAILABLE_MESSAGE) from exc
+
+    async def check_email_dispatch(self, *, client_ip: str | None) -> None:
+        """Fails closed: the cooldown that normally bounds these lives in the cache, so an
+        outage would turn them into an unmetered way to mail a stranger."""
+        try:
+            await self._enforce_ip_window(
+                client_ip,
+                _EMAIL_IP,
+                limit=self._settings.email_dispatch_per_ip,
+                window_seconds=self._settings.email_dispatch_window_seconds,
+            )
+        except _DEPENDENCY_OUTAGES as exc:
             raise ServiceUnavailableError(_UNAVAILABLE_MESSAGE) from exc
 
     async def check_refresh(self, *, client_ip: str | None) -> None:
@@ -85,7 +99,7 @@ class AuthThrottle:
                 window_seconds=self._settings.refresh_window_seconds,
                 require_ip=False,
             )
-        except _UNAVAILABLE:
+        except _DEPENDENCY_OUTAGES:
             logger.warning("Rate limiter unavailable; allowing refresh unthrottled")
 
     async def record_login_failure(self, *, email: Email | None) -> None:
@@ -102,14 +116,14 @@ class AuthThrottle:
                 await self._cache.set(
                     _LOGIN_BLOCK.format(digest), str(failures), self._penalty_for(failures)
                 )
-        except _UNAVAILABLE:
+        except _DEPENDENCY_OUTAGES:
             logger.warning("Cache unavailable; a failed login went unrecorded")
 
     async def clear_login_failures(self, *, email: Email) -> None:
         digest = _account_digest(email)
         try:
             await self._cache.delete(_LOGIN_FAILURES.format(digest), _LOGIN_BLOCK.format(digest))
-        except _UNAVAILABLE:
+        except _DEPENDENCY_OUTAGES:
             logger.warning("Cache unavailable; login failures were not cleared")
 
     def _penalty_for(self, failures: int) -> int:
@@ -146,9 +160,8 @@ class AuthThrottle:
             raise TooManyRequestsError(_THROTTLED_MESSAGE, decision.retry_after_seconds)
 
     def _reject_or_skip_missing_ip(self, *, require_ip: bool) -> None:
-        """With a proxy configured the header is always set, so a missing address means the
-        deployment and its configuration disagree - which must not silently disable the
-        limit. Without a proxy it just means there is no peer, as under a test transport."""
+        """Behind a proxy a missing address means deployment and config disagree, which must
+        not silently disable the limit; without one it is just a peerless transport."""
         if self._require_client_ip and require_ip:
             raise ServiceUnavailableError(_UNAVAILABLE_MESSAGE)
         logger.warning("Client IP unresolved; applying no per-IP limit to this request")

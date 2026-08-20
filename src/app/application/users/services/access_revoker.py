@@ -11,26 +11,21 @@ from src.app.domain.users.errors.user_errors import InvalidCredentialsError
 if TYPE_CHECKING:
     from src.app.application.common.ports.token_denylist import TokenDenylist
     from src.app.application.common.ports.token_service import TokenService
+    from src.app.domain.users.value_objects.user_id import UserId
 
 logger = get_logger(__name__)
 
 
 class AccessRevoker:
-    """Cuts an access token off before it expires.
+    """Cuts access tokens off before they expire; best effort, since a denylist outage must
+    not stop a user logging out."""
 
-    Without this, `logout` only ends the refresh chain and the presented access token keeps
-    working for the remainder of its lifetime - which reads as a bug to a user who just
-    pressed "sign out", and matters most on a password change, where the intent is
-    explicitly to cut off whoever else holds the session.
-
-    Revocation is best-effort by design: a denylist outage must not make logging out fail,
-    since that would leave the user with no way to end a session at all. It degrades to the
-    documented behaviour of an access token living until `exp`.
-    """
-
-    def __init__(self, tokens: TokenService, denylist: TokenDenylist) -> None:
+    def __init__(
+        self, tokens: TokenService, denylist: TokenDenylist, access_ttl_seconds: int
+    ) -> None:
         self._tokens = tokens
         self._denylist = denylist
+        self._access_ttl_seconds = access_ttl_seconds
 
     async def revoke(self, access_token: str | None) -> None:
         if not access_token:
@@ -47,6 +42,14 @@ class AccessRevoker:
         try:
             await self._denylist.block(str(claims.jti), remaining)
         except TokenDenylistUnavailableError:
-            logger.warning(
-                "Token denylist unavailable; an access token stays valid until it expires"
+            logger.warning("Denylist unavailable; an access token stays valid until it expires")
+
+    async def revoke_all_for(self, user_id: UserId) -> None:
+        """Used where the token to kill is not the one presented: a password reset arrives
+        unauthenticated, so age is the only handle on whoever else holds a live token."""
+        try:
+            await self._denylist.block_issued_before(
+                str(user_id.value), datetime.now(UTC), self._access_ttl_seconds
             )
+        except TokenDenylistUnavailableError:
+            logger.warning("Denylist unavailable; existing access tokens stay valid")

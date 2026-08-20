@@ -143,10 +143,15 @@ async def logout_all(
     summary="Send a verification link",
 )
 async def request_email_verification(
+    request: Request,
     current_user: CurrentUser,
     request_verification: FromDishka[RequestEmailVerification],
+    settings: FromDishka[Settings],
 ) -> None:
-    await request_verification.execute(UserId(current_user.id))
+    await request_verification.execute(
+        UserId(current_user.id),
+        client_ip=resolve_client_ip(request, settings.platform.trusted_proxy_hops),
+    )
 
 
 @router.post(
@@ -167,12 +172,17 @@ async def confirm_email_verification(
     summary="Send a password reset link",
 )
 async def forgot_password(
+    request: Request,
     payload: EmailSubmission,
     request_reset: FromDishka[RequestPasswordReset],
+    settings: FromDishka[Settings],
 ) -> None:
     """Always 202. Reporting whether the address is registered would make this endpoint an
     enumeration oracle, which the blind login is careful not to be."""
-    await request_reset.execute(payload.email)
+    await request_reset.execute(
+        payload.email,
+        client_ip=resolve_client_ip(request, settings.platform.trusted_proxy_hops),
+    )
 
 
 @router.post(

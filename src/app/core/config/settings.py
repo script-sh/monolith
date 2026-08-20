@@ -93,6 +93,10 @@ class ThrottleSettings(BaseSettings):
         default=3600, alias="REGISTER_RATE_LIMIT_WINDOW_SECONDS", gt=0
     )
     refresh_per_ip: int = Field(default=60, alias="REFRESH_RATE_LIMIT_PER_IP", gt=0)
+    email_dispatch_per_ip: int = Field(default=10, alias="EMAIL_DISPATCH_RATE_LIMIT_PER_IP", gt=0)
+    email_dispatch_window_seconds: int = Field(
+        default=3600, alias="EMAIL_DISPATCH_RATE_LIMIT_WINDOW_SECONDS", gt=0
+    )
     refresh_window_seconds: int = Field(
         default=900, alias="REFRESH_RATE_LIMIT_WINDOW_SECONDS", gt=0
     )

@@ -12,6 +12,8 @@ secrets:
     file: ./secrets/redis_password
   jwt_secret_key:
     file: ./secrets/jwt_secret_key
+  smtp_password:
+    file: ./secrets/smtp_password
 
 services:
   db:
@@ -116,6 +118,14 @@ services:
       REFRESH_COOKIE_SECURE: ${REFRESH_COOKIE_SECURE:-true}
       REFRESH_COOKIE_SAMESITE: ${REFRESH_COOKIE_SAMESITE:-strict}
       REFRESH_COOKIE_PATH: ${REFRESH_COOKIE_PATH:-/api/v1/auth}
+      # console prints mail to the log; switch to smtp once a real mailbox is configured.
+      EMAIL_BACKEND: ${EMAIL_BACKEND:-console}
+      EMAIL_FROM: ${EMAIL_FROM:-no-reply@localhost}
+      SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      # Links in outgoing mail; must be the URL a browser actually reaches.
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8000}
     secrets:
       - source: postgres_app_password
         target: POSTGRES_PASSWORD
@@ -123,6 +133,8 @@ services:
         target: JWT_SECRET_KEY
       - source: redis_password
         target: REDIS_PASSWORD
+      - source: smtp_password
+        target: SMTP_PASSWORD
     depends_on:
       db:
         condition: service_healthy
@@ -131,6 +143,7 @@ services:
       migrator:
         condition: service_completed_successfully
     mem_limit: 512m
+    cpus: ${API_CPUS:-2}
     pids_limit: 256
 
 volumes:
