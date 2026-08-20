@@ -84,7 +84,7 @@ the user out.
 **User response** (`GET /users/me`):
 
 ```json
-{ "id": 1, "email": "a@b.co", "username": null,
+{ "id": 1, "email": "a@b.co", "username": "marat",
   "email_verified_at": null, "created_at": "2026-08-20T10:00:00Z" }
 ```
 
@@ -136,7 +136,7 @@ status first.
 | `401` | bad credentials, bad/expired/rotated token, revoked access token | carries `WWW-Authenticate: Bearer` |
 | `403` | not allowed to touch the resource | |
 | `404` | missing resource | |
-| `409` | email or username already taken | on `/register` only |
+| `409` | email taken, or the handle is taken, look-alike, or retired | on `/register` only |
 | `413` | body over `MAX_REQUEST_BYTES` (1 MiB) | |
 | `422` | schema validation | **FastAPI shape** |
 | `429` | throttled | carries **`Retry-After`** in seconds |
@@ -144,7 +144,8 @@ status first.
 
 Error codes you may branch on: `invalid_credentials`, `invalid_refresh_token`,
 `invalid_verification_token`, `invalid_reset_token`, `email_already_taken`,
-`username_already_taken`, `weak_password`, `invalid_email`, `invalid_username`,
+`username_already_taken`, `username_retired`, `weak_password`, `invalid_email`,
+`invalid_username`,
 `too_many_requests`, `service_unavailable`, `payload_too_large`, `not_found`, `forbidden`.
 
 Every response also carries `X-Request-ID` — echoed if you send one, generated otherwise.
