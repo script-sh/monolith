@@ -108,6 +108,52 @@ class ThrottleSettings(BaseSettings):
         return self
 
 
+class EmailSettings(BaseSettings):
+    """The console backend is the default so a local run never tries to reach an SMTP
+    server, and a misconfigured deployment cannot silently fall back to sending nothing."""
+
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
+
+    backend: Literal["console", "smtp"] = Field(default="console", alias="EMAIL_BACKEND")
+    sender: str = Field(default="no-reply@localhost", alias="EMAIL_FROM")
+    smtp_host: str = Field(default="localhost", alias="SMTP_HOST")
+    smtp_port: int = Field(default=587, alias="SMTP_PORT", gt=0, le=65535)
+    smtp_user: str | None = Field(default=None, alias="SMTP_USER")
+    smtp_password: SecretStr | None = Field(default=None, alias="SMTP_PASSWORD")
+    smtp_starttls: bool = Field(default=True, alias="SMTP_STARTTLS")
+    smtp_timeout_seconds: int = Field(default=10, alias="SMTP_TIMEOUT_SECONDS", gt=0)
+    # Links in outgoing mail. Configured rather than taken from the request Host, which a
+    # client controls: a forged Host would send the user a link to someone else's site.
+    public_base_url: str = Field(default="http://localhost:8000", alias="PUBLIC_BASE_URL")
+
+    @field_validator("public_base_url", mode="after")
+    @classmethod
+    def _strip_trailing_slash(cls, value: str) -> str:
+        return value.rstrip("/")
+
+    @model_validator(mode="after")
+    def _smtp_needs_credentials(self) -> Self:
+        if self.backend == "smtp" and (self.smtp_user is None or self.smtp_password is None):
+            raise ValueError(
+                "EMAIL_BACKEND=smtp requires SMTP_USER and SMTP_PASSWORD: without them the "
+                "app would start and then fail to deliver every verification and reset mail."
+            )
+        return self
+
+
+class TokenTtlSettings(BaseSettings):
+    """One-time links. Verification lasts a day because people read mail late; a reset lasts
+    an hour because it is the stronger credential of the two."""
+
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
+
+    email_verification_seconds: int = Field(
+        default=86_400, alias="EMAIL_VERIFICATION_TTL_SECONDS", gt=0
+    )
+    password_reset_seconds: int = Field(default=3_600, alias="PASSWORD_RESET_TTL_SECONDS", gt=0)
+    send_cooldown_seconds: int = Field(default=900, alias="EMAIL_SEND_COOLDOWN_SECONDS", gt=0)
+
+
 class SecuritySettings(BaseSettings):
     """A signing key has no default: a missing secret must crash startup, not fall back."""
 
@@ -262,6 +308,8 @@ class Settings(BaseSettings):
     cookies: CookieSettings = Field(default_factory=CookieSettings)
     platform: PlatformSettings = Field(default_factory=PlatformSettings)
     throttle: ThrottleSettings = Field(default_factory=ThrottleSettings)
+    email: EmailSettings = Field(default_factory=EmailSettings)
+    token_ttls: TokenTtlSettings = Field(default_factory=TokenTtlSettings)
 
 
 @lru_cache(maxsize=1)

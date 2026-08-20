@@ -19,7 +19,10 @@ if not config.get_main_option("sqlalchemy.url", None):
     config.set_main_option("sqlalchemy.url", DatabaseSettings().migrator_url)
 
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    # disable_existing_loggers stays False: the default True switches off every logger that
+    # already exists, so running a migration in-process silences the application's own
+    # logging for the rest of the run.
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 target_metadata = Base.metadata
 

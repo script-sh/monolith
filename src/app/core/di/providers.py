@@ -18,26 +18,41 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from src.app.application.common.ports.cache import Cache
+from src.app.application.common.ports.email_sender import EmailSender
+from src.app.application.common.ports.one_time_token import OneTimeTokens
 from src.app.application.common.ports.password_hasher import PasswordHasher
 from src.app.application.common.ports.rate_limiter import RateLimiter
 from src.app.application.common.ports.token_denylist import TokenDenylist
 from src.app.application.common.ports.token_service import TokenService
 from src.app.application.common.ports.unit_of_work import UnitOfWork
 from src.app.application.users.services.access_revoker import AccessRevoker
+from src.app.application.users.services.account_mailer import AccountMailer
 from src.app.application.users.services.auth_throttle import AuthThrottle
 from src.app.application.users.services.session_issuer import SessionIssuer
 from src.app.application.users.use_cases.authenticate_user import AuthenticateUser
+from src.app.application.users.use_cases.change_password import ChangePassword
 from src.app.application.users.use_cases.get_user import GetUser
 from src.app.application.users.use_cases.logout import Logout
 from src.app.application.users.use_cases.logout_everywhere import LogoutEverywhere
 from src.app.application.users.use_cases.refresh_session import RefreshSession
 from src.app.application.users.use_cases.register_user import RegisterUser
+from src.app.application.users.use_cases.reset_password import (
+    RequestPasswordReset,
+    ResetPassword,
+)
+from src.app.application.users.use_cases.verify_email import (
+    ConfirmEmailVerification,
+    RequestEmailVerification,
+)
 from src.app.core.config.settings import Settings
 from src.app.domain.users.repositories.refresh_token_repository import RefreshTokenRepository
 from src.app.domain.users.repositories.user_repository import UserRepository
 from src.app.infrastructure.cache.redis_cache import RedisCache
+from src.app.infrastructure.cache.redis_one_time_token import RedisOneTimeTokens
 from src.app.infrastructure.cache.redis_rate_limiter import RedisRateLimiter
 from src.app.infrastructure.cache.redis_token_denylist import RedisTokenDenylist
+from src.app.infrastructure.email.console_email_sender import ConsoleEmailSender
+from src.app.infrastructure.email.smtp_email_sender import SmtpEmailSender
 from src.app.infrastructure.persistence.sqlalchemy.repositories.refresh_token_repository import (
     SqlAlchemyRefreshTokenRepository,
 )
@@ -97,6 +112,28 @@ class AppProvider(Provider):
     @provide
     def access_revoker(self, tokens: TokenService, denylist: TokenDenylist) -> AccessRevoker:
         return AccessRevoker(tokens, denylist)
+
+    @provide
+    def one_time_tokens(self, client: Redis) -> OneTimeTokens:
+        return RedisOneTimeTokens(client)
+
+    @provide
+    def email_sender(self, settings: Settings) -> EmailSender:
+        """The console backend keeps a local run from needing an SMTP server; swapping in a
+        transactional provider later is one more branch here."""
+        if settings.email.backend == "smtp":
+            return SmtpEmailSender(settings.email)
+        return ConsoleEmailSender()
+
+    @provide
+    def account_mailer(
+        self,
+        tokens: OneTimeTokens,
+        sender: EmailSender,
+        cache: Cache,
+        settings: Settings,
+    ) -> AccountMailer:
+        return AccountMailer(tokens, sender, cache, settings.email, settings.token_ttls)
 
     @provide
     def auth_throttle(self, limiter: RateLimiter, cache: Cache, settings: Settings) -> AuthThrottle:
@@ -193,3 +230,43 @@ class RequestProvider(Provider):
     @provide
     def get_user(self, users: UserRepository) -> GetUser:
         return GetUser(users)
+
+    @provide
+    def request_email_verification(
+        self, users: UserRepository, mailer: AccountMailer
+    ) -> RequestEmailVerification:
+        return RequestEmailVerification(users, mailer)
+
+    @provide
+    def confirm_email_verification(
+        self, users: UserRepository, tokens: OneTimeTokens, unit_of_work: UnitOfWork
+    ) -> ConfirmEmailVerification:
+        return ConfirmEmailVerification(users, tokens, unit_of_work)
+
+    @provide
+    def request_password_reset(
+        self, users: UserRepository, mailer: AccountMailer
+    ) -> RequestPasswordReset:
+        return RequestPasswordReset(users, mailer)
+
+    @provide
+    def reset_password(
+        self,
+        users: UserRepository,
+        refresh_tokens: RefreshTokenRepository,
+        tokens: OneTimeTokens,
+        hasher: PasswordHasher,
+        unit_of_work: UnitOfWork,
+    ) -> ResetPassword:
+        return ResetPassword(users, refresh_tokens, tokens, hasher, unit_of_work)
+
+    @provide
+    def change_password(
+        self,
+        users: UserRepository,
+        refresh_tokens: RefreshTokenRepository,
+        hasher: PasswordHasher,
+        access_revoker: AccessRevoker,
+        unit_of_work: UnitOfWork,
+    ) -> ChangePassword:
+        return ChangePassword(users, refresh_tokens, hasher, access_revoker, unit_of_work)

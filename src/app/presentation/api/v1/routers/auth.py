@@ -4,17 +4,33 @@ from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, Cookie, Request, Response, status
 
 from src.app.application.users.use_cases.authenticate_user import AuthenticateUser
+from src.app.application.users.use_cases.change_password import ChangePassword
 from src.app.application.users.use_cases.logout import Logout
 from src.app.application.users.use_cases.logout_everywhere import LogoutEverywhere
 from src.app.application.users.use_cases.refresh_session import RefreshSession
 from src.app.application.users.use_cases.register_user import RegisterUser
+from src.app.application.users.use_cases.reset_password import (
+    RequestPasswordReset,
+    ResetPassword,
+)
+from src.app.application.users.use_cases.verify_email import (
+    ConfirmEmailVerification,
+    RequestEmailVerification,
+)
 from src.app.core.config.settings import Settings
 from src.app.domain.users.errors.user_errors import InvalidRefreshTokenError
 from src.app.domain.users.value_objects.user_id import UserId
 from src.app.presentation.api.client_ip import resolve_client_ip
 from src.app.presentation.api.v1.cookies import clear_refresh_cookie, set_refresh_cookie
 from src.app.presentation.api.v1.dependencies.auth import CurrentUser, presented_access_token
-from src.app.presentation.api.v1.schemas.auth_schemas import AccessTokenResponse, RefreshRequest
+from src.app.presentation.api.v1.schemas.auth_schemas import (
+    AccessTokenResponse,
+    EmailSubmission,
+    PasswordChangeRequest,
+    PasswordResetRequest,
+    RefreshRequest,
+    TokenSubmission,
+)
 from src.app.presentation.api.v1.schemas.user_schemas import LoginRequest, RegisterRequest
 
 router = APIRouter(prefix="/auth", tags=["auth"], route_class=DishkaRoute)
@@ -118,4 +134,76 @@ async def logout_all(
     settings: FromDishka[Settings],
 ) -> None:
     await logout_everywhere.execute(UserId(current_user.id), presented_access_token(request))
+    clear_refresh_cookie(response, settings.cookies)
+
+
+@router.post(
+    "/verify-email/request",
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Send a verification link",
+)
+async def request_email_verification(
+    current_user: CurrentUser,
+    request_verification: FromDishka[RequestEmailVerification],
+) -> None:
+    await request_verification.execute(UserId(current_user.id))
+
+
+@router.post(
+    "/verify-email/confirm",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Confirm an email address",
+)
+async def confirm_email_verification(
+    payload: TokenSubmission,
+    confirm_verification: FromDishka[ConfirmEmailVerification],
+) -> None:
+    await confirm_verification.execute(payload.token)
+
+
+@router.post(
+    "/password/forgot",
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Send a password reset link",
+)
+async def forgot_password(
+    payload: EmailSubmission,
+    request_reset: FromDishka[RequestPasswordReset],
+) -> None:
+    """Always 202. Reporting whether the address is registered would make this endpoint an
+    enumeration oracle, which the blind login is careful not to be."""
+    await request_reset.execute(payload.email)
+
+
+@router.post(
+    "/password/reset", status_code=status.HTTP_204_NO_CONTENT, summary="Set a new password"
+)
+async def reset_password(
+    response: Response,
+    payload: PasswordResetRequest,
+    reset: FromDishka[ResetPassword],
+    settings: FromDishka[Settings],
+) -> None:
+    await reset.execute(payload.token, payload.new_password)
+    # Every session just died, so the cookie in this browser is dead too.
+    clear_refresh_cookie(response, settings.cookies)
+
+
+@router.post(
+    "/password/change", status_code=status.HTTP_204_NO_CONTENT, summary="Change the password"
+)
+async def change_password(
+    request: Request,
+    response: Response,
+    current_user: CurrentUser,
+    payload: PasswordChangeRequest,
+    change: FromDishka[ChangePassword],
+    settings: FromDishka[Settings],
+) -> None:
+    await change.execute(
+        UserId(current_user.id),
+        payload.current_password,
+        payload.new_password,
+        presented_access_token(request),
+    )
     clear_refresh_cookie(response, settings.cookies)

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Select, select
+from sqlalchemy import Select, select, update
 from sqlalchemy.exc import IntegrityError
 
 from src.app.domain.users.errors.user_errors import (
@@ -51,6 +51,29 @@ class SqlAlchemyUserRepository(UserRepository):
 
     async def username_exists(self, username: Username) -> bool:
         return await self._exists(UserModel.username == username.value)
+
+    async def update(self, user: User) -> None:
+        """Writes the mutable columns of an already-persisted user. to_domain() hands back a
+        detached entity rather than a tracked row, so without this an in-place change - a new
+        password, a verified address, a deactivation - would be silently discarded."""
+        if user.id is None:
+            raise ValueError("A user must be persisted before it can be updated.")
+        statement = (
+            update(UserModel)
+            .where(UserModel.id == user.id.value)
+            .values(
+                email=user.email.value,
+                username=user.username.value if user.username else None,
+                password_hash=user.password_hash.value if user.password_hash else None,
+                email_verified_at=user.email_verified_at,
+                updated_at=user.updated_at,
+                deleted_at=user.deleted_at,
+            )
+        )
+        try:
+            await self._session.execute(statement)
+        except IntegrityError as exc:
+            raise translate_integrity_error(exc) from exc
 
     async def add(self, user: User) -> User:
         model = to_model(user)

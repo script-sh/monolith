@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+import re
 from typing import TYPE_CHECKING
 
 import httpx
@@ -11,7 +13,7 @@ from src.app.bootstrap import create_app
 from tests.conftest import settings_for
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Iterator
 
     from fastapi import FastAPI
 
@@ -54,3 +56,42 @@ async def client(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
 def bare_client(app: FastAPI) -> httpx.AsyncClient:
     """Shares the app but keeps no cookies, for exercising the request-body fallback."""
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://testserver")
+
+
+_LINK_TOKEN = re.compile(r"token=([A-Za-z0-9_-]+)")
+_CONSOLE_SENDER_LOGGER = "src.app.infrastructure.email.console_email_sender"
+
+
+class Mailbox(logging.Handler):
+    """Collects what the console email backend produced.
+
+    A handler on the sender's own logger rather than pytest's caplog, because the app's
+    lifespan calls configure_logging(), which clears the root logger's handlers and would
+    throw caplog's away with them.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(level=logging.INFO)
+        self.messages: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.messages.append(record.getMessage())
+
+    @property
+    def links(self) -> list[str]:
+        return [token for message in self.messages for token in _LINK_TOKEN.findall(message)]
+
+    def last_token(self) -> str:
+        assert self.links, f"no link was mailed; captured:\n{self.messages}"
+        return self.links[-1]
+
+
+@pytest.fixture
+def mailbox() -> Iterator[Mailbox]:
+    handler = Mailbox()
+    logger = logging.getLogger(_CONSOLE_SENDER_LOGGER)
+    logger.addHandler(handler)
+    try:
+        yield handler
+    finally:
+        logger.removeHandler(handler)

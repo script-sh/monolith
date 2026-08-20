@@ -24,6 +24,7 @@ from src.app.application.common.ports.unit_of_work import UnitOfWork
 from src.app.domain.users.errors.user_errors import (
     EmailAlreadyTakenError,
     UsernameAlreadyTakenError,
+    UserNotFoundError,
 )
 from src.app.domain.users.repositories.refresh_token_repository import RefreshTokenRepository
 from src.app.domain.users.repositories.user_repository import UserRepository
@@ -42,6 +43,7 @@ if TYPE_CHECKING:
 class FakeUserRepository(UserRepository):
     def __init__(self) -> None:
         self.rows: list[User] = []
+        self.updates = 0
         self._next_id = 1
 
     async def get_by_id(self, user_id: UserId) -> User | None:
@@ -61,6 +63,13 @@ class FakeUserRepository(UserRepository):
 
     async def username_exists(self, username: Username) -> bool:
         return any(u.username == username for u in self.rows)
+
+    async def update(self, user: User) -> None:
+        """The real repository writes columns; here the entity is already the stored object,
+        so this only has to prove the use case remembered to call it."""
+        self.updates += 1
+        if not any(u.id == user.id for u in self.rows):
+            raise UserNotFoundError
 
     async def add(self, user: User) -> User:
         if any(u.email == user.email for u in self.rows):

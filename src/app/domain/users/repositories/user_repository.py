@@ -26,5 +26,10 @@ class UserRepository(ABC):
     async def username_exists(self, username: Username) -> bool: ...
 
     @abstractmethod
+    async def update(self, user: User) -> None:
+        """Persists a mutated entity. Required because a repository returns a detached
+        object, not a tracked row, so changing it has no effect on its own."""
+
+    @abstractmethod
     async def add(self, user: User) -> User:
         """Returns the user with its generated id assigned."""

@@ -61,3 +61,17 @@ class InvalidRefreshTokenError(UnauthorizedError):
 
 class RefreshTokenReuseError(InvalidRefreshTokenError):
     """Separate type for the security log; inherits code and message so a replay is unobservable."""
+
+
+class InvalidVerificationTokenError(UnauthorizedError):
+    code = "invalid_verification_token"
+
+    def __init__(self) -> None:
+        super().__init__("This verification link is invalid or has expired.")
+
+
+class InvalidResetTokenError(UnauthorizedError):
+    code = "invalid_reset_token"
+
+    def __init__(self) -> None:
+        super().__init__("This reset link is invalid or has expired.")

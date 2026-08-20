@@ -547,8 +547,8 @@ Ordered by dependency. `make check` must pass at every boundary.
 |---|---|---|
 | 1 | ✔ **Done** — Platform + container hardening (§11, §12) | — |
 | 2 | ✔ **Done** — Redis, `RateLimiter`/`Cache` adapters, throttle, fail-closed policy | 1 |
-| 3 | JWT keyring (`kid`) + access-token denylist | 2 |
-| 4 | Email adapter + verification + password reset + change-password | 2 |
+| 3 | ✔ **Done** — JWT keyring (`kid`) + access-token denylist | 2 |
+| 4 | ✔ **Done** — Email adapter + verification + password reset + change-password | 2 |
 | 5 | Username policy, mandatory at signup, one-time claim, reserved list, `retired_usernames`, public profile endpoint | — |
 | 6 | Account lifecycle: deactivate, reactivation-by-email, system-user seed | 4, 5 |
 | 7 | Job runner: purge + token prune + advisory lock | 6 |
@@ -579,6 +579,28 @@ line changed, and it can ship while the rest is still being designed.
   otherwise collapse onto one member and the second would go uncounted.
 - **`increment` sets its TTL on first write only.** Extending it on every hit would let a
   steady stream of attempts keep a block alive indefinitely.
+
+### Notes from implementing slices 3 and 4
+
+- **`UserRepository` had no `update()`**, and `to_domain()` returns a *detached* entity
+  rather than a tracked row — so `user.change_password(...)` and `user.verify_email()` wrote
+  nothing at all. Added, and it is a precondition for the account lifecycle in slice 6 too.
+  This was not in the original spec.
+- **Alembic disabled the application's loggers.** `fileConfig()` defaults to
+  `disable_existing_loggers=True`, so any in-process migration silently switched off every
+  logger already created — which is how the first mail-delivery tests came to fail. Now
+  passed `False` explicitly.
+- **Token purposes are namespaced** (`verify` / `reset`), so a verification link cannot be
+  redeemed to set a password. Tested in both directions.
+- **The new password is validated before the token is consumed**, or a typo would burn the
+  user's only link.
+- **A malformed *current* password on change-password answers 401, not 422.** It is simply
+  wrong, and a different status from an ordinary mismatch would be an oracle.
+- **The reset request is blind in three ways**: unknown address, malformed address and an
+  account with no password all return 202 with an identical body.
+- **The denylist check fails open** in the auth dependency (a Redis outage would otherwise
+  take the whole API down), while revocation itself is best effort (a user must always be
+  able to log out).
 
 ## 16. Flagged — not yet decided
 
