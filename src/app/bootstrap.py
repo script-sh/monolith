@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 
 from dishka.integrations.fastapi import setup_dishka
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from src.app.core.config.settings import get_settings
@@ -21,7 +22,11 @@ if TYPE_CHECKING:
 
 def _add_middleware(app: FastAPI, platform: PlatformSettings) -> None:
     """Starlette wraps in reverse registration order, so the last added is outermost:
-    request-id, then headers, then host validation, then the body cap."""
+    CORS, then request-id, then headers, then host validation, then the body cap.
+
+    CORS is outermost so its headers reach responses the inner layers short-circuit -
+    a rejected Host or an oversized body. Without that a browser reports an opaque
+    network error instead of the status we actually sent."""
     app.add_middleware(BodySizeLimitMiddleware, max_bytes=platform.max_request_bytes)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(platform.allowed_hosts))
     app.add_middleware(
@@ -31,6 +36,14 @@ def _add_middleware(app: FastAPI, platform: PlatformSettings) -> None:
         behind_proxy=platform.trusted_proxy_hops > 0,
     )
     app.add_middleware(RequestIdMiddleware)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(platform.allowed_origins),
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type"],
+        max_age=600,
+    )
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:

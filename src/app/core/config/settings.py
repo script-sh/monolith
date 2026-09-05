@@ -3,7 +3,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Final, Literal, Self
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -282,16 +282,38 @@ class PlatformSettings(BaseSettings):
     allowed_hosts: Annotated[tuple[str, ...], NoDecode] = Field(
         default=("localhost", "127.0.0.1"), alias="ALLOWED_HOSTS"
     )
+    # Credentialed CORS forbids a wildcard, so browser origins are an explicit list.
+    allowed_origins: Annotated[tuple[str, ...], NoDecode] = Field(
+        default=("http://localhost:3000",), alias="CORS_ALLOWED_ORIGINS"
+    )
     enable_api_docs: bool = Field(default=False, alias="ENABLE_API_DOCS")
     enable_hsts: bool = Field(default=True, alias="ENABLE_HSTS")
     max_request_bytes: int = Field(default=1_048_576, alias="MAX_REQUEST_BYTES", gt=0)
     trusted_proxy_hops: int = Field(default=0, alias="TRUSTED_PROXY_HOPS", ge=0)
 
-    @field_validator("allowed_hosts", mode="before")
+    @field_validator("allowed_hosts", "allowed_origins", mode="before")
     @classmethod
     def _split_comma_separated(cls, value: object) -> object:
         if isinstance(value, str):
             return tuple(part.strip() for part in value.split(",") if part.strip())
+        return value
+
+    @field_validator("allowed_origins", mode="after")
+    @classmethod
+    def _origins_must_be_bare(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        for origin in value:
+            if origin == "*":
+                raise ValueError(
+                    "CORS_ALLOWED_ORIGINS cannot contain '*': a browser discards a "
+                    "credentialed response carrying a wildcard, so the refresh cookie "
+                    "would silently never arrive."
+                )
+            parsed = urlparse(origin)
+            if not parsed.scheme or not parsed.netloc or parsed.path:
+                raise ValueError(
+                    f"{origin!r} is not a bare origin. Expected scheme://host[:port], "
+                    "with no trailing slash or path, because that is what a browser sends."
+                )
         return value
 
     @model_validator(mode="after")

@@ -250,3 +250,60 @@ def test_a_limit_of_zero_is_rejected(field: str) -> None:
     """A zero limit would lock everyone out rather than reading as 'unlimited'."""
     with pytest.raises(ValidationError):
         ThrottleSettings.model_validate({field: 0})
+
+
+class TestCorsOrigins:
+    def test_the_default_is_the_local_frontend(self) -> None:
+        assert PlatformSettings(_env_file=None).allowed_origins == ("http://localhost:3000",)
+
+    def test_a_comma_separated_list_is_split(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("CORS_ALLOWED_ORIGINS", "http://localhost:3000, https://app.script.sh")
+
+        assert PlatformSettings(_env_file=None).allowed_origins == (
+            "http://localhost:3000",
+            "https://app.script.sh",
+        )
+
+    @pytest.mark.parametrize("value", ["", "  ", ",", " , "])
+    def test_an_empty_value_means_no_browser_may_call_the_api(
+        self, monkeypatch: pytest.MonkeyPatch, value: str
+    ) -> None:
+        """Unlike ALLOWED_HOSTS, empty is legitimate: a server-only deployment."""
+        monkeypatch.setenv("CORS_ALLOWED_ORIGINS", value)
+
+        assert PlatformSettings(_env_file=None).allowed_origins == ()
+
+    @pytest.mark.parametrize("value", ["*", "http://localhost:3000,*"])
+    def test_a_wildcard_is_refused(self, monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+        """A browser discards a credentialed response carrying '*', so the refresh cookie
+        would go missing with no error anywhere."""
+        monkeypatch.setenv("CORS_ALLOWED_ORIGINS", value)
+
+        with pytest.raises(ValidationError, match="wildcard"):
+            PlatformSettings(_env_file=None)
+
+    @pytest.mark.parametrize(
+        "origin",
+        [
+            "http://localhost:3000/",
+            "http://localhost:3000/app",
+            "localhost:3000",
+            "app.script.sh",
+            "http://",
+        ],
+    )
+    def test_anything_that_is_not_a_bare_origin_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch, origin: str
+    ) -> None:
+        monkeypatch.setenv("CORS_ALLOWED_ORIGINS", origin)
+
+        with pytest.raises(ValidationError, match="bare origin"):
+            PlatformSettings(_env_file=None)
+
+    @pytest.mark.parametrize(
+        "origin", ["http://localhost:3000", "https://app.script.sh", "http://127.0.0.1:8080"]
+    )
+    def test_bare_origins_are_accepted(self, monkeypatch: pytest.MonkeyPatch, origin: str) -> None:
+        monkeypatch.setenv("CORS_ALLOWED_ORIGINS", origin)
+
+        assert PlatformSettings(_env_file=None).allowed_origins == (origin,)
