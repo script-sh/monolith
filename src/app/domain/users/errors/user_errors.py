@@ -8,14 +8,17 @@ from src.app.core.errors.base import (
 
 class InvalidEmailError(ValidationError):
     code = "invalid_email"
+    field = "email"
 
 
 class InvalidUsernameError(ValidationError):
     code = "invalid_username"
+    field = "username"
 
 
 class WeakPasswordError(ValidationError):
     code = "weak_password"
+    field = "password"
 
 
 class InvalidUserIdError(ValidationError):
@@ -31,6 +34,7 @@ class UserNotFoundError(NotFoundError):
 
 class EmailAlreadyTakenError(ConflictError):
     code = "email_already_taken"
+    field = "email"
 
     def __init__(self) -> None:
         super().__init__("This email is already registered.")
@@ -38,6 +42,7 @@ class EmailAlreadyTakenError(ConflictError):
 
 class UsernameAlreadyTakenError(ConflictError):
     code = "username_already_taken"
+    field = "username"
 
     def __init__(self) -> None:
         super().__init__("This username is already taken.")
@@ -81,6 +86,7 @@ class UsernameAlreadyClaimedError(ConflictError):
     """A claimed handle is permanent: it is a public identity others may already link to."""
 
     code = "username_already_claimed"
+    field = "username"
 
     def __init__(self) -> None:
         super().__init__("This account already has a username, which cannot be changed.")
@@ -88,6 +94,7 @@ class UsernameAlreadyClaimedError(ConflictError):
 
 class UsernameRetiredError(ConflictError):
     code = "username_retired"
+    field = "username"
 
     def __init__(self) -> None:
         super().__init__("This username is no longer available.")

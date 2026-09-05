@@ -59,10 +59,11 @@ class TestRegistration:
     async def test_a_duplicate_email_conflicts(self, client: httpx.AsyncClient) -> None:
         await register(client)
 
-        response = await register(client)
+        response = await register(client, username="someoneelse")
 
         assert response.status_code == 409
         assert response.json()["error"]["code"] == "email_already_taken"
+        assert [f["field"] for f in response.json()["error"]["fields"]] == ["email"]
 
     async def test_a_duplicate_username_is_told_apart(self, client: httpx.AsyncClient) -> None:
         await register(client, username="marat")
@@ -71,6 +72,21 @@ class TestRegistration:
 
         assert response.status_code == 409
         assert response.json()["error"]["code"] == "username_already_taken"
+        assert [f["field"] for f in response.json()["error"]["fields"]] == ["username"]
+
+    async def test_both_clashing_are_reported_together(self, client: httpx.AsyncClient) -> None:
+        """B-07: otherwise the user fixes the email, resubmits, and only then hears
+        about the username - two round trips for one form."""
+        await register(client)
+
+        response = await register(client)
+
+        assert response.status_code == 409
+        reported = {f["field"]: f["code"] for f in response.json()["error"]["fields"]}
+        assert reported == {
+            "email": "email_already_taken",
+            "username": "username_already_taken",
+        }
 
     @pytest.mark.parametrize("length", [MIN_PASSWORD_BYTES, MAX_PASSWORD_BYTES])
     async def test_passwords_at_the_bounds_are_accepted(

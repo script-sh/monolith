@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from src.app.core.errors.base import AppError, ConflictError, ConflictingFieldsError
 from src.app.domain.users.entities.user import User
 from src.app.domain.users.errors.user_errors import EmailAlreadyTakenError
 from src.app.domain.users.value_objects.email import Email
@@ -38,6 +39,24 @@ class RegisterUser:
         self._usernames = usernames
         self._unit_of_work = unit_of_work
 
+    async def _assert_both_available(self, email: Email, username: Username) -> None:
+        """Both are checked before raising, so a form with two clashes is corrected once
+        rather than over two round trips. The repository still translates the constraint
+        violation if a concurrent registration wins the race.
+        """
+        conflicts: list[AppError] = []
+        if await self._users.email_exists(email):
+            conflicts.append(EmailAlreadyTakenError())
+        try:
+            await self._usernames.assert_available(username)
+        except ConflictError as conflict:
+            conflicts.append(conflict)
+
+        if len(conflicts) == 1:
+            raise conflicts[0]
+        if conflicts:
+            raise ConflictingFieldsError(conflicts)
+
     async def execute(
         self,
         email: str,
@@ -54,11 +73,7 @@ class RegisterUser:
         parsed_username = Username(username)
         raw_password = RawPassword(password)
 
-        # Pre-checked for a clean 409; the repository still translates the
-        # constraint violation if a concurrent registration wins the race.
-        if await self._users.email_exists(parsed_email):
-            raise EmailAlreadyTakenError
-        await self._usernames.assert_available(parsed_username)
+        await self._assert_both_available(parsed_email, parsed_username)
 
         user = await self._users.add(
             User.register(
