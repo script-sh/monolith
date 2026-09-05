@@ -30,6 +30,14 @@ from src.app.domain.users.value_objects.user_id import UserId
 from src.app.presentation.api.client_ip import resolve_client_ip
 from src.app.presentation.api.v1.cookies import clear_refresh_cookie, set_refresh_cookie
 from src.app.presentation.api.v1.dependencies.auth import CurrentUser, presented_access_token
+from src.app.presentation.api.v1.responses import (
+    COMMON_ERRORS,
+    CONFLICTS,
+    MAY_BE_MISSING,
+    REJECTS_CREDENTIALS,
+    REQUIRES_TOKEN,
+    THROTTLED,
+)
 from src.app.presentation.api.v1.schemas.auth_schemas import (
     AccessTokenResponse,
     EmailCheckResponse,
@@ -47,7 +55,7 @@ from src.app.presentation.api.v1.schemas.user_schemas import (
     UserResponse,
 )
 
-router = APIRouter(prefix="/auth", tags=["auth"], route_class=DishkaRoute)
+router = APIRouter(prefix="/auth", tags=["auth"], route_class=DishkaRoute, responses=COMMON_ERRORS)
 
 RefreshCookie = Annotated[str | None, Cookie(alias="refresh_token")]
 
@@ -68,7 +76,12 @@ def _respond_with_session(
     return AccessTokenResponse(access_token=access_token, expires_in=expires_in)
 
 
-@router.post("/register", status_code=status.HTTP_201_CREATED, summary="Create an account")
+@router.post(
+    "/register",
+    responses=CONFLICTS | THROTTLED,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create an account",
+)
 async def register(
     request: Request,
     payload: RegisterRequest,
@@ -88,7 +101,11 @@ async def register(
     )
 
 
-@router.post("/login", summary="Exchange credentials for a session")
+@router.post(
+    "/login",
+    responses=REJECTS_CREDENTIALS | THROTTLED,
+    summary="Exchange credentials for a session",
+)
 async def login(
     request: Request,
     payload: LoginRequest,
@@ -107,7 +124,9 @@ async def login(
     )
 
 
-@router.post("/refresh", summary="Rotate a refresh token")
+@router.post(
+    "/refresh", responses=REJECTS_CREDENTIALS | THROTTLED, summary="Rotate a refresh token"
+)
 async def refresh(
     request: Request,
     response: Response,
@@ -143,7 +162,12 @@ async def logout(
     clear_refresh_cookie(response, settings.cookies)
 
 
-@router.post("/logout-all", status_code=status.HTTP_204_NO_CONTENT, summary="End every session")
+@router.post(
+    "/logout-all",
+    responses=REQUIRES_TOKEN,
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="End every session",
+)
 async def logout_all(
     request: Request,
     response: Response,
@@ -157,6 +181,7 @@ async def logout_all(
 
 @router.post(
     "/verify-email/request",
+    responses=REQUIRES_TOKEN | THROTTLED,
     status_code=status.HTTP_202_ACCEPTED,
     summary="Send a verification link",
 )
@@ -174,6 +199,7 @@ async def request_email_verification(
 
 @router.post(
     "/verify-email/confirm",
+    responses=REJECTS_CREDENTIALS,
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Confirm an email address",
 )
@@ -186,6 +212,7 @@ async def confirm_email_verification(
 
 @router.post(
     "/password/forgot",
+    responses=THROTTLED,
     status_code=status.HTTP_202_ACCEPTED,
     summary="Send a password reset link",
 )
@@ -204,7 +231,10 @@ async def forgot_password(
 
 
 @router.post(
-    "/password/reset", status_code=status.HTTP_204_NO_CONTENT, summary="Set a new password"
+    "/password/reset",
+    responses=REJECTS_CREDENTIALS,
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Set a new password",
 )
 async def reset_password(
     response: Response,
@@ -218,7 +248,10 @@ async def reset_password(
 
 
 @router.post(
-    "/password/change", status_code=status.HTTP_204_NO_CONTENT, summary="Change the password"
+    "/password/change",
+    responses=REQUIRES_TOKEN,
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Change the password",
 )
 async def change_password(
     request: Request,
@@ -239,6 +272,7 @@ async def change_password(
 
 @router.post(
     "/reactivate/confirm",
+    responses=REJECTS_CREDENTIALS,
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Restore a deactivated account",
 )
@@ -250,7 +284,7 @@ async def confirm_reactivation(
     await confirm.execute(payload.token)
 
 
-@router.get("/sessions", summary="Live sessions on this account")
+@router.get("/sessions", responses=REQUIRES_TOKEN, summary="Live sessions on this account")
 async def list_sessions(
     current_user: CurrentUser,
     sessions: FromDishka[ListSessions],
@@ -281,6 +315,7 @@ async def list_sessions(
 
 @router.delete(
     "/sessions/{jti}",
+    responses=REQUIRES_TOKEN | MAY_BE_MISSING,
     status_code=status.HTTP_204_NO_CONTENT,
     summary="End one session",
 )
@@ -314,7 +349,9 @@ async def read_session(
     )
 
 
-@router.post("/check-email", summary="Whether an address already has an account")
+@router.post(
+    "/check-email", responses=THROTTLED, summary="Whether an address already has an account"
+)
 async def check_email(
     payload: EmailSubmission,
     request: Request,

@@ -7,16 +7,23 @@ from src.app.core.config.settings import Settings
 from src.app.domain.users.value_objects.user_id import UserId
 from src.app.presentation.api.v1.cookies import clear_refresh_cookie
 from src.app.presentation.api.v1.dependencies.auth import CurrentUser, presented_access_token
+from src.app.presentation.api.v1.responses import (
+    COMMON_ERRORS,
+    MAY_BE_MISSING,
+    REQUIRES_TOKEN,
+)
 from src.app.presentation.api.v1.schemas.user_schemas import (
     DeactivateRequest,
     PublicProfileResponse,
     UserResponse,
 )
 
-router = APIRouter(prefix="/users", tags=["users"], route_class=DishkaRoute)
+router = APIRouter(
+    prefix="/users", tags=["users"], route_class=DishkaRoute, responses=COMMON_ERRORS
+)
 
 
-@router.get("/me", summary="The authenticated user")
+@router.get("/me", responses=REQUIRES_TOKEN, summary="The authenticated user")
 async def read_current_user(current_user: CurrentUser) -> UserResponse:
     return UserResponse(
         id=current_user.id,
@@ -29,6 +36,7 @@ async def read_current_user(current_user: CurrentUser) -> UserResponse:
 
 @router.post(
     "/me/deactivate",
+    responses=REQUIRES_TOKEN,
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Deactivate the account",
 )
@@ -49,7 +57,7 @@ async def deactivate_account(
 
 # Declared after /me so the literal routes win; a handle could never be "me" anyway,
 # since it is reserved.
-@router.get("/{username}", summary="A user's public profile")
+@router.get("/{username}", responses=MAY_BE_MISSING, summary="A user's public profile")
 async def read_public_profile(
     username: str, get_profile: FromDishka[GetPublicProfile]
 ) -> PublicProfileResponse:

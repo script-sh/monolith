@@ -428,6 +428,21 @@ session system.
   maintain a session; this concedes nothing, because an XSS attacker can already
   *use* an `HttpOnly` cookie via `credentials: include` — they merely cannot read
   it.
+- **Deployment constraint the cookie imposes.** `SameSite=Strict` means the frontend
+  and the API must sit on the **same registrable domain**. This is a deploy-time
+  decision, not a code one, and it fails silently — the browser simply omits the
+  cookie and refresh answers 401.
+
+  | Frontend | API | Refresh works? |
+  |---|---|---|
+  | `localhost:3000` | `localhost:8000` | yes — same registrable domain |
+  | `app.script.sh` | `api.script.sh` | yes — same registrable domain |
+  | `script-sh.vercel.app` | `api.script.sh` | **no** — cross-site, cookie never sent |
+
+  A preview deployment on a third-party domain therefore cannot hold a session. If
+  that has to work, `REFRESH_COOKIE_SAMESITE=none` is the switch, and it *requires*
+  the double-submit CSRF token this section defers, because `SameSite` is the only
+  thing currently defending `/auth/refresh`.
 - **Claims.** HS256 over `sub`, `jti`, `iat`, `exp`, `token_type`
   (`access | refresh`); access TTL 15 min, refresh TTL 30 days. `token_type` is
   **enforced on decode**, so an access token can never be presented as a refresh

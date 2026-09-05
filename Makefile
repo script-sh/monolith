@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install run test lint format typecheck check migrate revision up down secrets purge prune
+.PHONY: help install run test lint format typecheck openapi openapi-check check migrate revision up down secrets purge prune
 
 SECRETS_DIR := secrets
 SECRET_FILES := postgres_password postgres_app_password redis_password jwt_secret_key smtp_password
@@ -27,7 +27,15 @@ format: ## Autoformat and apply ruff autofixes
 typecheck: ## Static type check with mypy
 	uv run mypy
 
-check: lint typecheck test ## Run lint, typecheck and tests
+openapi: ## Regenerate the committed OpenAPI schema
+	JWT_SECRET_KEY=$${JWT_SECRET_KEY:-schema-generation-only-not-a-real-secret} \
+		uv run python -m src.app.openapi_schema
+
+openapi-check: ## Fail if the committed schema has drifted from the code
+	JWT_SECRET_KEY=$${JWT_SECRET_KEY:-schema-generation-only-not-a-real-secret} \
+		uv run python -m src.app.openapi_schema --check
+
+check: lint typecheck openapi-check test ## Run lint, typecheck, schema drift and tests
 
 migrate: ## Apply all pending Alembic migrations
 	uv run alembic upgrade head

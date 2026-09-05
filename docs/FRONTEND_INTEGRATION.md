@@ -62,6 +62,8 @@ the user out.
 
 | | Method | Path | Body | Success |
 |---|---|---|---|---|
+| | `POST` | `/auth/check-email` | `{email}` | `200` `{exists}` |
+| | `GET` | `/auth/session` | — (cookie) | `200` `{authenticated, user}` |
 | | `POST` | `/auth/register` | `{email, password, username}` | `201` + session |
 | | `POST` | `/auth/login` | `{email, password}` | `200` + session |
 | | `POST` | `/auth/refresh` | — (cookie) | `200` + session |
@@ -130,43 +132,51 @@ So a signup form should validate the shape client-side, then still be ready for 
 submit. Note the shape rules produce `422` (FastAPI's `detail` shape) while collisions
 produce `409` (our `error` envelope).
 
-## 4. Errors — two different shapes
+## 4. Errors — one shape
 
-This is the one thing most likely to trip up a client. **Application errors** use an
-envelope:
+Every failure, whatever produced it, arrives in the same envelope:
 
 ```json
 { "error": { "code": "invalid_credentials", "message": "Invalid email or password." } }
 ```
 
-**Request-validation errors (422) come from FastAPI and do not**:
+When the failure blames particular inputs, it also names them, and the list is the same
+whether the check was a schema rule or a domain one:
 
 ```json
-{ "detail": [ { "type": "string_too_short", "loc": ["body", "password"], "msg": "…" } ] }
+{ "error": {
+    "code": "validation_error",
+    "message": "Some fields are invalid.",
+    "fields": [ { "field": "email", "code": "value_error", "message": "…" } ] } }
 ```
 
-So a client that reads `error.code` unconditionally will crash on a 422. Branch on the
-status first.
+`fields` is **absent**, not empty, when no single input is at fault — a wrong password
+blames nothing in particular. Registering with both the address and the handle taken
+reports both at once, so the form is corrected in one round trip.
 
 | Status | When | Notes |
 |---|---|---|
-| `400` | `Host` not in `ALLOWED_HOSTS` | plain Starlette text, not JSON |
+| `400` | `Host` not in `ALLOWED_HOSTS` | rejected before routing |
 | `401` | bad credentials, bad/expired/rotated token, revoked access token | carries `WWW-Authenticate: Bearer` |
 | `403` | not allowed to touch the resource | |
 | `404` | missing resource | |
-| `409` | email taken, or the handle is taken, look-alike, or retired | on `/register` only |
+| `409` | email taken, or the handle is taken, look-alike, or retired | `fields` names which |
 | `413` | body over `MAX_REQUEST_BYTES` (1 MiB) | |
-| `422` | schema validation | **FastAPI shape** |
+| `422` | schema or domain validation | `fields` names each one |
 | `429` | throttled | carries **`Retry-After`** in seconds |
+| `500` | unexpected | message is always generic, by design |
 | `503` | Redis unreachable on a protected endpoint | see below |
 
 Error codes you may branch on: `invalid_credentials`, `invalid_refresh_token`,
 `invalid_verification_token`, `invalid_reset_token`, `invalid_reactivation_token`,
 `email_already_taken`,
 `username_already_taken`, `username_retired`, `weak_password`, `invalid_email`,
-`invalid_username`,
+`invalid_username`, `validation_error`,
 `too_many_requests`, `service_unavailable`, `payload_too_large`, `session_not_found`,
-`not_found`, `forbidden`.
+`not_found`, `method_not_allowed`, `forbidden`, `internal_error`.
+
+Rather than transcribing any of this by hand, generate types from
+[`openapi.json`](./openapi.json), which CI keeps in step with the code.
 
 **Send a `User-Agent`.** It is recorded against the session and is the only handle a user
 has on "which one is my phone" in the device list. It is truncated to 400 characters.
@@ -272,6 +282,8 @@ No endpoint exists for any of this; do not build UI against it:
 - **Claiming a generated handle** — `POST /users/me/username`. Specified, but no creation
   path produces a generated handle yet, so it would be dead code until OAuth lands.
 - **OAuth** (GitHub, Google), **MFA/TOTP**, breach-password warnings.
+- **Account edits** — `PATCH /users/me`. Changing a password and deactivating exist;
+  editing a profile does not.
 - **Everything past identity**: playbooks, generation, the CAS, the `/pull/<version_id>`
   script endpoint. The API is auth-only today.
 
