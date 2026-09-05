@@ -20,6 +20,7 @@ _LOGIN_IP: Final = "rl:login:ip:{}"
 _REGISTER_IP: Final = "rl:register:ip:{}"
 _REFRESH_IP: Final = "rl:refresh:ip:{}"
 _EMAIL_IP: Final = "rl:email:ip:{}"
+_PROBE_IP: Final = "rl:probe:ip:{}"
 _LOGIN_FAILURES: Final = "authn:login:fail:{}"
 _LOGIN_BLOCK: Final = "authn:login:block:{}"
 
@@ -86,6 +87,19 @@ class AuthThrottle:
                 _EMAIL_IP,
                 limit=self._settings.email_dispatch_per_ip,
                 window_seconds=self._settings.email_dispatch_window_seconds,
+            )
+        except _DEPENDENCY_OUTAGES as exc:
+            raise ServiceUnavailableError(_UNAVAILABLE_MESSAGE) from exc
+
+    async def check_email_probe(self, *, client_ip: str | None) -> None:
+        """Fails closed. The endpoint answers whether an address is registered, so without
+        a working limiter it is an address-harvesting API rather than a funnel step."""
+        try:
+            await self._enforce_ip_window(
+                client_ip,
+                _PROBE_IP,
+                limit=self._settings.email_probe_per_ip,
+                window_seconds=self._settings.email_probe_window_seconds,
             )
         except _DEPENDENCY_OUTAGES as exc:
             raise ServiceUnavailableError(_UNAVAILABLE_MESSAGE) from exc

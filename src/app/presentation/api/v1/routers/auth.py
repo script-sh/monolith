@@ -8,6 +8,7 @@ from src.app.application.common.ports.token_service import TokenService
 from src.app.application.users.use_cases.account_lifecycle import ConfirmReactivation
 from src.app.application.users.use_cases.authenticate_user import AuthenticateUser
 from src.app.application.users.use_cases.change_password import ChangePassword
+from src.app.application.users.use_cases.check_email import CheckEmail
 from src.app.application.users.use_cases.get_session import GetSession
 from src.app.application.users.use_cases.logout import Logout
 from src.app.application.users.use_cases.logout_everywhere import LogoutEverywhere
@@ -31,6 +32,7 @@ from src.app.presentation.api.v1.cookies import clear_refresh_cookie, set_refres
 from src.app.presentation.api.v1.dependencies.auth import CurrentUser, presented_access_token
 from src.app.presentation.api.v1.schemas.auth_schemas import (
     AccessTokenResponse,
+    EmailCheckResponse,
     EmailSubmission,
     PasswordChangeRequest,
     PasswordResetRequest,
@@ -310,3 +312,19 @@ async def read_session(
             created_at=user.created_at,
         ),
     )
+
+
+@router.post("/check-email", summary="Whether an address already has an account")
+async def check_email(
+    payload: EmailSubmission,
+    request: Request,
+    check: FromDishka[CheckEmail],
+    settings: FromDishka[Settings],
+) -> EmailCheckResponse:
+    """Lets the sign-in funnel ask for a password or offer to create one, instead of
+    guessing and correcting itself after the user has typed one."""
+    exists = await check.execute(
+        payload.email,
+        client_ip=resolve_client_ip(request, settings.platform.trusted_proxy_hops),
+    )
+    return EmailCheckResponse(exists=exists)

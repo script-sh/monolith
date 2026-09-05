@@ -460,3 +460,48 @@ class TestSessionProbe:
             assert (await client.get(f"{AUTH}/session")).json()["authenticated"] is True
 
         assert (await client.post(f"{AUTH}/refresh")).status_code == 200
+
+
+class TestCheckEmail:
+    async def test_it_reports_a_registered_address(self, client: httpx.AsyncClient) -> None:
+        await register(client)
+
+        response = await client.post(f"{AUTH}/check-email", json={"email": EMAIL})
+
+        assert response.status_code == 200
+        assert response.json() == {"exists": True}
+
+    async def test_it_reports_an_unknown_address(self, client: httpx.AsyncClient) -> None:
+        response = await client.post(f"{AUTH}/check-email", json={"email": "nobody@example.com"})
+
+        assert response.status_code == 200
+        assert response.json() == {"exists": False}
+
+    async def test_it_agrees_with_what_registration_will_do(
+        self, client: httpx.AsyncClient
+    ) -> None:
+        """The funnel breaks if the probe says free and the signup then answers 409."""
+        await register(client)
+
+        probe = await client.post(f"{AUTH}/check-email", json={"email": EMAIL.upper()})
+        signup = await register(client, username="someoneelse")
+
+        assert probe.json()["exists"] is True
+        assert signup.status_code == 409
+
+    async def test_a_malformed_address_uses_the_error_envelope(
+        self, client: httpx.AsyncClient
+    ) -> None:
+        response = await client.post(f"{AUTH}/check-email", json={"email": "nope"})
+
+        assert response.status_code == 422
+        assert response.json()["error"]["code"] == "invalid_email"
+        assert [f["field"] for f in response.json()["error"]["fields"]] == ["email"]
+
+    async def test_it_leaks_no_more_than_the_boolean(self, client: httpx.AsyncClient) -> None:
+        """No username, no timestamps: the funnel needs one bit and gets one bit."""
+        await register(client)
+
+        response = await client.post(f"{AUTH}/check-email", json={"email": EMAIL})
+
+        assert set(response.json()) == {"exists"}

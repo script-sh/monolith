@@ -39,6 +39,7 @@ from src.app.application.users.use_cases.account_lifecycle import (
 )
 from src.app.application.users.use_cases.authenticate_user import AuthenticateUser
 from src.app.application.users.use_cases.change_password import ChangePassword
+from src.app.application.users.use_cases.check_email import CheckEmail
 from src.app.application.users.use_cases.get_public_profile import GetPublicProfile
 from src.app.application.users.use_cases.get_session import GetSession
 from src.app.application.users.use_cases.get_user import GetUser
@@ -280,6 +281,10 @@ class RequestProvider(Provider):
         self, refresh_tokens: RefreshTokenRepository, unit_of_work: UnitOfWork
     ) -> RevokeSession:
         return RevokeSession(refresh_tokens, unit_of_work)
+
+    @provide
+    def check_email(self, users: UserRepository, throttle: AuthThrottle) -> CheckEmail:
+        return CheckEmail(users, throttle)
 
     @provide
     def get_user(self, users: UserRepository) -> GetUser:

@@ -61,3 +61,7 @@ class SessionStatusResponse(BaseModel):
 
     authenticated: bool
     user: UserResponse | None = None
+
+
+class EmailCheckResponse(BaseModel):
+    exists: bool
