@@ -1,13 +1,14 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, NoReturn
 
 from src.app.core.logging.logger import get_logger
 from src.app.domain.users.errors.user_errors import (
     InvalidRefreshTokenError,
     RefreshTokenReuseError,
 )
+from src.app.domain.users.value_objects.revocation_reason import RevocationReason
 
 if TYPE_CHECKING:
     from src.app.application.common.ports.token_service import TokenService
@@ -22,6 +23,10 @@ if TYPE_CHECKING:
     from src.app.domain.users.value_objects.user_id import UserId
 
 logger = get_logger(__name__)
+
+# Two tabs cold-loading share one cookie and race through it. The loser is not a thief,
+# and its retry will carry the rotated cookie.
+ROTATION_GRACE = timedelta(seconds=10)
 
 
 class RefreshSession:
@@ -49,8 +54,8 @@ class RefreshSession:
         await self._throttle.check_refresh(client_ip=client_ip)
         claims = self._tokens.decode_refresh(refresh_token)
 
-        if not await self._refresh_tokens.revoke(claims.jti):
-            await self._handle_failed_revocation(claims.jti, claims.user_id)
+        if not await self._refresh_tokens.revoke(claims.jti, RevocationReason.ROTATED):
+            await self._reject_unrevocable(claims.jti, claims.user_id)
         # Stamped on the row just consumed: it is the last moment this device was seen.
         await self._refresh_tokens.touch(claims.jti, datetime.now(UTC))
 
@@ -60,12 +65,22 @@ class RefreshSession:
         await self._unit_of_work.commit()
         return session
 
-    async def _handle_failed_revocation(self, jti: TokenJti, user_id: UserId) -> None:
-        """A stored token that would not revoke was already rotated, so this copy is a
-        replay: end every session for the user rather than only rejecting the request."""
-        if await self._refresh_tokens.get(jti) is None:
+    async def _reject_unrevocable(self, jti: TokenJti, user_id: UserId) -> NoReturn:
+        """Why the row was already revoked decides whether this is theft.
+
+        Only a token rotated long enough ago to rule out a tab race is treated as a
+        replay; ending every session is too blunt a response to anything else.
+        """
+        stored = await self._refresh_tokens.get(jti)
+        if stored is None or stored.revoked_at is None:
             raise InvalidRefreshTokenError
-        revoked = await self._refresh_tokens.revoke_all_for_user(user_id)
+        if stored.revoked_reason is not RevocationReason.ROTATED:
+            raise InvalidRefreshTokenError
+        if datetime.now(UTC) - stored.revoked_at <= ROTATION_GRACE:
+            logger.info("Concurrent refresh for user %s; rejecting the loser only", user_id)
+            raise InvalidRefreshTokenError
+
+        revoked = await self._refresh_tokens.revoke_all_for_user(user_id, RevocationReason.REPLAY)
         await self._unit_of_work.commit()
         logger.warning(
             "Refresh token replay detected; revoked %d session(s) for user %s", revoked, user_id

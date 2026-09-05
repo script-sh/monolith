@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from src.app.domain.users.entities.user import User
     from src.app.domain.users.value_objects.email import Email
     from src.app.domain.users.value_objects.password import RawPassword
+    from src.app.domain.users.value_objects.revocation_reason import RevocationReason
     from src.app.domain.users.value_objects.token_jti import TokenJti
     from src.app.domain.users.value_objects.username import Username
 
@@ -131,22 +132,24 @@ class FakeRefreshTokenRepository(RefreshTokenRepository):
     async def get(self, jti: TokenJti) -> RefreshToken | None:
         return self.rows.get(jti)
 
-    async def revoke(self, jti: TokenJti) -> bool:
+    async def revoke(self, jti: TokenJti, reason: RevocationReason) -> bool:
         token = self.rows.get(jti)
         if token is None or token.is_revoked:
             return False
-        token.revoke(datetime.now(UTC))
+        token.revoke(reason, datetime.now(UTC))
         return True
 
     async def list_active_for_user(self, user_id: UserId) -> list[RefreshToken]:
         live = [t for t in self.rows.values() if t.user_id == user_id and not t.is_revoked]
         return sorted(live, key=lambda t: t.issued_at, reverse=True)
 
-    async def revoke_for_user(self, jti: TokenJti, user_id: UserId) -> bool:
+    async def revoke_for_user(
+        self, jti: TokenJti, user_id: UserId, reason: RevocationReason
+    ) -> bool:
         token = self.rows.get(jti)
         if token is None or token.user_id != user_id or token.is_revoked:
             return False
-        token.revoke(datetime.now(UTC))
+        token.revoke(reason, datetime.now(UTC))
         return True
 
     async def touch(self, jti: TokenJti, used_at: datetime) -> None:
@@ -160,10 +163,10 @@ class FakeRefreshTokenRepository(RefreshTokenRepository):
             del self.rows[jti]
         return len(doomed)
 
-    async def revoke_all_for_user(self, user_id: UserId) -> int:
+    async def revoke_all_for_user(self, user_id: UserId, reason: RevocationReason) -> int:
         active = [t for t in self.rows.values() if t.user_id == user_id and not t.is_revoked]
         for token in active:
-            token.revoke(datetime.now(UTC))
+            token.revoke(reason, datetime.now(UTC))
         return len(active)
 
     def active_count(self, user_id: UserId) -> int:

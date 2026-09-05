@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from src.app.domain.users.errors.user_errors import SessionNotFoundError
+from src.app.domain.users.value_objects.revocation_reason import RevocationReason
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -63,6 +64,6 @@ class RevokeSession:
         working for the rest of its short lifetime, because the denylist is keyed per token
         and this one is not the one being presented.
         """
-        if not await self._refresh_tokens.revoke_for_user(jti, user_id):
+        if not await self._refresh_tokens.revoke_for_user(jti, user_id, RevocationReason.LOGOUT):
             raise SessionNotFoundError
         await self._unit_of_work.commit()

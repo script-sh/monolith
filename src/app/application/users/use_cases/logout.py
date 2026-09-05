@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from src.app.domain.users.errors.user_errors import InvalidRefreshTokenError
+from src.app.domain.users.value_objects.revocation_reason import RevocationReason
 
 if TYPE_CHECKING:
     from src.app.application.common.ports.token_service import TokenService
@@ -39,5 +40,5 @@ class Logout:
             claims = self._tokens.decode_refresh(refresh_token)
         except InvalidRefreshTokenError:
             return
-        await self._refresh_tokens.revoke(claims.jti)
+        await self._refresh_tokens.revoke(claims.jti, RevocationReason.LOGOUT)
         await self._unit_of_work.commit()

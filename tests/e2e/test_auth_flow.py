@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -9,6 +10,8 @@ import pytest
 from src.app.domain.users.value_objects.password import MAX_PASSWORD_BYTES, MIN_PASSWORD_BYTES
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     import httpx
 
 from tests.e2e.conftest import registration
@@ -230,13 +233,19 @@ class TestReplay:
         assert response.status_code == 401
 
     async def test_a_replay_kills_the_live_session_too(
-        self, client: httpx.AsyncClient, bare_client: httpx.AsyncClient
+        self,
+        client: httpx.AsyncClient,
+        bare_client: httpx.AsyncClient,
+        age_revocations: Callable[[int], None],
     ) -> None:
         """The whole point of the policy: a thief holding one copy means the chain is
-        compromised, so the legitimate user is signed out rather than left exposed."""
+        compromised, so the legitimate user is signed out rather than left exposed.
+
+        Aged past the grace window, without which this is a tab race, not a theft."""
         await register(client)
         stolen = client.cookies["refresh_token"]
         await client.post(f"{AUTH}/refresh")
+        age_revocations(3600)
 
         async with bare_client as bare:
             await bare.post(f"{AUTH}/refresh", json={"refresh_token": stolen})
@@ -332,3 +341,59 @@ class TestLogoutEverywhere:
 async def test_health_is_not_versioned(client: httpx.AsyncClient) -> None:
     assert (await client.get("/health")).status_code == 200
     assert (await client.get("/api/v1/health")).status_code == 404
+
+
+class TestConcurrentRefresh:
+    async def test_two_tabs_racing_through_one_cookie_keep_the_session(
+        self, client: httpx.AsyncClient, bare_client: httpx.AsyncClient
+    ) -> None:
+        """B-01. The third call is the actual guard: without it the test still passes
+        when every session was revoked, because two 401s look the same as one."""
+        await register(client)
+        shared = client.cookies["refresh_token"]
+
+        async with bare_client as tabs:
+            first, second = await asyncio.gather(
+                tabs.post(f"{AUTH}/refresh", json={"refresh_token": shared}),
+                tabs.post(f"{AUTH}/refresh", json={"refresh_token": shared}),
+                return_exceptions=False,
+            )
+
+            assert sorted([first.status_code, second.status_code]) == [200, 401]
+
+            winner = first if first.status_code == 200 else second
+            # Cleared so the body token is used rather than the cookie just set.
+            tabs.cookies.clear()
+            again = await tabs.post(
+                f"{AUTH}/refresh",
+                json={"refresh_token": winner.cookies["refresh_token"]},
+            )
+
+        assert again.status_code == 200
+
+    async def test_logging_out_then_retrying_spares_other_devices(
+        self, client: httpx.AsyncClient, bare_client: httpx.AsyncClient
+    ) -> None:
+        """B-15. A CLI holds its refresh token, logs out, then retries with the stale
+        copy; that must not sign the user's other machines out."""
+        await register(client)
+        cli_token = client.cookies["refresh_token"]
+
+        async def by_body(cli: httpx.AsyncClient, path: str, token: str) -> httpx.Response:
+            # Cleared every time, because the cookie would otherwise win over the body
+            # and the call would act on whichever session was last issued.
+            cli.cookies.clear()
+            return await cli.post(f"{AUTH}/{path}", json={"refresh_token": token})
+
+        async with bare_client as cli:
+            other_device = await cli.post(
+                f"{AUTH}/login", json={"email": EMAIL, "password": PASSWORD}
+            )
+            other_token = other_device.cookies["refresh_token"]
+
+            await by_body(cli, "logout", cli_token)
+            stale = await by_body(cli, "refresh", cli_token)
+            survivor = await by_body(cli, "refresh", other_token)
+
+        assert stale.status_code == 401
+        assert survivor.status_code == 200

@@ -10,6 +10,7 @@ from src.app.domain.users.errors.user_errors import (
     InvalidRefreshTokenError,
     RefreshTokenReuseError,
 )
+from src.app.domain.users.value_objects.revocation_reason import RevocationReason
 from src.app.domain.users.value_objects.token_jti import TokenJti
 from src.app.domain.users.value_objects.user_id import UserId
 
@@ -85,7 +86,7 @@ class TestRevoke:
     def test_revoking_deactivates_the_token(self) -> None:
         token = make_token()
 
-        token.revoke(ISSUED_AT)
+        token.revoke(RevocationReason.LOGOUT, ISSUED_AT)
 
         assert token.is_revoked
         assert token.revoked_at == ISSUED_AT
@@ -93,9 +94,9 @@ class TestRevoke:
 
     def test_it_keeps_the_first_revocation(self) -> None:
         token = make_token()
-        token.revoke(ISSUED_AT)
+        token.revoke(RevocationReason.LOGOUT, ISSUED_AT)
 
-        token.revoke(ISSUED_AT + timedelta(seconds=10))
+        token.revoke(RevocationReason.LOGOUT, ISSUED_AT + timedelta(seconds=10))
 
         assert token.revoked_at == ISSUED_AT
 

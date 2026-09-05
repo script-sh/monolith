@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from src.app.domain.users.entities.refresh_token import RefreshToken
+    from src.app.domain.users.value_objects.revocation_reason import RevocationReason
     from src.app.domain.users.value_objects.token_jti import TokenJti
     from src.app.domain.users.value_objects.user_id import UserId
 
@@ -35,7 +36,7 @@ class SqlAlchemyRefreshTokenRepository(RefreshTokenRepository):
         model = await self._session.get(RefreshTokenModel, jti.value)
         return to_domain(model) if model else None
 
-    async def revoke(self, jti: TokenJti) -> bool:
+    async def revoke(self, jti: TokenJti, reason: RevocationReason) -> bool:
         """One conditional update: losing the race means the token was already rotated."""
         revoked = await self._session.execute(
             update(RefreshTokenModel)
@@ -43,7 +44,7 @@ class SqlAlchemyRefreshTokenRepository(RefreshTokenRepository):
                 RefreshTokenModel.jti == jti.value,
                 RefreshTokenModel.revoked_at.is_(None),
             )
-            .values(revoked_at=func.now())
+            .values(revoked_at=func.now(), revoked_reason=reason.value)
             .returning(RefreshTokenModel.jti)
         )
         return revoked.scalar_one_or_none() is not None
@@ -60,7 +61,9 @@ class SqlAlchemyRefreshTokenRepository(RefreshTokenRepository):
         )
         return [to_domain(model) for model in (await self._session.scalars(statement)).all()]
 
-    async def revoke_for_user(self, jti: TokenJti, user_id: UserId) -> bool:
+    async def revoke_for_user(
+        self, jti: TokenJti, user_id: UserId, reason: RevocationReason
+    ) -> bool:
         """Scoped to the owner, so one user cannot end another's session, and a jti that is
         not theirs is indistinguishable from one that does not exist."""
         revoked = await self._session.execute(
@@ -70,7 +73,7 @@ class SqlAlchemyRefreshTokenRepository(RefreshTokenRepository):
                 RefreshTokenModel.user_id == user_id.value,
                 RefreshTokenModel.revoked_at.is_(None),
             )
-            .values(revoked_at=func.now())
+            .values(revoked_at=func.now(), revoked_reason=reason.value)
             .returning(RefreshTokenModel.jti)
         )
         return revoked.scalar_one_or_none() is not None
@@ -98,14 +101,14 @@ class SqlAlchemyRefreshTokenRepository(RefreshTokenRepository):
         )
         return len(deleted.scalars().all())
 
-    async def revoke_all_for_user(self, user_id: UserId) -> int:
+    async def revoke_all_for_user(self, user_id: UserId, reason: RevocationReason) -> int:
         revoked = await self._session.execute(
             update(RefreshTokenModel)
             .where(
                 RefreshTokenModel.user_id == user_id.value,
                 RefreshTokenModel.revoked_at.is_(None),
             )
-            .values(revoked_at=func.now())
+            .values(revoked_at=func.now(), revoked_reason=reason.value)
             .returning(RefreshTokenModel.jti)
         )
         return len(revoked.scalars().all())

@@ -13,7 +13,7 @@ from src.app.bootstrap import create_app
 from tests.conftest import settings_for
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Iterator
+    from collections.abc import AsyncIterator, Callable, Iterator
 
     from fastapi import FastAPI
 
@@ -107,3 +107,28 @@ ME = "/api/v1/users/me"
 def registration(**overrides: object) -> dict[str, object]:
     """One place builds the payload, so a new required field lands in every e2e test."""
     return {"email": EMAIL, "password": PASSWORD, "username": USERNAME} | overrides
+
+
+@pytest.fixture
+def age_revocations(migrated_url: str) -> Callable[[int], None]:
+    """Backdates every revocation so the rotation grace window has demonstrably passed.
+
+    A genuine replay is only distinguishable from two tabs racing by elapsed time, and
+    an HTTP test cannot wait ten seconds to prove it.
+    """
+
+    def shift(seconds: int) -> None:
+        engine = create_engine(migrated_url)
+        try:
+            with engine.begin() as connection:
+                connection.execute(
+                    text(
+                        "UPDATE refresh_tokens SET revoked_at = revoked_at - "
+                        "make_interval(secs => :seconds) WHERE revoked_at IS NOT NULL"
+                    ),
+                    {"seconds": seconds},
+                )
+        finally:
+            engine.dispose()
+
+    return shift

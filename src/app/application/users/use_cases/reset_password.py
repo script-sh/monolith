@@ -10,6 +10,7 @@ from src.app.domain.users.errors.user_errors import (
 )
 from src.app.domain.users.value_objects.email import Email
 from src.app.domain.users.value_objects.password import RawPassword
+from src.app.domain.users.value_objects.revocation_reason import RevocationReason
 from src.app.domain.users.value_objects.user_id import UserId
 
 if TYPE_CHECKING:
@@ -80,7 +81,7 @@ class ResetPassword:
         user.change_password(await self._hasher.hash(raw_password))
         await self._users.update(user)
         assert user.id is not None
-        await self._refresh_tokens.revoke_all_for_user(user.id)
+        await self._refresh_tokens.revoke_all_for_user(user.id, RevocationReason.LOGOUT)
         await self._access_revoker.revoke_all_for(user.id)
         await self._unit_of_work.commit()
 

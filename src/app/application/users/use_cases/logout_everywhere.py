@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from src.app.domain.users.value_objects.revocation_reason import RevocationReason
+
 if TYPE_CHECKING:
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.application.users.services.access_revoker import AccessRevoker
@@ -25,7 +27,7 @@ class LogoutEverywhere:
     async def execute(self, user_id: UserId, access_token: str | None = None) -> int:
         """Returns how many sessions were ended. Only the caller's own access token can be
         denylisted; other live ones are bounded by their own short lifetime."""
-        revoked = await self._refresh_tokens.revoke_all_for_user(user_id)
+        revoked = await self._refresh_tokens.revoke_all_for_user(user_id, RevocationReason.LOGOUT)
         await self._access_revoker.revoke(access_token)
         await self._unit_of_work.commit()
         return revoked
