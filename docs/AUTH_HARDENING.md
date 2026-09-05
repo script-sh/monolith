@@ -676,6 +676,15 @@ middlewares, and the e2e helpers across the four e2e modules.
    all four should start advisory.
 3. **Redis AOF** for denylist durability (§12) — accepted as recommended, but it
    is a real durability/latency trade worth an explicit nod.
+4. **Renaming a handle.** The frontend asked for `PATCH /api/v1/users/me` taking a
+   `username` (B-09), which **D12 forbids** and which D21 permits only for a
+   still-generated handle - a state no account reaches while username is mandatory at
+   signup. So the endpoint is not built: with email, id and the timestamps all
+   unwritable too, its body would be empty. Overturning D12 is a product call, not a
+   gap. If it is taken, renaming must retire the old handle exactly as purging does,
+   or the freed name is immediately claimable and inherits every link that pointed at
+   it - and the rename itself then needs a limit, or retirement-by-rename becomes a
+   way to squat the namespace.
 
 ## 17. Amendments required to the other docs
 

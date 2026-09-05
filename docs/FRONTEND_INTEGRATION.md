@@ -282,8 +282,11 @@ No endpoint exists for any of this; do not build UI against it:
 - **Claiming a generated handle** — `POST /users/me/username`. Specified, but no creation
   path produces a generated handle yet, so it would be dead code until OAuth lands.
 - **OAuth** (GitHub, Google), **MFA/TOTP**, breach-password warnings.
-- **Account edits** — `PATCH /users/me`. Changing a password and deactivating exist;
-  editing a profile does not.
+- **Account edits** — `PATCH /users/me` will not be built. A handle is frozen once
+  claimed ([`AUTH_HARDENING.md`](./AUTH_HARDENING.md) D12), and email, id and the
+  timestamps are not user-writable either, so the request body would be empty. Changing
+  a password, listing and revoking sessions, and deactivating all exist and cover the
+  Settings surface. Renaming needs D12 overturned first — flagged in §16 there.
 - **Everything past identity**: playbooks, generation, the CAS, the `/pull/<version_id>`
   script endpoint. The API is auth-only today.
 
