@@ -40,6 +40,7 @@ from src.app.application.users.use_cases.account_lifecycle import (
 from src.app.application.users.use_cases.authenticate_user import AuthenticateUser
 from src.app.application.users.use_cases.change_password import ChangePassword
 from src.app.application.users.use_cases.get_public_profile import GetPublicProfile
+from src.app.application.users.use_cases.get_session import GetSession
 from src.app.application.users.use_cases.get_user import GetUser
 from src.app.application.users.use_cases.logout import Logout
 from src.app.application.users.use_cases.logout_everywhere import LogoutEverywhere
@@ -283,6 +284,15 @@ class RequestProvider(Provider):
     @provide
     def get_user(self, users: UserRepository) -> GetUser:
         return GetUser(users)
+
+    @provide
+    def get_session(
+        self,
+        tokens: TokenService,
+        refresh_tokens: RefreshTokenRepository,
+        users: UserRepository,
+    ) -> GetSession:
+        return GetSession(tokens, refresh_tokens, users)
 
     @provide
     def get_public_profile(self, users: UserRepository) -> GetPublicProfile:

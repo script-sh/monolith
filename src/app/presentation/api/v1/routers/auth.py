@@ -8,6 +8,7 @@ from src.app.application.common.ports.token_service import TokenService
 from src.app.application.users.use_cases.account_lifecycle import ConfirmReactivation
 from src.app.application.users.use_cases.authenticate_user import AuthenticateUser
 from src.app.application.users.use_cases.change_password import ChangePassword
+from src.app.application.users.use_cases.get_session import GetSession
 from src.app.application.users.use_cases.logout import Logout
 from src.app.application.users.use_cases.logout_everywhere import LogoutEverywhere
 from src.app.application.users.use_cases.manage_sessions import ListSessions, RevokeSession
@@ -35,9 +36,14 @@ from src.app.presentation.api.v1.schemas.auth_schemas import (
     PasswordResetRequest,
     RefreshRequest,
     SessionResponse,
+    SessionStatusResponse,
     TokenSubmission,
 )
-from src.app.presentation.api.v1.schemas.user_schemas import LoginRequest, RegisterRequest
+from src.app.presentation.api.v1.schemas.user_schemas import (
+    LoginRequest,
+    RegisterRequest,
+    UserResponse,
+)
 
 router = APIRouter(prefix="/auth", tags=["auth"], route_class=DishkaRoute)
 
@@ -283,3 +289,24 @@ async def revoke_session(
 ) -> None:
     """Somebody else's session answers 404, exactly as a nonexistent one does."""
     await revoke.execute(UserId(current_user.id), TokenJti.parse(jti))
+
+
+@router.get("/session", summary="Whether this browser has a session")
+async def read_session(
+    get_session: FromDishka[GetSession],
+    refresh_token: RefreshCookie = None,
+) -> SessionStatusResponse:
+    """A read-only probe, so a cold page load stops rotating a token just to ask."""
+    user = await get_session.execute(refresh_token)
+    if user is None:
+        return SessionStatusResponse(authenticated=False)
+    return SessionStatusResponse(
+        authenticated=True,
+        user=UserResponse(
+            id=user.id,
+            email=user.email,
+            username=user.username,
+            email_verified_at=user.email_verified_at,
+            created_at=user.created_at,
+        ),
+    )

@@ -7,6 +7,7 @@ from src.app.domain.users.value_objects.password import (
     MAX_PASSWORD_BYTES,
     MIN_PASSWORD_BYTES,
 )
+from src.app.presentation.api.v1.schemas.user_schemas import UserResponse
 
 
 class AccessTokenResponse(BaseModel):
@@ -53,3 +54,10 @@ class SessionResponse(BaseModel):
     last_used_at: datetime | None
     expires_at: datetime
     is_current: bool
+
+
+class SessionStatusResponse(BaseModel):
+    """Always 200: not being signed in is the common cold-load case, not an error."""
+
+    authenticated: bool
+    user: UserResponse | None = None

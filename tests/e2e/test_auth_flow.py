@@ -397,3 +397,50 @@ class TestConcurrentRefresh:
 
         assert stale.status_code == 401
         assert survivor.status_code == 200
+
+
+class TestSessionProbe:
+    async def test_it_reports_a_live_session_without_rotating_it(
+        self, client: httpx.AsyncClient
+    ) -> None:
+        """The reason it exists: the cookie must be the same afterwards, or every cold
+        load would burn a rotation and could race a second tab."""
+        await register(client)
+        before = client.cookies["refresh_token"]
+
+        response = await client.get(f"{AUTH}/session")
+
+        assert response.status_code == 200
+        assert response.json()["authenticated"] is True
+        assert response.json()["user"]["email"] == EMAIL
+        assert client.cookies["refresh_token"] == before
+        assert "set-cookie" not in response.headers
+
+    async def test_no_cookie_is_answered_with_200_not_401(
+        self, bare_client: httpx.AsyncClient
+    ) -> None:
+        """A 401 would make the commonest cold-load case an error path for the client."""
+        async with bare_client as anonymous:
+            response = await anonymous.get(f"{AUTH}/session")
+
+        assert response.status_code == 200
+        assert response.json() == {"authenticated": False, "user": None}
+
+    async def test_it_stays_readable_after_logout(self, client: httpx.AsyncClient) -> None:
+        await register(client)
+        await client.post(f"{AUTH}/logout")
+
+        response = await client.get(f"{AUTH}/session")
+
+        assert response.status_code == 200
+        assert response.json()["authenticated"] is False
+
+    async def test_probing_repeatedly_keeps_the_session_usable(
+        self, client: httpx.AsyncClient
+    ) -> None:
+        await register(client)
+
+        for _ in range(3):
+            assert (await client.get(f"{AUTH}/session")).json()["authenticated"] is True
+
+        assert (await client.post(f"{AUTH}/refresh")).status_code == 200
