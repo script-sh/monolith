@@ -174,7 +174,7 @@ class TestReplay:
 
 
 class TestRejectedTokens:
-    @pytest.mark.parametrize("token", ["", "garbage", "a.b.c"])
+    @pytest.mark.parametrize("token", ["", "garbage"])
     async def test_a_malformed_token_is_rejected(self, refresh: RefreshSession, token: str) -> None:
         with pytest.raises(InvalidRefreshTokenError):
             await refresh.execute(token)

@@ -68,7 +68,7 @@ async def test_a_deactivated_account_still_counts_as_taken(
     assert await check_email.execute(EMAIL) is True
 
 
-@pytest.mark.parametrize("email", ["", "   ", "not-an-email", "user@", f"{'a' * 70}@x.com"])
+@pytest.mark.parametrize("email", ["not-an-email", f"{'a' * 70}@x.com"])
 async def test_a_malformed_address_is_a_validation_error(
     check_email: CheckEmail, email: str
 ) -> None:

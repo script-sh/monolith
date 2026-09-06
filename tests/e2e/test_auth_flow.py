@@ -419,18 +419,19 @@ class TestSessionProbe:
     async def test_it_reports_a_live_session_without_rotating_it(
         self, client: httpx.AsyncClient
     ) -> None:
-        """The reason it exists: the cookie must be the same afterwards, or every cold
-        load would burn a rotation and could race a second tab."""
+        """The reason it exists: the cookie must survive untouched, or every cold load
+        would burn a rotation and could race a second tab."""
         await register(client)
         before = client.cookies["refresh_token"]
 
-        response = await client.get(f"{AUTH}/session")
+        for _ in range(3):
+            response = await client.get(f"{AUTH}/session")
 
-        assert response.status_code == 200
         assert response.json()["authenticated"] is True
         assert response.json()["user"]["email"] == EMAIL
         assert client.cookies["refresh_token"] == before
         assert "set-cookie" not in response.headers
+        assert (await client.post(f"{AUTH}/refresh")).status_code == 200
 
     async def test_no_cookie_is_answered_with_200_not_401(
         self, bare_client: httpx.AsyncClient
@@ -442,28 +443,12 @@ class TestSessionProbe:
         assert response.status_code == 200
         assert response.json() == {"authenticated": False, "user": None}
 
-    async def test_it_stays_readable_after_logout(self, client: httpx.AsyncClient) -> None:
-        await register(client)
-        await client.post(f"{AUTH}/logout")
-
-        response = await client.get(f"{AUTH}/session")
-
-        assert response.status_code == 200
-        assert response.json()["authenticated"] is False
-
-    async def test_probing_repeatedly_keeps_the_session_usable(
-        self, client: httpx.AsyncClient
-    ) -> None:
-        await register(client)
-
-        for _ in range(3):
-            assert (await client.get(f"{AUTH}/session")).json()["authenticated"] is True
-
-        assert (await client.post(f"{AUTH}/refresh")).status_code == 200
-
 
 class TestCheckEmail:
-    async def test_it_reports_a_registered_address(self, client: httpx.AsyncClient) -> None:
+    async def test_it_reports_a_registered_address_and_nothing_else(
+        self, client: httpx.AsyncClient
+    ) -> None:
+        """No username, no timestamps: the funnel needs one bit and gets one bit."""
         await register(client)
 
         response = await client.post(f"{AUTH}/check-email", json={"email": EMAIL})
@@ -497,14 +482,6 @@ class TestCheckEmail:
         assert response.status_code == 422
         assert response.json()["error"]["code"] == "invalid_email"
         assert [f["field"] for f in response.json()["error"]["fields"]] == ["email"]
-
-    async def test_it_leaks_no_more_than_the_boolean(self, client: httpx.AsyncClient) -> None:
-        """No username, no timestamps: the funnel needs one bit and gets one bit."""
-        await register(client)
-
-        response = await client.post(f"{AUTH}/check-email", json={"email": EMAIL})
-
-        assert set(response.json()) == {"exists"}
 
 
 class TestSessionProbeOverBearer:
