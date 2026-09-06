@@ -296,8 +296,9 @@ class RequestProvider(Provider):
         tokens: TokenService,
         refresh_tokens: RefreshTokenRepository,
         users: UserRepository,
+        denylist: TokenDenylist,
     ) -> GetSession:
-        return GetSession(tokens, refresh_tokens, users)
+        return GetSession(tokens, refresh_tokens, users, denylist)
 
     @provide
     def get_public_profile(self, users: UserRepository) -> GetPublicProfile:

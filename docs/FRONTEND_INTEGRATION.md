@@ -63,7 +63,7 @@ the user out.
 | | Method | Path | Body | Success |
 |---|---|---|---|---|
 | | `POST` | `/auth/check-email` | `{email}` | `200` `{exists}` |
-| | `GET` | `/auth/session` | — (cookie) | `200` `{authenticated, user}` |
+| | `GET` | `/auth/session` | — (cookie, or `Bearer`) | `200` `{authenticated, user}` |
 | | `POST` | `/auth/register` | `{email, password, username}` | `201` + session |
 | | `POST` | `/auth/login` | `{email, password}` | `200` + session |
 | | `POST` | `/auth/refresh` | — (cookie) | `200` + session |

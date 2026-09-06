@@ -328,13 +328,18 @@ async def revoke_session(
     await revoke.execute(UserId(current_user.id), TokenJti.parse(jti))
 
 
-@router.get("/session", summary="Whether this browser has a session")
+@router.get("/session", summary="Whether this caller has a session")
 async def read_session(
+    request: Request,
     get_session: FromDishka[GetSession],
     refresh_token: RefreshCookie = None,
 ) -> SessionStatusResponse:
-    """A read-only probe, so a cold page load stops rotating a token just to ask."""
-    user = await get_session.execute(refresh_token)
+    """A read-only probe, so a cold page load stops rotating a token just to ask.
+
+    Cookie first, then the bearer token, so a client with no cookie jar has one endpoint
+    for the same question.
+    """
+    user = await get_session.execute(refresh_token, presented_access_token(request))
     if user is None:
         return SessionStatusResponse(authenticated=False)
     return SessionStatusResponse(

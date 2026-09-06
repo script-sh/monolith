@@ -18,7 +18,11 @@ from src.app.domain.users.value_objects.user_id import UserId
 if TYPE_CHECKING:
     from src.app.application.users.services.session_issuer import SessionIssuer
     from src.app.infrastructure.security.jwt_provider import JwtTokenService
-    from tests.unit.application.fakes import FakeRefreshTokenRepository, FakeUserRepository
+    from tests.unit.application.fakes import (
+        FakeRefreshTokenRepository,
+        FakeTokenDenylist,
+        FakeUserRepository,
+    )
 
 REGISTERED_AT = datetime(2026, 7, 25, 12, 0, tzinfo=UTC)
 
@@ -28,8 +32,9 @@ def get_session(
     tokens: JwtTokenService,
     refresh_tokens: FakeRefreshTokenRepository,
     users: FakeUserRepository,
+    denylist: FakeTokenDenylist,
 ) -> GetSession:
-    return GetSession(tokens, refresh_tokens, users)
+    return GetSession(tokens, refresh_tokens, users, denylist)
 
 
 async def store_user(users: FakeUserRepository) -> User:
@@ -64,10 +69,11 @@ class TestNotSignedIn:
     ) -> None:
         assert await get_session.execute(cookie) is None
 
-    async def test_an_access_token_does_not_count(
+    async def test_an_access_token_is_not_accepted_as_a_cookie(
         self, get_session: GetSession, tokens: JwtTokenService, users: FakeUserRepository
     ) -> None:
-        """The wrong token type proves nothing about a session."""
+        """Presented in the cookie position it proves nothing; the bearer position is a
+        separate argument on purpose."""
         stored = await store_user(users)
         assert stored.id is not None
 
@@ -150,3 +156,87 @@ async def test_probing_changes_nothing(
     assert {
         jti: (row.revoked_at, row.last_used_at) for jti, row in refresh_tokens.rows.items()
     } == before
+
+
+class TestBearerFallback:
+    """For a client with no cookie jar - the CLI - asking the same question."""
+
+    async def test_an_access_token_alone_reports_the_session(
+        self, get_session: GetSession, tokens: JwtTokenService, users: FakeUserRepository
+    ) -> None:
+        stored = await store_user(users)
+        assert stored.id is not None
+
+        found = await get_session.execute(None, tokens.issue_access(stored.id).token)
+
+        assert found is not None
+        assert found.email == "user@example.com"
+
+    async def test_a_revoked_access_token_does_not(
+        self,
+        get_session: GetSession,
+        tokens: JwtTokenService,
+        users: FakeUserRepository,
+        denylist: FakeTokenDenylist,
+    ) -> None:
+        """Otherwise signing out on one device leaves the probe claiming a live session."""
+        stored = await store_user(users)
+        assert stored.id is not None
+        issued = tokens.issue_access(stored.id)
+        await denylist.block(str(tokens.decode_access(issued.token).jti), 900)
+
+        assert await get_session.execute(None, issued.token) is None
+
+    async def test_a_refresh_token_in_the_bearer_position_does_not(
+        self, get_session: GetSession, tokens: JwtTokenService, users: FakeUserRepository
+    ) -> None:
+        stored = await store_user(users)
+        assert stored.id is not None
+
+        assert await get_session.execute(None, tokens.issue_refresh(stored.id).token) is None
+
+    @pytest.mark.parametrize("token", ["", "garbage", "a.b.c"])
+    async def test_a_malformed_bearer_token_does_not(
+        self, get_session: GetSession, token: str
+    ) -> None:
+        assert await get_session.execute(None, token) is None
+
+    async def test_a_deleted_user_does_not(
+        self, get_session: GetSession, tokens: JwtTokenService, users: FakeUserRepository
+    ) -> None:
+        stored = await store_user(users)
+        assert stored.id is not None
+        issued = tokens.issue_access(stored.id)
+        stored.soft_delete(REGISTERED_AT)
+
+        assert await get_session.execute(None, issued.token) is None
+
+    async def test_a_live_cookie_wins_over_a_revoked_bearer(
+        self,
+        get_session: GetSession,
+        tokens: JwtTokenService,
+        users: FakeUserRepository,
+        sessions: SessionIssuer,
+        denylist: FakeTokenDenylist,
+    ) -> None:
+        """The cookie is checked first, so a stale bearer alongside it changes nothing."""
+        stored = await store_user(users)
+        assert stored.id is not None
+        issued = await sessions.issue(stored.id)
+        stale = tokens.issue_access(stored.id)
+        await denylist.block(str(tokens.decode_access(stale.token).jti), 900)
+
+        assert await get_session.execute(issued.refresh_token, stale.token) is not None
+
+    async def test_a_dead_cookie_falls_through_to_a_live_bearer(
+        self, get_session: GetSession, tokens: JwtTokenService, users: FakeUserRepository
+    ) -> None:
+        stored = await store_user(users)
+        assert stored.id is not None
+
+        found = await get_session.execute("garbage", tokens.issue_access(stored.id).token)
+
+        assert found is not None
+
+    async def test_presenting_neither_is_not_an_error(self, get_session: GetSession) -> None:
+        assert await get_session.execute(None, None) is None

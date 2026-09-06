@@ -505,3 +505,40 @@ class TestCheckEmail:
         response = await client.post(f"{AUTH}/check-email", json={"email": EMAIL})
 
         assert set(response.json()) == {"exists"}
+
+
+class TestSessionProbeOverBearer:
+    async def test_a_client_with_no_cookie_can_still_ask(
+        self, client: httpx.AsyncClient, bare_client: httpx.AsyncClient
+    ) -> None:
+        """Q7: the CLI holds a token, not a cookie jar, and needs the same one endpoint."""
+        created = await register(client)
+
+        async with bare_client as cli:
+            cli.cookies.clear()
+            response = await cli.get(f"{AUTH}/session", headers=bearer(created))
+
+        assert response.status_code == 200
+        assert response.json()["authenticated"] is True
+        assert response.json()["user"]["email"] == EMAIL
+
+    async def test_a_signed_out_token_reports_no_session(
+        self, client: httpx.AsyncClient, bare_client: httpx.AsyncClient
+    ) -> None:
+        """logout-all revokes the access token too, so the probe must agree with it."""
+        created = await register(client)
+        await client.post(f"{AUTH}/logout-all", headers=bearer(created))
+
+        async with bare_client as cli:
+            cli.cookies.clear()
+            response = await cli.get(f"{AUTH}/session", headers=bearer(created))
+
+        assert response.status_code == 200
+        assert response.json()["authenticated"] is False
+
+    async def test_a_garbage_bearer_is_still_a_200(self, bare_client: httpx.AsyncClient) -> None:
+        async with bare_client as cli:
+            response = await cli.get(f"{AUTH}/session", headers={"Authorization": "Bearer garbage"})
+
+        assert response.status_code == 200
+        assert response.json() == {"authenticated": False, "user": None}

@@ -1137,7 +1137,7 @@
     },
     "/api/v1/auth/session": {
       "get": {
-        "description": "A read-only probe, so a cold page load stops rotating a token just to ask.",
+        "description": "A read-only probe, so a cold page load stops rotating a token just to ask.\n\nCookie first, then the bearer token, so a client with no cookie jar has one endpoint\nfor the same question.",
         "operationId": "read_session_api_v1_auth_session_get",
         "parameters": [
           {
@@ -1189,7 +1189,7 @@
             "description": "Something went wrong."
           }
         },
-        "summary": "Whether this browser has a session",
+        "summary": "Whether this caller has a session",
         "tags": [
           "auth"
         ]
