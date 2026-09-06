@@ -17,8 +17,9 @@ _MAX_PASSWORD_CHARACTERS = MAX_PASSWORD_BYTES
 class RegisterRequest(BaseModel):
     email: EmailStr = Field(max_length=MAX_EMAIL_LENGTH)
     password: str = Field(min_length=MIN_PASSWORD_BYTES, max_length=_MAX_PASSWORD_CHARACTERS)
-    username: str | None = Field(
-        default=None,
+    # Required: the handle is a public identity, and minting one for the user later would
+    # seed the namespace with machine noise nobody wants in a shareable URL.
+    username: str = Field(
         min_length=MIN_USERNAME_LENGTH,
         max_length=MAX_USERNAME_LENGTH,
         pattern=r"^[A-Za-z0-9_-]+$",
@@ -38,3 +39,16 @@ class UserResponse(BaseModel):
     username: str | None
     email_verified_at: datetime | None
     created_at: datetime
+
+
+class PublicProfileResponse(BaseModel):
+    """What a visitor may see: no email, no verification state."""
+
+    username: str
+    joined_at: datetime
+
+
+class DeactivateRequest(BaseModel):
+    """The password is re-checked, so losing an account needs more than a stolen token."""
+
+    password: str = Field(max_length=1024)

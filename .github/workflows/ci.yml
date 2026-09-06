@@ -26,5 +26,8 @@ jobs:
       - name: Type check
         run: uv run mypy
 
+      - name: OpenAPI schema is current
+        run: make openapi-check
+
       - name: Test
         run: uv run pytest

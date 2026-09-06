@@ -1,0 +1,295 @@
+# script.sh — Backend contract for the frontend
+
+What the backend exposes today, how its auth works, and what it does **not** have yet.
+
+Audience: whoever (human or agent) builds the UI client. This is a description of the
+running code, not a plan — anything listed under [Not built yet](#not-built-yet) has no
+endpoint behind it, so do not write UI against it.
+
+Source of truth for the *reasoning* behind any of this:
+[`DESIGN.md`](./DESIGN.md) §7 and [`AUTH_HARDENING.md`](./AUTH_HARDENING.md).
+
+---
+
+## 1. Shape of the API
+
+| | |
+|---|---|
+| Base path | `/api/v1` |
+| Health check | `GET /health` (unversioned, no auth) |
+| Content type | `application/json` everywhere |
+| OpenAPI | `/docs`, `/redoc`, `/openapi.json` — **404 unless `ENABLE_API_DOCS=true`** |
+
+**The frontend is expected to be served from the same origin as the API** (e.g. the app at
+`script.sh`, the API under `script.sh/api/v1`, both behind Traefik). That single decision
+is why there is **no CORS configuration and no CSRF token**: the refresh cookie is
+`SameSite=Strict`, which defeats CSRF on its own.
+
+Serving the UI from a different origin will fail with no code change on the backend — it
+needs `ALLOWED_HOSTS`, a CORS allowlist, and (for a *different site*, not merely a
+different subdomain) `SameSite=None` plus a double-submit CSRF token. Raise it before
+building that way.
+
+## 2. Auth model
+
+Two tokens, deliberately carried differently:
+
+**Access token** — returned in the JSON body, TTL **15 minutes**. Send it as
+`Authorization: Bearer <token>`. Keep it in memory; putting it in `localStorage` hands it
+to any XSS.
+
+**Refresh token** — set as a cookie by the backend, TTL **30 days**:
+
+```
+refresh_token=…; HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth
+```
+
+Unreachable from JavaScript, and the `Path` means the browser only sends it to
+`/api/v1/auth/*`. A browser client therefore never touches the refresh token itself: call
+`POST /api/v1/auth/refresh` with credentials and the cookie rides along. (The endpoint also
+accepts `{"refresh_token": "…"}` in the body, which exists for `curl` and a future CLI —
+a browser app should not use it.)
+
+**Rotation.** Every refresh issues a new pair and invalidates the old refresh token.
+Presenting a refresh token that was already rotated is treated as theft: **every** session
+for that user is revoked and the response is 401. Consequence for the client: never fire
+two refreshes concurrently — serialise them behind one shared promise, or a race will log
+the user out.
+
+## 3. Endpoints
+
+`A` = requires `Authorization: Bearer`.
+
+| | Method | Path | Body | Success |
+|---|---|---|---|---|
+| | `POST` | `/auth/check-email` | `{email}` | `200` `{exists}` |
+| | `GET` | `/auth/session` | — (cookie, or `Bearer`) | `200` `{authenticated, user}` |
+| | `POST` | `/auth/register` | `{email, password, username}` | `201` + session |
+| | `POST` | `/auth/login` | `{email, password}` | `200` + session |
+| | `POST` | `/auth/refresh` | — (cookie) | `200` + session |
+| | `POST` | `/auth/logout` | — (cookie) | `204` |
+| A | `POST` | `/auth/logout-all` | — | `204` |
+| A | `GET` | `/users/me` | — | `200` + user |
+| | `GET` | `/users/{username}` | — | `200` + public profile |
+| A | `POST` | `/auth/verify-email/request` | — | `202` |
+| | `POST` | `/auth/verify-email/confirm` | `{token}` | `204` |
+| | `POST` | `/auth/password/forgot` | `{email}` | `202` **always** |
+| | `POST` | `/auth/password/reset` | `{token, new_password}` | `204` |
+| A | `POST` | `/auth/password/change` | `{current_password, new_password}` | `204` |
+| A | `POST` | `/users/me/deactivate` | `{password}` | `204` |
+| | `POST` | `/auth/reactivate/confirm` | `{token}` | `204` |
+| A | `GET` | `/auth/sessions` | — | `200` + session list |
+| A | `DELETE` | `/auth/sessions/{jti}` | — | `204` |
+
+**Session response** (register / login / refresh):
+
+```json
+{ "access_token": "eyJ…", "token_type": "bearer", "expires_in": 900 }
+```
+
+**User response** (`GET /users/me`):
+
+```json
+{ "id": 1, "email": "a@b.co", "username": "marat",
+  "email_verified_at": null, "created_at": "2026-08-20T10:00:00Z" }
+```
+
+**Session list** (`GET /auth/sessions`) — the account's live sessions, newest first:
+
+```json
+[ { "jti": "9f1c…", "user_agent": "Mozilla/5.0 …", "created_ip": "203.0.113.7",
+    "issued_at": "2026-08-20T10:00:00Z", "last_used_at": "2026-08-20T10:15:00Z",
+    "expires_at": "2026-09-19T10:00:00Z", "is_current": true } ]
+```
+
+`is_current` marks the caller's own session, so a "sign out this device" row can be
+labelled instead of guessed at. `DELETE /auth/sessions/{jti}` ends one; a `jti` belonging
+to another account answers the same `404` as one that does not exist. Note it ends only the
+refresh chain — that device's access token keeps working for the rest of its 15 minutes,
+because the denylist is keyed per token and this is not the one being presented.
+
+**Public profile response** (`GET /users/{username}`) — no auth, and deliberately narrow:
+
+```json
+{ "username": "marat", "joined_at": "2026-08-20T10:00:00Z" }
+```
+
+**Field rules.** Password 8–72 bytes (bcrypt's own ceiling). Email max 70 chars — short,
+and a known limitation.
+
+**Username is required at signup and can never be changed.** It is a public identity, so
+the rules are strict: 3–50 chars, lowercase letters, digits, `_` and `-`, must start and
+end alphanumeric, no repeated separator, not all digits, not a reserved word (`admin`,
+`api`, `pull`, `me`, `docs`, …). Two further rejections are worth handling in the UI
+because they are not guessable from the input alone:
+
+- A handle that merely **looks like** an existing one is refused — `paypa1` beside
+  `paypal`. It answers `409 username_already_taken`, the same as a plain collision, and
+  deliberately does not say which handle it resembles.
+- A handle **retired with a purged account** is never reissued: `409 username_retired`.
+
+So a signup form should validate the shape client-side, then still be ready for a `409` on
+submit. Note the shape rules produce `422` (FastAPI's `detail` shape) while collisions
+produce `409` (our `error` envelope).
+
+## 4. Errors — one shape
+
+Every failure, whatever produced it, arrives in the same envelope:
+
+```json
+{ "error": { "code": "invalid_credentials", "message": "Invalid email or password." } }
+```
+
+When the failure blames particular inputs, it also names them, and the list is the same
+whether the check was a schema rule or a domain one:
+
+```json
+{ "error": {
+    "code": "validation_error",
+    "message": "Some fields are invalid.",
+    "fields": [ { "field": "email", "code": "value_error", "message": "…" } ] } }
+```
+
+`fields` is **absent**, not empty, when no single input is at fault — a wrong password
+blames nothing in particular. Registering with both the address and the handle taken
+reports both at once, so the form is corrected in one round trip.
+
+| Status | When | Notes |
+|---|---|---|
+| `400` | `Host` not in `ALLOWED_HOSTS` | rejected before routing |
+| `401` | bad credentials, bad/expired/rotated token, revoked access token | carries `WWW-Authenticate: Bearer` |
+| `403` | not allowed to touch the resource | |
+| `404` | missing resource | |
+| `409` | email taken, or the handle is taken, look-alike, or retired | `fields` names which |
+| `413` | body over `MAX_REQUEST_BYTES` (1 MiB) | |
+| `422` | schema or domain validation | `fields` names each one |
+| `429` | throttled | carries **`Retry-After`** in seconds |
+| `500` | unexpected | message is always generic, by design |
+| `503` | Redis unreachable on a protected endpoint | see below |
+
+Error codes you may branch on: `invalid_credentials`, `invalid_refresh_token`,
+`invalid_verification_token`, `invalid_reset_token`, `invalid_reactivation_token`,
+`email_already_taken`,
+`username_already_taken`, `username_retired`, `weak_password`, `invalid_email`,
+`invalid_username`, `validation_error`,
+`too_many_requests`, `service_unavailable`, `payload_too_large`, `session_not_found`,
+`not_found`, `method_not_allowed`, `forbidden`, `internal_error`.
+
+Rather than transcribing any of this by hand, generate types from
+[`openapi.json`](./openapi.json), which CI keeps in step with the code.
+
+**Send a `User-Agent`.** It is recorded against the session and is the only handle a user
+has on "which one is my phone" in the device list. It is truncated to 400 characters.
+
+Every response also carries `X-Request-ID` — echoed if you send one, generated otherwise.
+Include it in bug reports; it ties the request to the backend logs.
+
+## 5. Throttling and degraded modes
+
+Limits are per IP and, for login, per account as well, with exponential backoff after
+repeated failures. Defaults: login 20/15 min per IP and 5 failures per account; register
+5/hour per IP; refresh 60/15 min; mail-sending endpoints 10/hour per IP.
+
+On `429`, honour `Retry-After`. Do not retry blind — a retry loop makes the backoff worse.
+
+**When Redis is down the backend deliberately refuses some requests.** `login`, `register`
+and the two mail-sending endpoints answer **503**, because serving them unprotected would
+make knocking Redis over the way to brute-force the platform. `refresh` keeps working, so
+existing sessions survive a cache blip. Treat 503 as "try again shortly", never as bad
+credentials.
+
+## 6. Flows the UI has to implement
+
+**Register.** `POST /auth/register` returns a session *and* mails a verification link. The
+account is usable straight away; `email_verified_at` stays `null` until the link is
+followed. Do not gate the app on verification — the backend does not.
+
+**Login.** Note it is **enumeration-blind on purpose**: an unknown address, a wrong
+password, and an account with no password all return the same `401` with the same body.
+Never render "this email is not registered" — the backend refuses to tell you, and the UI
+must not invent it.
+
+**Refresh.** On a `401` from any authenticated call, try `POST /auth/refresh` once, then
+replay the original request. If refresh also fails, drop to the login screen. Serialise
+concurrent refreshes (see §2).
+
+**Two routes the frontend must own.** Emailed links point at the frontend, built from
+`PUBLIC_BASE_URL`:
+
+| Link the user receives | The page must POST to |
+|---|---|
+| `{PUBLIC_BASE_URL}/verify-email?token=…` | `/auth/verify-email/confirm` |
+| `{PUBLIC_BASE_URL}/reset-password?token=…` | `/auth/password/reset` |
+
+A third route is yours to own: **`/u/<username>`** is the canonical shareable profile
+page, and it reads `GET /api/v1/users/{username}`. The backend deliberately does not sit
+at the root, so adding a top-level page later cannot break a live profile link.
+
+Both tokens are **single use** and purpose-bound; a verification token cannot reset a
+password. Verification links last 24 h, reset links 1 h. A used or expired one answers
+`401` — show "this link is no longer valid, request a new one", not a crash.
+
+**Forgot password.** Always `202`, whatever the address. Show "if that address is
+registered, a link is on its way" — anything more specific reintroduces the enumeration
+leak the endpoint exists to avoid. There is also a per-address cooldown (~15 min), so a
+second request inside it sends nothing while still answering `202`.
+
+**Change password.** Requires the current password even though the caller is
+authenticated. On success **every session is invalidated, including the caller's** — the
+access token you just used stops working immediately. So: after a `204`, clear local state
+and send the user to login. Do not try to keep them signed in.
+
+**Logout.** Ends the refresh chain and revokes the access token that called it, so it takes
+effect at once rather than 15 minutes later. `logout-all` does the same for every session.
+
+**Deactivate.** `POST /users/me/deactivate` with the current password — required even
+though the caller is authenticated, so a stolen token cannot lose somebody their account.
+On `204` every session is dead: clear local state and go to the login screen. The account
+is recoverable for 30 days, then deleted for good, and the public profile 404s immediately.
+
+**Reactivate.** There is no "reactivate" button to build, because a deactivated user cannot
+authenticate. Instead, a login attempt on a deactivated address mails a restore link, and
+the response is the **same blind 401** as any other failed login — so the UI must not
+say anything about deactivation. The mailed link lands on a third frontend route:
+
+| Link the user receives | The page must POST to |
+|---|---|
+| `{PUBLIC_BASE_URL}/reactivate?token=…` | `/auth/reactivate/confirm` |
+
+Confirming restores the account but issues **no session** — the user then logs in normally.
+A per-address cooldown means a second login attempt inside ~15 minutes mails nothing.
+
+## 7. Local development
+
+```bash
+make secrets && make up      # API on http://127.0.0.1:8000
+```
+
+`EMAIL_BACKEND=console` is the default: mail is **printed to the API log** instead of sent,
+so verification and reset links are followable with no SMTP server:
+
+```bash
+docker compose logs -f api | grep -A6 'Email to'
+```
+
+Set `ENABLE_API_DOCS=true` to browse Swagger at `/docs` while developing. Keep it off
+elsewhere — the schema enumerates every endpoint and payload.
+
+## 8. Not built yet
+
+No endpoint exists for any of this; do not build UI against it:
+
+- **Claiming a generated handle** — `POST /users/me/username`. Specified, but no creation
+  path produces a generated handle yet, so it would be dead code until OAuth lands.
+- **OAuth** (GitHub, Google), **MFA/TOTP**, breach-password warnings.
+- **Account edits** — `PATCH /users/me` will not be built. A handle is frozen once
+  claimed ([`AUTH_HARDENING.md`](./AUTH_HARDENING.md) D12), and email, id and the
+  timestamps are not user-writable either, so the request body would be empty. Changing
+  a password, listing and revoking sessions, and deactivating all exist and cover the
+  Settings surface. Renaming needs D12 overturned first — flagged in §16 there.
+- **Everything past identity**: playbooks, generation, the CAS, the `/pull/<version_id>`
+  script endpoint. The API is auth-only today.
+
+Planned shapes for the first two are specified in
+[`AUTH_HARDENING.md`](./AUTH_HARDENING.md) §6 if you want to design ahead — but they are
+specified, not implemented.

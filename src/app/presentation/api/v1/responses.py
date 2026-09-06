@@ -1,0 +1,28 @@
+from typing import Any, Final
+
+from src.app.presentation.api.v1.schemas.error_schemas import ErrorResponse
+
+
+def _described(description: str) -> dict[str, Any]:
+    return {"model": ErrorResponse, "description": description}
+
+
+Responses = dict[int | str, dict[str, Any]]
+
+# Only what every route can genuinely answer. Listing a status a route cannot return
+# would make the generated client handle a branch that never happens.
+COMMON_ERRORS: Final[Responses] = {
+    422: _described("The request failed validation."),
+    500: _described("Something went wrong."),
+}
+
+REQUIRES_TOKEN: Final[Responses] = {401: _described("Missing, invalid or expired access token.")}
+REJECTS_CREDENTIALS: Final[Responses] = {
+    401: _described("The credentials or token presented were not accepted.")
+}
+THROTTLED: Final[Responses] = {
+    429: _described("Rate limited; retry after the Retry-After header."),
+    503: _described("A dependency the throttle needs is unavailable."),
+}
+CONFLICTS: Final[Responses] = {409: _described("A field is already taken.")}
+MAY_BE_MISSING: Final[Responses] = {404: _described("No such resource.")}

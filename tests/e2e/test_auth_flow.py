@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -9,7 +10,11 @@ import pytest
 from src.app.domain.users.value_objects.password import MAX_PASSWORD_BYTES, MIN_PASSWORD_BYTES
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     import httpx
+
+from tests.e2e.conftest import registration
 
 pytestmark = pytest.mark.integration
 
@@ -20,9 +25,7 @@ ME = "/api/v1/users/me"
 
 
 async def register(client: httpx.AsyncClient, **overrides: Any) -> httpx.Response:
-    return await client.post(
-        f"{AUTH}/register", json={"email": EMAIL, "password": PASSWORD, **overrides}
-    )
+    return await client.post(f"{AUTH}/register", json=registration(**overrides))
 
 
 def bearer(response: httpx.Response) -> dict[str, str]:
@@ -56,10 +59,11 @@ class TestRegistration:
     async def test_a_duplicate_email_conflicts(self, client: httpx.AsyncClient) -> None:
         await register(client)
 
-        response = await register(client)
+        response = await register(client, username="someoneelse")
 
         assert response.status_code == 409
         assert response.json()["error"]["code"] == "email_already_taken"
+        assert [f["field"] for f in response.json()["error"]["fields"]] == ["email"]
 
     async def test_a_duplicate_username_is_told_apart(self, client: httpx.AsyncClient) -> None:
         await register(client, username="marat")
@@ -68,6 +72,21 @@ class TestRegistration:
 
         assert response.status_code == 409
         assert response.json()["error"]["code"] == "username_already_taken"
+        assert [f["field"] for f in response.json()["error"]["fields"]] == ["username"]
+
+    async def test_both_clashing_are_reported_together(self, client: httpx.AsyncClient) -> None:
+        """B-07: otherwise the user fixes the email, resubmits, and only then hears
+        about the username - two round trips for one form."""
+        await register(client)
+
+        response = await register(client)
+
+        assert response.status_code == 409
+        reported = {f["field"]: f["code"] for f in response.json()["error"]["fields"]}
+        assert reported == {
+            "email": "email_already_taken",
+            "username": "username_already_taken",
+        }
 
     @pytest.mark.parametrize("length", [MIN_PASSWORD_BYTES, MAX_PASSWORD_BYTES])
     async def test_passwords_at_the_bounds_are_accepted(
@@ -230,13 +249,19 @@ class TestReplay:
         assert response.status_code == 401
 
     async def test_a_replay_kills_the_live_session_too(
-        self, client: httpx.AsyncClient, bare_client: httpx.AsyncClient
+        self,
+        client: httpx.AsyncClient,
+        bare_client: httpx.AsyncClient,
+        age_revocations: Callable[[int], None],
     ) -> None:
         """The whole point of the policy: a thief holding one copy means the chain is
-        compromised, so the legitimate user is signed out rather than left exposed."""
+        compromised, so the legitimate user is signed out rather than left exposed.
+
+        Aged past the grace window, without which this is a tab race, not a theft."""
         await register(client)
         stolen = client.cookies["refresh_token"]
         await client.post(f"{AUTH}/refresh")
+        age_revocations(3600)
 
         async with bare_client as bare:
             await bare.post(f"{AUTH}/refresh", json={"refresh_token": stolen})
@@ -265,7 +290,8 @@ class TestReplay:
         await client.post(f"{AUTH}/refresh")
         async with bare_client as bare:
             bystander = await bare.post(
-                f"{AUTH}/register", json={"email": "other@example.com", "password": PASSWORD}
+                f"{AUTH}/register",
+                json=registration(email="other@example.com", username="bystander"),
             )
             await bare.post(f"{AUTH}/refresh", json={"refresh_token": stolen})
 
@@ -295,11 +321,12 @@ class TestLogout:
         async with bare_client as bare:
             assert (await bare.post(f"{AUTH}/logout")).status_code == 204
 
-    async def test_the_access_token_still_works_until_it_expires(
+    async def test_a_logout_that_presents_no_access_token_cannot_revoke_one(
         self, client: httpx.AsyncClient
     ) -> None:
-        """A documented limitation: revoking a live access token needs a denylist, which
-        arrives with Redis. Logout bounds the session by ending the refresh chain."""
+        """Revocation is per token, so a logout sent without the bearer header ends only the
+        refresh chain. A client that sends the header - as the UI does - kills it outright,
+        which test_access_revocation covers."""
         created = await register(client)
         await client.post(f"{AUTH}/logout")
 
@@ -330,3 +357,165 @@ class TestLogoutEverywhere:
 async def test_health_is_not_versioned(client: httpx.AsyncClient) -> None:
     assert (await client.get("/health")).status_code == 200
     assert (await client.get("/api/v1/health")).status_code == 404
+
+
+class TestConcurrentRefresh:
+    async def test_two_tabs_racing_through_one_cookie_keep_the_session(
+        self, client: httpx.AsyncClient, bare_client: httpx.AsyncClient
+    ) -> None:
+        """B-01. The third call is the actual guard: without it the test still passes
+        when every session was revoked, because two 401s look the same as one."""
+        await register(client)
+        shared = client.cookies["refresh_token"]
+
+        async with bare_client as tabs:
+            first, second = await asyncio.gather(
+                tabs.post(f"{AUTH}/refresh", json={"refresh_token": shared}),
+                tabs.post(f"{AUTH}/refresh", json={"refresh_token": shared}),
+                return_exceptions=False,
+            )
+
+            assert sorted([first.status_code, second.status_code]) == [200, 401]
+
+            winner = first if first.status_code == 200 else second
+            # Cleared so the body token is used rather than the cookie just set.
+            tabs.cookies.clear()
+            again = await tabs.post(
+                f"{AUTH}/refresh",
+                json={"refresh_token": winner.cookies["refresh_token"]},
+            )
+
+        assert again.status_code == 200
+
+    async def test_logging_out_then_retrying_spares_other_devices(
+        self, client: httpx.AsyncClient, bare_client: httpx.AsyncClient
+    ) -> None:
+        """B-15. A CLI holds its refresh token, logs out, then retries with the stale
+        copy; that must not sign the user's other machines out."""
+        await register(client)
+        cli_token = client.cookies["refresh_token"]
+
+        async def by_body(cli: httpx.AsyncClient, path: str, token: str) -> httpx.Response:
+            # Cleared every time, because the cookie would otherwise win over the body
+            # and the call would act on whichever session was last issued.
+            cli.cookies.clear()
+            return await cli.post(f"{AUTH}/{path}", json={"refresh_token": token})
+
+        async with bare_client as cli:
+            other_device = await cli.post(
+                f"{AUTH}/login", json={"email": EMAIL, "password": PASSWORD}
+            )
+            other_token = other_device.cookies["refresh_token"]
+
+            await by_body(cli, "logout", cli_token)
+            stale = await by_body(cli, "refresh", cli_token)
+            survivor = await by_body(cli, "refresh", other_token)
+
+        assert stale.status_code == 401
+        assert survivor.status_code == 200
+
+
+class TestSessionProbe:
+    async def test_it_reports_a_live_session_without_rotating_it(
+        self, client: httpx.AsyncClient
+    ) -> None:
+        """The reason it exists: the cookie must survive untouched, or every cold load
+        would burn a rotation and could race a second tab."""
+        await register(client)
+        before = client.cookies["refresh_token"]
+
+        for _ in range(3):
+            response = await client.get(f"{AUTH}/session")
+
+        assert response.json()["authenticated"] is True
+        assert response.json()["user"]["email"] == EMAIL
+        assert client.cookies["refresh_token"] == before
+        assert "set-cookie" not in response.headers
+        assert (await client.post(f"{AUTH}/refresh")).status_code == 200
+
+    async def test_no_cookie_is_answered_with_200_not_401(
+        self, bare_client: httpx.AsyncClient
+    ) -> None:
+        """A 401 would make the commonest cold-load case an error path for the client."""
+        async with bare_client as anonymous:
+            response = await anonymous.get(f"{AUTH}/session")
+
+        assert response.status_code == 200
+        assert response.json() == {"authenticated": False, "user": None}
+
+
+class TestCheckEmail:
+    async def test_it_reports_a_registered_address_and_nothing_else(
+        self, client: httpx.AsyncClient
+    ) -> None:
+        """No username, no timestamps: the funnel needs one bit and gets one bit."""
+        await register(client)
+
+        response = await client.post(f"{AUTH}/check-email", json={"email": EMAIL})
+
+        assert response.status_code == 200
+        assert response.json() == {"exists": True}
+
+    async def test_it_reports_an_unknown_address(self, client: httpx.AsyncClient) -> None:
+        response = await client.post(f"{AUTH}/check-email", json={"email": "nobody@example.com"})
+
+        assert response.status_code == 200
+        assert response.json() == {"exists": False}
+
+    async def test_it_agrees_with_what_registration_will_do(
+        self, client: httpx.AsyncClient
+    ) -> None:
+        """The funnel breaks if the probe says free and the signup then answers 409."""
+        await register(client)
+
+        probe = await client.post(f"{AUTH}/check-email", json={"email": EMAIL.upper()})
+        signup = await register(client, username="someoneelse")
+
+        assert probe.json()["exists"] is True
+        assert signup.status_code == 409
+
+    async def test_a_malformed_address_uses_the_error_envelope(
+        self, client: httpx.AsyncClient
+    ) -> None:
+        response = await client.post(f"{AUTH}/check-email", json={"email": "nope"})
+
+        assert response.status_code == 422
+        assert response.json()["error"]["code"] == "invalid_email"
+        assert [f["field"] for f in response.json()["error"]["fields"]] == ["email"]
+
+
+class TestSessionProbeOverBearer:
+    async def test_a_client_with_no_cookie_can_still_ask(
+        self, client: httpx.AsyncClient, bare_client: httpx.AsyncClient
+    ) -> None:
+        """Q7: the CLI holds a token, not a cookie jar, and needs the same one endpoint."""
+        created = await register(client)
+
+        async with bare_client as cli:
+            cli.cookies.clear()
+            response = await cli.get(f"{AUTH}/session", headers=bearer(created))
+
+        assert response.status_code == 200
+        assert response.json()["authenticated"] is True
+        assert response.json()["user"]["email"] == EMAIL
+
+    async def test_a_signed_out_token_reports_no_session(
+        self, client: httpx.AsyncClient, bare_client: httpx.AsyncClient
+    ) -> None:
+        """logout-all revokes the access token too, so the probe must agree with it."""
+        created = await register(client)
+        await client.post(f"{AUTH}/logout-all", headers=bearer(created))
+
+        async with bare_client as cli:
+            cli.cookies.clear()
+            response = await cli.get(f"{AUTH}/session", headers=bearer(created))
+
+        assert response.status_code == 200
+        assert response.json()["authenticated"] is False
+
+    async def test_a_garbage_bearer_is_still_a_200(self, bare_client: httpx.AsyncClient) -> None:
+        async with bare_client as cli:
+            response = await cli.get(f"{AUTH}/session", headers={"Authorization": "Bearer garbage"})
+
+        assert response.status_code == 200
+        assert response.json() == {"authenticated": False, "user": None}

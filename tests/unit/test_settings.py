@@ -3,9 +3,18 @@
 from __future__ import annotations
 
 import pytest
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
-from src.app.core.config.settings import CookieSettings, SecuritySettings, Settings
+from src.app.core.config.settings import (
+    DEFAULT_KID,
+    CookieSettings,
+    DatabaseSettings,
+    PlatformSettings,
+    RedisSettings,
+    SecuritySettings,
+    Settings,
+    ThrottleSettings,
+)
 
 VALID_SECRET = "x" * 32
 
@@ -17,7 +26,7 @@ def test_security_settings_read_from_the_environment(monkeypatch: pytest.MonkeyP
 
     security = SecuritySettings(_env_file=None)
 
-    assert security.jwt_secret_key.get_secret_value() == VALID_SECRET
+    assert security.keyring == {DEFAULT_KID: VALID_SECRET}
     assert security.access_token_ttl_seconds == 60
     assert security.bcrypt_rounds == 5
     assert security.jwt_algorithm == "HS256"
@@ -126,3 +135,164 @@ def test_settings_compose_every_section() -> None:
     assert loaded.security.jwt_algorithm == "HS256"
     assert loaded.security.bcrypt_rounds == 4
     assert loaded.cookies.samesite == "strict"
+    assert loaded.platform.enable_api_docs is False
+
+
+def test_the_database_url_carries_the_sslmode() -> None:
+    database = DatabaseSettings(_env_file=None, POSTGRES_SSLMODE="require")
+
+    assert database.url.endswith("?sslmode=require")
+
+
+@pytest.mark.parametrize("mode", ["", "yes", "required", "verify", "TRUE"])
+def test_an_unknown_sslmode_is_rejected(mode: str) -> None:
+    with pytest.raises(ValidationError):
+        DatabaseSettings(_env_file=None, POSTGRES_SSLMODE=mode)
+
+
+def test_url_credentials_are_percent_encoded() -> None:
+    """An unquoted @ or / in a generated password silently reshapes the whole URL."""
+    database = DatabaseSettings(
+        _env_file=None,
+        POSTGRES_USER="app@tenant",
+        POSTGRES_PASSWORD=SecretStr("p@ss/w:rd?x"),
+    )
+
+    assert "app%40tenant:p%40ss%2Fw%3Ard%3Fx@" in database.url
+
+
+def test_the_migrator_url_falls_back_to_the_runtime_role_when_unset() -> None:
+    database = DatabaseSettings(_env_file=None)
+
+    assert database.migrator_url == database.url
+
+
+def test_the_migrator_url_uses_the_owner_when_configured() -> None:
+    database = DatabaseSettings(
+        _env_file=None,
+        POSTGRES_USER="app_role",
+        POSTGRES_MIGRATOR_USER="owner_role",
+        POSTGRES_MIGRATOR_PASSWORD=SecretStr("owner-secret"),
+    )
+
+    assert "owner_role:owner-secret@" in database.migrator_url
+    assert "app_role" not in database.migrator_url
+
+
+def test_platform_defaults_are_the_closed_ones(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ALLOWED_HOSTS", raising=False)
+
+    platform = PlatformSettings(_env_file=None)
+
+    assert platform.enable_api_docs is False
+    assert platform.trusted_proxy_hops == 0
+    assert platform.allowed_hosts == ("localhost", "127.0.0.1")
+
+
+def test_allowed_hosts_accepts_a_comma_separated_list_with_whitespace() -> None:
+    platform = PlatformSettings(_env_file=None, ALLOWED_HOSTS=" api.script.sh , script.sh ,, ")
+
+    assert platform.allowed_hosts == ("api.script.sh", "script.sh")
+
+
+@pytest.mark.parametrize("value", ["", "   ", ",", " , , "])
+def test_an_effectively_empty_allowed_hosts_is_rejected(value: str) -> None:
+    with pytest.raises(ValidationError, match="at least one host"):
+        PlatformSettings(_env_file=None, ALLOWED_HOSTS=value)
+
+
+@pytest.mark.parametrize("hops", ["-1", "-10"])
+def test_a_negative_proxy_hop_count_is_rejected(hops: str) -> None:
+    with pytest.raises(ValidationError):
+        PlatformSettings(_env_file=None, TRUSTED_PROXY_HOPS=hops)
+
+
+@pytest.mark.parametrize("size", ["0", "-1"])
+def test_a_non_positive_body_limit_is_rejected(size: str) -> None:
+    with pytest.raises(ValidationError):
+        PlatformSettings(_env_file=None, MAX_REQUEST_BYTES=size)
+
+
+def test_the_redis_url_has_no_credentials_when_no_password_is_set() -> None:
+    redis = RedisSettings(_env_file=None, REDIS_HOST="cache", REDIS_PORT=6380, REDIS_DB=2)
+
+    assert redis.url == "redis://cache:6380/2"
+
+
+def test_the_redis_password_is_percent_encoded() -> None:
+    redis = RedisSettings(_env_file=None, REDIS_PASSWORD=SecretStr("p@ss/w:rd"))
+
+    assert "://:p%40ss%2Fw%3Ard@localhost:6379/0" in redis.url
+
+
+def test_redis_tls_switches_the_scheme() -> None:
+    assert RedisSettings(_env_file=None, REDIS_SSL=True).url.startswith("rediss://")
+
+
+def test_a_backoff_base_above_its_cap_is_rejected() -> None:
+    """Otherwise the first penalty is already capped and backoff is a fixed delay."""
+    with pytest.raises(ValidationError, match="must not exceed"):
+        ThrottleSettings(
+            _env_file=None, LOGIN_BACKOFF_BASE_SECONDS=60, LOGIN_BACKOFF_MAX_SECONDS=10
+        )
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "LOGIN_RATE_LIMIT_PER_IP",
+        "LOGIN_MAX_ACCOUNT_FAILURES",
+        "REGISTER_RATE_LIMIT_PER_IP",
+        "REFRESH_RATE_LIMIT_PER_IP",
+    ],
+)
+def test_a_limit_of_zero_is_rejected(field: str) -> None:
+    """A zero limit would lock everyone out rather than reading as 'unlimited'."""
+    with pytest.raises(ValidationError):
+        ThrottleSettings.model_validate({field: 0})
+
+
+class TestCorsOrigins:
+    def test_the_default_is_the_local_frontend(self) -> None:
+        assert PlatformSettings(_env_file=None).allowed_origins == ("http://localhost:3000",)
+
+    def test_a_comma_separated_list_is_split(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("CORS_ALLOWED_ORIGINS", "http://localhost:3000, https://app.script.sh")
+
+        assert PlatformSettings(_env_file=None).allowed_origins == (
+            "http://localhost:3000",
+            "https://app.script.sh",
+        )
+
+    @pytest.mark.parametrize("value", ["", " , "])
+    def test_an_empty_value_means_no_browser_may_call_the_api(
+        self, monkeypatch: pytest.MonkeyPatch, value: str
+    ) -> None:
+        """Unlike ALLOWED_HOSTS, empty is legitimate: a server-only deployment."""
+        monkeypatch.setenv("CORS_ALLOWED_ORIGINS", value)
+
+        assert PlatformSettings(_env_file=None).allowed_origins == ()
+
+    @pytest.mark.parametrize("value", ["*", "http://localhost:3000,*"])
+    def test_a_wildcard_is_refused(self, monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+        """A browser discards a credentialed response carrying '*', so the refresh cookie
+        would go missing with no error anywhere."""
+        monkeypatch.setenv("CORS_ALLOWED_ORIGINS", value)
+
+        with pytest.raises(ValidationError, match="wildcard"):
+            PlatformSettings(_env_file=None)
+
+    @pytest.mark.parametrize("origin", ["http://localhost:3000/", "localhost:3000"])
+    def test_anything_that_is_not_a_bare_origin_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch, origin: str
+    ) -> None:
+        monkeypatch.setenv("CORS_ALLOWED_ORIGINS", origin)
+
+        with pytest.raises(ValidationError, match="bare origin"):
+            PlatformSettings(_env_file=None)
+
+    @pytest.mark.parametrize("origin", ["https://app.script.sh"])
+    def test_bare_origins_are_accepted(self, monkeypatch: pytest.MonkeyPatch, origin: str) -> None:
+        monkeypatch.setenv("CORS_ALLOWED_ORIGINS", origin)
+
+        assert PlatformSettings(_env_file=None).allowed_origins == (origin,)

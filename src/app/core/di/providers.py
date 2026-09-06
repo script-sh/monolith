@@ -9,6 +9,7 @@ module may import its own types.
 from collections.abc import AsyncIterator
 
 from dishka import Provider, Scope, from_context, provide
+from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -16,19 +17,55 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+from src.app.application.common.ports.advisory_lock import AdvisoryLock
+from src.app.application.common.ports.cache import Cache
+from src.app.application.common.ports.email_sender import EmailSender
+from src.app.application.common.ports.one_time_token import OneTimeTokens
 from src.app.application.common.ports.password_hasher import PasswordHasher
+from src.app.application.common.ports.rate_limiter import RateLimiter
+from src.app.application.common.ports.token_denylist import TokenDenylist
 from src.app.application.common.ports.token_service import TokenService
 from src.app.application.common.ports.unit_of_work import UnitOfWork
+from src.app.application.jobs.prune_tokens import PruneRefreshTokens
+from src.app.application.jobs.purge_accounts import PurgeAccounts
+from src.app.application.users.services.access_revoker import AccessRevoker
+from src.app.application.users.services.account_mailer import AccountMailer
+from src.app.application.users.services.auth_throttle import AuthThrottle
 from src.app.application.users.services.session_issuer import SessionIssuer
+from src.app.application.users.services.username_policy import UsernamePolicy
+from src.app.application.users.use_cases.account_lifecycle import (
+    ConfirmReactivation,
+    DeactivateAccount,
+)
 from src.app.application.users.use_cases.authenticate_user import AuthenticateUser
+from src.app.application.users.use_cases.change_password import ChangePassword
+from src.app.application.users.use_cases.check_email import CheckEmail
+from src.app.application.users.use_cases.get_public_profile import GetPublicProfile
+from src.app.application.users.use_cases.get_session import GetSession
 from src.app.application.users.use_cases.get_user import GetUser
 from src.app.application.users.use_cases.logout import Logout
 from src.app.application.users.use_cases.logout_everywhere import LogoutEverywhere
+from src.app.application.users.use_cases.manage_sessions import ListSessions, RevokeSession
 from src.app.application.users.use_cases.refresh_session import RefreshSession
 from src.app.application.users.use_cases.register_user import RegisterUser
+from src.app.application.users.use_cases.reset_password import (
+    RequestPasswordReset,
+    ResetPassword,
+)
+from src.app.application.users.use_cases.verify_email import (
+    ConfirmEmailVerification,
+    RequestEmailVerification,
+)
 from src.app.core.config.settings import Settings
 from src.app.domain.users.repositories.refresh_token_repository import RefreshTokenRepository
 from src.app.domain.users.repositories.user_repository import UserRepository
+from src.app.infrastructure.cache.redis_cache import RedisCache
+from src.app.infrastructure.cache.redis_one_time_token import RedisOneTimeTokens
+from src.app.infrastructure.cache.redis_rate_limiter import RedisRateLimiter
+from src.app.infrastructure.cache.redis_token_denylist import RedisTokenDenylist
+from src.app.infrastructure.email.console_email_sender import ConsoleEmailSender
+from src.app.infrastructure.email.smtp_email_sender import SmtpEmailSender
+from src.app.infrastructure.persistence.sqlalchemy.advisory_lock import PostgresAdvisoryLock
 from src.app.infrastructure.persistence.sqlalchemy.repositories.refresh_token_repository import (
     SqlAlchemyRefreshTokenRepository,
 )
@@ -65,6 +102,63 @@ class AppProvider(Provider):
     def token_service(self, settings: Settings) -> TokenService:
         return JwtTokenService(settings.security)
 
+    @provide
+    async def redis_client(self, settings: Settings) -> AsyncIterator[Redis]:
+        """decode_responses so the cache port can deal in str; the pool lives and dies with
+        the container, exactly as the database engine does."""
+        created: Redis = Redis.from_url(settings.redis.url, decode_responses=True)
+        yield created
+        await created.aclose()
+
+    @provide
+    def cache(self, client: Redis) -> Cache:
+        return RedisCache(client)
+
+    @provide
+    def rate_limiter(self, client: Redis) -> RateLimiter:
+        return RedisRateLimiter(client)
+
+    @provide
+    def token_denylist(self, client: Redis) -> TokenDenylist:
+        return RedisTokenDenylist(client)
+
+    @provide
+    def access_revoker(
+        self, tokens: TokenService, denylist: TokenDenylist, settings: Settings
+    ) -> AccessRevoker:
+        return AccessRevoker(tokens, denylist, settings.security.access_token_ttl_seconds)
+
+    @provide
+    def one_time_tokens(self, client: Redis) -> OneTimeTokens:
+        return RedisOneTimeTokens(client)
+
+    @provide
+    def email_sender(self, settings: Settings) -> EmailSender:
+        """The console backend keeps a local run from needing an SMTP server; swapping in a
+        transactional provider later is one more branch here."""
+        if settings.email.backend == "smtp":
+            return SmtpEmailSender(settings.email)
+        return ConsoleEmailSender()
+
+    @provide
+    def account_mailer(
+        self,
+        tokens: OneTimeTokens,
+        sender: EmailSender,
+        cache: Cache,
+        settings: Settings,
+    ) -> AccountMailer:
+        return AccountMailer(tokens, sender, cache, settings.email, settings.token_ttls)
+
+    @provide
+    def auth_throttle(self, limiter: RateLimiter, cache: Cache, settings: Settings) -> AuthThrottle:
+        return AuthThrottle(
+            limiter,
+            cache,
+            settings.throttle,
+            require_client_ip=settings.platform.trusted_proxy_hops > 0,
+        )
+
 
 class RequestProvider(Provider):
     """One session, and therefore one transaction, per request."""
@@ -77,6 +171,29 @@ class RequestProvider(Provider):
     ) -> AsyncIterator[AsyncSession]:
         async with session_factory() as opened:
             yield opened
+
+    @provide
+    def advisory_lock(self, session: AsyncSession) -> AdvisoryLock:
+        return PostgresAdvisoryLock(session)
+
+    @provide
+    def purge_accounts(
+        self,
+        users: UserRepository,
+        lock: AdvisoryLock,
+        settings: Settings,
+        unit_of_work: UnitOfWork,
+    ) -> PurgeAccounts:
+        return PurgeAccounts(users, lock, unit_of_work, settings.token_ttls.grace_period_days)
+
+    @provide
+    def prune_tokens(
+        self,
+        refresh_tokens: RefreshTokenRepository,
+        lock: AdvisoryLock,
+        unit_of_work: UnitOfWork,
+    ) -> PruneRefreshTokens:
+        return PruneRefreshTokens(refresh_tokens, lock, unit_of_work)
 
     @provide
     def unit_of_work(self, session: AsyncSession) -> UnitOfWork:
@@ -102,9 +219,12 @@ class RequestProvider(Provider):
         users: UserRepository,
         hasher: PasswordHasher,
         sessions: SessionIssuer,
+        throttle: AuthThrottle,
+        mailer: AccountMailer,
+        usernames: UsernamePolicy,
         unit_of_work: UnitOfWork,
     ) -> RegisterUser:
-        return RegisterUser(users, hasher, sessions, unit_of_work)
+        return RegisterUser(users, hasher, sessions, throttle, mailer, usernames, unit_of_work)
 
     @provide
     def authenticate_user(
@@ -112,9 +232,11 @@ class RequestProvider(Provider):
         users: UserRepository,
         hasher: PasswordHasher,
         sessions: SessionIssuer,
+        throttle: AuthThrottle,
+        mailer: AccountMailer,
         unit_of_work: UnitOfWork,
     ) -> AuthenticateUser:
-        return AuthenticateUser(users, hasher, sessions, unit_of_work)
+        return AuthenticateUser(users, hasher, sessions, throttle, mailer, unit_of_work)
 
     @provide
     def refresh_session(
@@ -122,25 +244,120 @@ class RequestProvider(Provider):
         tokens: TokenService,
         refresh_tokens: RefreshTokenRepository,
         sessions: SessionIssuer,
+        throttle: AuthThrottle,
         unit_of_work: UnitOfWork,
     ) -> RefreshSession:
-        return RefreshSession(tokens, refresh_tokens, sessions, unit_of_work)
+        return RefreshSession(tokens, refresh_tokens, sessions, throttle, unit_of_work)
 
     @provide
     def logout(
         self,
         tokens: TokenService,
         refresh_tokens: RefreshTokenRepository,
+        access_revoker: AccessRevoker,
         unit_of_work: UnitOfWork,
     ) -> Logout:
-        return Logout(tokens, refresh_tokens, unit_of_work)
+        return Logout(tokens, refresh_tokens, access_revoker, unit_of_work)
 
     @provide
     def logout_everywhere(
-        self, refresh_tokens: RefreshTokenRepository, unit_of_work: UnitOfWork
+        self,
+        refresh_tokens: RefreshTokenRepository,
+        access_revoker: AccessRevoker,
+        unit_of_work: UnitOfWork,
     ) -> LogoutEverywhere:
-        return LogoutEverywhere(refresh_tokens, unit_of_work)
+        return LogoutEverywhere(refresh_tokens, access_revoker, unit_of_work)
+
+    @provide
+    def usernames(self, users: UserRepository) -> UsernamePolicy:
+        return UsernamePolicy(users)
+
+    @provide
+    def list_sessions(self, refresh_tokens: RefreshTokenRepository) -> ListSessions:
+        return ListSessions(refresh_tokens)
+
+    @provide
+    def revoke_session(
+        self, refresh_tokens: RefreshTokenRepository, unit_of_work: UnitOfWork
+    ) -> RevokeSession:
+        return RevokeSession(refresh_tokens, unit_of_work)
+
+    @provide
+    def check_email(self, users: UserRepository, throttle: AuthThrottle) -> CheckEmail:
+        return CheckEmail(users, throttle)
 
     @provide
     def get_user(self, users: UserRepository) -> GetUser:
         return GetUser(users)
+
+    @provide
+    def get_session(
+        self,
+        tokens: TokenService,
+        refresh_tokens: RefreshTokenRepository,
+        users: UserRepository,
+        denylist: TokenDenylist,
+    ) -> GetSession:
+        return GetSession(tokens, refresh_tokens, users, denylist)
+
+    @provide
+    def get_public_profile(self, users: UserRepository) -> GetPublicProfile:
+        return GetPublicProfile(users)
+
+    @provide
+    def deactivate_account(
+        self,
+        users: UserRepository,
+        refresh_tokens: RefreshTokenRepository,
+        hasher: PasswordHasher,
+        access_revoker: AccessRevoker,
+        unit_of_work: UnitOfWork,
+    ) -> DeactivateAccount:
+        return DeactivateAccount(users, refresh_tokens, hasher, access_revoker, unit_of_work)
+
+    @provide
+    def confirm_reactivation(
+        self, users: UserRepository, tokens: OneTimeTokens, unit_of_work: UnitOfWork
+    ) -> ConfirmReactivation:
+        return ConfirmReactivation(users, tokens, unit_of_work)
+
+    @provide
+    def request_email_verification(
+        self, users: UserRepository, mailer: AccountMailer, throttle: AuthThrottle
+    ) -> RequestEmailVerification:
+        return RequestEmailVerification(users, mailer, throttle)
+
+    @provide
+    def confirm_email_verification(
+        self, users: UserRepository, tokens: OneTimeTokens, unit_of_work: UnitOfWork
+    ) -> ConfirmEmailVerification:
+        return ConfirmEmailVerification(users, tokens, unit_of_work)
+
+    @provide
+    def request_password_reset(
+        self, users: UserRepository, mailer: AccountMailer, throttle: AuthThrottle
+    ) -> RequestPasswordReset:
+        return RequestPasswordReset(users, mailer, throttle)
+
+    @provide
+    def reset_password(
+        self,
+        users: UserRepository,
+        refresh_tokens: RefreshTokenRepository,
+        tokens: OneTimeTokens,
+        hasher: PasswordHasher,
+        access_revoker: AccessRevoker,
+        unit_of_work: UnitOfWork,
+    ) -> ResetPassword:
+        return ResetPassword(users, refresh_tokens, tokens, hasher, access_revoker, unit_of_work)
+
+    @provide
+    def change_password(
+        self,
+        users: UserRepository,
+        refresh_tokens: RefreshTokenRepository,
+        hasher: PasswordHasher,
+        access_revoker: AccessRevoker,
+        unit_of_work: UnitOfWork,
+    ) -> ChangePassword:
+        return ChangePassword(users, refresh_tokens, hasher, access_revoker, unit_of_work)

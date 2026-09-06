@@ -1,41 +1,238 @@
+import os
+import re
 from functools import lru_cache
-from typing import Literal, Self
+from pathlib import Path
+from typing import Annotated, Final, Literal, Self
+from urllib.parse import quote, urlparse
 
 from pydantic import Field, SecretStr, field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+_DEFAULT_SECRETS_DIR: Final = "/run/secrets"
+_ENV_FILE: Final = ".env"
+
+MIN_SIGNING_KEY_LENGTH: Final = 32
+# Used when only JWT_SECRET_KEY is set, so a single-key deployment needs no kid of its own.
+DEFAULT_KID: Final = "k1"
+_KID_PATTERN: Final = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
+
+SslMode = Literal["disable", "allow", "prefer", "require", "verify-ca", "verify-full"]
+
+
+def _resolve_secrets_dir() -> str | None:
+    configured = os.environ.get("SECRETS_DIR", _DEFAULT_SECRETS_DIR)
+    return configured if Path(configured).is_dir() else None
+
+
+# None when absent, because pydantic-settings warns on a missing directory.
+_SECRETS_DIR: Final = _resolve_secrets_dir()
 
 
 class DatabaseSettings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
 
     host: str = Field(default="localhost", alias="POSTGRES_HOST")
     port: int = Field(default=5432, alias="POSTGRES_PORT")
     user: str = Field(default="monolith", alias="POSTGRES_USER")
     password: SecretStr = Field(default=SecretStr("monolith"), alias="POSTGRES_PASSWORD")
     db: str = Field(default="monolith", alias="POSTGRES_DB")
+    sslmode: SslMode = Field(default="prefer", alias="POSTGRES_SSLMODE")
+    migrator_user: str | None = Field(default=None, alias="POSTGRES_MIGRATOR_USER")
+    migrator_password: SecretStr | None = Field(default=None, alias="POSTGRES_MIGRATOR_PASSWORD")
 
     @property
     def url(self) -> str:
+        return self._url_for(self.user, self.password)
+
+    @property
+    def migrator_url(self) -> str:
+        """DDL belongs to the schema owner; falls back to the runtime role when unset."""
+        if self.migrator_user is None or self.migrator_password is None:
+            return self.url
+        return self._url_for(self.migrator_user, self.migrator_password)
+
+    def _url_for(self, user: str, password: SecretStr) -> str:
         return (
-            f"postgresql+psycopg://{self.user}:{self.password.get_secret_value()}"
-            f"@{self.host}:{self.port}/{self.db}"
+            f"postgresql+psycopg://{quote(user, safe='')}"
+            f":{quote(password.get_secret_value(), safe='')}"
+            f"@{self.host}:{self.port}/{quote(self.db, safe='')}?sslmode={self.sslmode}"
         )
 
 
+class RedisSettings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
+
+    host: str = Field(default="localhost", alias="REDIS_HOST")
+    port: int = Field(default=6379, alias="REDIS_PORT")
+    password: SecretStr | None = Field(default=None, alias="REDIS_PASSWORD")
+    db: int = Field(default=0, alias="REDIS_DB", ge=0)
+    ssl: bool = Field(default=False, alias="REDIS_SSL")
+
+    @property
+    def url(self) -> str:
+        scheme = "rediss" if self.ssl else "redis"
+        credentials = (
+            f":{quote(self.password.get_secret_value(), safe='')}@" if self.password else ""
+        )
+        return f"{scheme}://{credentials}{self.host}:{self.port}/{self.db}"
+
+
+class ThrottleSettings(BaseSettings):
+    """Per-IP windows bound spray; the per-account counter bounds stuffing against one
+    address. Backoff rather than lockout, so knowing an address cannot lock its owner out."""
+
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
+
+    login_per_ip: int = Field(default=20, alias="LOGIN_RATE_LIMIT_PER_IP", gt=0)
+    login_window_seconds: int = Field(default=900, alias="LOGIN_RATE_LIMIT_WINDOW_SECONDS", gt=0)
+    login_max_account_failures: int = Field(default=5, alias="LOGIN_MAX_ACCOUNT_FAILURES", gt=0)
+    login_backoff_base_seconds: int = Field(default=1, alias="LOGIN_BACKOFF_BASE_SECONDS", gt=0)
+    login_backoff_max_seconds: int = Field(default=900, alias="LOGIN_BACKOFF_MAX_SECONDS", gt=0)
+    register_per_ip: int = Field(default=5, alias="REGISTER_RATE_LIMIT_PER_IP", gt=0)
+    register_window_seconds: int = Field(
+        default=3600, alias="REGISTER_RATE_LIMIT_WINDOW_SECONDS", gt=0
+    )
+    refresh_per_ip: int = Field(default=60, alias="REFRESH_RATE_LIMIT_PER_IP", gt=0)
+    email_probe_per_ip: int = Field(default=30, alias="EMAIL_PROBE_RATE_LIMIT_PER_IP", gt=0)
+    email_probe_window_seconds: int = Field(
+        default=900, alias="EMAIL_PROBE_RATE_LIMIT_WINDOW_SECONDS", gt=0
+    )
+    email_dispatch_per_ip: int = Field(default=10, alias="EMAIL_DISPATCH_RATE_LIMIT_PER_IP", gt=0)
+    email_dispatch_window_seconds: int = Field(
+        default=3600, alias="EMAIL_DISPATCH_RATE_LIMIT_WINDOW_SECONDS", gt=0
+    )
+    refresh_window_seconds: int = Field(
+        default=900, alias="REFRESH_RATE_LIMIT_WINDOW_SECONDS", gt=0
+    )
+
+    @model_validator(mode="after")
+    def _backoff_must_not_exceed_its_cap(self) -> Self:
+        if self.login_backoff_base_seconds > self.login_backoff_max_seconds:
+            raise ValueError(
+                "LOGIN_BACKOFF_BASE_SECONDS must not exceed LOGIN_BACKOFF_MAX_SECONDS, "
+                "or the very first penalty would already be capped and backoff would be "
+                "a fixed delay rather than progressive."
+            )
+        return self
+
+
+class EmailSettings(BaseSettings):
+    """The console backend is the default so a local run never tries to reach an SMTP
+    server, and a misconfigured deployment cannot silently fall back to sending nothing."""
+
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
+
+    backend: Literal["console", "smtp"] = Field(default="console", alias="EMAIL_BACKEND")
+    sender: str = Field(default="no-reply@localhost", alias="EMAIL_FROM")
+    smtp_host: str = Field(default="localhost", alias="SMTP_HOST")
+    smtp_port: int = Field(default=587, alias="SMTP_PORT", gt=0, le=65535)
+    smtp_user: str | None = Field(default=None, alias="SMTP_USER")
+    smtp_password: SecretStr | None = Field(default=None, alias="SMTP_PASSWORD")
+    smtp_starttls: bool = Field(default=True, alias="SMTP_STARTTLS")
+    smtp_timeout_seconds: int = Field(default=10, alias="SMTP_TIMEOUT_SECONDS", gt=0)
+    # Links in outgoing mail. Configured rather than taken from the request Host, which a
+    # client controls: a forged Host would send the user a link to someone else's site.
+    public_base_url: str = Field(default="http://localhost:8000", alias="PUBLIC_BASE_URL")
+
+    @field_validator("public_base_url", mode="after")
+    @classmethod
+    def _strip_trailing_slash(cls, value: str) -> str:
+        return value.rstrip("/")
+
+    @model_validator(mode="after")
+    def _smtp_needs_credentials(self) -> Self:
+        if self.backend == "smtp" and (self.smtp_user is None or self.smtp_password is None):
+            raise ValueError(
+                "EMAIL_BACKEND=smtp requires SMTP_USER and SMTP_PASSWORD: without them the "
+                "app would start and then fail to deliver every verification and reset mail."
+            )
+        return self
+
+
+class TokenTtlSettings(BaseSettings):
+    """One-time links. Verification lasts a day because people read mail late; a reset lasts
+    an hour because it is the stronger credential of the two."""
+
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
+
+    email_verification_seconds: int = Field(
+        default=86_400, alias="EMAIL_VERIFICATION_TTL_SECONDS", gt=0
+    )
+    password_reset_seconds: int = Field(default=3_600, alias="PASSWORD_RESET_TTL_SECONDS", gt=0)
+    reactivation_seconds: int = Field(default=86_400, alias="REACTIVATION_TTL_SECONDS", gt=0)
+    grace_period_days: int = Field(default=30, alias="ACCOUNT_GRACE_PERIOD_DAYS", gt=0)
+    send_cooldown_seconds: int = Field(default=900, alias="EMAIL_SEND_COOLDOWN_SECONDS", gt=0)
+
+
 class SecuritySettings(BaseSettings):
-    """JWT_SECRET_KEY has no default: a missing secret must crash startup, not fall back."""
+    """A signing key has no default: a missing secret must crash startup, not fall back."""
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
 
-    jwt_secret_key: SecretStr = Field(alias="JWT_SECRET_KEY", min_length=32)
-    # Single-value literal: it forbids `none` while keeping the secret-length
-    # requirement fixed, since HS384/HS512 want a longer key than min_length above.
+    jwt_secret_key: SecretStr | None = Field(
+        default=None, alias="JWT_SECRET_KEY", min_length=MIN_SIGNING_KEY_LENGTH
+    )
+    # "kid:secret,kid:secret". Verification accepts every entry while signing uses one, so a
+    # key can be retired one refresh lifetime after it stops being active.
+    jwt_keys: SecretStr | None = Field(default=None, alias="JWT_KEYS")
+    jwt_active_kid: str | None = Field(default=None, alias="JWT_ACTIVE_KID")
     jwt_algorithm: Literal["HS256"] = Field(default="HS256", alias="JWT_ALGORITHM")
     access_token_ttl_seconds: int = Field(default=900, alias="ACCESS_TOKEN_TTL_SECONDS", gt=0)
     refresh_token_ttl_seconds: int = Field(
         default=2_592_000, alias="REFRESH_TOKEN_TTL_SECONDS", gt=0
     )
     bcrypt_rounds: int = Field(default=12, alias="BCRYPT_ROUNDS", ge=4, le=31)
+
+    @property
+    def keyring(self) -> dict[str, str]:
+        """Every key a token may be verified against, by kid."""
+        keys: dict[str, str] = {}
+        if self.jwt_keys is not None:
+            for entry in self.jwt_keys.get_secret_value().split(","):
+                if not entry.strip():
+                    continue
+                kid, separator, secret = entry.strip().partition(":")
+                if not separator:
+                    raise ValueError(f"JWT_KEYS entry {kid!r} must be written as kid:secret.")
+                keys[kid.strip()] = secret.strip()
+        if self.jwt_secret_key is not None:
+            keys.setdefault(DEFAULT_KID, self.jwt_secret_key.get_secret_value())
+        return keys
+
+    @property
+    def active_kid(self) -> str:
+        """The key tokens are signed with. Defaults to the first configured entry, so adding
+        a key to the ring never silently changes which one signs."""
+        if self.jwt_active_kid is not None:
+            return self.jwt_active_kid
+        return next(iter(self.keyring), DEFAULT_KID)
+
+    @model_validator(mode="after")
+    def _a_signing_key_must_be_configured(self) -> Self:
+        keys = self.keyring
+        if not keys:
+            raise ValueError(
+                "JWT_SECRET_KEY or JWT_KEYS must be set. A default signing key committed to "
+                "the source is not a secret: any environment that failed to inject the real "
+                "one would boot happily and sign tokens anyone reading the repo could forge."
+            )
+        for kid, secret in keys.items():
+            if not _KID_PATTERN.match(kid):
+                raise ValueError(
+                    f"JWT_KEYS kid {kid!r} must be 1-32 characters of letters, digits, "
+                    "underscores or hyphens: it travels in the token header."
+                )
+            if len(secret) < MIN_SIGNING_KEY_LENGTH:
+                raise ValueError(
+                    f"The signing key for kid {kid!r} is shorter than "
+                    f"{MIN_SIGNING_KEY_LENGTH} characters."
+                )
+        if self.active_kid not in keys:
+            raise ValueError(
+                f"JWT_ACTIVE_KID {self.active_kid!r} is not in the keyring, so nothing could "
+                "sign a token."
+            )
+        return self
 
     @model_validator(mode="after")
     def _access_must_expire_before_refresh(self) -> Self:
@@ -51,7 +248,7 @@ class SecuritySettings(BaseSettings):
 class CookieSettings(BaseSettings):
     """Defaults assume a same-site frontend, where SameSite=Strict alone defeats CSRF."""
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
 
     name: str = Field(default="refresh_token", alias="REFRESH_COOKIE_NAME", min_length=1)
     secure: bool = Field(default=True, alias="REFRESH_COOKIE_SECURE")
@@ -80,13 +277,71 @@ class CookieSettings(BaseSettings):
         return self
 
 
+class PlatformSettings(BaseSettings):
+    """Every default here fails loudly when wrong rather than quietly exposing something."""
+
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
+
+    # NoDecode, or pydantic-settings JSON-parses the value before any validator runs.
+    allowed_hosts: Annotated[tuple[str, ...], NoDecode] = Field(
+        default=("localhost", "127.0.0.1"), alias="ALLOWED_HOSTS"
+    )
+    # Credentialed CORS forbids a wildcard, so browser origins are an explicit list.
+    allowed_origins: Annotated[tuple[str, ...], NoDecode] = Field(
+        default=("http://localhost:3000",), alias="CORS_ALLOWED_ORIGINS"
+    )
+    enable_api_docs: bool = Field(default=False, alias="ENABLE_API_DOCS")
+    enable_hsts: bool = Field(default=True, alias="ENABLE_HSTS")
+    max_request_bytes: int = Field(default=1_048_576, alias="MAX_REQUEST_BYTES", gt=0)
+    trusted_proxy_hops: int = Field(default=0, alias="TRUSTED_PROXY_HOPS", ge=0)
+
+    @field_validator("allowed_hosts", "allowed_origins", mode="before")
+    @classmethod
+    def _split_comma_separated(cls, value: object) -> object:
+        if isinstance(value, str):
+            return tuple(part.strip() for part in value.split(",") if part.strip())
+        return value
+
+    @field_validator("allowed_origins", mode="after")
+    @classmethod
+    def _origins_must_be_bare(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        for origin in value:
+            if origin == "*":
+                raise ValueError(
+                    "CORS_ALLOWED_ORIGINS cannot contain '*': a browser discards a "
+                    "credentialed response carrying a wildcard, so the refresh cookie "
+                    "would silently never arrive."
+                )
+            parsed = urlparse(origin)
+            if not parsed.scheme or not parsed.netloc or parsed.path:
+                raise ValueError(
+                    f"{origin!r} is not a bare origin. Expected scheme://host[:port], "
+                    "with no trailing slash or path, because that is what a browser sends."
+                )
+        return value
+
+    @model_validator(mode="after")
+    def _allowed_hosts_must_not_be_empty(self) -> Self:
+        if not self.allowed_hosts:
+            raise ValueError(
+                "ALLOWED_HOSTS must list at least one host: an empty list would reject "
+                "every request, and defaulting to '*' would disable Host validation."
+            )
+        return self
+
+
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
 
     backend_port: int = Field(default=8000, alias="BACKEND_PORT")
     database: DatabaseSettings = Field(default_factory=DatabaseSettings)
+    redis: RedisSettings = Field(default_factory=RedisSettings)
     security: SecuritySettings = Field(default_factory=SecuritySettings)
     cookies: CookieSettings = Field(default_factory=CookieSettings)
+    platform: PlatformSettings = Field(default_factory=PlatformSettings)
+    throttle: ThrottleSettings = Field(default_factory=ThrottleSettings)
+    email: EmailSettings = Field(default_factory=EmailSettings)
+    token_ttls: TokenTtlSettings = Field(default_factory=TokenTtlSettings)
 
 
 @lru_cache(maxsize=1)

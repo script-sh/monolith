@@ -17,7 +17,14 @@ make migrate
 make run       # http://localhost:8000
 ```
 
-API reference is generated from the code: <http://localhost:8000/docs>.
+API reference is generated from the code: <http://localhost:8000/docs> when
+`ENABLE_API_DOCS=true`. The same schema is committed as
+[`docs/openapi.json`](docs/openapi.json) — generate clients from it rather than
+transcribing types, and run `make openapi` after changing a route, which CI enforces.
+
+On Safari, set `REFRESH_COOKIE_SECURE=false` in your `.env`. Chrome and Firefox allow
+a `Secure` cookie on `http://localhost`; Safari does not, so the refresh cookie is
+dropped with no error anywhere.
 
 `make check` runs ruff, mypy and pytest. The container-backed tests need Docker;
 `uv run pytest -m "not integration"` skips them.

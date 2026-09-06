@@ -6,6 +6,11 @@ see [`PROJECT_DESCRIPTION.md`](./PROJECT_DESCRIPTION.md).
 Status: MVP design. Decisions here were made explicitly; where a decision was
 deferred it is marked **[post-MVP]**.
 
+> The auth/security hardening pass has its own implementation contract in
+> [`AUTH_HARDENING.md`](./AUTH_HARDENING.md) — decision register, schema deltas,
+> endpoint list, Redis keyspace, and build order. This document records the
+> resulting design; that one records the reasoning and the work.
+
 ---
 
 ## 1. Technology stack (as in the repo)
@@ -90,12 +95,20 @@ Conventions: all timestamps `timestamptz`; soft-delete via `deleted_at`;
 CREATE TABLE users (
     id            bigserial PRIMARY KEY,
     email         varchar(70)  NOT NULL UNIQUE,
-    username      varchar(50)  UNIQUE,            -- nullable/auto-gen: OAuth/OTP users may have none
+    username      varchar(50)  UNIQUE,            -- nullable in DDL, but every creation path populates it
     password_hash text,                           -- nullable: OAuth/OTP-only accounts have no password
     email_verified_at timestamptz,                -- NULL until ownership is proven; gates OAuth auto-linking (§7)
+    username_claimed_at timestamptz,              -- NULL = still system-generated, claimable once (§7)
     created_at    timestamptz  NOT NULL DEFAULT now(),
     updated_at    timestamptz  NOT NULL DEFAULT now(),
-    deleted_at    timestamptz
+    deleted_at    timestamptz                     -- deactivation stamp; purged after the grace period (§7)
+);
+
+-- Handle reservations that outlive the row. `deleted_at + grace` hard-deletes the
+-- user, so nothing else can hold a retired handle — and handles are never reused.
+CREATE TABLE retired_usernames (
+    username   varchar(50) PRIMARY KEY,
+    retired_at timestamptz NOT NULL DEFAULT now()
 );
 
 -- Federated login identities (a user may link several providers) -------------
@@ -110,10 +123,15 @@ CREATE TABLE user_identities (
 
 CREATE TABLE refresh_tokens (            -- server-side revocation for refresh
     jti        uuid PRIMARY KEY,
-    user_id    bigint NOT NULL REFERENCES users(id),
+    -- CASCADE is required, not cosmetic: the purge job hard-deletes users, and the
+    -- default NO ACTION would fail on a FK violation for any user holding tokens.
+    user_id    bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     issued_at  timestamptz NOT NULL DEFAULT now(),
     expires_at timestamptz NOT NULL,
-    revoked_at timestamptz
+    revoked_at timestamptz,
+    user_agent   text,                   -- session metadata: powers "list & revoke my devices"
+    created_ip   inet,
+    last_used_at timestamptz
 );
 
 -- Step modules --------------------------------------------------------------
@@ -191,6 +209,8 @@ CREATE TABLE playbook_ip_rules (
     created_at  timestamptz NOT NULL DEFAULT now()
 );
 
+CREATE INDEX ix_refresh_tokens_expires_at ON refresh_tokens(expires_at);       -- prune sweep
+CREATE INDEX ix_users_deleted_at      ON users(deleted_at) WHERE deleted_at IS NOT NULL; -- purge sweep
 CREATE INDEX ix_playbooks_user        ON playbooks(user_id) WHERE deleted_at IS NULL;
 CREATE INDEX ix_versions_playbook     ON playbook_versions(playbook_id);
 CREATE INDEX ix_version_steps_version ON playbook_version_steps(version_id);
@@ -209,12 +229,19 @@ CREATE INDEX ix_ip_rules_playbook     ON playbook_ip_rules(playbook_id);
   into your account). Password registration proves nothing and leaves it
   **NULL**; email OTP and any verification flow stamp it. It is a timestamp, not
   a boolean, because *when* ownership was proven is audit-relevant.
-- **`UNIQUE(email)` + `deleted_at`** — a soft-deleted account keeps its address
-  reserved, so re-registering the same email requires an admin hard-delete. This
-  is accepted deliberately: the alternative (a partial unique index `WHERE
-  deleted_at IS NULL`) frees the address but lets one email accumulate unbounded
-  dead rows. Consequence for implementors: **every** user read must filter
-  `deleted_at IS NULL` — a soft-deleted user must not be able to authenticate.
+- **`UNIQUE(email)` + `deleted_at`** — a deactivated account keeps its address
+  reserved for the length of the grace period. This is accepted deliberately: the
+  alternative (a partial unique index `WHERE deleted_at IS NULL`) frees the
+  address immediately but lets one email accumulate unbounded dead rows. The
+  address is released when the purge job hard-deletes the row (§7), so no admin
+  intervention is needed.
+- **The soft-delete invariant is about sessions, not queries.** The guarantee is
+  **"no soft-deleted user may obtain a session"** — *not* "no query may ever see a
+  soft-deleted row". Stated the stricter way it would forbid the reactivation flow
+  (§7), which needs exactly one side-effect-only read that can see deactivated
+  rows in order to mail their owner. Every read feeding an **authorization or
+  credential decision** filters `deleted_at IS NULL`; the reactivation lookup is
+  explicitly not one of those and must never influence the response.
 - **`step_id varchar(64)`** references `steps.hash_id` — matching types. (The
   original diagram had an `int` FK onto a `varchar(64)` PK; that was a bug.)
 - **PK `(version_id, step_index)`**, not `(version_id, step_id)` — CAS collapses
@@ -401,6 +428,21 @@ session system.
   maintain a session; this concedes nothing, because an XSS attacker can already
   *use* an `HttpOnly` cookie via `credentials: include` — they merely cannot read
   it.
+- **Deployment constraint the cookie imposes.** `SameSite=Strict` means the frontend
+  and the API must sit on the **same registrable domain**. This is a deploy-time
+  decision, not a code one, and it fails silently — the browser simply omits the
+  cookie and refresh answers 401.
+
+  | Frontend | API | Refresh works? |
+  |---|---|---|
+  | `localhost:3000` | `localhost:8000` | yes — same registrable domain |
+  | `app.script.sh` | `api.script.sh` | yes — same registrable domain |
+  | `script-sh.vercel.app` | `api.script.sh` | **no** — cross-site, cookie never sent |
+
+  A preview deployment on a third-party domain therefore cannot hold a session. If
+  that has to work, `REFRESH_COOKIE_SAMESITE=none` is the switch, and it *requires*
+  the double-submit CSRF token this section defers, because `SameSite` is the only
+  thing currently defending `/auth/refresh`.
 - **Claims.** HS256 over `sub`, `jti`, `iat`, `exp`, `token_type`
   (`access | refresh`); access TTL 15 min, refresh TTL 30 days. `token_type` is
   **enforced on decode**, so an access token can never be presented as a refresh
@@ -415,11 +457,17 @@ session system.
   legitimate user re-authenticates; the alternative leaves a thief's rotated
   chain alive indefinitely.
 - **No enumeration on login.** Unknown email, wrong password, an account with no
-  `password_hash`, and a soft-deleted user all return an **identical** 401 — and
+  `password_hash`, and a deactivated user all return an **identical** 401 — and
   the unknown-email path runs a dummy hash verification so response *timing* does
-  not distinguish them either. Registration still returns **409** on a duplicate
-  email; blind registration would require email delivery, so it waits for the
-  email adapter.
+  not distinguish them either.
+- **Registration returns 409 on a duplicate email, permanently.** This is now a
+  settled trade rather than a deferral: because `/register` issues a session
+  immediately, blindness is impossible — on a duplicate address there is no user to
+  issue a session *for*, so a blind response would have to fabricate one. GitHub and
+  Google make the same call. The oracle is mitigated by hard per-IP throttling on
+  `/register` (which also closes the bcrypt CPU-exhaustion vector on that
+  endpoint), and it reveals only that an address is registered, never that it is
+  crackable — `/login` stays blind.
 - **`JWT_SECRET_KEY` has no default — a missing secret is a startup crash, not a
   fallback.** A default signing key committed to the source is not a secret: in
   any environment that failed to inject the real key (compose not passing it
@@ -429,10 +477,27 @@ session system.
   misconfiguration *and* the resulting requests are indistinguishable from
   correct ones, so there is nothing to detect. A required field turns that silent
   compromise into a crash-looping container.
-- **Not yet, by decision:** login/refresh **throttling** (needs Redis — ships with
-  email OTP below) and **access-token revocation before `exp`** (needs a
-  denylist). `logout` / `logout-all` kill the *refresh* chain, which is what
-  bounds a session; a live access token remains valid for at most 15 minutes.
+- **Throttling** (see `AUTH_HARDENING.md` D4/D5). `/login` is limited **per-IP and
+  per-account** with progressive backoff; `/register` and `/refresh` per-IP. Trips
+  return 429 + `Retry-After`. Per-IP alone is defeated by a distributed botnet;
+  per-account alone lets one host walk thousands of accounts; and *hard lockout* is
+  rejected outright because it is a DoS primitive — anyone knowing your address
+  could lock you out on demand. When Redis is unreachable, `/login` and `/register`
+  **fail closed** (503): otherwise knocking Redis over *is* the brute-force
+  exploit. `/refresh` fails **open**, because possession of a valid rotating token
+  with replay detection already guards it, and failing closed there would turn a
+  cache blip into a platform-wide logout once the access TTL lapsed.
+- **Access-token revocation before `exp`** — a Redis denylist keyed on `jti`, TTL =
+  the token's remaining life, populated on logout, logout-all and password-change.
+  Nearly free, since the auth dependency already makes a DB round-trip per request.
+  Note that *deactivation* was already instant: the dependency re-reads the user
+  and filters `deleted_at`, so the residual window only ever affected logout and
+  password-change.
+- **Signing-key rotation** — the JWT header carries `kid` and config holds a small
+  keyring: sign with the primary, accept any key in the ring during rollover. Without
+  this, an emergency rotation *is* a platform-wide logout, and that cost is exactly
+  why teams quietly never rotate. `JWT_SECRET_KEY` alone still works, as a
+  single-key ring.
 
 **Methods.**
 - **Email + password** (bcrypt) — the confirmed MVP baseline.
@@ -469,6 +534,100 @@ adapter (config-only change, thanks to the port) to a transactional provider
 (**Amazon SES** / **Resend** / **Postmark**) on our own domain with
 **SPF/DKIM/DMARC**. Because OTP puts email on the login critical path,
 deliverability is a hard requirement, not a nicety.
+
+### Implemented endpoints (identity)
+
+`/auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout`, `/auth/logout-all`,
+`/auth/verify-email/request`, `/auth/verify-email/confirm`, `/auth/password/forgot`,
+`/auth/password/reset`, `/auth/password/change`, `/users/me`. The frontend-facing contract
+for these is [`FRONTEND_INTEGRATION.md`](./FRONTEND_INTEGRATION.md).
+
+One-time links (verification, reset) live in Redis as a **sha256 of the token** and are
+consumed with `GETDEL`, so a link cannot be redeemed twice and a dump of the store yields
+nothing usable. Purposes are namespaced: a verification link cannot set a password.
+
+**Access-token revocation has two granularities.** Logout denylists the presented token by
+`jti`. A password reset or change cannot — a reset arrives unauthenticated, so there is no
+`jti` in hand — and instead records a **per-user cutoff**: every access token issued before
+that moment is refused for one access lifetime. Without it a reset would leave alive the
+very session it was meant to lock out.
+
+### Account lifecycle — deactivate, then purge
+
+**Deleting an account is a deactivation followed by a scheduled hard delete.**
+`deleted_at` is the deactivation stamp; a job hard-`DELETE`s the row after a
+**30-day grace period**. Deactivation revokes every refresh token immediately, and
+access is cut off on the next request because the auth dependency re-reads the
+user.
+
+**Reactivation is triggered by a login attempt and delivered by email.** Submitting
+a deactivated address to `/login` returns the **identical blind 401**, and as a
+side effect mails a restore link to the real mailbox owner. Nothing leaks: the
+response is byte-identical, and the mail reaches only whoever controls the
+mailbox — which is a *stronger* proof of ownership than the password would be. It
+also works for a user who has forgotten the password. This flow requires a hard
+**per-address send cooldown**; without one, any stranger who knows a deactivated
+address holds an email-bombing primitive aimed at that mailbox.
+
+**What the purge does with authored content.** Private playbooks and drafts cascade
+away with the row. **Public published versions are reassigned to a system owner**,
+so third parties' `curl … | bash` in CI does not break because an author left.
+This still satisfies erasure: the obligation covers *personal data*, and a compiled
+Bash playbook is not personal data.
+
+**The purge is a job, not a timer.** `python -m src.app.jobs purge-accounts` and
+`prune-tokens`, invoked externally (a systemd timer, a compose profile, a CronJob). An
+in-process scheduler would run in every API replica and duplicate the work. Both take a
+Postgres **advisory lock** and exit without acting if another run holds it, commit per
+batch so an interrupted sweep keeps its progress, and are idempotent. Token pruning keeps a
+**seven-day tail** past expiry: pruning to the exact moment would make a replayed expired
+token indistinguishable from an unknown one.
+
+**Retired handles are never reused.** Usernames cannot be renamed once claimed, and
+a purged handle moves to `retired_usernames` permanently — because the row that
+would otherwise hold the reservation is gone. Reuse would let someone inherit a
+departed user's identity along with every link that pointed at it. One exception,
+deliberately narrow: a **system-generated** handle (OAuth/OTP accounts) may be
+claimed **once**, since a generated handle was never a public identity anyone
+linked to.
+
+### Public identity — `/u/<username>`
+
+The shareable profile URI is **`/u/<username>`**, not a bare root handle. `/pull/…`
+already occupies root, and a root handle would mortgage that namespace forever:
+every future top-level route would need a permanently-maintained blocklist entry,
+and shipping one could break a live user's profile link. The API surface is
+`GET /api/v1/users/{username}` either way.
+
+Handle rules: 3–50 chars, lowercase ASCII, must start and end alphanumeric, no
+doubled separators, no all-digit handles, not in the reserved-route list, and no
+confusable-skeleton collision with an existing handle. The public projection
+exposes **username and join date only** — never the email or its verification
+state.
+
+### Platform & infrastructure posture
+
+- **Secrets reach the process as files** (`secrets_dir` / compose `secrets:`), not
+  environment variables, which are readable via `docker inspect`, `/proc/1/environ`,
+  crash dumps and every child process.
+- **Least-privilege database roles.** `monolith_migrator` owns the schema and runs
+  Alembic; `monolith_app` holds only DML. This matters because the official
+  `postgres` image creates `POSTGRES_USER` as a **superuser** — left alone, the API
+  holds full cluster authority and every other control has one bypass behind it.
+- **Containers run non-root**, from a genuine multi-stage build, with digest-pinned
+  bases, `cap_drop: [ALL]`, `no-new-privileges`, a read-only rootfs and resource
+  limits. Postgres and Redis are not published to the host.
+- **HTTP hardening:** security headers, `TrustedHost`, a request-size cap, a
+  request-id bound to the log context, and API docs disabled unless explicitly
+  enabled.
+- **Client IP resolution is one shared function** driven by an explicit trusted-hop
+  count. Throttling needs it now and `assert_can_pull` needs the identical function
+  later — misconfiguring it silently allows everyone, so there must be exactly one
+  implementation.
+- **Auth events are logged** (login success/failure, throttle, replay, password change)
+  and every line carries the request id. Never log passwords, raw tokens, or token hashes.
+  Emitting them as **structured JSON** is specified but **not yet built** — see
+  `AUTH_HARDENING.md` D19a and its slice 9.
 
 **Authorization — one policy, from day one.** Route **every** access decision
 through a single policy function (e.g. `assert_can_access_playbook(actor, pb)`)
@@ -573,7 +732,12 @@ dependency-ordered sequence.
 
 - Secret delivery once pull becomes authenticated (server-side injection becomes
   viable then).
-- Orphan-step GC / GDPR erasure over shared immutable CAS rows.
+- Orphan-step GC over shared immutable CAS rows. (The *GDPR erasure* half of this
+  is now settled — see the account-lifecycle section in §7: personal data is
+  hard-deleted after the grace period, public published versions are reassigned to
+  a system owner, and CAS `steps` stay global because they hold no personal data.
+  What remains open is purely the garbage-collection question: nothing reclaims
+  steps that no surviving version references.)
 - Draft vs published lifecycle if per-keystroke autosave is ever introduced
   (would otherwise pile up throwaway versions).
 - **Multi-tenancy (orgs/teams)** **[post-MVP, far out — not built now]**.

@@ -15,6 +15,7 @@ from src.app.domain.users.value_objects.password import PasswordHash
 from src.app.domain.users.value_objects.user_id import UserId
 
 if TYPE_CHECKING:
+    from src.app.application.users.services.access_revoker import AccessRevoker
     from src.app.application.users.services.session_issuer import SessionIssuer
     from src.app.infrastructure.security.jwt_provider import JwtTokenService
     from tests.unit.application.fakes import (
@@ -31,16 +32,19 @@ REGISTERED_AT = datetime(2026, 7, 25, 12, 0, tzinfo=UTC)
 def logout(
     tokens: JwtTokenService,
     refresh_tokens: FakeRefreshTokenRepository,
+    access_revoker: AccessRevoker,
     unit_of_work: FakeUnitOfWork,
 ) -> Logout:
-    return Logout(tokens, refresh_tokens, unit_of_work)
+    return Logout(tokens, refresh_tokens, access_revoker, unit_of_work)
 
 
 @pytest.fixture
 def logout_everywhere(
-    refresh_tokens: FakeRefreshTokenRepository, unit_of_work: FakeUnitOfWork
+    refresh_tokens: FakeRefreshTokenRepository,
+    access_revoker: AccessRevoker,
+    unit_of_work: FakeUnitOfWork,
 ) -> LogoutEverywhere:
-    return LogoutEverywhere(refresh_tokens, unit_of_work)
+    return LogoutEverywhere(refresh_tokens, access_revoker, unit_of_work)
 
 
 class TestLogout:

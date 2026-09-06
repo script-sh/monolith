@@ -29,10 +29,15 @@ _REQUIRED_CLAIMS: Final = ["sub", "exp", "iat", "jti", "token_type"]
 
 class JwtTokenService(TokenService):
     """Claims carry token_type, checked on decode, so an access token can never act as
-    a refresh token. It is not called `typ` to avoid clashing with the JOSE header."""
+    a refresh token. It is not called `typ` to avoid clashing with the JOSE header.
+
+    The header carries `kid`, so the signing key can be rotated without invalidating every
+    live session: the ring keeps verifying the previous key until it is retired.
+    """
 
     def __init__(self, settings: SecuritySettings) -> None:
-        self._secret = settings.jwt_secret_key.get_secret_value()
+        self._keyring = settings.keyring
+        self._active_kid = settings.active_kid
         self._algorithm = settings.jwt_algorithm
         self._access_ttl = settings.access_token_ttl_seconds
         self._refresh_ttl = settings.refresh_token_ttl_seconds
@@ -49,13 +54,18 @@ class JwtTokenService(TokenService):
 
     def decode_access(self, token: str) -> AccessTokenClaims:
         payload = self._decode(token, TokenType.ACCESS, InvalidCredentialsError)
-        return AccessTokenClaims(user_id=self._user_id(payload, InvalidCredentialsError))
+        return AccessTokenClaims(
+            user_id=self._user_id(payload, InvalidCredentialsError),
+            jti=self._jti(payload, InvalidCredentialsError),
+            issued_at=datetime.fromtimestamp(int(payload["iat"]), tz=UTC),
+            expires_at=datetime.fromtimestamp(int(payload["exp"]), tz=UTC),
+        )
 
     def decode_refresh(self, token: str) -> RefreshTokenClaims:
         payload = self._decode(token, TokenType.REFRESH, InvalidRefreshTokenError)
         return RefreshTokenClaims(
             user_id=self._user_id(payload, InvalidRefreshTokenError),
-            jti=TokenJti.parse(str(payload["jti"])),
+            jti=self._jti(payload, InvalidRefreshTokenError),
         )
 
     def _encode(
@@ -72,16 +82,18 @@ class JwtTokenService(TokenService):
                 "exp": expires_at,
                 "token_type": token_type.value,
             },
-            self._secret,
+            self._keyring[self._active_kid],
             algorithm=self._algorithm,
+            headers={"kid": self._active_kid},
         )
         return token, jti, issued_at, expires_at
 
     def _decode(self, token: str, expected: TokenType, error: type[Exception]) -> dict[str, Any]:
+        secret = self._key_for(token, error)
         try:
             payload: dict[str, Any] = jwt.decode(
                 token,
-                self._secret,
+                secret,
                 algorithms=[self._algorithm],
                 options={"require": _REQUIRED_CLAIMS},
                 leeway=0,
@@ -92,6 +104,17 @@ class JwtTokenService(TokenService):
             raise error
         return payload
 
+    def _key_for(self, token: str, error: type[Exception]) -> str:
+        """The kid only selects a key - the signature still decides - so an absent or unknown
+        one is rejected rather than tried against every key in turn."""
+        try:
+            kid = jwt.get_unverified_header(token).get("kid")
+        except jwt.InvalidTokenError as exc:
+            raise error from exc
+        if not isinstance(kid, str) or kid not in self._keyring:
+            raise error
+        return self._keyring[kid]
+
     @staticmethod
     def _user_id(payload: dict[str, Any], error: type[Exception]) -> UserId:
         """A non-numeric or non-positive sub is a forged token, so it must be rejected as
@@ -99,4 +122,13 @@ class JwtTokenService(TokenService):
         try:
             return UserId(int(payload["sub"]))
         except (TypeError, ValueError, InvalidUserIdError) as exc:
+            raise error from exc
+
+    @staticmethod
+    def _jti(payload: dict[str, Any], error: type[Exception]) -> TokenJti:
+        """Re-raised as the caller's error type: TokenJti.parse reports a refresh failure,
+        which would otherwise surface on the access path as invalid_refresh_token."""
+        try:
+            return TokenJti.parse(str(payload["jti"]))
+        except (TypeError, ValueError, InvalidRefreshTokenError) as exc:
             raise error from exc

@@ -1,29 +1,42 @@
 from __future__ import annotations
 
+import logging
+import re
 from typing import TYPE_CHECKING
 
 import httpx
 import pytest
+from redis import Redis
 from sqlalchemy import create_engine, text
 
 from src.app.bootstrap import create_app
 from tests.conftest import settings_for
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Callable, Iterator
 
     from fastapi import FastAPI
 
 
 @pytest.fixture
-def app(migrated_url: str) -> FastAPI:
+def app(migrated_url: str, redis_endpoint: tuple[str, int]) -> FastAPI:
+    """Redis is flushed alongside the tables. Throttle state that survived between tests
+    would make whichever login test ran sixth fail, intermittently and confusingly."""
     engine = create_engine(migrated_url)
     try:
         with engine.begin() as connection:
             connection.execute(text("TRUNCATE refresh_tokens, users RESTART IDENTITY CASCADE"))
     finally:
         engine.dispose()
-    return create_app(settings_for(migrated_url))
+
+    host, port = redis_endpoint
+    cache = Redis(host=host, port=port)
+    try:
+        cache.flushdb()
+    finally:
+        cache.close()
+
+    return create_app(settings_for(migrated_url, redis_host=host, redis_port=port))
 
 
 @pytest.fixture
@@ -43,3 +56,79 @@ async def client(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
 def bare_client(app: FastAPI) -> httpx.AsyncClient:
     """Shares the app but keeps no cookies, for exercising the request-body fallback."""
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://testserver")
+
+
+_LINK_TOKEN = re.compile(r"token=([A-Za-z0-9_-]+)")
+_CONSOLE_SENDER_LOGGER = "src.app.infrastructure.email.console_email_sender"
+
+
+class Mailbox(logging.Handler):
+    """Collects what the console email backend produced.
+
+    A handler on the sender's own logger rather than pytest's caplog, because the app's
+    lifespan calls configure_logging(), which clears the root logger's handlers and would
+    throw caplog's away with them.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(level=logging.INFO)
+        self.messages: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.messages.append(record.getMessage())
+
+    @property
+    def links(self) -> list[str]:
+        return [token for message in self.messages for token in _LINK_TOKEN.findall(message)]
+
+    def last_token(self) -> str:
+        assert self.links, f"no link was mailed; captured:\n{self.messages}"
+        return self.links[-1]
+
+
+@pytest.fixture
+def mailbox() -> Iterator[Mailbox]:
+    handler = Mailbox()
+    logger = logging.getLogger(_CONSOLE_SENDER_LOGGER)
+    logger.addHandler(handler)
+    try:
+        yield handler
+    finally:
+        logger.removeHandler(handler)
+
+
+EMAIL = "user@example.com"
+PASSWORD = "correct-horse"
+USERNAME = "marat"
+AUTH = "/api/v1/auth"
+ME = "/api/v1/users/me"
+
+
+def registration(**overrides: object) -> dict[str, object]:
+    """One place builds the payload, so a new required field lands in every e2e test."""
+    return {"email": EMAIL, "password": PASSWORD, "username": USERNAME} | overrides
+
+
+@pytest.fixture
+def age_revocations(migrated_url: str) -> Callable[[int], None]:
+    """Backdates every revocation so the rotation grace window has demonstrably passed.
+
+    A genuine replay is only distinguishable from two tabs racing by elapsed time, and
+    an HTTP test cannot wait ten seconds to prove it.
+    """
+
+    def shift(seconds: int) -> None:
+        engine = create_engine(migrated_url)
+        try:
+            with engine.begin() as connection:
+                connection.execute(
+                    text(
+                        "UPDATE refresh_tokens SET revoked_at = revoked_at - "
+                        "make_interval(secs => :seconds) WHERE revoked_at IS NOT NULL"
+                    ),
+                    {"seconds": seconds},
+                )
+        finally:
+            engine.dispose()
+
+    return shift

@@ -34,6 +34,9 @@ class IssuedRefreshToken:
 @dataclass(frozen=True, slots=True)
 class AccessTokenClaims:
     user_id: UserId
+    jti: TokenJti
+    issued_at: datetime
+    expires_at: datetime
 
 
 @dataclass(frozen=True, slots=True)
