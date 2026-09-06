@@ -19,16 +19,25 @@ Source of truth for the *reasoning* behind any of this:
 | Health check | `GET /health` (unversioned, no auth) |
 | Content type | `application/json` everywhere |
 | OpenAPI | `/docs`, `/redoc`, `/openapi.json` — **404 unless `ENABLE_API_DOCS=true`** |
+| Contract | [`openapi.json`](./openapi.json) is committed and CI fails if it drifts |
 
-**The frontend is expected to be served from the same origin as the API** (e.g. the app at
-`script.sh`, the API under `script.sh/api/v1`, both behind Traefik). That single decision
-is why there is **no CORS configuration and no CSRF token**: the refresh cookie is
-`SameSite=Strict`, which defeats CSRF on its own.
+**Generate your types from [`openapi.json`](./openapi.json)** rather than transcribing
+anything below. This document explains behaviour the schema cannot express; the schema is
+what is authoritative about shapes.
 
-Serving the UI from a different origin will fail with no code change on the backend — it
-needs `ALLOWED_HOSTS`, a CORS allowlist, and (for a *different site*, not merely a
-different subdomain) `SameSite=None` plus a double-submit CSRF token. Raise it before
-building that way.
+**Origins.** CORS is configured and credentialed. `CORS_ALLOWED_ORIGINS` is a
+comma-separated allowlist that defaults to `http://localhost:3000`; a wildcard is refused
+outright, because a browser discards a credentialed response carrying one and the refresh
+cookie would go missing with no error anywhere. Preflights are cached for 10 minutes, and
+the CORS headers survive error responses too — a `401` or a rejected `Host` still arrives
+as a readable status rather than an opaque network failure.
+
+**But the cookie still constrains where you deploy.** `SameSite=Strict` means the frontend
+and the API must share a **registrable domain**. `localhost:3000` → `localhost:8000` and
+`app.script.sh` → `api.script.sh` both work; `script-sh.vercel.app` → `api.script.sh`
+does **not** — the browser omits the cookie and refresh answers 401, silently. Making that
+work needs `REFRESH_COOKIE_SAMESITE=none` plus the double-submit CSRF token that is
+deliberately not built. Raise it before deploying that way.
 
 ## 2. Auth model
 
@@ -50,11 +59,20 @@ Unreachable from JavaScript, and the `Path` means the browser only sends it to
 accepts `{"refresh_token": "…"}` in the body, which exists for `curl` and a future CLI —
 a browser app should not use it.)
 
-**Rotation.** Every refresh issues a new pair and invalidates the old refresh token.
-Presenting a refresh token that was already rotated is treated as theft: **every** session
-for that user is revoked and the response is 401. Consequence for the client: never fire
-two refreshes concurrently — serialise them behind one shared promise, or a race will log
-the user out.
+**Rotation.** Every refresh issues a new pair and invalidates the old one. Presenting a
+refresh token that was already rotated is treated as theft — **every** session for that
+user is revoked — but only outside a 10-second grace window, and only when the token was
+retired by *rotation* rather than by a logout.
+
+That distinction is what makes two browser tabs safe: if both cold-load and refresh at
+once, one wins and the loser simply gets a `401` with every other session left alone.
+Serialising refreshes behind one shared promise is still worth doing, since the loser's
+request is wasted, but a race is no longer a mass logout. The same rule means a client
+that logs out and later retries with the stale token gets a plain `401` instead of losing
+its other devices.
+
+**Cheaper still: do not refresh to find out whether you are signed in.** `GET
+/auth/session` answers that read-only — see §3.
 
 ## 3. Endpoints
 
@@ -86,6 +104,24 @@ the user out.
 ```json
 { "access_token": "eyJ…", "token_type": "bearer", "expires_in": 900 }
 ```
+
+**Session probe** (`GET /auth/session`) — **always `200`**, never `401`, because not being
+signed in is the commonest cold-load case rather than an error:
+
+```json
+{ "authenticated": true,  "user": { "id": 1, "email": "a@b.co", "…": "…" } }
+{ "authenticated": false, "user": null }
+```
+
+It is **read-only**: no rotation, no writes, so a page load can ask as often as it likes.
+It reads the cookie first and falls back to `Authorization: Bearer`, so a CLI holding only
+an access token can ask the same question. A revoked access token reports `false`.
+
+**Email probe** (`POST /auth/check-email`) — `{"exists": true|false}`, for an email-first
+sign-in funnel: step one takes an address, step two becomes either "enter your password"
+or "create one". It agrees with what registration will do, deactivated accounts included,
+so a `false` here will not be met by a `409` on submit. Rate-limited per IP (30 / 15 min);
+on `429` fall back to asking for a password and resolving after submit.
 
 **User response** (`GET /users/me`):
 
@@ -129,8 +165,9 @@ because they are not guessable from the input alone:
 - A handle **retired with a purged account** is never reissued: `409 username_retired`.
 
 So a signup form should validate the shape client-side, then still be ready for a `409` on
-submit. Note the shape rules produce `422` (FastAPI's `detail` shape) while collisions
-produce `409` (our `error` envelope).
+submit. Shape rules answer `422` and collisions `409`, both in the one envelope of §4, and
+both naming the offending field — registering with the address *and* the handle already
+taken reports both at once, so the form is corrected in a single round trip.
 
 ## 4. Errors — one shape
 
@@ -188,12 +225,13 @@ Include it in bug reports; it ties the request to the backend logs.
 
 Limits are per IP and, for login, per account as well, with exponential backoff after
 repeated failures. Defaults: login 20/15 min per IP and 5 failures per account; register
-5/hour per IP; refresh 60/15 min; mail-sending endpoints 10/hour per IP.
+5/hour per IP; refresh 60/15 min; `check-email` 30/15 min; mail-sending endpoints
+10/hour per IP.
 
 On `429`, honour `Retry-After`. Do not retry blind — a retry loop makes the backoff worse.
 
-**When Redis is down the backend deliberately refuses some requests.** `login`, `register`
-and the two mail-sending endpoints answer **503**, because serving them unprotected would
+**When Redis is down the backend deliberately refuses some requests.** `login`, `register`,
+`check-email` and the two mail-sending endpoints answer **503**, because serving them unprotected would
 make knocking Redis over the way to brute-force the platform. `refresh` keeps working, so
 existing sessions survive a cache blip. Treat 503 as "try again shortly", never as bad
 credentials.
@@ -204,14 +242,24 @@ credentials.
 account is usable straight away; `email_verified_at` stays `null` until the link is
 followed. Do not gate the app on verification — the backend does not.
 
+**Email-first sign-in.** `POST /auth/check-email` tells you which of the two step-twos to
+show. It is a deliberate enumeration oracle and concedes nothing new, since registration
+already answers `409` for a taken address; that is why it is rate-limited. Keep the
+post-submit fallback for the `429` and `503` cases: try login, and on
+`invalid_credentials` offer "create an account instead" rather than silently registering.
+
 **Login.** Note it is **enumeration-blind on purpose**: an unknown address, a wrong
 password, and an account with no password all return the same `401` with the same body.
 Never render "this email is not registered" — the backend refuses to tell you, and the UI
 must not invent it.
 
+**Cold load.** Call `GET /auth/session` once to decide what to render. Do not open with a
+refresh: it writes twice, and rotating a token merely to ask a question is what used to
+make two tabs collide.
+
 **Refresh.** On a `401` from any authenticated call, try `POST /auth/refresh` once, then
 replay the original request. If refresh also fails, drop to the login screen. Serialise
-concurrent refreshes (see §2).
+concurrent refreshes so the loser's request is not wasted (see §2).
 
 **Two routes the frontend must own.** Emailed links point at the frontend, built from
 `PUBLIC_BASE_URL`:
@@ -273,7 +321,21 @@ docker compose logs -f api | grep -A6 'Email to'
 ```
 
 Set `ENABLE_API_DOCS=true` to browse Swagger at `/docs` while developing. Keep it off
-elsewhere — the schema enumerates every endpoint and payload.
+elsewhere — the schema enumerates every endpoint and payload; the committed
+[`openapi.json`](./openapi.json) is the copy to generate clients from.
+
+Two settings matter for a dev frontend:
+
+- `CORS_ALLOWED_ORIGINS` already includes `http://localhost:3000`. Add yours if the dev
+  server runs elsewhere, comma-separated, with no trailing slash — a slash never matches
+  the origin a browser sends, and the request fails as an opaque CORS error.
+- **On Safari, set `REFRESH_COOKIE_SECURE=false`.** Chrome and Firefox allow a `Secure`
+  cookie on `http://localhost`; Safari does not, so the refresh cookie is dropped and
+  every refresh 401s with nothing in any log to explain it.
+
+Every browser call that touches the refresh cookie — `refresh`, `logout`, `session` —
+needs `credentials: 'include'`. Without it the cookie is never sent and the endpoint
+answers as though there were no session.
 
 ## 8. Not built yet
 
