@@ -31,7 +31,12 @@ async def session(migrated_url: str, engine: Engine) -> AsyncIterator[AsyncSessi
     with engine.begin() as connection:
         # CASCADE reaches playbooks through their user_id, so this clears the whole graph -
         # and takes the migration-seeded ghost with it, which has to go back.
-        connection.execute(text("TRUNCATE refresh_tokens, users RESTART IDENTITY CASCADE"))
+        #
+        # `steps` is listed explicitly because nothing references a user, so CASCADE never
+        # reaches it and rows would leak from one test into the next. `modules` is
+        # deliberately NOT listed: it is seeded by the migration, and truncating it makes
+        # every subsequent mint fail on the module lookup.
+        connection.execute(text("TRUNCATE refresh_tokens, users, steps RESTART IDENTITY CASCADE"))
         seed_system_rows(connection)
 
     async_engine = create_async_engine(migrated_url)
