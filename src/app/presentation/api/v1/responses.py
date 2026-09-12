@@ -26,3 +26,10 @@ THROTTLED: Final[Responses] = {
 }
 CONFLICTS: Final[Responses] = {409: _described("A field is already taken.")}
 MAY_BE_MISSING: Final[Responses] = {404: _described("No such resource.")}
+# 403 rather than 404 on the owner-facing API: the caller is a known actor, so hiding
+# existence buys nothing and would make "deleted" and "not yours" the same answer. The pull
+# endpoint will do the opposite, because there a 403 would confirm the URL names something.
+FORBIDDEN: Final[Responses] = {403: _described("This resource belongs to someone else.")}
+TOO_LARGE: Final[Responses] = {
+    413: _described("The request body exceeds the size limit; no field is named.")
+}
