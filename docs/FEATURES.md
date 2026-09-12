@@ -92,15 +92,28 @@ below are **done**; the rest are outstanding, in the order given there.
   endpoints. _Depends on: denylist._
 - 🎯 **Audit events + breach screening** — structured JSON auth events; HIBP
   k-anonymity check on register and password-change. _Depends on: platform slice._
+  _The **only** item still outstanding in Phase 1b, and deliberately deferred past the
+  core data model: it blocks nothing, while CAS and versioning block everything. It also
+  gets more useful once there is something to audit besides logins — version published,
+  playbook deleted, account purged._
 
 ## Phase 1 (continued) — core data model 🎯
 
-- 🎯 **CAS steps store** — `steps` table, canonical JSON normalization, SHA-256
+- ✔ **CAS steps store** — `steps` table, canonical JSON normalization, SHA-256
   `hash_id`, dedup upsert, `modules` table. _Depends on: DB._
-  _Note: the normalizer is load-bearing — build & test it in isolation first._
-- 🎯 **Playbooks + immutable versioning** — `playbooks`, `playbook_versions`,
+  _Done. Hashing is **semantic**: the payload is validated by its module model and the
+  *model* re-serialised — defaults materialised, `None` dropped, NFC, recursive key sort —
+  so two spellings of one action share a hash. All four module schemas ship, `extra="forbid"`
+  throughout. The normalizer was built and pinned in isolation first, as the note asked._
+- ✔ **Playbooks + immutable versioning** — `playbooks`, `playbook_versions`,
   `playbook_version_steps` (PK `(version_id, step_index)`). Version minted on
   save/publish. _Depends on: users, CAS._
+  _Done, as a full vertical slice with an HTTP API over hand-authored IR — the AI is one
+  way to author steps, not the only one. **No drafts:** every save mints a version. No
+  compiler and no `/pull`. `visibility` lands as a column with **no API surface**, because
+  the purge job needs to partition on it; everything else about it is Phase 3. Deleting a
+  playbook revokes every version. A departing user's non-private playbooks move to a ghost
+  account so existing pull URLs survive._
 
 ## Phase 2 — The core pipeline (generate → compile → pull) 🎯
 
@@ -110,9 +123,16 @@ The product's reason to exist. This is the critical path.
   Outputs. _Depends on: CAS, versioning._
 - 🎯 **Step modules** — `package`, `directory`, `command` (allowlisted binaries).
   _Depends on: generation, CAS._
+  _**Partly delivered:** all four payload schemas and their storage exist (Phase 1); the
+  compiler, the binary allowlist and the blocking gate do not. `raw_shell`'s dependency on
+  the gate is unchanged — shipping its *schema* early is safe only because `/pull` does not
+  exist, and that is a precondition, not an accident._
 - 🎯 **`context` block** — layered `playbooks.context` ⊕ per-step override;
   compiled into a subshell prologue (replaces `cd`/`export`).
   _Depends on: step modules._
+  _**Partly delivered:** the typed model and both storage layers exist and are returned
+  separately; the merge is deliberately **not** implemented, since it happens at compile
+  time and its shallow-vs-deep semantics stay changeable until then._
 - 🎯 **Compiler backends** — Ubuntu/Debian (apt) + Alpine (apk); each step in an
   isolating subshell; idempotent guard-before-act. _Depends on: modules, context._
 - 🎯 **Deterministic validation gate (blocking)** — Pydantic schema + binary/
@@ -152,6 +172,11 @@ Completes the MVP: the trust story and who-can-pull.
   + `playbook_ip_rules` (CIDR), evaluated live in `assert_can_pull`. Real client
   IP from Traefik's trusted `X-Forwarded-For`.
   _Depends on: pull endpoint, authorization policy function._
+  _**The `visibility` column already exists** (Phase 1), because the purge job partitions
+  on it. What this phase adds: its API surface, the transition that can set a playbook to
+  `private`, `playbook_ip_rules`, and `assert_can_pull` itself. Until then nothing can
+  create a private playbook, so the purge's private branch is correct but unreachable
+  through HTTP._
 - 💡 **Structured run result** — the emitted script prints a machine-readable
   per-step summary (JSON trailer); cheap now, and the seed for the run beacon →
   telemetry → self-healing chain. _Depends on: compiler, pull endpoint._

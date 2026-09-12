@@ -49,6 +49,40 @@ Send the access token as a header:
 Authorization: Bearer <access_token>
 ```
 
+## Playbooks
+
+A playbook is a container; a **version** is an immutable snapshot of its ordered
+steps. Every save mints a new version — there are no drafts, and a published
+version is never edited. Steps are typed JSON, stored content-addressed and
+deduplicated globally by the SHA-256 of their canonical form.
+
+| Method | Path | What it does | Needs |
+|---|---|---|---|
+| `POST` | `/api/v1/playbooks` | Creates a playbook and its version 1 in one transaction | access token |
+| `GET` | `/api/v1/playbooks` | Lists the caller's playbooks, newest first, `limit`/`offset` + `total` | access token |
+| `GET` | `/api/v1/playbooks/{id}` | One playbook **with the steps and context of its current version** | access token |
+| `PATCH` | `/api/v1/playbooks/{id}` | Renames it. Nothing else about a playbook is editable | access token |
+| `POST` | `/api/v1/playbooks/{id}/delete` | Soft-deletes it **and revokes every one of its versions** | access token |
+| `GET` | `/api/v1/playbooks/{id}/versions` | Lists that playbook's versions, newest first | access token |
+| `POST` | `/api/v1/playbooks/{id}/versions` | Mints a new version from a complete step array | access token |
+| `GET` | `/api/v1/versions/{id}` | One version by its own id, the way `/pull` will address it | access token |
+
+Editing sends the **whole** step array, never a delta. Sending an array identical
+to the current version answers `409` rather than minting an empty history entry.
+
+**Not built yet:** AI generation, the compiler, the blocking validation gate, and
+`/pull`. `/pull` must not ship before the gate — versions minted today were never
+checked, which is only safe while nothing can execute them.
+
+## Operating notes
+
+**The ghost account must exist before the purge job runs.** The migration seeds a
+`ghost` user that a departing account's non-private playbooks are reassigned to, so
+that pull URLs already in use do not die with their author. `python -m src.app.jobs
+purge-accounts` aborts loudly if it is missing rather than deleting anything — which
+is what you want, but it means any fixture or script that truncates `users` has to
+re-seed it. It is found **by username**, never by id.
+
 The refresh token is an `HttpOnly` cookie scoped to `/api/v1/auth`, so JavaScript
 can't read it and the browser only sends it to those endpoints. **Browsers must
 therefore call refresh and logout with `credentials: 'include'`**, or the cookie

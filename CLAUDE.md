@@ -45,9 +45,8 @@ core/ = config, di, errors, logging, types
 - `infrastructure/` — adapters: `persistence/sqlalchemy` (models, mappers, repositories, unit_of_work), `security`, `cache`, `email`, `messaging`.
 - `presentation/api/v1/` — routers, schemas, dependencies, error handlers.
 
-Only the `users` slice is scaffolded today; most domain files are empty stubs.
-Target bounded contexts: **Identity, Playbooks, Generation, CAS/Steps,
-Validation, Compilation, Delivery**.
+**Identity**, **CAS/Steps** and **Playbooks** are built. Generation, Validation,
+Compilation and Delivery are not — there is no compiler and no `/pull`.
 
 **Keep the DDD ceremony proportional.** Playbooks/Steps have real invariants and
 deserve it; don't gold-plate trivial CRUD. Domain events are optional for MVP —
@@ -94,7 +93,22 @@ AI analysis).
   policy fn (`assert_can_pull(request_ctx, playbook)`). IP ≠ identity: allowlist
   for private, denylist only for public abuse. Resolve client IP from Traefik's
   **trusted** `X-Forwarded-For` only. Denied private pulls return **404**, not
-  403.
+  403 — but an authenticated owner API request for someone else's playbook
+  returns **403** via `assert_can_access`, since hiding existence from a known
+  actor buys nothing and would make "deleted" and "not yours" the same answer.
+  **Status:** the `visibility` **column exists** and has **no API surface** — its
+  only consumer is the purge job, which partitions on it. `playbook_ip_rules` and
+  `assert_can_pull` are **Phase 3, not built**.
+- **Ghost account:** the purge moves a departing user's **non-private** playbooks
+  to a seeded `ghost` user so existing pull URLs survive, and hard-deletes the
+  private ones. The reassignment predicate is the **complement** of private, never
+  an equality on public — that makes the two branches a total partition whatever
+  the column holds, and makes an unrecognised value preserved rather than
+  destroyed. Look the ghost up **by username**; its `bigserial` id is not stable
+  across environments.
+- **Deleting a playbook revokes every version** (`revoked_at`), so `/pull` will
+  answer 410. Deliberate contrast with the ghost rule: there the owner decided
+  nothing, here they acted explicitly on their own playbook.
 - **Auth:** every method (password/bcrypt, email OTP via Redis, OAuth
   GitHub/Google **[fast-follow]**) ends by minting our own JWT access+refresh;
   `password_hash`/`username` are nullable for OAuth/OTP-only accounts. OTP codes
@@ -146,5 +160,11 @@ make up / down   # docker compose stack
 
 ## Current state
 
-Scaffolding: tooling, Docker, CI, settings, and `main.py` are real; domain logic
-is largely unimplemented. The MVP build-out follows `DESIGN.md` §5–§8.
+Identity is complete. The **CAS + playbook versioning spine** is built: typed step
+payloads, the canonical normalizer/hasher, content-addressed `steps`, immutable
+`playbook_versions`, and an owner-facing HTTP API over hand-authored IR.
+
+**Not built:** AI generation, the compiler backends, the blocking deterministic
+validation gate, and `/pull`. Note the ordering constraint — **`/pull` may not ship
+before the gate**, or versions minted now become executable having never been checked.
+The MVP build-out follows `DESIGN.md` §5–§8.

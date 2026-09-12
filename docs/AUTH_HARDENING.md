@@ -143,11 +143,23 @@ email-bombing primitive aimed at that mailbox.
 **D7 — 30-day grace, then hard `DELETE`.** `deleted_at` is the deactivation
 timestamp; the purge job removes the row at `deleted_at + 30 days`.
 
-**D8 — Public published versions detach to a system owner; everything else
-cascades.** *Why:* erasure obligations cover *personal data*; a compiled Bash
-playbook is not personal data, and third parties' CI should not break because an
-author left. The user row is still genuinely hard-deleted — this is not the
-ghost-user model.
+**D8 — A departing user's non-private playbooks detach to a ghost account;
+private ones cascade.** *Why:* erasure obligations cover *personal data*; a
+compiled Bash playbook is not personal data, and third parties' CI should not
+break because an author left. Private playbooks are the exception — their title
+and context are free text the departing user authored and nobody else pulls them,
+so they are erased with the row.
+
+*Corrected (Playbooks/CAS slice).* This paragraph previously said "public
+published **versions**" and "this is **not** the ghost-user model", and both were
+wrong about §4 of this same document, which already mandates a seeded system user
+with `password_hash IS NULL` and a reserved handle — that *is* the ghost-user
+model. Ownership lives on `playbooks.user_id`, not on a version, so what moves is
+the **playbook**. The departing user's own row is still genuinely hard-deleted;
+what survives is their content, under a separate account that is nobody. The
+detach predicate is the **complement of private** rather than an equality on
+public, so the two branches partition every row the user owns whatever value the
+column holds — see `DESIGN.md` §7.
 
 **D9 — A dedicated entrypoint, triggered externally.**
 `python -m src.app.jobs purge-accounts` (and `prune-tokens`), invoked by a systemd
@@ -264,8 +276,11 @@ uses.
 **System owner (D8).** A migration seeds one system user to be the detach target.
 It has `password_hash IS NULL`, so the existing `user.password_hash is None` branch
 in `AuthenticateUser` already makes it unauthenticatable. Its handle goes in the
-reserved list. The detach step is inert until `playbooks` exists (Phase 1), but the
-row is seeded now so the FK target is there when it does.
+reserved list. *Built in the Playbooks/CAS slice*, together with the detach step it
+exists for: handle `ghost`, a `.invalid` address, `deleted_at` permanently `NULL` so
+the purge cannot eat its own detach target, and looked up **by username** rather than
+by id, because the fixtures that truncate `users` with `RESTART IDENTITY` make a
+`bigserial` id unstable across environments.
 
 ## 5. Settings additions
 
@@ -611,12 +626,6 @@ line changed, and it can ship while the rest is still being designed.
   race the refresh-token revocation is deliberately built to avoid, and would let a jti
   belonging to someone else be told apart from one that does not exist.
 
-- **The purge does not reassign public published versions (D8), and no system user is
-  seeded.** There is no `playbooks` table yet, so there is nothing owned to detach and the
-  step would be dead code. The purge deletes the user row and lets `refresh_tokens`
-  cascade; the detach step belongs with the Playbooks slice, which is when a system owner
-  first has a job to do.
-
 - **The reactivation mail is sent inline, which leaves a narrow timing signal.** The login
   response is byte-identical for a deactivated and an unknown address, but the deactivated
   path does one extra query and, on the first attempt per cooldown window, an SMTP send -
@@ -624,8 +633,6 @@ line changed, and it can ship while the rest is still being designed.
   fire-and-forget task, which would make delivery failures invisible and the tests racy,
   and the fact leaked is the weaker one (the address exists but cannot be used). Worth
   revisiting if a job queue ever exists.
-- **The system-user seed of D8 is not built.** Nothing is owned yet, so there is nothing to
-  reassign; it belongs with the purge job in slice 7, which is where the detach step runs.
 
 - **The one-time claim endpoint (D21) is not built.** Username is mandatory at signup, so
   every account today claims its handle at creation and `POST /users/me/username` could
