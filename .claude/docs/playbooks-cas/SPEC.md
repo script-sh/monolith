@@ -25,6 +25,12 @@ below, each made because the plan was wrong about an ordering rather than about 
    removed, and each kept its concurrency test as a smoke check whose docstring says what it
    does not prove.
 
+4. **§13.32 lives in `tests/integration/test_migrations.py`, not beside §13.21.** The spec
+   placed it with the purge tests; it shipped with the other constraint assertions, next to
+   the one that reads the three `ck_` names back from the catalogue. It is an assertion about
+   the schema rather than about the job, so it sits with its own kind - but the spec said
+   otherwise and the difference is recorded here rather than left for a reader to notice.
+
 Two claims in §15 were also wrong and are corrected in the shipped docs: `empty_version` and
 `too_many_steps` are **unreachable over HTTP**, because the request schema answers
 `validation_error` first. They remain domain errors for the non-HTTP caller Phase 2 brings.

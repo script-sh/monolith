@@ -49,6 +49,10 @@ def assemble_steps(
     assembled: list[VersionStep] = []
     for index, step in enumerate(steps):
         prepared = canonical_step(step.payload)
+        # Canonicalising a second time rather than carrying the bytes out of canonical_step:
+        # canonicalize is pure and idempotent, and at most 256 steps of at most 64 KiB this
+        # costs nothing worth the coupling. Do not "optimise" it into a cache without first
+        # checking that both of those remain true.
         if len(canonical_json_bytes(prepared.document)) > MAX_PAYLOAD_BYTES:
             raise StepPayloadTooLargeError(MAX_PAYLOAD_BYTES)
         canonical.append(prepared)
