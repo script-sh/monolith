@@ -1,7 +1,14 @@
-"""Resolving every use case here means incomplete wiring fails in CI, not at runtime."""
+"""Resolving every use case here means incomplete wiring fails in CI, not at runtime.
+
+The list is DISCOVERED rather than written out. A hand-maintained one only covers what
+somebody remembered to add, and this one had already drifted - six entries against eleven
+use cases - which is exactly the gap it exists to close.
+"""
 
 from __future__ import annotations
 
+from importlib import import_module
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -14,13 +21,10 @@ from src.app.application.common.ports.rate_limiter import RateLimiter
 from src.app.application.common.ports.token_denylist import TokenDenylist
 from src.app.application.common.ports.token_service import TokenService
 from src.app.application.common.ports.unit_of_work import UnitOfWork
-from src.app.application.users.use_cases.authenticate_user import AuthenticateUser
-from src.app.application.users.use_cases.get_user import GetUser
-from src.app.application.users.use_cases.logout import Logout
-from src.app.application.users.use_cases.logout_everywhere import LogoutEverywhere
-from src.app.application.users.use_cases.refresh_session import RefreshSession
-from src.app.application.users.use_cases.register_user import RegisterUser
 from src.app.core.di.container import make_container
+from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRepository
+from src.app.domain.playbooks.repositories.version_repository import VersionRepository
+from src.app.domain.steps.repositories.step_repository import StepRepository
 from src.app.domain.users.repositories.refresh_token_repository import RefreshTokenRepository
 from src.app.domain.users.repositories.user_repository import UserRepository
 from tests.conftest import settings_for
@@ -32,14 +36,32 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.integration
 
-USE_CASES = [
-    RegisterUser,
-    AuthenticateUser,
-    RefreshSession,
-    Logout,
-    LogoutEverywhere,
-    GetUser,
-]
+
+def _discover_use_cases() -> list[type]:
+    """Every class defined under an application `use_cases` package that has an execute().
+
+    Discovery rather than a literal list, so wiring a new use case is not something anyone
+    has to remember to mirror here.
+    """
+    root = Path(__file__).resolve().parents[2] / "src" / "app" / "application"
+    found: dict[str, type] = {}
+    for path in sorted(root.glob("*/use_cases/*.py")):
+        if path.name == "__init__.py":
+            continue
+        module_name = ".".join(path.relative_to(root.parents[2]).with_suffix("").parts)
+        module = import_module(module_name)
+        for name, member in vars(module).items():
+            if (
+                isinstance(member, type)
+                and member.__module__ == module_name
+                and not name.startswith("_")
+                and callable(getattr(member, "execute", None))
+            ):
+                found[name] = member
+    return [found[name] for name in sorted(found)]
+
+
+USE_CASES = _discover_use_cases()
 
 
 @pytest.fixture
@@ -70,6 +92,9 @@ async def test_the_ports_resolve_to_their_adapters(container: AsyncContainer) ->
         assert isinstance(await request_scope.get(Cache), Cache)
         assert isinstance(await request_scope.get(RateLimiter), RateLimiter)
         assert isinstance(await request_scope.get(TokenDenylist), TokenDenylist)
+        assert isinstance(await request_scope.get(PlaybookRepository), PlaybookRepository)
+        assert isinstance(await request_scope.get(VersionRepository), VersionRepository)
+        assert isinstance(await request_scope.get(StepRepository), StepRepository)
 
 
 async def test_one_request_shares_a_single_session(container: AsyncContainer) -> None:

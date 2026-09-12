@@ -28,6 +28,15 @@ from src.app.application.common.ports.token_service import TokenService
 from src.app.application.common.ports.unit_of_work import UnitOfWork
 from src.app.application.jobs.prune_tokens import PruneRefreshTokens
 from src.app.application.jobs.purge_accounts import PurgeAccounts
+from src.app.application.playbooks.use_cases.create_playbook import CreatePlaybook
+from src.app.application.playbooks.use_cases.edit_playbook import DeletePlaybook, RenamePlaybook
+from src.app.application.playbooks.use_cases.mint_version import MintVersion
+from src.app.application.playbooks.use_cases.read_playbooks import (
+    GetPlaybook,
+    GetVersion,
+    ListPlaybooks,
+    ListVersions,
+)
 from src.app.application.users.services.access_revoker import AccessRevoker
 from src.app.application.users.services.account_mailer import AccountMailer
 from src.app.application.users.services.auth_throttle import AuthThrottle
@@ -57,6 +66,9 @@ from src.app.application.users.use_cases.verify_email import (
     RequestEmailVerification,
 )
 from src.app.core.config.settings import Settings
+from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRepository
+from src.app.domain.playbooks.repositories.version_repository import VersionRepository
+from src.app.domain.steps.repositories.step_repository import StepRepository
 from src.app.domain.users.repositories.refresh_token_repository import RefreshTokenRepository
 from src.app.domain.users.repositories.user_repository import UserRepository
 from src.app.infrastructure.cache.redis_cache import RedisCache
@@ -66,11 +78,20 @@ from src.app.infrastructure.cache.redis_token_denylist import RedisTokenDenylist
 from src.app.infrastructure.email.console_email_sender import ConsoleEmailSender
 from src.app.infrastructure.email.smtp_email_sender import SmtpEmailSender
 from src.app.infrastructure.persistence.sqlalchemy.advisory_lock import PostgresAdvisoryLock
+from src.app.infrastructure.persistence.sqlalchemy.repositories.playbook_repository import (
+    SqlAlchemyPlaybookRepository,
+)
 from src.app.infrastructure.persistence.sqlalchemy.repositories.refresh_token_repository import (
     SqlAlchemyRefreshTokenRepository,
 )
+from src.app.infrastructure.persistence.sqlalchemy.repositories.step_repository import (
+    SqlAlchemyStepRepository,
+)
 from src.app.infrastructure.persistence.sqlalchemy.repositories.user_repository import (
     SqlAlchemyUserRepository,
+)
+from src.app.infrastructure.persistence.sqlalchemy.repositories.version_repository import (
+    SqlAlchemyVersionRepository,
 )
 from src.app.infrastructure.persistence.sqlalchemy.unit_of_work import SqlAlchemyUnitOfWork
 from src.app.infrastructure.security.jwt_provider import JwtTokenService
@@ -206,6 +227,18 @@ class RequestProvider(Provider):
     @provide
     def refresh_tokens(self, session: AsyncSession) -> RefreshTokenRepository:
         return SqlAlchemyRefreshTokenRepository(session)
+
+    @provide
+    def playbooks(self, session: AsyncSession) -> PlaybookRepository:
+        return SqlAlchemyPlaybookRepository(session)
+
+    @provide
+    def versions(self, session: AsyncSession) -> VersionRepository:
+        return SqlAlchemyVersionRepository(session)
+
+    @provide
+    def steps(self, session: AsyncSession) -> StepRepository:
+        return SqlAlchemyStepRepository(session)
 
     @provide
     def sessions(
@@ -361,3 +394,60 @@ class RequestProvider(Provider):
         unit_of_work: UnitOfWork,
     ) -> ChangePassword:
         return ChangePassword(users, refresh_tokens, hasher, access_revoker, unit_of_work)
+
+    @provide
+    def create_playbook(
+        self,
+        playbooks: PlaybookRepository,
+        steps: StepRepository,
+        unit_of_work: UnitOfWork,
+    ) -> CreatePlaybook:
+        return CreatePlaybook(playbooks, steps, unit_of_work)
+
+    @provide
+    def mint_version(
+        self,
+        playbooks: PlaybookRepository,
+        versions: VersionRepository,
+        steps: StepRepository,
+        unit_of_work: UnitOfWork,
+    ) -> MintVersion:
+        return MintVersion(playbooks, versions, steps, unit_of_work)
+
+    @provide
+    def list_playbooks(self, playbooks: PlaybookRepository) -> ListPlaybooks:
+        return ListPlaybooks(playbooks)
+
+    @provide
+    def get_playbook(
+        self,
+        playbooks: PlaybookRepository,
+        versions: VersionRepository,
+        steps: StepRepository,
+    ) -> GetPlaybook:
+        return GetPlaybook(playbooks, versions, steps)
+
+    @provide
+    def rename_playbook(
+        self,
+        playbooks: PlaybookRepository,
+        versions: VersionRepository,
+        unit_of_work: UnitOfWork,
+    ) -> RenamePlaybook:
+        return RenamePlaybook(playbooks, versions, unit_of_work)
+
+    @provide
+    def delete_playbook(
+        self, playbooks: PlaybookRepository, unit_of_work: UnitOfWork
+    ) -> DeletePlaybook:
+        return DeletePlaybook(playbooks, unit_of_work)
+
+    @provide
+    def list_versions(
+        self, playbooks: PlaybookRepository, versions: VersionRepository
+    ) -> ListVersions:
+        return ListVersions(playbooks, versions)
+
+    @provide
+    def get_version(self, versions: VersionRepository, steps: StepRepository) -> GetVersion:
+        return GetVersion(versions, steps)
