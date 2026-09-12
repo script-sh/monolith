@@ -280,8 +280,25 @@ Error codes you may branch on: `invalid_credentials`, `invalid_refresh_token`,
 `too_many_requests`, `service_unavailable`, `payload_too_large`, `session_not_found`,
 `not_found`, `method_not_allowed`, `forbidden`, `internal_error`,
 and for playbooks: `playbook_not_found`, `version_not_found`, `version_unchanged`,
-`empty_version`, `too_many_steps`, `step_payload_too_large`, `invalid_os_target`,
-`invalid_playbook_title`, `confirmation_mismatch`.
+`invalid_os_target`, `invalid_playbook_title`, `confirmation_mismatch`,
+`step_payload_too_large`.
+
+**Step-count violations are `validation_error`, not a playbook code.** An empty or
+over-long `steps` array is caught by the request schema before any domain code runs, so
+you get `validation_error` with `fields[0].code` of `too_short` or `too_long` on the field
+`steps`. Domain-level `empty_version` and `too_many_steps` exist for callers that are not
+HTTP requests and are unreachable from the browser — do not branch on them.
+
+**`step_payload_too_large` is reachable only for non-ASCII payloads**, and that is not a
+quirk to work around. The per-field character bounds fire first for ASCII; the byte bound
+behind them is the one that matches the documented 64 KiB limit, because it is measured on
+the canonical stored form. 40 000 Cyrillic characters are inside the 65 536-character
+bound and outside the byte one.
+
+**A field path inside a step payload includes the module name**, because the payload is a
+discriminated union: a bad `raw_shell.script` reports
+`steps.0.payload.raw_shell.script`, not `steps.0.payload.script`. Split on `.` and take
+what you need rather than matching the whole path.
 
 **`username_reserved` is a `409`, not a `422`.** A reserved handle is an availability
 answer, the same kind as taken or retired — not a malformed input. If you were branching

@@ -1,12 +1,33 @@
 # Spec: playbooks-cas — CAS steps store + playbooks and immutable versioning
 
-Spec version: **3.1 (r3.1)** — **APPROVED**, review closed
+Spec version: **3.1 (r3.1)** — **APPROVED**, review closed — **DELIVERED** on
+`feature/playbooks-cas`, C1–C13
 Date: 2026-09-12
 Branch (suggested): `feature/playbooks-cas`
 Scope: `FEATURES.md` **Phase 1 (continued)** — *CAS steps store* and *Playbooks +
 immutable versioning*, delivered as a full vertical slice with an HTTP API.
 
 ## Status
+
+**Delivered.** Thirteen commits on `feature/playbooks-cas`. Three deviations from the plan
+below, each made because the plan was wrong about an ordering rather than about a design:
+
+1. **The three truncate fixtures were fixed in C5, not C10.** The ghost row starts existing
+   in C5, so any fixture that wipes it is a landmine for every commit in between - and two
+   of C5's own tests proved it immediately, passing alone and failing in a full run.
+2. **`openapi.json` was regenerated in C11, not C13.** `openapi-check` runs inside
+   `make check`, so deferring it would have left C11 and C12 failing §16's own rule that
+   every commit leaves `make check` green.
+3. **§13.20 and §13.23 were rewritten.** Both were written as specified, then run with the
+   protection removed - the hash ordering, and the row lock - and both stayed green. The
+   windows they target are microseconds wide and cannot be forced from outside the process.
+   Each was replaced by a structural assertion that does fail when the protection is
+   removed, and each kept its concurrency test as a smoke check whose docstring says what it
+   does not prove.
+
+Two claims in §15 were also wrong and are corrected in the shipped docs: `empty_version` and
+`too_many_steps` are **unreachable over HTTP**, because the request schema answers
+`validation_error` first. They remain domain errors for the non-HTTP caller Phase 2 brings.
 
 Reviewed adversarially three times against the source. **r1:** 6 blocking, 12 advisory —
 rejected. **r2:** all 18 closed, 1 new blocker (a property of decision 27), 5 advisory —
