@@ -61,12 +61,17 @@ class FakePlaybookRepository(PlaybookRepository):
     async def add(self, playbook: Playbook, version: PlaybookVersion) -> None:
         self.seed(playbook, version)
 
-    async def get(self, playbook_id: PlaybookId) -> Playbook | None:
+    def _active(self, playbook_id: PlaybookId) -> Playbook | None:
         found = self.rows.get(str(playbook_id))
         return found if found and found.is_active else None
 
+    async def get(self, playbook_id: PlaybookId) -> Playbook | None:
+        return self._active(playbook_id)
+
     async def lock(self, playbook_id: PlaybookId) -> Playbook | None:
-        return await self.get(playbook_id)
+        # Deliberately not delegating to get(): a subclass that records calls would
+        # otherwise see a read that the production code never makes.
+        return self._active(playbook_id)
 
     async def list_for_owner(
         self, user_id: UserId, limit: int, offset: int
