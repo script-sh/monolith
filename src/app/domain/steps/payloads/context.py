@@ -7,7 +7,7 @@ and is not implemented here, so its shallow-versus-deep semantics stay changeabl
 """
 
 import re
-from typing import Annotated
+from typing import Annotated, Any, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -56,3 +56,14 @@ class StepContext(BaseModel):
                 raise ValueError(f"The value of {name!r} is too long.")
             clean_text(entry, what=f"The value of {name!r}")
         return value
+
+    def to_json(self) -> dict[str, Any]:
+        """Unset fields are dropped rather than written as nulls, so a context has exactly one
+        spelling wherever it is stored or returned. The unchanged-version comparison
+        canonicalises what it reads back, and two spellings of the same absence would make an
+        unchanged save look like an edit."""
+        return self.model_dump(mode="json", exclude_none=True)
+
+    @classmethod
+    def from_json(cls, raw: dict[str, Any] | None) -> Self:
+        return cls.model_validate(raw or {})

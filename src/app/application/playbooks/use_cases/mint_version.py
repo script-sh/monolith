@@ -1,0 +1,83 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from src.app.application.common.policies.access_policy import assert_can_access
+from src.app.application.playbooks.mappers.playbook_dto_mapper import version_to_dto
+from src.app.application.playbooks.services.step_assembly import assemble_steps, parse_os_target
+from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
+from src.app.domain.playbooks.errors.playbook_errors import (
+    PlaybookNotFoundError,
+    VersionUnchangedError,
+)
+from src.app.domain.playbooks.value_objects.identifiers import VersionId
+from src.app.domain.playbooks.value_objects.version_fingerprint import fingerprint_of
+
+if TYPE_CHECKING:
+    from src.app.application.common.ports.unit_of_work import UnitOfWork
+    from src.app.application.playbooks.dto.commands import NewVersionCommand
+    from src.app.application.playbooks.dto.playbook_dto import VersionDTO
+    from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRepository
+    from src.app.domain.playbooks.repositories.version_repository import VersionRepository
+    from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
+    from src.app.domain.steps.repositories.step_repository import StepRepository
+    from src.app.domain.users.value_objects.user_id import UserId
+
+
+class MintVersion:
+    def __init__(
+        self,
+        playbooks: PlaybookRepository,
+        versions: VersionRepository,
+        steps: StepRepository,
+        unit_of_work: UnitOfWork,
+    ) -> None:
+        self._playbooks = playbooks
+        self._versions = versions
+        self._steps = steps
+        self._unit_of_work = unit_of_work
+
+    async def execute(
+        self, actor: UserId, playbook_id: PlaybookId, command: NewVersionCommand
+    ) -> VersionDTO:
+        # Canonicalised before the lock is taken: it is pure computation and touches no
+        # database, so doing it under the lock would hold up every other writer for nothing.
+        canonical, version_steps = assemble_steps(command.steps)
+
+        # The lock, and everything that depends on it. Taken playbook-first on every write
+        # path, so the two of them share one lock order and cannot form a cycle.
+        playbook = await self._playbooks.lock(playbook_id)
+        if playbook is None:
+            raise PlaybookNotFoundError
+        assert_can_access(actor, playbook)
+
+        # None means inherit the current default; a value is used here AND becomes the new
+        # default. An explicitly empty context is not None, so it clears rather than inherits.
+        os_target = parse_os_target(command.os_target) if command.os_target else playbook.os_target
+        context = playbook.context if command.context is None else command.context
+
+        current = await self._versions.get_current(playbook_id)
+        if current is not None and current.fingerprint == fingerprint_of(
+            os_target, context, version_steps
+        ):
+            # Before any write, before a version number or an id is allocated, and
+            # deliberately without a commit: the request scope rolls the read-only
+            # transaction back. Refusing beats returning the existing version, which would
+            # leave the client unable to tell a save from nothing-to-save.
+            raise VersionUnchangedError
+
+        candidate = PlaybookVersion.mint(
+            id=VersionId.generate(),
+            playbook_id=playbook_id,
+            version_number=await self._versions.next_version_number(playbook_id),
+            os_target=os_target,
+            context=context,
+            steps=version_steps,
+        )
+        await self._steps.store_all(canonical)
+        await self._versions.add(candidate)
+        playbook.point_at(candidate)
+        await self._playbooks.update(playbook)
+        await self._unit_of_work.commit()
+
+        return version_to_dto(candidate, {step.hash_id: step.document for step in canonical})

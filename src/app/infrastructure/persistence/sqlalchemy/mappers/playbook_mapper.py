@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from src.app.domain.playbooks.entities.playbook import Playbook
 from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
@@ -21,17 +21,6 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 
-def context_to_json(context: StepContext) -> dict[str, Any]:
-    """`None` fields are dropped rather than stored as nulls, so that a context has one
-    spelling in the column - the unchanged-version comparison canonicalises what it reads
-    back, and two spellings of the same absence would make an unchanged save look changed."""
-    return context.model_dump(mode="json", exclude_none=True)
-
-
-def context_from_json(raw: dict[str, Any] | None) -> StepContext:
-    return StepContext.model_validate(raw or {})
-
-
 def playbook_to_domain(model: PlaybookModel) -> Playbook:
     return Playbook(
         id=PlaybookId(model.id),
@@ -39,7 +28,7 @@ def playbook_to_domain(model: PlaybookModel) -> Playbook:
         title=PlaybookTitle(model.title),
         os_target=OsTarget(model.os_target),
         visibility=Visibility(model.visibility),
-        context=context_from_json(model.context),
+        context=StepContext.from_json(model.context),
         current_version_id=VersionId(model.current_version_id),
         created_at=model.created_at,
         updated_at=model.updated_at,
@@ -54,7 +43,7 @@ def playbook_to_model(playbook: Playbook) -> PlaybookModel:
         title=playbook.title.value,
         os_target=playbook.os_target.value,
         visibility=playbook.visibility.value,
-        context=context_to_json(playbook.context),
+        context=playbook.context.to_json(),
         current_version_id=playbook.current_version_id.value,
         created_at=playbook.created_at,
         updated_at=playbook.updated_at,
@@ -70,12 +59,12 @@ def version_to_domain(
         playbook_id=PlaybookId(model.playbook_id),
         version_number=model.version_number,
         os_target=OsTarget(model.os_target),
-        context=context_from_json(model.context),
+        context=StepContext.from_json(model.context),
         steps=tuple(
             VersionStep(
                 index=step.step_index,
                 step_hash=StepHash(step.step_id),
-                context=context_from_json(step.context),
+                context=StepContext.from_json(step.context),
             )
             for step in sorted(steps, key=lambda step: step.step_index)
         ),
@@ -90,7 +79,7 @@ def version_to_model(version: PlaybookVersion) -> PlaybookVersionModel:
         playbook_id=version.playbook_id.value,
         version_number=version.version_number,
         os_target=version.os_target.value,
-        context=context_to_json(version.context),
+        context=version.context.to_json(),
         created_at=version.created_at,
         revoked_at=version.revoked_at,
     )
@@ -102,7 +91,7 @@ def version_steps_to_models(version: PlaybookVersion) -> list[PlaybookVersionSte
             version_id=version.id.value,
             step_index=step.index,
             step_id=step.step_hash.value,
-            context=context_to_json(step.context),
+            context=step.context.to_json(),
         )
         for step in version.steps
     ]

@@ -1,0 +1,158 @@
+"""In-memory doubles for the playbook write paths, so the use-case tests exercise the rules
+rather than SQL. They reproduce only the behaviours the use cases actually rely on: that a
+lock filters soft-deleted rows, and that store_all reports nothing."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from src.app.application.common.ports.unit_of_work import UnitOfWork
+from src.app.domain.playbooks.projections import PlaybookListing, VersionListing
+from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRepository
+from src.app.domain.playbooks.repositories.version_repository import VersionRepository
+from src.app.domain.steps.repositories.step_repository import StepRepository
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from datetime import datetime
+
+    from src.app.domain.playbooks.entities.playbook import Playbook
+    from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
+    from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
+    from src.app.domain.steps.entities.step import Step
+    from src.app.domain.steps.services.step_factory import CanonicalStep
+    from src.app.domain.steps.value_objects.step_hash import StepHash
+    from src.app.domain.users.value_objects.user_id import UserId
+
+
+class FakeUnitOfWork(UnitOfWork):
+    def __init__(self) -> None:
+        self.commits = 0
+
+    async def commit(self) -> None:
+        self.commits += 1
+
+    async def rollback(self) -> None: ...
+
+
+class FakeStepRepository(StepRepository):
+    def __init__(self) -> None:
+        self.stored: dict[str, CanonicalStep] = {}
+
+    async def store_all(self, steps: Sequence[CanonicalStep]) -> None:
+        for step in steps:
+            self.stored.setdefault(step.hash_id.value, step)
+
+    async def get_many(self, hashes: Sequence[StepHash]) -> dict[StepHash, Step]:
+        raise NotImplementedError
+
+
+class FakePlaybookRepository(PlaybookRepository):
+    def __init__(self) -> None:
+        self.rows: dict[str, Playbook] = {}
+        self.versions: dict[str, list[PlaybookVersion]] = {}
+        self.revoked: list[PlaybookId] = []
+        self.updates = 0
+
+    def seed(self, playbook: Playbook, version: PlaybookVersion) -> None:
+        self.rows[str(playbook.id)] = playbook
+        self.versions[str(playbook.id)] = [version]
+
+    async def add(self, playbook: Playbook, version: PlaybookVersion) -> None:
+        self.seed(playbook, version)
+
+    async def get(self, playbook_id: PlaybookId) -> Playbook | None:
+        found = self.rows.get(str(playbook_id))
+        return found if found and found.is_active else None
+
+    async def lock(self, playbook_id: PlaybookId) -> Playbook | None:
+        return await self.get(playbook_id)
+
+    async def list_for_owner(
+        self, user_id: UserId, limit: int, offset: int
+    ) -> tuple[list[PlaybookListing], int]:
+        owned = [row for row in self.rows.values() if row.user_id == user_id and row.is_active]
+        return [
+            PlaybookListing(
+                id=row.id.value,
+                title=row.title.value,
+                default_os_target=row.os_target.value,
+                current_version=VersionListing(
+                    id=row.current_version_id.value,
+                    version_number=1,
+                    os_target=row.os_target.value,
+                    step_count=0,
+                    revoked_at=None,
+                    created_at=row.created_at,
+                ),
+                created_at=row.created_at,
+                updated_at=row.updated_at,
+            )
+            for row in owned[offset : offset + limit]
+        ], len(owned)
+
+    async def update(self, playbook: Playbook) -> None:
+        self.updates += 1
+        self.rows[str(playbook.id)] = playbook
+
+    async def revoke_all_versions(self, playbook_id: PlaybookId, at: datetime) -> int:
+        self.revoked.append(playbook_id)
+        versions = self.versions.get(str(playbook_id), [])
+        for version in versions:
+            version.revoke(at)
+        return len(versions)
+
+    async def reassign_non_private_to(self, from_user: UserId, to_user: UserId) -> int:
+        raise NotImplementedError
+
+    async def delete_private_for_owner(self, user_id: UserId) -> int:
+        raise NotImplementedError
+
+
+class FakeVersionRepository(VersionRepository):
+    def __init__(self, playbooks: FakePlaybookRepository) -> None:
+        self._playbooks = playbooks
+
+    async def add(self, version: PlaybookVersion) -> None:
+        self._playbooks.versions.setdefault(str(version.playbook_id), []).append(version)
+
+    async def get_current(self, playbook_id: PlaybookId) -> PlaybookVersion | None:
+        playbook = self._playbooks.rows.get(str(playbook_id))
+        if playbook is None:
+            return None
+        for version in self._playbooks.versions.get(str(playbook_id), []):
+            if version.id == playbook.current_version_id:
+                return version
+        return None
+
+    async def get_with_playbook(
+        self, version_id: VersionId
+    ) -> tuple[PlaybookVersion, Playbook] | None:
+        for key, versions in self._playbooks.versions.items():
+            playbook = self._playbooks.rows[key]
+            if not playbook.is_active:
+                continue
+            for version in versions:
+                if version.id == version_id:
+                    return version, playbook
+        return None
+
+    async def next_version_number(self, playbook_id: PlaybookId) -> int:
+        versions = self._playbooks.versions.get(str(playbook_id), [])
+        return max((version.version_number for version in versions), default=0) + 1
+
+    async def list_for_playbook(
+        self, playbook_id: PlaybookId, limit: int, offset: int
+    ) -> tuple[list[VersionListing], int]:
+        versions = self._playbooks.versions.get(str(playbook_id), [])
+        return [
+            VersionListing(
+                id=version.id.value,
+                version_number=version.version_number,
+                os_target=version.os_target.value,
+                step_count=len(version.steps),
+                revoked_at=version.revoked_at,
+                created_at=version.created_at,
+            )
+            for version in versions[offset : offset + limit]
+        ], len(versions)

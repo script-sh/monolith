@@ -1,0 +1,39 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from src.app.domain.steps.payloads.context import StepContext
+    from src.app.domain.steps.payloads.modules import StepPayload
+
+
+@dataclass(frozen=True, slots=True)
+class NewStepCommand:
+    payload: StepPayload
+    context: StepContext | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class NewPlaybookCommand:
+    title: str
+    os_target: str
+    steps: Sequence[NewStepCommand]
+    context: StepContext | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class NewVersionCommand:
+    """`None` on os_target or context means INHERIT the playbook's current default; a value
+    means use it for this version and make it the new default.
+
+    The distinction matters and is easy to lose: `"context": null` inherits, while
+    `"context": {}` is an explicit empty context that clears the default. They stay
+    distinguishable because StepContext() is not None.
+    """
+
+    steps: Sequence[NewStepCommand]
+    os_target: str | None = None
+    context: StepContext | None = None

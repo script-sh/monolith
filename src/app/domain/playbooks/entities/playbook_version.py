@@ -6,15 +6,15 @@ from typing import TYPE_CHECKING, Self
 
 from src.app.domain.playbooks.errors.playbook_errors import EmptyVersionError, TooManyStepsError
 from src.app.domain.playbooks.value_objects.identifiers import VersionId
-from src.app.domain.playbooks.value_objects.version_fingerprint import VersionFingerprint
+from src.app.domain.playbooks.value_objects.version_fingerprint import fingerprint_of
 from src.app.domain.shared.entity import Entity
-from src.app.domain.steps.services.canonical_json import canonical_json_bytes
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
     from src.app.domain.playbooks.value_objects.os_target import OsTarget
+    from src.app.domain.playbooks.value_objects.version_fingerprint import VersionFingerprint
     from src.app.domain.playbooks.value_objects.version_step import VersionStep
     from src.app.domain.steps.payloads.context import StepContext
 
@@ -81,14 +81,7 @@ class PlaybookVersion(Entity[VersionId]):
 
     @property
     def fingerprint(self) -> VersionFingerprint:
-        return VersionFingerprint(
-            os_target=self.os_target,
-            context=canonical_json_bytes(self.context.model_dump(mode="json")),
-            steps=tuple(
-                (step.step_hash.value, canonical_json_bytes(step.context.model_dump(mode="json")))
-                for step in self.steps
-            ),
-        )
+        return fingerprint_of(self.os_target, self.context, self.steps)
 
     @property
     def is_revoked(self) -> bool:

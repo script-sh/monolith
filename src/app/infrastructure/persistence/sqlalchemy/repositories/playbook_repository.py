@@ -8,7 +8,6 @@ from src.app.domain.playbooks.projections import PlaybookListing, VersionListing
 from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRepository
 from src.app.domain.playbooks.value_objects.os_target import Visibility
 from src.app.infrastructure.persistence.sqlalchemy.mappers.playbook_mapper import (
-    context_to_json,
     playbook_to_domain,
     playbook_to_model,
     version_steps_to_models,
@@ -141,7 +140,7 @@ class SqlAlchemyPlaybookRepository(PlaybookRepository):
             .values(
                 title=playbook.title.value,
                 os_target=playbook.os_target.value,
-                context=context_to_json(playbook.context),
+                context=playbook.context.to_json(),
                 current_version_id=playbook.current_version_id.value,
                 updated_at=playbook.updated_at,
                 deleted_at=playbook.deleted_at,

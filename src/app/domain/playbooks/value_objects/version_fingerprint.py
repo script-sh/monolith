@@ -4,9 +4,14 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from src.app.domain.shared.value_object import ValueObject
+from src.app.domain.steps.services.canonical_json import canonical_json_bytes
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from src.app.domain.playbooks.value_objects.os_target import OsTarget
+    from src.app.domain.playbooks.value_objects.version_step import VersionStep
+    from src.app.domain.steps.payloads.context import StepContext
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,3 +30,22 @@ class VersionFingerprint(ValueObject):
     os_target: OsTarget
     context: bytes
     steps: tuple[tuple[str, bytes], ...]
+
+
+def fingerprint_of(
+    os_target: OsTarget, context: StepContext, steps: Sequence[VersionStep]
+) -> VersionFingerprint:
+    """One definition, reachable before a version exists.
+
+    The mint path has to decide whether a save changed anything BEFORE allocating a version
+    number and an id for it, and the entity property has to answer the same question for a
+    version already minted. Two implementations of "what makes a version distinct" is exactly
+    how a later edit ends up applying to only one of them.
+    """
+    return VersionFingerprint(
+        os_target=os_target,
+        context=canonical_json_bytes(context.to_json()),
+        steps=tuple(
+            (step.step_hash.value, canonical_json_bytes(step.context.to_json())) for step in steps
+        ),
+    )
