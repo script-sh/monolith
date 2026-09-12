@@ -1,4 +1,5 @@
 from src.app.core.errors.base import (
+    AppError,
     ConflictError,
     NotFoundError,
     UnauthorizedError,
@@ -128,3 +129,18 @@ class SessionNotFoundError(NotFoundError):
 
     def __init__(self) -> None:
         super().__init__("No such session.")
+
+
+class GhostAccountMissingError(AppError):
+    """The account a departing user's playbooks are reassigned to is not in the table.
+
+    Raised before the purge sweep touches anything. Continuing without it would delete the
+    accounts whose content the reassignment exists to preserve, which is the one outcome this
+    job must never produce - so it stops, loudly, and leaves the data alone.
+    """
+
+    def __init__(self, username: str) -> None:
+        super().__init__(
+            f"The system account {username!r} is missing; refusing to purge anything. "
+            "It is seeded by a migration - check that migrations have run."
+        )

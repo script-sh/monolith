@@ -201,11 +201,19 @@ class RequestProvider(Provider):
     def purge_accounts(
         self,
         users: UserRepository,
+        playbooks: PlaybookRepository,
         lock: AdvisoryLock,
         settings: Settings,
         unit_of_work: UnitOfWork,
     ) -> PurgeAccounts:
-        return PurgeAccounts(users, lock, unit_of_work, settings.token_ttls.grace_period_days)
+        return PurgeAccounts(
+            users,
+            playbooks,
+            lock,
+            unit_of_work,
+            settings.token_ttls.grace_period_days,
+            settings.token_ttls.ghost_username,
+        )
 
     @provide
     def prune_tokens(
