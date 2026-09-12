@@ -9,6 +9,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from pydantic import SecretStr
+from sqlalchemy import text
 from testcontainers.postgres import PostgresContainer
 from testcontainers.redis import RedisContainer
 
@@ -16,6 +17,8 @@ from src.app.core.config.settings import DatabaseSettings, RedisSettings, Settin
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+
+    from sqlalchemy import Connection
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TEST_SECRET = SecretStr("t" * 32)
@@ -77,3 +80,29 @@ def migrated_url(postgres_url: str) -> str:
 def redis_endpoint() -> Iterator[tuple[str, int]]:
     with RedisContainer("redis:8-alpine") as container:
         yield container.get_container_host_ip(), int(container.get_exposed_port(6379))
+
+
+GHOST_USERNAME = "ghost"
+GHOST_EMAIL = "ghost@ghost.invalid"
+
+
+def seed_system_rows(connection: Connection) -> None:
+    """Restores what a TRUNCATE of `users` destroys.
+
+    The migration seeds a ghost account that departing users' playbooks are reassigned to,
+    and every fixture that truncates `users RESTART IDENTITY CASCADE` deletes it. Without it
+    the purge job aborts by design, so a fixture that forgets this turns every purge test
+    into a failure with no obvious connection to the truncate that caused it.
+
+    It is inserted rather than preserved, and looked up by username rather than id, because
+    RESTART IDENTITY means the ghost's id differs between one test and the next.
+    """
+    connection.execute(
+        text(
+            "INSERT INTO users (email, username, password_hash, email_verified_at, "
+            "username_claimed_at, confusable_skeleton, created_at, updated_at, deleted_at) "
+            "VALUES (:email, :username, NULL, NULL, now(), :username, now(), now(), NULL) "
+            "ON CONFLICT DO NOTHING"
+        ),
+        {"email": GHOST_EMAIL, "username": GHOST_USERNAME},
+    )

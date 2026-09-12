@@ -20,7 +20,7 @@ from src.app.domain.users.repositories.user_repository import UserRepository
 from src.app.domain.users.value_objects.email import Email
 from src.app.domain.users.value_objects.token_jti import TokenJti
 from src.app.domain.users.value_objects.username import Username
-from tests.conftest import settings_for
+from tests.conftest import seed_system_rows, settings_for
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -40,6 +40,7 @@ async def container(migrated_url: str) -> AsyncIterator[AsyncContainer]:
             connection.execute(
                 text("TRUNCATE refresh_tokens, retired_usernames, users RESTART IDENTITY CASCADE")
             )
+            seed_system_rows(connection)
     finally:
         engine.dispose()
 
@@ -100,7 +101,16 @@ async def test_the_cascade_takes_the_tokens_with_it(container: AsyncContainer) -
             __import__("sqlalchemy.ext.asyncio", fromlist=["AsyncSession"]).AsyncSession
         )
         assert await session.scalar(text("SELECT count(*) FROM refresh_tokens")) == 0
-        assert await session.scalar(text("SELECT count(*) FROM users")) == 0
+        # Excluding the ghost, which is seeded by the migration, never soft-deleted and
+        # therefore never purgeable. Asserting a bare count of 1 would encode how many
+        # system rows happen to exist today and get "corrected" back the moment a second
+        # one appears.
+        assert (
+            await session.scalar(
+                text("SELECT count(*) FROM users WHERE username IS DISTINCT FROM 'ghost'")
+            )
+            == 0
+        )
 
 
 async def test_the_handle_is_retired_and_cannot_be_taken_again(

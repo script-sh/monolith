@@ -6,6 +6,8 @@ import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from tests.conftest import seed_system_rows
+
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Iterator
 
@@ -27,7 +29,10 @@ def engine(migrated_url: str) -> Iterator[Engine]:
 async def session(migrated_url: str, engine: Engine) -> AsyncIterator[AsyncSession]:
     """Truncates first so each test starts empty, and identities restart predictably."""
     with engine.begin() as connection:
+        # CASCADE reaches playbooks through their user_id, so this clears the whole graph -
+        # and takes the migration-seeded ghost with it, which has to go back.
         connection.execute(text("TRUNCATE refresh_tokens, users RESTART IDENTITY CASCADE"))
+        seed_system_rows(connection)
 
     async_engine = create_async_engine(migrated_url)
     factory = async_sessionmaker(async_engine, expire_on_commit=False)

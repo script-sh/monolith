@@ -91,12 +91,16 @@ class TestUniqueness:
 
         assert second.status_code == 409
 
-    @pytest.mark.parametrize("reserved", ["admin", "api", "pull", "me", "docs", "ghost"])
+    @pytest.mark.parametrize("reserved", ["admin", "api", "pull", "docs", "ghost"])
     async def test_a_reserved_handle_is_refused_as_a_conflict(
         self, client: httpx.AsyncClient, reserved: str
     ) -> None:
         """409, not 422: a reserved handle is unavailable, not malformed, and a form that
-        branches on the field rather than the status sees no difference."""
+        branches on the field rather than the status sees no difference.
+
+        `me` and `u` are reserved as route names but too short to be handles, so the shape
+        rule refuses them first and they answer 422 - which is why they are not listed here.
+        """
         response = await register(client, username=reserved)
 
         assert response.status_code == 409
