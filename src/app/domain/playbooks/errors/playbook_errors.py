@@ -1,0 +1,71 @@
+from src.app.core.errors.base import ConflictError, NotFoundError, ValidationError
+
+
+class PlaybookNotFoundError(NotFoundError):
+    code = "playbook_not_found"
+
+    def __init__(self) -> None:
+        super().__init__("No such playbook.")
+
+
+class VersionNotFoundError(NotFoundError):
+    code = "version_not_found"
+
+    def __init__(self) -> None:
+        super().__init__("No such version.")
+
+
+class VersionUnchangedError(ConflictError):
+    """Refusing beats minting an empty history entry from a double-clicked save, and beats
+    returning the existing version, which would leave the client unable to tell a save from
+    nothing-to-save."""
+
+    code = "version_unchanged"
+
+    def __init__(self) -> None:
+        super().__init__("This version is identical to the current one.")
+
+
+class EmptyVersionError(ValidationError):
+    code = "empty_version"
+    field = "steps"
+
+    def __init__(self) -> None:
+        super().__init__("A version must contain at least one step.")
+
+
+class TooManyStepsError(ValidationError):
+    code = "too_many_steps"
+    field = "steps"
+
+    def __init__(self, limit: int) -> None:
+        super().__init__(f"A version may contain at most {limit} steps.")
+
+
+class StepPayloadTooLargeError(ValidationError):
+    code = "step_payload_too_large"
+    field = "steps"
+
+    def __init__(self, limit: int) -> None:
+        super().__init__(f"A step payload may not exceed {limit} bytes once canonicalised.")
+
+
+class InvalidOsTargetError(ValidationError):
+    code = "invalid_os_target"
+    field = "os_target"
+
+
+class InvalidPlaybookTitleError(ValidationError):
+    code = "invalid_playbook_title"
+    field = "title"
+
+
+class ConfirmationMismatchError(ValidationError):
+    """Deleting revokes every version of the playbook, so the pull URLs die permanently and
+    there is no undo. Typing the title back is the cheapest proof that was intended."""
+
+    code = "confirmation_mismatch"
+    field = "confirm_title"
+
+    def __init__(self) -> None:
+        super().__init__("The confirmation does not match the playbook title.")

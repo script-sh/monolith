@@ -1,0 +1,86 @@
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from datetime import datetime
+
+    from src.app.domain.playbooks.entities.playbook import Playbook
+    from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
+    from src.app.domain.playbooks.projections import PlaybookListing
+    from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
+    from src.app.domain.users.value_objects.user_id import UserId
+
+
+class PlaybookRepository(ABC):
+    """Reads exclude soft-deleted playbooks, except where a docstring says otherwise."""
+
+    @abstractmethod
+    async def add(self, playbook: Playbook, version: PlaybookVersion) -> None:
+        """Both rows in one call, because a playbook with zero versions never exists and the
+        foreign key between them is deferred to COMMIT. The insert order is a correctness
+        requirement, so it is not the caller's to get wrong."""
+
+    @abstractmethod
+    async def get(self, playbook_id: PlaybookId) -> Playbook | None: ...
+
+    @abstractmethod
+    async def lock(self, playbook_id: PlaybookId) -> Playbook | None:
+        """SELECT ... FOR UPDATE: the aggregate's concurrency boundary.
+
+        It does four things at once, which is why minting takes it before anything else: it
+        serialises mints on one playbook, makes max(version_number)+1 correct, closes the
+        window between reading the current version and deciding the save changed nothing, and
+        stops a mint from slipping past a concurrent soft-delete and leaving an unrevoked
+        version behind.
+        """
+
+    @abstractmethod
+    async def list_for_owner(
+        self, user_id: UserId, limit: int, offset: int
+    ) -> tuple[list[PlaybookListing], int]:
+        """The page and the total in one call. Scoping by owner here is a filter on a
+        listing, not an access decision - those go through the policy function."""
+
+    @abstractmethod
+    async def update(self, playbook: Playbook) -> None:
+        """Writes the mutable columns. A repository returns a detached entity, so mutating it
+        otherwise has no effect at all. Does not write visibility, which nothing in this
+        slice changes."""
+
+    @abstractmethod
+    async def revoke_all_versions(self, playbook_id: PlaybookId, at: datetime) -> int:
+        """Conditional UPDATE ... WHERE revoked_at IS NULL, returning the count. Conditional
+        rather than blanket so an already-revoked version keeps the timestamp that says when
+        its link actually died."""
+
+    # The purge partition. These two must between them cover EVERY row belonging to the
+    # user, or hard-deleting them raises on the NO ACTION foreign key - and because the purge
+    # commits per batch, the exception leaves the sweep re-reading the same batch and failing
+    # again on every subsequent run, for every user, on the account-erasure path.
+    @abstractmethod
+    async def reassign_non_private_to(self, from_user: UserId, to_user: UserId) -> int:
+        """WHERE user_id = :from_user AND visibility <> 'private'.
+
+        Deliberately the COMPLEMENT rather than `= 'public'`, so this and the method below
+        are total for any value the column can ever hold - not only the two the CHECK
+        constraint admits. Soft-deleted playbooks are included: the account is going, so
+        every one of its rows has to be settled one way or the other.
+
+        The complement sits on this side rather than on the deletion side because an
+        unrecognised value is not evidence that a row is private, and preserving content is
+        what this reassignment is for. If the CHECK were ever dropped, a stray value would
+        then be preserved on the ghost rather than destroyed.
+        """
+
+    @abstractmethod
+    async def delete_private_for_owner(self, user_id: UserId) -> int:
+        """WHERE user_id = :user_id AND visibility = 'private' - an exact match, because this
+        one destroys data and destruction must require a positive determination.
+
+        A private playbook's title and context are the departing owner's own words and no
+        third party can pull a private link, so there is nothing to preserve and something to
+        erase. Versions and assembly rows cascade with it; CAS steps do not, because they are
+        global and hold no personal data.
+        """
