@@ -91,13 +91,18 @@ class TestUniqueness:
 
         assert second.status_code == 409
 
-    @pytest.mark.parametrize("reserved", ["admin", "api", "pull", "me", "docs"])
-    async def test_a_reserved_handle_is_refused(
+    @pytest.mark.parametrize("reserved", ["admin", "api", "pull", "me", "docs", "ghost"])
+    async def test_a_reserved_handle_is_refused_as_a_conflict(
         self, client: httpx.AsyncClient, reserved: str
     ) -> None:
+        """409, not 422: a reserved handle is unavailable, not malformed, and a form that
+        branches on the field rather than the status sees no difference."""
         response = await register(client, username=reserved)
 
-        assert response.status_code == 422
+        assert response.status_code == 409
+        body = response.json()["error"]
+        assert body["code"] == "username_reserved"
+        assert [field["field"] for field in body["fields"]] == ["username"]
 
     async def test_registration_requires_a_handle(self, client: httpx.AsyncClient) -> None:
         response = await client.post(

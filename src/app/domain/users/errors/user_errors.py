@@ -100,6 +100,20 @@ class UsernameRetiredError(ConflictError):
         super().__init__("This username is no longer available.")
 
 
+class UsernameReservedError(ConflictError):
+    """Availability, not shape: the handle is well-formed, the platform just keeps it.
+
+    A shape rule would be checked on the way out of the database as well as on the way in,
+    so reserving a handle somebody already holds would make their row unreadable.
+    """
+
+    code = "username_reserved"
+    field = "username"
+
+    def __init__(self) -> None:
+        super().__init__("This username is reserved.")
+
+
 class InvalidReactivationTokenError(UnauthorizedError):
     code = "invalid_reactivation_token"
 

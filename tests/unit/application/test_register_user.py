@@ -10,6 +10,7 @@ from src.app.domain.users.errors.user_errors import (
     InvalidEmailError,
     InvalidUsernameError,
     UsernameAlreadyTakenError,
+    UsernameReservedError,
     WeakPasswordError,
 )
 from src.app.domain.users.value_objects.email import Email
@@ -175,13 +176,24 @@ class TestRejectedInput:
         assert users.rows == []
         assert unit_of_work.commits == 0
 
-    @pytest.mark.parametrize("username", ["", "   ", "12345", "a--b", "-ab", "admin", "pull"])
-    async def test_an_unusable_username_is_refused(
+    @pytest.mark.parametrize("username", ["", "   ", "12345", "a--b", "-ab"])
+    async def test_a_malformed_username_is_refused(
         self, register: RegisterUser, users: FakeUserRepository, username: str
     ) -> None:
         """The handle is mandatory now, so there is no "absent" to fall back to: an empty,
-        all-digit, malformed or reserved one has to be rejected outright."""
+        all-digit or malformed one has to be rejected outright."""
         with pytest.raises(InvalidUsernameError):
+            await register.execute("user@example.com", PASSWORD, username=username)
+
+        assert users.rows == []
+
+    @pytest.mark.parametrize("username", ["admin", "pull", "ghost", "shell"])
+    async def test_a_reserved_username_is_refused_as_unavailable(
+        self, register: RegisterUser, users: FakeUserRepository, username: str
+    ) -> None:
+        """A different answer from a malformed one, on purpose: the handle is well-formed and
+        simply kept by the platform, which is the same kind of answer as taken or retired."""
+        with pytest.raises(UsernameReservedError):
             await register.execute("user@example.com", PASSWORD, username=username)
 
         assert users.rows == []

@@ -20,6 +20,8 @@ _CONFUSABLES: Final = str.maketrans({"0": "o", "1": "l", "i": "l", "5": "s", "2"
 
 # Protects both `/u/<name>` and every current or plausible root and API route. A handle
 # colliding with one would be unreachable, and the collision is only discoverable later.
+# `ghost` is the account a departing user's playbooks are reassigned to, and `shell` is the
+# product's own name; both were claimable by anyone until this list grew.
 RESERVED_USERNAMES: Final = frozenset(
     {
         "about",
@@ -39,6 +41,7 @@ RESERVED_USERNAMES: Final = frozenset(
         "docs",
         "edit",
         "explore",
+        "ghost",
         "favicon",
         "feed",
         "forbidden",
@@ -79,6 +82,7 @@ RESERVED_USERNAMES: Final = frozenset(
         "security",
         "self",
         "settings",
+        "shell",
         "signin",
         "signup",
         "sitemap",
@@ -95,6 +99,8 @@ RESERVED_USERNAMES: Final = frozenset(
         "undefined",
         "user",
         "users",
+        "version",
+        "versions",
         "u",
         "webhook",
         "webhooks",
@@ -124,9 +130,15 @@ class Username(ValueObject):
             raise InvalidUsernameError(
                 "A username may not be only digits, which would be mistaken for an id."
             )
-        if normalized in RESERVED_USERNAMES:
-            raise InvalidUsernameError("This username is reserved.")
         object.__setattr__(self, "value", normalized)
+
+    @property
+    def is_reserved(self) -> bool:
+        """Deliberately not enforced here. A reserved handle is well-formed, so refusing to
+        construct one would make an existing holder's row unreadable the day its name is added
+        to the list - and the list grows with every new top-level route. `UsernamePolicy` is
+        where availability is judged."""
+        return self.value in RESERVED_USERNAMES
 
     @property
     def skeleton(self) -> str:
