@@ -424,10 +424,34 @@ the running stack; the ones marked *observed* were reproduced with `curl`.
 | C-8 | Refresh throttling fails **open**; login, register, check-email and the mail endpoints fail **closed** (`auth_throttle.py:116` vs `:67,78,91,104`) | The 503 copy promises that an existing session survives a Redis outage |
 | C-9 | `GET /auth/session` is non-rotating and always 200 (*observed*) | The entire client session model rests on this. If it ever rotated, every cold load would burn a rotation and re-open B-01 |
 | C-10 | One-time tokens are `secrets.token_urlsafe(32)` — 43 url-safe base64 chars (*observed*) | The client pre-validates that alphabet, so a change of issuer would render valid links invalid **with no request ever sent** — the hardest possible failure to diagnose |
-| C-11 | `RegisterRequest.email` is `EmailStr`; `LoginRequest` and `EmailSubmission` are bare `str` | Signup accepts addresses register refuses; the rejection arrives as an untranslated pydantic `value_error` |
+| C-11 | `RegisterRequest.email` is `EmailStr`; `LoginRequest` and `EmailSubmission` are bare `str` | Signup accepts addresses register refuses; the rejection arrives as an untranslated pydantic `value_error`. **Sharpened 2026-10-03, observed:** `check-email` answers `{exists:false}` for `probe@example.test` while `register` answers 422 `value_error` — "The part after the @-sign is a special-use or reserved name". `email-validator` rejects every reserved domain (`.test`, `.invalid`, `.localhost`, `example.com`), which is why the frontend E2E harness had to move off `@example.test`. The client has no key for `value_error`, so its fallback renders "Enter a valid email address (70 characters maximum)" — factually wrong twice over for an address that is valid and 30 characters long |
 | C-12 | Password bounds are enforced **twice in different units**: 8–72 **bytes** in the value object (`password.py:6-7`), 8–72 **characters** in the request schemas (`user_schemas.py:12-19`, `auth_schemas.py:38,43`) | `пароль1` — 7 characters, 13 bytes — passes a byte-only client rule and is rejected with an English pydantic string (*observed*). The client now checks both units |
 | C-13 | **Four coupled facts behind one behaviour.** (a) `ROTATION_GRACE = 10s` (`refresh_session.py:29`); (b) mass revocation is gated on `revoked_reason is ROTATED` at `:77`, and `ROTATED` is written in exactly one place, `:57` — every other revocation path writes `LOGOUT`; (c) `revoked_at` is `func.now()` (`refresh_token_repository.py:47`), PostgreSQL's *transaction* timestamp, compared against the API process's clock at `:79`; (d) `check_refresh` runs at `:54`, **before** the rotation at `:57` | The client's retry window is an inequality derived from all four. Shrinking the grace, widening the precondition to any revocation reason, switching to `statement_timestamp()`, moving the database off-host, or moving the throttle after the rotation each silently invalidate it |
 | C-14 | `check-email` reports a deactivated address as `exists: true` (`check_email.py:26-28`) while `GET /users/{username}` 404s immediately | Together these are a deactivation oracle. A backend property the frontend neither creates nor can fix |
+
+---
+
+## Playbook-surface findings (added 2026-10-03)
+
+Raised while specifying and building the web client's playbook stage against
+`feature/playbooks-cas`. Each was verified against `monolith/src/` or against
+`docs/openapi.json`; none is a blocker for the frontend, which ships with the
+workaround named in the last column.
+
+| # | What | Why it matters to the client | Ask |
+|---|---|---|---|
+| P-1 | **No author on any playbook response** (`PlaybookSummaryResponse`, `PlaybookResponse`) | Correct today — the list is owner-only — but a public catalogue needs a byline and there is nowhere to read one from | Add the owner's `username` to both responses when the catalogue lands |
+| P-2 | **`POST /playbooks/{id}/versions` carries no optimistic-concurrency token** (`mint_version.py:49-67`) | **The only way a user can silently lose published work.** Two sessions editing one playbook both mint, and the second overwrites the first's base with no conflict reported. The client refetches immediately before every mint, which narrows the window from the lifetime of an open page to one round trip — it cannot close it | Accept an optional `base_version_id` and answer `409 version_conflict` when it is not the current version |
+| P-3 | **`step_payload_too_large` names `steps` with no index** (`playbook_errors.py:45-47`) | With up to 256 steps the user is told one of them is too large once stored, and cannot be told which. The client deliberately guesses at none | Raise it with `field = f"steps.{index}"` |
+| P-4 | **The 1 MiB body cap is prose only** (`FRONTEND_INTEGRATION.md:269`) | The client pre-flights the request body against a hand-transcribed constant. If the cap moves, nothing fails at build time on either side — the user just gets a 413 the client promised would not happen | Expose it, in `openapi.json` or in a documented constant |
+| P-5 | **`hash_id` is not unique within a version**, while the doc calls it "a stable list key" | Both cannot hold: two identical steps are one stored action and share a hash, which is the whole point of the CAS. A client using it as a React key would collide | Doc fix — stable but **not unique**. No code change |
+| P-6 | **`os_target` is an open `string` in the schema** | The client's three-value union is a hand transcription. A fourth target would render as unknown with no build failure anywhere | Declare the enum in the schema |
+| P-7 | **`revoked_at` is unreachable over HTTP** (`read_playbooks.py:124-126`) | Within a reachable playbook it is always null, so the client renders a branch that cannot be exercised | None. Recorded so the dead branch is not mistaken for a defect |
+| P-8 | Type generation was to land "before the playbook API" and did not (B-14) | Nine response and four request types are transcribed by hand in `features/playbooks/api/types.ts` | Frontend-side; tracked on `chore/openapi-types` |
+
+**The one to act on is P-2.** Every other row costs copy, a doc line or a dead
+branch. P-2 costs a user their work, silently, and no amount of client-side care
+closes it.
 
 ---
 
@@ -443,3 +467,9 @@ Only what is still open. Everything else is ✅ above.
 | C-4 | A distinct error code for "wrong current password" | Removes one round trip per wrong password and one factually wrong message |
 | C-2 | `expose_headers` for `Retry-After` and `X-Request-ID` | Lets a throttled user see how long to wait, and ties a dev bug report to a log line |
 | C-12 | Align the password bounds on one unit | Two units means one of them produces an untranslatable error |
+| **P-2** | **An optimistic-concurrency token on the mint** | The only remaining way a user can silently lose published work. The client's pre-publish refetch narrows the window to one round trip and cannot close it |
+| P-3 | Name the offending step in `step_payload_too_large` | With 256 steps the user cannot be told which one is too large |
+| P-4 | Expose the 1 MiB body cap | The client pre-flights against a transcribed constant; moving the cap breaks nothing loudly |
+| P-6 | Declare `os_target` as an enum | The client's union is a hand transcription |
+| P-1 | The owner's `username` on playbook responses | A public catalogue needs a byline with nowhere to read it from |
+| P-5 | Doc fix: `hash_id` is stable but **not** unique within a version | The current wording invites a client to use it as a list key, where it collides |
