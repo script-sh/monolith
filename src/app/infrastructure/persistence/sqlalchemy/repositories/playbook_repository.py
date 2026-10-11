@@ -99,7 +99,7 @@ class SqlAlchemyPlaybookRepository(PlaybookRepository):
                 PlaybookModel.user_id == user_id.value,
                 PlaybookModel.deleted_at.is_(None),
             )
-            .order_by(PlaybookModel.created_at.desc(), PlaybookModel.id.desc())
+            .order_by(PlaybookModel.updated_at.desc(), PlaybookModel.id.desc())
             .limit(limit)
             .offset(offset)
         )

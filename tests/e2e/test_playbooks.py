@@ -183,6 +183,24 @@ class TestSomebodyElses:
 
         assert listed.json() == {"items": [], "total": 0, "limit": 20, "offset": 0}
 
+    async def test_the_listing_is_headed_by_what_was_touched_last(
+        self, client: httpx.AsyncClient
+    ) -> None:
+        """The only timestamp a row renders is updated_at, so the order has to agree with it:
+        ordered by creation, a playbook edited today sits below one untouched for months."""
+        headers = await sign_in(client)
+        older = (await create(client, headers, title="Older")).json()["id"]
+        await create(client, headers, title="Newer")
+
+        renamed = await client.patch(
+            f"{PLAYBOOKS}/{older}", headers=headers, json={"title": "Older, edited"}
+        )
+        assert renamed.status_code == 200
+
+        listed = await client.get(PLAYBOOKS, headers=headers)
+
+        assert [item["title"] for item in listed.json()["items"]] == ["Older, edited", "Newer"]
+
 
 class TestBoundaries:
     async def test_the_step_ceiling_is_inclusive(self, client: httpx.AsyncClient) -> None:
