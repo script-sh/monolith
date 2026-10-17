@@ -29,6 +29,7 @@ from src.app.application.common.ports.token_service import TokenService
 from src.app.application.common.ports.unit_of_work import UnitOfWork
 from src.app.application.jobs.prune_tokens import PruneRefreshTokens
 from src.app.application.jobs.purge_accounts import PurgeAccounts
+from src.app.application.playbooks.services.gate import PublishGate
 from src.app.application.playbooks.use_cases.create_playbook import CreatePlaybook
 from src.app.application.playbooks.use_cases.edit_playbook import DeletePlaybook, RenamePlaybook
 from src.app.application.playbooks.use_cases.mint_version import MintVersion
@@ -67,6 +68,9 @@ from src.app.application.users.use_cases.verify_email import (
     RequestEmailVerification,
 )
 from src.app.core.config.settings import Settings
+from src.app.domain.playbooks.repositories.compiled_script_repository import (
+    CompiledScriptRepository,
+)
 from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRepository
 from src.app.domain.playbooks.repositories.version_repository import VersionRepository
 from src.app.domain.steps.repositories.step_repository import StepRepository
@@ -79,6 +83,9 @@ from src.app.infrastructure.cache.redis_token_denylist import RedisTokenDenylist
 from src.app.infrastructure.email.console_email_sender import ConsoleEmailSender
 from src.app.infrastructure.email.smtp_email_sender import SmtpEmailSender
 from src.app.infrastructure.persistence.sqlalchemy.advisory_lock import PostgresAdvisoryLock
+from src.app.infrastructure.persistence.sqlalchemy.repositories.compiled_script_repository import (
+    SqlAlchemyCompiledScriptRepository,
+)
 from src.app.infrastructure.persistence.sqlalchemy.repositories.playbook_repository import (
     SqlAlchemyPlaybookRepository,
 )
@@ -200,6 +207,14 @@ class RequestProvider(Provider):
     ) -> AsyncIterator[AsyncSession]:
         async with session_factory() as opened:
             yield opened
+
+    @provide
+    def compiled_scripts(self, session: AsyncSession) -> CompiledScriptRepository:
+        return SqlAlchemyCompiledScriptRepository(session)
+
+    @provide
+    def publish_gate(self, checker: ScriptChecker) -> PublishGate:
+        return PublishGate(checker)
 
     @provide
     def advisory_lock(self, session: AsyncSession) -> AdvisoryLock:
@@ -416,9 +431,11 @@ class RequestProvider(Provider):
         self,
         playbooks: PlaybookRepository,
         steps: StepRepository,
+        compiled: CompiledScriptRepository,
+        gate: PublishGate,
         unit_of_work: UnitOfWork,
     ) -> CreatePlaybook:
-        return CreatePlaybook(playbooks, steps, unit_of_work)
+        return CreatePlaybook(playbooks, steps, compiled, gate, unit_of_work)
 
     @provide
     def mint_version(
@@ -426,9 +443,11 @@ class RequestProvider(Provider):
         playbooks: PlaybookRepository,
         versions: VersionRepository,
         steps: StepRepository,
+        compiled: CompiledScriptRepository,
+        gate: PublishGate,
         unit_of_work: UnitOfWork,
     ) -> MintVersion:
-        return MintVersion(playbooks, versions, steps, unit_of_work)
+        return MintVersion(playbooks, versions, steps, compiled, gate, unit_of_work)
 
     @provide
     def list_playbooks(self, playbooks: PlaybookRepository) -> ListPlaybooks:

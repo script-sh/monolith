@@ -45,8 +45,9 @@ core/ = config, di, errors, logging, types
 - `infrastructure/` — adapters: `persistence/sqlalchemy` (models, mappers, repositories, unit_of_work), `security`, `cache`, `email`, `messaging`.
 - `presentation/api/v1/` — routers, schemas, dependencies, error handlers.
 
-**Identity**, **CAS/Steps** and **Playbooks** are built. Generation, Validation,
-Compilation and Delivery are not — there is no compiler and no `/pull`.
+**Identity**, **CAS/Steps**, **Playbooks**, the **compiler** and the **blocking gate**
+are built. Generation and Delivery are not — there is no `/pull` yet, which is what
+keeps a stored version unexecutable.
 
 **Keep the DDD ceremony proportional.** Playbooks/Steps have real invariants and
 deserve it; don't gold-plate trivial CRUD. Domain events are optional for MVP —
@@ -164,7 +165,12 @@ Identity is complete. The **CAS + playbook versioning spine** is built: typed st
 payloads, the canonical normalizer/hasher, content-addressed `steps`, immutable
 `playbook_versions`, and an owner-facing HTTP API over hand-authored IR.
 
-**Not built:** AI generation, the compiler backends, the blocking deterministic
-validation gate, and `/pull`. Note the ordering constraint — **`/pull` may not ship
-before the gate**, or versions minted now become executable having never been checked.
+The **compiler** (`domain/compiler/`) and the **blocking gate**
+(`application/playbooks/services/gate.py`) are built, specified by `docs/PIPELINE_SPEC.md`.
+A publish now compiles, checks and stores the script it will serve; a version with no
+`compiled_scripts` row is one the gate never passed.
+
+**Not built:** AI generation and `/pull`. The ordering constraint still binds — **`/pull`
+may not ship before the gate** — and is now satisfied by construction rather than by the
+endpoint's absence: there is nothing to serve for a version that has no stored script.
 The MVP build-out follows `DESIGN.md` §5–§8.

@@ -25,6 +25,7 @@ from src.app.application.playbooks.use_cases.mint_version import MintVersion
 from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
 from src.app.domain.steps.payloads.modules import PackagePayload
 from src.app.domain.users.value_objects.user_id import UserId
+from tests._doubles import InMemoryCompiledScripts, stub_gate
 from tests.unit.application.playbook_fakes import (
     FakePlaybookRepository,
     FakeStepRepository,
@@ -62,9 +63,9 @@ async def world() -> tuple[
     versions = FakeVersionRepository(playbooks)
     steps = FakeStepRepository()
     unit_of_work = FakeUnitOfWork()
-    created = await CreatePlaybook(playbooks, steps, unit_of_work).execute(
-        OWNER, NewPlaybookCommand(title="Nginx", os_target="ubuntu", steps=[_step("nginx")])
-    )
+    created = await CreatePlaybook(
+        playbooks, steps, InMemoryCompiledScripts(), stub_gate(), unit_of_work
+    ).execute(OWNER, NewPlaybookCommand(title="Nginx", os_target="ubuntu", steps=[_step("nginx")]))
     playbooks.locked.clear()
     playbooks.read_unlocked.clear()
     return playbooks, versions, steps, unit_of_work, PlaybookId(created.summary.id)
@@ -77,9 +78,9 @@ async def test_minting_takes_the_row_lock(
 ) -> None:
     playbooks, versions, steps, unit_of_work, playbook_id = world
 
-    await MintVersion(playbooks, versions, steps, unit_of_work).execute(
-        OWNER, playbook_id, NewVersionCommand(steps=[_step("curl")])
-    )
+    await MintVersion(
+        playbooks, versions, steps, InMemoryCompiledScripts(), stub_gate(), unit_of_work
+    ).execute(OWNER, playbook_id, NewVersionCommand(steps=[_step("curl")]))
 
     assert playbooks.locked == [str(playbook_id)]
     assert playbooks.read_unlocked == []

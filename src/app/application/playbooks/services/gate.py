@@ -15,6 +15,7 @@ import re
 from typing import TYPE_CHECKING, Final
 
 import bashlex
+from pydantic import TypeAdapter
 
 from src.app.application.common.ports.script_checker import (
     ScriptChecker,
@@ -22,7 +23,8 @@ from src.app.application.common.ports.script_checker import (
     ScriptFinding,
 )
 from src.app.core.errors.base import FieldError
-from src.app.domain.compiler import compile_version, step_fragment
+from src.app.domain.compiler import COMPILER_VERSION, compile_version, step_fragment
+from src.app.domain.playbooks.entities.compiled_script import CompiledScript
 from src.app.domain.playbooks.errors.gate_errors import GateFailedError, GateUnavailableError
 from src.app.domain.playbooks.value_objects.os_target import OsTarget
 from src.app.domain.steps.allowlist import ALLOWED_BINARIES, ALLOWLIST_VERSION
@@ -30,15 +32,17 @@ from src.app.domain.steps.payloads.modules import (
     CommandPayload,
     PackagePayload,
     RawShellPayload,
+    StepPayload,
 )
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
 
+    from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
     from src.app.domain.playbooks.value_objects.identifiers import VersionId
     from src.app.domain.playbooks.value_objects.version_step import VersionStep
     from src.app.domain.steps.payloads.context import StepContext
-    from src.app.domain.steps.payloads.modules import StepPayload
+    from src.app.domain.steps.services.step_factory import CanonicalStep
 
 # Excluded after measuring, not by guesswork. The platform's secrets model guarantees references
 # to variables assigned outside the script, and SC2154 cannot tell such a reference from a typo -
@@ -137,9 +141,39 @@ def _payload_findings(index: int, payload: StepPayload, os_target: OsTarget) -> 
     return findings
 
 
+_PAYLOADS: Final = TypeAdapter[StepPayload](StepPayload)
+
+
 class PublishGate:
     def __init__(self, checker: ScriptChecker) -> None:
         self._checker = checker
+
+    async def verify(
+        self, version: PlaybookVersion, canonical: Sequence[CanonicalStep]
+    ) -> CompiledScript:
+        """The whole gate for one version, from stored documents to the bytes that will be
+        served.
+
+        Validating each canonical document back into its module model is the first check and
+        also what produces the payloads the compiler needs - `VersionStep` carries only a hash,
+        because the step lives across an aggregate boundary. A document that fails here is a
+        deployment defect rather than user input, since the ingest path already validated it, so
+        it raises loudly instead of becoming a finding somebody is asked to fix.
+        """
+        payloads = [_PAYLOADS.validate_python(dict(step.document)) for step in canonical]
+        script, stamp = await self.compile_and_check(
+            version_id=version.id,
+            version_number=version.version_number,
+            os_target=version.os_target,
+            version_context=version.context,
+            steps=list(zip(version.steps, payloads, strict=True)),
+        )
+        return CompiledScript.build(
+            version_id=version.id,
+            script=script,
+            compiler_version=COMPILER_VERSION,
+            gate_version=stamp,
+        )
 
     async def compile_and_check(
         self,
@@ -184,9 +218,6 @@ class PublishGate:
     ) -> list[FieldError]:
         findings = _context_findings("context", version_context)
         for step, payload in ordered:
-            # Re-validating a stored payload against its own model is defence in depth: the ingest
-            # path already did it, so a disagreement here means a model changed under stored rows.
-            type(payload).model_validate(payload.model_dump(mode="json"))
             findings.extend(_payload_findings(step.index, payload, os_target))
             findings.extend(_context_findings(f"steps.{step.index}.context", step.context))
         return findings

@@ -25,6 +25,9 @@ from src.app.application.playbooks.use_cases.mint_version import MintVersion
 from src.app.domain.playbooks.errors.playbook_errors import PlaybookNotFoundError
 from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
 from src.app.domain.steps.payloads.modules import PackagePayload
+from src.app.infrastructure.persistence.sqlalchemy.repositories.compiled_script_repository import (
+    SqlAlchemyCompiledScriptRepository,
+)
 from src.app.infrastructure.persistence.sqlalchemy.repositories.playbook_repository import (
     SqlAlchemyPlaybookRepository,
 )
@@ -35,6 +38,7 @@ from src.app.infrastructure.persistence.sqlalchemy.repositories.version_reposito
     SqlAlchemyVersionRepository,
 )
 from src.app.infrastructure.persistence.sqlalchemy.unit_of_work import SqlAlchemyUnitOfWork
+from tests._doubles import stub_gate
 from tests.integration._playbook_factory import insert_user
 
 if TYPE_CHECKING:
@@ -68,6 +72,8 @@ async def owned(migrated_url: str, session: AsyncSession) -> tuple[AsyncEngine, 
     created = await CreatePlaybook(
         SqlAlchemyPlaybookRepository(session),
         SqlAlchemyStepRepository(session),
+        SqlAlchemyCompiledScriptRepository(session),
+        stub_gate(),
         SqlAlchemyUnitOfWork(session),
     ).execute(owner, NewPlaybookCommand(title="Nginx", os_target="ubuntu", steps=[_step("nginx")]))
     await session.commit()
@@ -85,6 +91,8 @@ async def test_deleting_revokes_every_version(
                 SqlAlchemyPlaybookRepository(opened),
                 SqlAlchemyVersionRepository(opened),
                 SqlAlchemyStepRepository(opened),
+                SqlAlchemyCompiledScriptRepository(opened),
+                stub_gate(),
                 SqlAlchemyUnitOfWork(opened),
             ).execute(owner, playbook_id, NewVersionCommand(steps=[_step("curl")]))
 
@@ -120,6 +128,8 @@ async def test_minting_on_a_deleted_playbook_is_refused(
                     SqlAlchemyPlaybookRepository(opened),
                     SqlAlchemyVersionRepository(opened),
                     SqlAlchemyStepRepository(opened),
+                    SqlAlchemyCompiledScriptRepository(opened),
+                    stub_gate(),
                     SqlAlchemyUnitOfWork(opened),
                 ).execute(owner, playbook_id, NewVersionCommand(steps=[_step("curl")]))
 
@@ -148,6 +158,8 @@ async def test_concurrent_mint_and_delete_leave_nothing_live(
                     SqlAlchemyPlaybookRepository(opened),
                     SqlAlchemyVersionRepository(opened),
                     SqlAlchemyStepRepository(opened),
+                    SqlAlchemyCompiledScriptRepository(opened),
+                    stub_gate(),
                     SqlAlchemyUnitOfWork(opened),
                 ).execute(owner, playbook_id, NewVersionCommand(steps=[_step("curl")]))
             except PlaybookNotFoundError as gone:

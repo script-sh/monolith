@@ -4,6 +4,7 @@ from uuid import UUID
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -51,6 +52,11 @@ class PlaybookModel(Base):
     )
     visibility: Mapped[str] = mapped_column(
         String(10), nullable=False, server_default=text("'public'")
+    )
+    # Default false so that deploying the pull endpoint does not turn every playbook id ever
+    # issued into a live moving URL.
+    latest_link_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
     )
     # NOT NULL behind a deferred foreign key: a playbook with no version never exists, and
     # deferring is what lets both rows be written in one transaction despite the circular

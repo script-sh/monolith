@@ -17,6 +17,9 @@ from src.app.application.playbooks.dto.commands import NewPlaybookCommand, NewSt
 from src.app.application.playbooks.use_cases.create_playbook import CreatePlaybook
 from src.app.domain.steps.payloads.modules import PackagePayload
 from src.app.domain.users.errors.user_errors import GhostAccountMissingError
+from src.app.infrastructure.persistence.sqlalchemy.repositories.compiled_script_repository import (
+    SqlAlchemyCompiledScriptRepository,
+)
 from src.app.infrastructure.persistence.sqlalchemy.repositories.playbook_repository import (
     SqlAlchemyPlaybookRepository,
 )
@@ -24,6 +27,7 @@ from src.app.infrastructure.persistence.sqlalchemy.repositories.step_repository 
     SqlAlchemyStepRepository,
 )
 from src.app.infrastructure.persistence.sqlalchemy.unit_of_work import SqlAlchemyUnitOfWork
+from tests._doubles import stub_gate
 from tests.integration._playbook_factory import insert_user
 
 if TYPE_CHECKING:
@@ -44,6 +48,8 @@ async def _playbook_for(session: AsyncSession, owner: UserId, title: str) -> str
     created = await CreatePlaybook(
         SqlAlchemyPlaybookRepository(session),
         SqlAlchemyStepRepository(session),
+        SqlAlchemyCompiledScriptRepository(session),
+        stub_gate(),
         SqlAlchemyUnitOfWork(session),
     ).execute(owner, NewPlaybookCommand(title=title, os_target="ubuntu", steps=[_step("nginx")]))
     return str(created.summary.id)

@@ -17,6 +17,10 @@ if TYPE_CHECKING:
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.application.playbooks.dto.commands import NewVersionCommand
     from src.app.application.playbooks.dto.playbook_dto import VersionDTO
+    from src.app.application.playbooks.services.gate import PublishGate
+    from src.app.domain.playbooks.repositories.compiled_script_repository import (
+        CompiledScriptRepository,
+    )
     from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRepository
     from src.app.domain.playbooks.repositories.version_repository import VersionRepository
     from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
@@ -30,11 +34,15 @@ class MintVersion:
         playbooks: PlaybookRepository,
         versions: VersionRepository,
         steps: StepRepository,
+        compiled: CompiledScriptRepository,
+        gate: PublishGate,
         unit_of_work: UnitOfWork,
     ) -> None:
         self._playbooks = playbooks
         self._versions = versions
         self._steps = steps
+        self._compiled = compiled
+        self._gate = gate
         self._unit_of_work = unit_of_work
 
     async def execute(
@@ -74,8 +82,19 @@ class MintVersion:
             context=context,
             steps=version_steps,
         )
+        # The gate runs before any write: a version that cannot be served must not reach a
+        # table of immutable facts, and a failure here has to leave version_number unmoved.
+        # It runs under the lock, unlike the canonicalisation above, because the effective
+        # context is only known once the locked read has happened - a cost of up to the
+        # checker's timeout, paid against one playbook's row and therefore one owner.
+        compiled = await self._gate.verify(candidate, canonical)
+
         await self._steps.store_all(canonical)
         await self._versions.add(candidate)
+        # After the version row exists, never before: compiled_scripts.version_id is a plain
+        # foreign key - only playbooks.current_version_id is deferred, and only because that
+        # one reference is circular - so the reverse order fails on every publish.
+        await self._compiled.add(compiled)
         playbook.point_at(candidate)
         await self._playbooks.update(playbook)
         await self._unit_of_work.commit()

@@ -14,6 +14,10 @@ if TYPE_CHECKING:
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.application.playbooks.dto.commands import NewPlaybookCommand
     from src.app.application.playbooks.dto.playbook_dto import PlaybookDetailDTO
+    from src.app.application.playbooks.services.gate import PublishGate
+    from src.app.domain.playbooks.repositories.compiled_script_repository import (
+        CompiledScriptRepository,
+    )
     from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRepository
     from src.app.domain.steps.repositories.step_repository import StepRepository
     from src.app.domain.users.value_objects.user_id import UserId
@@ -30,10 +34,14 @@ class CreatePlaybook:
         self,
         playbooks: PlaybookRepository,
         steps: StepRepository,
+        compiled: CompiledScriptRepository,
+        gate: PublishGate,
         unit_of_work: UnitOfWork,
     ) -> None:
         self._playbooks = playbooks
         self._steps = steps
+        self._compiled = compiled
+        self._gate = gate
         self._unit_of_work = unit_of_work
 
     async def execute(self, actor: UserId, command: NewPlaybookCommand) -> PlaybookDetailDTO:
@@ -66,8 +74,14 @@ class CreatePlaybook:
             current_version_id=version_id,
         )
 
+        compiled = await self._gate.verify(version, canonical)
+
         await self._steps.store_all(canonical)
         await self._playbooks.add(playbook, version)
+        # After `add`, which writes the playbook row and then the version row this one points
+        # at. The create path takes no lock and needs none: nothing else can reference an id
+        # that has not been returned to anyone yet.
+        await self._compiled.add(compiled)
         await self._unit_of_work.commit()
 
         # Assembled from what is already in memory: re-reading would cost a round trip to

@@ -25,6 +25,9 @@ from src.app.application.playbooks.use_cases.mint_version import MintVersion
 from src.app.domain.playbooks.errors.playbook_errors import VersionUnchangedError
 from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
 from src.app.domain.steps.payloads.modules import PackagePayload
+from src.app.infrastructure.persistence.sqlalchemy.repositories.compiled_script_repository import (
+    SqlAlchemyCompiledScriptRepository,
+)
 from src.app.infrastructure.persistence.sqlalchemy.repositories.playbook_repository import (
     SqlAlchemyPlaybookRepository,
 )
@@ -35,6 +38,7 @@ from src.app.infrastructure.persistence.sqlalchemy.repositories.version_reposito
     SqlAlchemyVersionRepository,
 )
 from src.app.infrastructure.persistence.sqlalchemy.unit_of_work import SqlAlchemyUnitOfWork
+from tests._doubles import stub_gate
 from tests.integration._playbook_factory import insert_user
 
 if TYPE_CHECKING:
@@ -54,6 +58,8 @@ def _mint_for(session: AsyncSession) -> MintVersion:
         SqlAlchemyPlaybookRepository(session),
         SqlAlchemyVersionRepository(session),
         SqlAlchemyStepRepository(session),
+        SqlAlchemyCompiledScriptRepository(session),
+        stub_gate(),
         SqlAlchemyUnitOfWork(session),
     )
 
@@ -62,6 +68,8 @@ async def _create(session: AsyncSession, owner: UserId) -> PlaybookId:
     created = await CreatePlaybook(
         SqlAlchemyPlaybookRepository(session),
         SqlAlchemyStepRepository(session),
+        SqlAlchemyCompiledScriptRepository(session),
+        stub_gate(),
         SqlAlchemyUnitOfWork(session),
     ).execute(owner, NewPlaybookCommand(title="Nginx", os_target="ubuntu", steps=[_step("nginx")]))
     return PlaybookId(created.summary.id)
