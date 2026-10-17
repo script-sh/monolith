@@ -169,6 +169,74 @@ submit. Shape rules answer `422` and collisions `409`, both in the one envelope 
 both naming the offending field — registering with the address *and* the handle already
 taken reports both at once, so the form is corrected in a single round trip.
 
+
+### Playbooks and versions `A`
+
+A **playbook** is a mutable container; a **version** is an immutable snapshot of its ordered
+steps. Every save mints a version — there are no drafts, so unsaved editor state is yours to
+hold. A published version is never edited and never disappears except by revocation.
+
+| Method | Path | Purpose |
+|---|---|---|
+| `POST` | `/api/v1/playbooks` | Creates the playbook **and its version 1** in one transaction |
+| `GET` | `/api/v1/playbooks?limit=&offset=` | The caller's playbooks, newest first. **No steps** |
+| `GET` | `/api/v1/playbooks/{id}` | One playbook **with its current version's steps** — the editor's single cold-load request |
+| `PATCH` | `/api/v1/playbooks/{id}` | Renames it. `title` is the only editable field |
+| `POST` | `/api/v1/playbooks/{id}/delete` | Soft-deletes it **and revokes every version** |
+| `GET` | `/api/v1/playbooks/{id}/versions?limit=&offset=` | That playbook's history, newest first |
+| `POST` | `/api/v1/playbooks/{id}/versions` | Mints a new version from a complete step array |
+| `GET` | `/api/v1/versions/{id}` | One version by its own id |
+
+Create and mint take the same `steps` shape — a `payload` (the typed action) plus an optional
+per-step `context`:
+
+```jsonc
+{ "title": "Nginx on a fresh box",
+  "os_target": "ubuntu",
+  "context": { "cwd": "/opt/app", "env": { "NODE_ENV": "production" } },
+  "steps": [
+    { "payload": { "module": "package", "name": "nginx" },
+      "context": { "run_as": "root" } },
+    { "payload": { "module": "command", "argv": ["systemctl", "enable", "nginx"] } }
+  ] }
+```
+
+Four modules exist: `package`, `directory`, `command`, `raw_shell`. Every payload and every
+context object **forbids unknown keys** — a stray field is a `422`, not a silent drop.
+
+**Editing sends the whole array, never a delta.** The client holds the full step list and
+posts all of it; the server mints from that. An array identical to the current version
+(same steps, same context, same `os_target`) answers **`409 version_unchanged`** and mints
+nothing — that is the double-clicked Save, and it is deliberately distinguishable from a
+successful save rather than silently succeeding.
+
+**Playbook fields are named `default_os_target` and `default_context`; version fields are
+named `os_target` and `context`.** The names differ because the things differ: the playbook's
+are defaults for the *next* mint, and editing them changes nothing about an already-issued
+link. A version's are frozen at mint. Changing the target OS between versions is fine —
+supply `os_target` on the next mint.
+
+**Payloads come back as stored, not as sent.** They are returned post-canonicalisation, with
+defaults materialised and strings NFC-normalised, because that is what was hashed. Send
+`{"module":"package","name":"nginx"}` and the response carries
+`{"module":"package","name":"nginx","state":"present"}`. Do not diff a response against your
+request expecting equality.
+
+Each step also carries its `hash_id` — a stable list key, and a way to see that two steps are
+literally the same stored action. There is no endpoint that looks a step up by hash.
+
+**Deleting is not casual.** `POST /{id}/delete` (not `DELETE`) takes
+`{"confirm_title": "<the exact current title>"}` and answers `204`. It revokes every version,
+so any pull URL for that playbook dies permanently. There is no undo. Worth a confirmation
+dialog that says so.
+
+**Limits:** 256 steps per version, 64 KiB per step payload. In practice the **1 MiB request
+body cap bites first** — see §4.
+
+`GET /api/v1/versions/{id}` is owner-only and is **not** the public pull URL. It shares an id
+with the future `/pull/<version_id>`, which will be an unauthenticated capability link; the
+two are not the same endpoint and must not be treated as one.
+
 ## 4. Errors — one shape
 
 Every failure, whatever produced it, arrives in the same envelope:
@@ -197,8 +265,8 @@ reports both at once, so the form is corrected in one round trip.
 | `401` | bad credentials, bad/expired/rotated token, revoked access token | carries `WWW-Authenticate: Bearer` |
 | `403` | not allowed to touch the resource | |
 | `404` | missing resource | |
-| `409` | email taken, or the handle is taken, look-alike, or retired | `fields` names which |
-| `413` | body over `MAX_REQUEST_BYTES` (1 MiB) | |
+| `409` | email taken; the handle is taken, look-alike, reserved, or retired; or a version is unchanged | `fields` names which |
+| `413` | body over `MAX_REQUEST_BYTES` (1 MiB) | fires **before** any per-step check — see below |
 | `422` | schema or domain validation | `fields` names each one |
 | `429` | throttled | carries **`Retry-After`** in seconds |
 | `500` | unexpected | message is always generic, by design |
@@ -207,10 +275,40 @@ reports both at once, so the form is corrected in one round trip.
 Error codes you may branch on: `invalid_credentials`, `invalid_refresh_token`,
 `invalid_verification_token`, `invalid_reset_token`, `invalid_reactivation_token`,
 `email_already_taken`,
-`username_already_taken`, `username_retired`, `weak_password`, `invalid_email`,
-`invalid_username`, `validation_error`,
+`username_already_taken`, `username_retired`, **`username_reserved`**, `weak_password`,
+`invalid_email`, `invalid_username`, `validation_error`,
 `too_many_requests`, `service_unavailable`, `payload_too_large`, `session_not_found`,
-`not_found`, `method_not_allowed`, `forbidden`, `internal_error`.
+`not_found`, `method_not_allowed`, `forbidden`, `internal_error`,
+and for playbooks: `playbook_not_found`, `version_not_found`, `version_unchanged`,
+`invalid_os_target`, `invalid_playbook_title`, `confirmation_mismatch`,
+`step_payload_too_large`.
+
+**Step-count violations are `validation_error`, not a playbook code.** An empty or
+over-long `steps` array is caught by the request schema before any domain code runs, so
+you get `validation_error` with `fields[0].code` of `too_short` or `too_long` on the field
+`steps`. Domain-level `empty_version` and `too_many_steps` exist for callers that are not
+HTTP requests and are unreachable from the browser — do not branch on them.
+
+**`step_payload_too_large` is reachable only for non-ASCII payloads**, and that is not a
+quirk to work around. The per-field character bounds fire first for ASCII; the byte bound
+behind them is the one that matches the documented 64 KiB limit, because it is measured on
+the canonical stored form. 40 000 Cyrillic characters are inside the 65 536-character
+bound and outside the byte one.
+
+**A field path inside a step payload includes the module name**, because the payload is a
+discriminated union: a bad `raw_shell.script` reports
+`steps.0.payload.raw_shell.script`, not `steps.0.payload.script`. Split on `.` and take
+what you need rather than matching the whole path.
+
+**`username_reserved` is a `409`, not a `422`.** A reserved handle is an availability
+answer, the same kind as taken or retired — not a malformed input. If you were branching
+on `422 invalid_username` to cover reserved words, move that branch.
+
+**The 1 MiB cap is enforced by middleware before any per-step validation runs**, so an
+over-size save answers `413` with no `fields` array and nothing naming a step — you cannot
+tell the user which step was the problem, because the server never looked. Check the
+serialised body size client-side before posting a large step array. The per-step limits
+(256 × 64 KiB) are far above the request ceiling and will rarely be what you hit.
 
 Rather than transcribing any of this by hand, generate types from
 [`openapi.json`](./openapi.json), which CI keeps in step with the code.
@@ -349,8 +447,11 @@ No endpoint exists for any of this; do not build UI against it:
   timestamps are not user-writable either, so the request body would be empty. Changing
   a password, listing and revoking sessions, and deactivating all exist and cover the
   Settings surface. Renaming needs D12 overturned first — flagged in §16 there.
-- **Everything past identity**: playbooks, generation, the CAS, the `/pull/<version_id>`
-  script endpoint. The API is auth-only today.
+- **AI generation** — turning a prompt into typed steps. Steps are authored by hand today;
+  generation will be a second source of the same array, not a different pipeline.
+- **The compiler and `/pull/<version_id>`** — nothing compiles a version to Bash and no
+  public script endpoint exists. `/pull` cannot ship before the blocking validation gate,
+  so do not design against it landing soon.
 
 Planned shapes for the first two are specified in
 [`AUTH_HARDENING.md`](./AUTH_HARDENING.md) §6 if you want to design ahead — but they are

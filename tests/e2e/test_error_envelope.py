@@ -8,10 +8,12 @@ A client had to carry a parser per shape and guess which it would get.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
 
 import pytest
 
 from tests.e2e.conftest import registration
+from tests.e2e.test_playbooks import PLAYBOOKS, create, package, sign_in
 
 if TYPE_CHECKING:
     import httpx
@@ -75,3 +77,75 @@ async def test_an_error_that_blames_nothing_omits_the_key(client: httpx.AsyncCli
 
     assert "fields" not in envelope(response)
     assert response.headers["www-authenticate"] == "Bearer"
+
+
+class TestThePlaybookCodesUseTheSameShape:
+    """Every new code in this slice, in the one envelope, so the client keeps no second
+    parser and no code-to-field table of its own."""
+
+    async def test_a_missing_playbook_blames_nothing(self, client: httpx.AsyncClient) -> None:
+        headers = await sign_in(client)
+
+        response = await client.get(f"{PLAYBOOKS}/{uuid4()}", headers=headers)
+
+        assert response.status_code == 404
+        assert envelope(response)["code"] == "playbook_not_found"
+        assert "fields" not in envelope(response)
+
+    async def test_a_missing_version_blames_nothing(self, client: httpx.AsyncClient) -> None:
+        headers = await sign_in(client)
+
+        response = await client.get(f"/api/v1/versions/{uuid4()}", headers=headers)
+
+        assert response.status_code == 404
+        assert envelope(response)["code"] == "version_not_found"
+
+    async def test_an_unchanged_version_is_a_conflict(self, client: httpx.AsyncClient) -> None:
+        headers = await sign_in(client)
+        created = await create(client, headers)
+
+        response = await client.post(
+            f"{PLAYBOOKS}/{created.json()['id']}/versions",
+            headers=headers,
+            json={"steps": [package("nginx")]},
+        )
+
+        assert response.status_code == 409
+        assert envelope(response)["code"] == "version_unchanged"
+
+    async def test_a_bad_target_names_its_field(self, client: httpx.AsyncClient) -> None:
+        headers = await sign_in(client)
+
+        response = await create(client, headers, os_target="plan9")
+
+        assert envelope(response)["fields"] == [
+            {
+                "field": "os_target",
+                "code": "invalid_os_target",
+                "message": "Supported targets are: ubuntu, debian, alpine.",
+            }
+        ]
+
+    async def test_a_mistyped_confirmation_names_its_field(self, client: httpx.AsyncClient) -> None:
+        headers = await sign_in(client)
+        created = await create(client, headers)
+
+        response = await client.post(
+            f"{PLAYBOOKS}/{created.json()['id']}/delete",
+            headers=headers,
+            json={"confirm_title": "not the title"},
+        )
+
+        assert response.status_code == 422
+        assert [field["field"] for field in envelope(response)["fields"]] == ["confirm_title"]
+
+    async def test_somebody_else_s_playbook_blames_nothing(self, client: httpx.AsyncClient) -> None:
+        owner = await sign_in(client)
+        created = await create(client, owner)
+        stranger = await sign_in(client, email="other@example.com", username="stranger")
+
+        response = await client.get(f"{PLAYBOOKS}/{created.json()['id']}", headers=stranger)
+
+        assert response.status_code == 403
+        assert envelope(response)["code"] == "forbidden"
+        assert "fields" not in envelope(response)

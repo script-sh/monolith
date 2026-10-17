@@ -10,7 +10,7 @@ from redis import Redis
 from sqlalchemy import create_engine, text
 
 from src.app.bootstrap import create_app
-from tests.conftest import settings_for
+from tests.conftest import seed_system_rows, settings_for
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable, Iterator
@@ -26,6 +26,9 @@ def app(migrated_url: str, redis_endpoint: tuple[str, int]) -> FastAPI:
     try:
         with engine.begin() as connection:
             connection.execute(text("TRUNCATE refresh_tokens, users RESTART IDENTITY CASCADE"))
+            # CASCADE reaches playbooks, and the truncate takes the migration-seeded ghost
+            # with it; without this the purge job aborts in any test that reaches it.
+            seed_system_rows(connection)
     finally:
         engine.dispose()
 

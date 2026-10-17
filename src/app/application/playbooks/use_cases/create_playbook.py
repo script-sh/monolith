@@ -1,0 +1,77 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from src.app.application.playbooks.mappers.playbook_dto_mapper import playbook_detail
+from src.app.application.playbooks.services.step_assembly import assemble_steps, parse_os_target
+from src.app.domain.playbooks.entities.playbook import Playbook
+from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
+from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
+from src.app.domain.playbooks.value_objects.playbook_title import PlaybookTitle
+from src.app.domain.steps.payloads.context import StepContext
+
+if TYPE_CHECKING:
+    from src.app.application.common.ports.unit_of_work import UnitOfWork
+    from src.app.application.playbooks.dto.commands import NewPlaybookCommand
+    from src.app.application.playbooks.dto.playbook_dto import PlaybookDetailDTO
+    from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRepository
+    from src.app.domain.steps.repositories.step_repository import StepRepository
+    from src.app.domain.users.value_objects.user_id import UserId
+
+
+class CreatePlaybook:
+    """Creates the playbook and its version 1 in one transaction.
+
+    There is no authorization call: the actor is creating their own resource and there is no
+    existing resource to check against.
+    """
+
+    def __init__(
+        self,
+        playbooks: PlaybookRepository,
+        steps: StepRepository,
+        unit_of_work: UnitOfWork,
+    ) -> None:
+        self._playbooks = playbooks
+        self._steps = steps
+        self._unit_of_work = unit_of_work
+
+    async def execute(self, actor: UserId, command: NewPlaybookCommand) -> PlaybookDetailDTO:
+        title = PlaybookTitle(command.title)
+        os_target = parse_os_target(command.os_target)
+        context = command.context or StepContext()
+        canonical, version_steps = assemble_steps(command.steps)
+
+        # Both ids are generated here and nowhere else - not in the entity factories, not in
+        # the repository, not by the database. The playbook row is written first pointing at
+        # a version row that does not exist yet, so the only component that can own identity
+        # is the one that can see both ids at once.
+        playbook_id = PlaybookId.generate()
+        version_id = VersionId.generate()
+
+        version = PlaybookVersion.mint(
+            id=version_id,
+            playbook_id=playbook_id,
+            version_number=1,
+            os_target=os_target,
+            context=context,
+            steps=version_steps,
+        )
+        playbook = Playbook.create(
+            id=playbook_id,
+            user_id=actor,
+            title=title,
+            os_target=os_target,
+            context=context,
+            current_version_id=version_id,
+        )
+
+        await self._steps.store_all(canonical)
+        await self._playbooks.add(playbook, version)
+        await self._unit_of_work.commit()
+
+        # Assembled from what is already in memory: re-reading would cost a round trip to
+        # learn what this transaction just wrote.
+        return playbook_detail(
+            playbook, version, {step.hash_id: step.document for step in canonical}
+        )

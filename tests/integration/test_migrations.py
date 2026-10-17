@@ -1,11 +1,16 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
+from uuid import uuid4
 
 import pytest
 from alembic import command
+from alembic.autogenerate import compare_metadata
+from alembic.migration import MigrationContext
 from sqlalchemy import DateTime, inspect, text
+from sqlalchemy.exc import IntegrityError
 
+from src.app.infrastructure.persistence.sqlalchemy.database import Base
 from tests.conftest import alembic_config
 
 if TYPE_CHECKING:
@@ -100,6 +105,91 @@ def test_the_revoke_all_index_is_partial(engine: Engine) -> None:
     assert "revoked_at IS NULL" in definition
 
 
+def test_every_check_constraint_uses_the_naming_convention(engine: Engine) -> None:
+    """The first CheckConstraints in this repository, so the `ck` half of the naming
+    convention is derived-correct but never yet exercised. Read the names back from the
+    catalogue rather than trusting the derivation: a wrong one makes a later drop_constraint
+    fail on a database that can then no longer be downgraded cleanly."""
+    with engine.connect() as connection:
+        inspector = inspect(connection)
+        names = {
+            table: {c["name"] for c in inspector.get_check_constraints(table)}
+            for table in ("playbooks", "playbook_versions", "playbook_version_steps")
+        }
+
+    assert "ck_playbooks_visibility" in names["playbooks"]
+    assert "ck_playbook_versions_version_number_positive" in names["playbook_versions"]
+    assert "ck_playbook_version_steps_step_index_non_negative" in names["playbook_version_steps"]
+
+
+def test_the_visibility_constraint_refuses_a_third_value(engine: Engine) -> None:
+    """The purge partitions every departing user's playbooks on this column. A value outside
+    the two would match neither branch, leave a row referencing the user, and wedge the sweep
+    permanently - so the constraint is what keeps that partition total at the source."""
+    with engine.connect() as connection:
+        user_id = connection.execute(
+            text("SELECT id FROM users WHERE username = 'ghost'")
+        ).scalar_one()
+        version_id = uuid4()
+        playbook_id = uuid4()
+
+        with pytest.raises(IntegrityError, match="ck_playbooks_visibility"):
+            connection.execute(
+                text(
+                    "INSERT INTO playbooks (id, user_id, title, os_target, visibility, "
+                    "current_version_id) VALUES (:pb, :user, 't', 'ubuntu', 'unknown', :ver)"
+                ),
+                {"pb": playbook_id, "user": user_id, "ver": version_id},
+            )
+        connection.rollback()
+
+
+def test_the_current_version_foreign_key_is_deferred(engine: Engine) -> None:
+    """If it were not, the playbook row could never be inserted at all: it points at a version
+    row that does not exist until later in the same transaction."""
+    with engine.connect() as connection:
+        definition = connection.execute(
+            text(
+                "SELECT condeferrable, condeferred FROM pg_constraint "
+                "WHERE conname = 'fk_playbooks_current_version_id_playbook_versions'"
+            )
+        ).one()
+
+    assert definition.condeferrable is True
+    assert definition.condeferred is True
+
+
+def test_the_ghost_account_is_seeded_and_never_purgeable(engine: Engine) -> None:
+    """Looked up by username at runtime because its bigserial id is not stable - three test
+    fixtures truncate users with RESTART IDENTITY. deleted_at staying NULL is what keeps
+    list_purgeable, which filters deleted_at IS NOT NULL, structurally unable to see it."""
+    with engine.connect() as connection:
+        ghost = connection.execute(
+            text(
+                "SELECT email, password_hash, confusable_skeleton, deleted_at "
+                "FROM users WHERE username = 'ghost'"
+            )
+        ).one()
+
+    assert ghost.email.endswith(".invalid")
+    assert ghost.password_hash is None
+    assert ghost.deleted_at is None
+    # Set so nobody can register `gh0st` and pass for the account that holds departed users'
+    # playbooks: the confusable fold maps 0 to o.
+    assert ghost.confusable_skeleton == "ghost"
+
+
+def test_the_migration_matches_the_models(engine: Engine) -> None:
+    """The migration is hand-written, so nothing otherwise stops it drifting from the models
+    it is supposed to create - and the drift would only show up as a query failing in
+    production against a column the ORM believes exists."""
+    with engine.connect() as connection:
+        context = MigrationContext.configure(connection)
+        difference = compare_metadata(context, Base.metadata)
+
+    assert difference == [], difference
+
+
 def test_the_migration_reverses_and_reapplies(engine: Engine, migrated_url: str) -> None:
     config = alembic_config(migrated_url)
 
@@ -111,5 +201,5 @@ def test_the_migration_reverses_and_reapplies(engine: Engine, migrated_url: str)
     with engine.connect() as connection:
         after_upgrade = set(inspect(connection).get_table_names())
 
-    assert not {"users", "refresh_tokens"} & after_downgrade
-    assert {"users", "refresh_tokens"} <= after_upgrade
+    assert not {"users", "refresh_tokens", "playbooks", "steps"} & after_downgrade
+    assert {"users", "refresh_tokens", "playbooks", "steps", "modules"} <= after_upgrade

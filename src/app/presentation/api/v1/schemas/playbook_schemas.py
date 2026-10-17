@@ -1,0 +1,127 @@
+"""The wire shapes.
+
+`visibility` appears nowhere in this file, on purpose: the column exists because the purge
+job partitions on it, and until the pull endpoint gives it meaning there is nothing it could
+affect. Exposing it now would hand the client a switch that saves and does nothing.
+
+Playbook-level target and context are named `default_*` in responses because that is what
+they are - the starting point for the NEXT version, not a property of the playbook. Each
+version freezes its own copy, so editing them changes nothing about a link already issued.
+"""
+
+from datetime import datetime
+from typing import Annotated, Any
+from uuid import UUID
+
+from pydantic import BaseModel, Field
+
+from src.app.domain.playbooks.entities.playbook_version import MAX_STEPS_PER_VERSION
+from src.app.domain.playbooks.value_objects.playbook_title import MAX_TITLE_LENGTH
+from src.app.domain.steps.payloads.context import StepContext
+from src.app.domain.steps.payloads.modules import StepPayload
+
+MAX_PAGE_SIZE = 100
+
+
+class StepRequest(BaseModel):
+    # The payload is exactly the documented step shape, so the generator that will produce
+    # these in Phase 2 emits payloads and the caller adds the envelope. The envelope exists
+    # because per-step context has nowhere else to live - it must not enter the payload,
+    # which is what gets hashed.
+    payload: StepPayload
+    context: StepContext | None = None
+
+
+class NewPlaybookRequest(BaseModel):
+    title: Annotated[str, Field(min_length=1, max_length=MAX_TITLE_LENGTH)]
+    os_target: str
+    context: StepContext | None = None
+    # Checked here for a clean field path, and again in the domain so that a caller which is
+    # not an HTTP request - Phase 2 generation - cannot bypass the same limit.
+    steps: Annotated[list[StepRequest], Field(min_length=1, max_length=MAX_STEPS_PER_VERSION)]
+
+
+class NewVersionRequest(BaseModel):
+    """`null` on os_target or context means inherit the playbook's current default; a value
+    is used for this version and becomes the new default. An explicitly empty context is not
+    null, so it clears rather than inherits."""
+
+    os_target: str | None = None
+    context: StepContext | None = None
+    steps: Annotated[list[StepRequest], Field(min_length=1, max_length=MAX_STEPS_PER_VERSION)]
+
+
+class RenamePlaybookRequest(BaseModel):
+    title: Annotated[str, Field(min_length=1, max_length=MAX_TITLE_LENGTH)]
+
+
+class DeletePlaybookRequest(BaseModel):
+    """Deleting revokes every version, so the pull URLs die permanently and there is no undo.
+    Typing the title back is the cheapest proof that was intended rather than a misclick."""
+
+    confirm_title: Annotated[str, Field(min_length=1, max_length=MAX_TITLE_LENGTH)]
+
+
+class StepResponse(BaseModel):
+    index: int
+    # A step's own identity, which is not a lookup capability: no endpoint resolves a hash
+    # back to a step. It gives the client a stable list key and a way to see that two steps
+    # are literally the same stored action.
+    hash_id: str
+    # As stored, not as sent: defaults materialised and strings NFC-normalised, because that
+    # is what was hashed. Do not diff a response against the request expecting equality.
+    payload: dict[str, Any]
+    context: dict[str, Any]
+
+
+class VersionResponse(BaseModel):
+    id: UUID
+    playbook_id: UUID
+    version_number: int
+    os_target: str
+    context: dict[str, Any]
+    revoked_at: datetime | None
+    created_at: datetime
+    steps: list[StepResponse]
+
+
+class VersionSummaryResponse(BaseModel):
+    id: UUID
+    version_number: int
+    os_target: str
+    step_count: int
+    revoked_at: datetime | None
+    created_at: datetime
+
+
+class PlaybookSummaryResponse(BaseModel):
+    id: UUID
+    title: str
+    default_os_target: str
+    current_version: VersionSummaryResponse
+    created_at: datetime
+    updated_at: datetime
+
+
+class PlaybookResponse(BaseModel):
+    id: UUID
+    title: str
+    default_os_target: str
+    default_context: dict[str, Any]
+    current_version: VersionResponse
+    created_at: datetime
+    updated_at: datetime
+
+
+class PlaybookPageResponse(BaseModel):
+    items: list[PlaybookSummaryResponse]
+    total: int
+    limit: int
+    offset: int
+
+
+class VersionPageResponse(BaseModel):
+    items: list[VersionSummaryResponse]
+    total: int
+    limit: int
+    offset: int

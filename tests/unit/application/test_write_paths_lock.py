@@ -1,0 +1,112 @@
+"""Both write paths must take the playbook row lock, not an ordinary read.
+
+The lock is what serialises a mint against a concurrent delete. Lose it and a version can be
+written after the revocation sweep has already run - leaving a live pull URL on a playbook
+its owner believes they destroyed, which is the most damaging silent failure in this slice.
+
+It is asserted structurally because it cannot be asserted behaviourally: the damaging
+interleaving needs the delete to commit in the window between the mint's read and its write,
+and that window cannot be forced from outside the process. An integration test that races the
+two stays green with the lock removed, so it proves nothing about this.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from src.app.application.playbooks.dto.commands import (
+    NewPlaybookCommand,
+    NewStepCommand,
+    NewVersionCommand,
+)
+from src.app.application.playbooks.use_cases.create_playbook import CreatePlaybook
+from src.app.application.playbooks.use_cases.edit_playbook import DeletePlaybook, RenamePlaybook
+from src.app.application.playbooks.use_cases.mint_version import MintVersion
+from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
+from src.app.domain.steps.payloads.modules import PackagePayload
+from src.app.domain.users.value_objects.user_id import UserId
+from tests.unit.application.playbook_fakes import (
+    FakePlaybookRepository,
+    FakeStepRepository,
+    FakeUnitOfWork,
+    FakeVersionRepository,
+)
+
+OWNER = UserId(1)
+
+
+class _RecordingPlaybooks(FakePlaybookRepository):
+    def __init__(self) -> None:
+        super().__init__()
+        self.locked: list[str] = []
+        self.read_unlocked: list[str] = []
+
+    async def lock(self, playbook_id: PlaybookId) -> object:  # type: ignore[override]
+        self.locked.append(str(playbook_id))
+        return await super().lock(playbook_id)
+
+    async def get(self, playbook_id: PlaybookId) -> object:  # type: ignore[override]
+        self.read_unlocked.append(str(playbook_id))
+        return await super().get(playbook_id)
+
+
+def _step(name: str) -> NewStepCommand:
+    return NewStepCommand(payload=PackagePayload(module="package", name=name))
+
+
+@pytest.fixture
+async def world() -> tuple[
+    _RecordingPlaybooks, FakeVersionRepository, FakeStepRepository, FakeUnitOfWork, PlaybookId
+]:
+    playbooks = _RecordingPlaybooks()
+    versions = FakeVersionRepository(playbooks)
+    steps = FakeStepRepository()
+    unit_of_work = FakeUnitOfWork()
+    created = await CreatePlaybook(playbooks, steps, unit_of_work).execute(
+        OWNER, NewPlaybookCommand(title="Nginx", os_target="ubuntu", steps=[_step("nginx")])
+    )
+    playbooks.locked.clear()
+    playbooks.read_unlocked.clear()
+    return playbooks, versions, steps, unit_of_work, PlaybookId(created.summary.id)
+
+
+async def test_minting_takes_the_row_lock(
+    world: tuple[
+        _RecordingPlaybooks, FakeVersionRepository, FakeStepRepository, FakeUnitOfWork, PlaybookId
+    ],
+) -> None:
+    playbooks, versions, steps, unit_of_work, playbook_id = world
+
+    await MintVersion(playbooks, versions, steps, unit_of_work).execute(
+        OWNER, playbook_id, NewVersionCommand(steps=[_step("curl")])
+    )
+
+    assert playbooks.locked == [str(playbook_id)]
+    assert playbooks.read_unlocked == []
+
+
+async def test_deleting_takes_the_same_row_lock(
+    world: tuple[
+        _RecordingPlaybooks, FakeVersionRepository, FakeStepRepository, FakeUnitOfWork, PlaybookId
+    ],
+) -> None:
+    playbooks, _, _, unit_of_work, playbook_id = world
+
+    await DeletePlaybook(playbooks, unit_of_work).execute(OWNER, playbook_id, "Nginx")
+
+    assert playbooks.locked == [str(playbook_id)]
+    assert playbooks.read_unlocked == []
+
+
+async def test_renaming_does_not_need_the_lock(
+    world: tuple[
+        _RecordingPlaybooks, FakeVersionRepository, FakeStepRepository, FakeUnitOfWork, PlaybookId
+    ],
+) -> None:
+    """Not an oversight: a rename touches one column nothing else reads to make a decision,
+    so serialising it would cost contention for no invariant."""
+    playbooks, versions, _, unit_of_work, playbook_id = world
+
+    await RenamePlaybook(playbooks, versions, unit_of_work).execute(OWNER, playbook_id, "Other")
+
+    assert playbooks.locked == []

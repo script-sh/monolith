@@ -40,11 +40,16 @@ def test_an_unusable_handle_is_rejected(raw: str, why: str) -> None:
         Username(raw)
 
 
-@pytest.mark.parametrize("reserved", ["admin", "api", "pull", "health", "me", "u", "docs"])
-def test_a_reserved_handle_is_rejected(reserved: str) -> None:
-    """A handle colliding with a route would be unreachable, and only discovered later."""
-    with pytest.raises(InvalidUsernameError):
-        Username(reserved)
+@pytest.mark.parametrize("reserved", ["admin", "api", "pull", "health", "docs", "ghost", "shell"])
+def test_a_reserved_handle_is_well_formed_and_merely_unavailable(reserved: str) -> None:
+    """Constructing it must succeed. Every read from the users table builds a Username, so a
+    shape rule here would make an existing holder's row unreadable the day its name joins the
+    list - and the list grows with every new top-level route. Availability is UsernamePolicy's
+    job; this only asserts the value object stays out of it.
+
+    Short entries like `me` and `u` are deliberately absent: they are reserved as route names
+    but too short to be handles at all, so the shape rule refuses them first."""
+    assert Username(reserved).is_reserved
 
 
 def test_case_and_surrounding_whitespace_are_normalised() -> None:

@@ -1,0 +1,111 @@
+"""Assembling the read model.
+
+Payloads are returned exactly as stored - post-canonicalisation, defaults materialised,
+strings NFC-normalised - because that is what was hashed. A client that sent
+{"module":"package","name":"nginx"} gets back a payload carrying "state":"present"; the
+response is what the platform committed to, not a transcript of the request.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from src.app.application.playbooks.dto.playbook_dto import (
+    PlaybookDetailDTO,
+    PlaybookSummaryDTO,
+    StepDTO,
+    VersionDTO,
+    VersionSummaryDTO,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from src.app.domain.playbooks.entities.playbook import Playbook
+    from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
+    from src.app.domain.playbooks.projections import PlaybookListing, VersionListing
+    from src.app.domain.steps.services.canonical_json import JsonValue
+    from src.app.domain.steps.value_objects.step_hash import StepHash
+
+# Only the stored document, not the Step entity: the create path assembles its response from
+# payloads it has just canonicalised and has no entity to hand, and the read path has the
+# entity but needs nothing else off it.
+type Payloads = Mapping[StepHash, Mapping[str, JsonValue]]
+
+
+def version_to_dto(version: PlaybookVersion, payloads: Payloads) -> VersionDTO:
+    return VersionDTO(
+        id=version.id.value,
+        playbook_id=version.playbook_id.value,
+        version_number=version.version_number,
+        os_target=version.os_target.value,
+        context=version.context.to_json(),
+        revoked_at=version.revoked_at,
+        created_at=version.created_at,
+        steps=tuple(
+            StepDTO(
+                index=step.index,
+                # Shown alongside the step, which is not the same as a lookup by hash: it
+                # gives the client a stable list key and a way to see two steps are literally
+                # the same stored action. No endpoint resolves a hash back to a step.
+                hash_id=step.step_hash.value,
+                payload=dict(payloads[step.step_hash]),
+                context=step.context.to_json(),
+            )
+            for step in version.steps
+        ),
+    )
+
+
+def version_summary(version: PlaybookVersion) -> VersionSummaryDTO:
+    return VersionSummaryDTO(
+        id=version.id.value,
+        version_number=version.version_number,
+        os_target=version.os_target.value,
+        step_count=len(version.steps),
+        revoked_at=version.revoked_at,
+        created_at=version.created_at,
+    )
+
+
+def listing_to_summary(listing: VersionListing) -> VersionSummaryDTO:
+    return VersionSummaryDTO(
+        id=listing.id,
+        version_number=listing.version_number,
+        os_target=listing.os_target,
+        step_count=listing.step_count,
+        revoked_at=listing.revoked_at,
+        created_at=listing.created_at,
+    )
+
+
+def playbook_listing_to_summary(listing: PlaybookListing) -> PlaybookSummaryDTO:
+    return PlaybookSummaryDTO(
+        id=listing.id,
+        title=listing.title,
+        default_os_target=listing.default_os_target,
+        current_version=listing_to_summary(listing.current_version),
+        created_at=listing.created_at,
+        updated_at=listing.updated_at,
+    )
+
+
+def playbook_summary(playbook: Playbook, version: PlaybookVersion) -> PlaybookSummaryDTO:
+    return PlaybookSummaryDTO(
+        id=playbook.id.value,
+        title=playbook.title.value,
+        default_os_target=playbook.os_target.value,
+        current_version=version_summary(version),
+        created_at=playbook.created_at,
+        updated_at=playbook.updated_at,
+    )
+
+
+def playbook_detail(
+    playbook: Playbook, version: PlaybookVersion, payloads: Payloads
+) -> PlaybookDetailDTO:
+    return PlaybookDetailDTO(
+        summary=playbook_summary(playbook, version),
+        default_context=playbook.context.to_json(),
+        current_version=version_to_dto(version, payloads),
+    )

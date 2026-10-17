@@ -162,6 +162,10 @@ class TokenTtlSettings(BaseSettings):
     reactivation_seconds: int = Field(default=86_400, alias="REACTIVATION_TTL_SECONDS", gt=0)
     grace_period_days: int = Field(default=30, alias="ACCOUNT_GRACE_PERIOD_DAYS", gt=0)
     send_cooldown_seconds: int = Field(default=900, alias="EMAIL_SEND_COOLDOWN_SECONDS", gt=0)
+    # The handle of the account a departing user's playbooks are reassigned to. Configurable
+    # rather than hardcoded because it has to match what the migration seeded, and looked up
+    # by name rather than id because the id is not stable across environments.
+    ghost_username: str = Field(default="ghost", alias="GHOST_USERNAME", min_length=1)
 
 
 class SecuritySettings(BaseSettings):

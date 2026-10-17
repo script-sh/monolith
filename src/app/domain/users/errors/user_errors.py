@@ -1,4 +1,5 @@
 from src.app.core.errors.base import (
+    AppError,
     ConflictError,
     NotFoundError,
     UnauthorizedError,
@@ -100,6 +101,20 @@ class UsernameRetiredError(ConflictError):
         super().__init__("This username is no longer available.")
 
 
+class UsernameReservedError(ConflictError):
+    """Availability, not shape: the handle is well-formed, the platform just keeps it.
+
+    A shape rule would be checked on the way out of the database as well as on the way in,
+    so reserving a handle somebody already holds would make their row unreadable.
+    """
+
+    code = "username_reserved"
+    field = "username"
+
+    def __init__(self) -> None:
+        super().__init__("This username is reserved.")
+
+
 class InvalidReactivationTokenError(UnauthorizedError):
     code = "invalid_reactivation_token"
 
@@ -114,3 +129,18 @@ class SessionNotFoundError(NotFoundError):
 
     def __init__(self) -> None:
         super().__init__("No such session.")
+
+
+class GhostAccountMissingError(AppError):
+    """The account a departing user's playbooks are reassigned to is not in the table.
+
+    Raised before the purge sweep touches anything. Continuing without it would delete the
+    accounts whose content the reassignment exists to preserve, which is the one outcome this
+    job must never produce - so it stops, loudly, and leaves the data alone.
+    """
+
+    def __init__(self, username: str) -> None:
+        super().__init__(
+            f"The system account {username!r} is missing; refusing to purge anything. "
+            "It is seeded by a migration - check that migrations have run."
+        )

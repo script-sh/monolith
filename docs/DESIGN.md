@@ -149,38 +149,60 @@ CREATE TABLE steps (
 );
 
 -- Playbooks: logical, editable container ------------------------------------
+-- Both uuids are APPLICATION-generated, so there is no server-side default: PG17 has no
+-- v7 generator without an extension, and the deferred FK below needs the version id
+-- before the version row exists. `playbooks.id` is v7 (internal, scanned by owner, wants
+-- index locality); `playbook_versions.id` is v4 (a public bearer URL, so it must not leak
+-- creation time or sit next to its neighbours).
 CREATE TABLE playbooks (
-    id                 uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    id                 uuid PRIMARY KEY,           -- uuid7, application-generated
+    -- NO ACTION on delete, deliberately the opposite of refresh_tokens: a CASCADE would
+    -- silently delete the content the ghost rule (§7) exists to preserve, so a forgotten
+    -- case in the purge job must be a loud FK violation instead.
     user_id            bigint NOT NULL REFERENCES users(id),
     title              text   NOT NULL,
-    os_target          varchar(30) NOT NULL,       -- ubuntu | debian | alpine
+    os_target          varchar(30) NOT NULL,       -- default for the NEXT mint, not a property
     visibility         varchar(10) NOT NULL DEFAULT 'public', -- public | private (LIVE, not frozen)
-    context            jsonb  NOT NULL DEFAULT '{}',-- playbook-level default context
-    current_version_id uuid,                        -- FK added after versions table
+    context            jsonb  NOT NULL DEFAULT '{}',-- default for the NEXT mint, not a property
+    current_version_id uuid   NOT NULL,             -- deferrable FK added after versions table
     created_at         timestamptz NOT NULL DEFAULT now(),
     updated_at         timestamptz NOT NULL DEFAULT now(),
-    deleted_at         timestamptz
+    deleted_at         timestamptz,
+    -- NOT NULL excludes NULL and nothing else, which is not a partition. The purge job
+    -- splits every one of a departing user's playbooks on this column, and a single stray
+    -- value would match neither branch, leave a row referencing the user, and wedge the
+    -- sweep permanently on the NO ACTION foreign key above. The column has no API surface
+    -- and exactly two values, so unlike os_target there is no future value to accommodate.
+    CONSTRAINT ck_playbooks_visibility CHECK (visibility IN ('public', 'private'))
 );
 
 -- Immutable snapshot; THIS id is the pull target ----------------------------
 CREATE TABLE playbook_versions (
-    id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    playbook_id    uuid NOT NULL REFERENCES playbooks(id),
+    id             uuid PRIMARY KEY,                -- uuid4, application-generated
+    playbook_id    uuid NOT NULL REFERENCES playbooks(id) ON DELETE CASCADE,
     version_number int  NOT NULL,
     os_target      varchar(30) NOT NULL,            -- frozen at mint time
     context        jsonb NOT NULL DEFAULT '{}',     -- frozen playbook-level context
-    revoked_at     timestamptz,                     -- kill switch for a leaked link
+    revoked_at     timestamptz,                     -- kill switch; also set by playbook delete
     created_at     timestamptz NOT NULL DEFAULT now(),
-    UNIQUE (playbook_id, version_number)
+    UNIQUE (playbook_id, version_number),
+    CONSTRAINT ck_playbook_versions_version_number_positive CHECK (version_number >= 1)
 );
 
+-- DEFERRABLE because the reference is circular: playbooks.current_version_id is NOT NULL
+-- and points at a row whose playbook_id points back. Checking at COMMIT rather than at
+-- INSERT is what lets both rows be written in one transaction, and is what keeps a
+-- `uuid | None` that can never occur out of every mapper, DTO and response schema.
 ALTER TABLE playbooks
     ADD CONSTRAINT fk_current_version
-    FOREIGN KEY (current_version_id) REFERENCES playbook_versions(id);
+    FOREIGN KEY (current_version_id) REFERENCES playbook_versions(id)
+    DEFERRABLE INITIALLY DEFERRED;
 
 -- Ordered assembly, per version --------------------------------------------
 CREATE TABLE playbook_version_steps (
-    version_id uuid        NOT NULL REFERENCES playbook_versions(id),
+    version_id uuid        NOT NULL REFERENCES playbook_versions(id) ON DELETE CASCADE,
+    -- NO ACTION guards the CAS: steps are global and immutable, so deleting a version
+    -- must never take a shared step row with it.
     step_id    varchar(64) NOT NULL REFERENCES steps(hash_id),
     step_index int         NOT NULL,
     context    jsonb       NOT NULL DEFAULT '{}',   -- per-step context override
@@ -188,6 +210,7 @@ CREATE TABLE playbook_version_steps (
 );
 
 -- Advisory AI analysis (first-class feature, non-blocking) ------------------
+-- [Phase 3 — NOT CREATED YET.] Nothing writes it until the advisory validator ships.
 CREATE TABLE version_analyses (
     id         serial PRIMARY KEY,
     version_id uuid NOT NULL REFERENCES playbook_versions(id),
@@ -201,6 +224,10 @@ CREATE TABLE version_analyses (
 
 -- Access policy: LIVE (mutable), on the playbook — NOT frozen into a version.
 -- Revoking an IP / flipping visibility takes effect on all existing pull URLs.
+-- [Phase 3 — NOT CREATED YET.] The `visibility` column above ships ahead of this table,
+-- but with NO API SURFACE: nothing can set it to 'private' yet and no endpoint reads it.
+-- Its only consumer today is the purge job, which is why it could not wait for Phase 3.
+-- What Phase 3 adds is this table, `assert_can_pull`, and the transition that sets it.
 CREATE TABLE playbook_ip_rules (
     id          bigserial PRIMARY KEY,
     playbook_id uuid NOT NULL REFERENCES playbooks(id),
@@ -211,9 +238,12 @@ CREATE TABLE playbook_ip_rules (
 
 CREATE INDEX ix_refresh_tokens_expires_at ON refresh_tokens(expires_at);       -- prune sweep
 CREATE INDEX ix_users_deleted_at      ON users(deleted_at) WHERE deleted_at IS NOT NULL; -- purge sweep
-CREATE INDEX ix_playbooks_user        ON playbooks(user_id) WHERE deleted_at IS NULL;
-CREATE INDEX ix_versions_playbook     ON playbook_versions(playbook_id);
-CREATE INDEX ix_version_steps_version ON playbook_version_steps(version_id);
+-- Not partial: the purge job must find a departing user's playbooks whether or not they
+-- were soft-deleted, so a `WHERE deleted_at IS NULL` index would not serve it. The second
+-- column serves the owner listing, which is ordered newest-first.
+CREATE INDEX ix_playbooks_user        ON playbooks(user_id, created_at DESC);
+-- ix_versions_playbook and ix_version_steps_version are dropped as redundant: the leading
+-- column of each table's unique constraint / primary key already covers those lookups.
 CREATE INDEX ix_steps_module          ON steps(module_id);
 CREATE INDEX ix_identities_user       ON user_identities(user_id);
 CREATE INDEX ix_ip_rules_playbook     ON playbook_ip_rules(playbook_id);
@@ -255,7 +285,19 @@ CREATE INDEX ix_ip_rules_playbook     ON playbook_ip_rules(playbook_id);
 - **Immutable versions.** The pull URL is `playbook_versions.id`, frozen. Editing
   mints a new version + rows and bumps `playbooks.current_version_id`. A version
   is minted on explicit **save/publish**, not per keystroke.
-- **`revoked_at`** on the version is the abuse kill switch.
+- **`revoked_at`** on the version is the abuse kill switch. Deleting a playbook also
+  stamps it on every one of that playbook's versions (§7), so "delete" is a revocation
+  the owner performs deliberately, not a row that quietly stops being listed.
+- **No drafts.** Every save mints a version; unsaved editor state lives in the client.
+  The alternative — a mutable draft copy of the steps alongside the immutable ones — is
+  two storage formats for one thing and a standing source of divergence.
+- **Limits.** 256 steps per version and 64 KiB per step payload, the latter measured on
+  the **canonical bytes**, not on the submitted text. No cap on versions per playbook
+  (a version is history, and truncating history at an arbitrary number is worse than
+  storing it) and no cap on playbooks per user (the lever that costs money is the
+  generation quota, §7). Note that the 1 MiB request-body ceiling is the limit that
+  actually binds: 256 × 64 KiB is 16 MiB, so the middleware refuses an oversized save
+  with a 413 **before** any per-step validation runs and without naming a step.
 
 ## 4. Step schema (typed JSON) & the `context` block
 
@@ -275,8 +317,17 @@ Structured Outputs on generation *and* Pydantic on ingest). `payload` is the
 { "module": "raw_shell", "script": "for f in /var/log/*.log; do gzip \"$f\"; done" }
 ```
 
+All payload schemas are `extra="forbid"`: an unknown key is a 422, never silently
+dropped and never silently hashed. Defaults are **materialised** into the stored
+payload — omitting `state` on a `directory` step stores and hashes `"state":"present"`,
+so two spellings of the same action share one hash. The consequence is deliberate and
+worth stating: hash identity is bound to the schema's defaults, so changing a default
+is a different action and yields a different hash.
+
 **`context`** (playbook-level and/or per-step) — the replacement for the `cd` /
-`export` builtins, which cannot persist across isolated subshells:
+`export` builtins, which cannot persist across isolated subshells. It is a typed model,
+not free-form JSON, because its `env` keys are emitted into an `export` in the compiled
+prologue — cheaper to validate once on the way in than to escape on every way out:
 
 ```jsonc
 { "cwd": "/opt/app",
@@ -284,6 +335,18 @@ Structured Outputs on generation *and* Pydantic on ingest). `payload` is the
   "run_as": "deploy",
   "umask": "022" }
 ```
+
+| Field | Rules |
+|---|---|
+| `cwd` | absolute path, same rules as `directory.path` |
+| `env` | ≤ 64 entries; keys `^[A-Za-z_][A-Za-z0-9_]*$` (POSIX variable names), ≤ 128 chars; values ≤ 4096, no NUL or surrogates. An empty mapping normalises to `None`, so "no env" has exactly one spelling |
+| `run_as` | `^[a-z_][a-z0-9_-]{0,31}\$?$` |
+| `umask` | `^[0-7]{3,4}$` |
+
+Every field defaults to `None` and the model is `extra="forbid"`. **Context is never
+hashed**, and that is enforced structurally rather than by discipline: the canonicaliser
+takes a step payload, and no payload variant has a context field, so there is no
+parameter through which context could enter.
 
 **Secrets** appear only as `${NAME}` placeholders. They are emitted *literally*
 into the script and resolved **on the target at runtime** (from the target's env
@@ -308,8 +371,11 @@ prompt + os_target
   │  Generation: OpenAI Structured Outputs → array of typed steps
   ▼
 for each step:
-  normalize payload (recursively sort keys, canonical JSON)
-  hash_id = sha256(canonical)
+  validate against the module model      ← extra="forbid"; unknown key = 422
+  re-serialise THE MODEL, not the input  ← defaults materialised, None dropped
+  NFC-normalise strings; recursive key sort; separators (',',':'); ensure_ascii=False
+  hash_id = sha256(utf-8 bytes)
+  deduplicate the batch by hash, then insert in SORTED hash order
   UPSERT into steps (ON CONFLICT DO NOTHING)     ← CAS dedup, module resolved
   ▼
 mint playbook_version:
@@ -326,6 +392,25 @@ Validation (§6):
 Normalization must be **canonical and stable** (sorted keys, fixed separators,
 UTF-8, no insignificant whitespace) — the hash is the identity, so the
 normalizer is a load-bearing, well-tested unit.
+
+It is **semantic, not textual**: what gets hashed is the validated model re-serialised,
+not the bytes the client sent. Two spellings of the same action therefore collapse to one
+hash, which is the whole point of the CAS — hashing the raw input would fragment dedup on
+pure cosmetics (a key order, an omitted default) and would make a version diff show a
+change where nothing changed. Two consequences are accepted rather than discovered later:
+
+- **Hash identity is bound to the schema's defaults.** Change a default and the same
+  submitted text hashes differently — correct, because a different default is a different
+  action, but it makes defaults effectively frozen once rows exist.
+- **A stored string may differ from what was typed.** NFC normalisation happens at hash
+  time, so the canonical spelling is what is stored and returned, and NFC is not
+  length-preserving — a few characters decompose from one to two. Length bounds are
+  therefore checked on the string as submitted, while the binding limit is the byte size
+  of the canonical form.
+
+Sorted-hash insertion order is not cosmetic either: two concurrent mints sharing steps
+would otherwise take PostgreSQL's speculative-insertion locks in opposite orders and
+deadlock.
 
 ### 5.2 Pull (read path) — `GET /pull/{version_id}`
 
@@ -354,6 +439,13 @@ assemble script:
 return text/x-shellscript
 ```
 
+> **Hard precondition — `/pull` may not ship before the blocking deterministic gate.**
+> The typed-step store and the versioning spine land in Phase 1, but the gate (§6) is
+> Phase 2. That is only safe while the chain step → script → someone's machine is severed:
+> there is no compiler and no pull endpoint, so a version minted in Phase 1 cannot be
+> executed. Ship `/pull` ahead of the gate and every version minted before it becomes
+> executable having never been checked.
+
 **Two URL forms.** `/pull/<version_id>` is the canonical, **pinned, immutable**
 link — this is what the default share button hands out, and what a CI job should
 reference. `/pull/<playbook_id>` is an **explicit opt-in "latest" link** that
@@ -371,6 +463,10 @@ table]**. For MVP, compile on the fly.
 |---|---|---|
 | **Deterministic** | Pydantic schema; `command` binary allowlist; `package` name rules; `bashlex` parse of compiled output; **`shellcheck`** clean (esp. `raw_shell`) | **BLOCKING** — failure prevents publish |
 | **AI validator** | LLM judges intent: destructive ops, exfiltration, obfuscation; returns verdict + findings + score | **ADVISORY** — stored in `version_analyses`, shown to owner; **never blocks**; if provider down → `status = pending`, pull still works |
+
+**Neither layer is built yet.** Phase 1 ships the schemas and the store; the gate is
+Phase 2. Versions minted before it exists were never checked — harmless while nothing
+compiles or serves them (§5.2), and the reason `/pull` may not ship first.
 
 Rationale: a script that can't parse/compile is useless, so blocking on that
 costs nothing. Intent-safety is genuinely hard and is positioned as a *feature*
@@ -569,11 +665,39 @@ also works for a user who has forgotten the password. This flow requires a hard
 **per-address send cooldown**; without one, any stranger who knows a deactivated
 address holds an email-bombing primitive aimed at that mailbox.
 
-**What the purge does with authored content.** Private playbooks and drafts cascade
-away with the row. **Public published versions are reassigned to a system owner**,
-so third parties' `curl … | bash` in CI does not break because an author left.
-This still satisfies erasure: the obligation covers *personal data*, and a compiled
-Bash playbook is not personal data.
+**What the purge does with authored content.** Private playbooks cascade away with the
+row — their `title` and `context` are free text the departing user authored, and no third
+party pulls a private link, so there is nothing to preserve and something to erase.
+Everything else is **reassigned to a ghost account**, so a stranger's `curl … | bash` in
+CI does not break because an author left. This still satisfies erasure: the obligation
+covers *personal data*, and a compiled Bash playbook is not personal data. CAS `steps`
+are untouched — they are global, shared, and hold no personal data by construction (§11).
+
+**The ghost account**, modelled on the one GitHub uses for a departed user's content: a
+real `users` row seeded by the migration, handle `ghost`, a `.invalid` address that can
+receive no mail, `password_hash NULL`, and `deleted_at` permanently `NULL` so the purge
+job can never eat its own detach target. It is unreachable through every credential path
+without a single special case — login needs a password it does not have, password reset
+short-circuits on an account with no password, and the handle is reserved so nobody can
+register it. That is also why it needs no `is_system` column: there is no code path where
+"is this the system user?" is the question being asked. It is looked up **by username**,
+never by a hardcoded id, because three test fixtures truncate `users` with
+`RESTART IDENTITY` and its `bigserial` id is not stable across environments.
+
+**The reassignment predicate is the complement of private, not an equality on public.**
+The purge moves every playbook that is *not* `private` to the ghost, then deletes exactly
+the `private` ones. Stated that way the two branches are a total partition of the user's
+rows for any value the column can hold, without depending on the `CHECK` — and if the
+`CHECK` were ever dropped, an unrecognised value would be *preserved on the ghost* rather
+than destroyed. An unknown value is not evidence that a row is private, and destruction is
+the branch that must require a positive determination.
+
+**Deleting a playbook revokes every one of its versions.** Soft-deleting stamps
+`revoked_at` on all of them, so `/pull` answers `410 Gone` rather than continuing to serve
+a script the owner believes they removed. This is the deliberate contrast with the ghost
+rule above: there the account vanishes at the end of a grace period without the owner ever
+deciding anything about their links, so public content is preserved; here the owner acts
+explicitly on their own playbook, and the expectation to honour is theirs.
 
 **The purge is a job, not a timer.** `python -m src.app.jobs purge-accounts` and
 `prune-tokens`, invoked externally (a systemd timer, a compose profile, a CronJob). An
@@ -643,7 +767,18 @@ keeps tenancy a later, localized change instead of a codebase-wide hunt for leak
 
 Two **orthogonal** axes; do not conflate them:
 - **Visibility** (`playbooks.visibility` = `public | private`) — the primary switch.
+  The **column exists** from Phase 1; its API surface, the transition that can set it to
+  `private`, and every read of it outside the purge job are **Phase 3**.
 - **IP policy** (`playbook_ip_rules`, allow/deny CIDRs) — a network-layer refinement.
+  **Phase 3, table not created yet.**
+
+**403 on the owner API, 404 on `/pull` — the split is deliberate.** An authenticated
+owner-facing request for someone else's playbook answers `403` via `assert_can_access`:
+the caller is a known actor and hiding existence from them buys nothing, while a `404`
+would make "deleted" and "not yours" indistinguishable in a UI that must tell them apart.
+An anonymous `/pull` of a private playbook answers `404` via `assert_can_pull`, because
+there a `403` would confirm the URL names something real. Same policy seam, two answers,
+chosen by who is asking.
 
 **IP is not identity.** An allowlist controls *which network* a pull comes from,
 not *who* is pulling — anyone behind an allowlisted egress (office NAT, VPN) can
@@ -732,14 +867,19 @@ dependency-ordered sequence.
 
 - Secret delivery once pull becomes authenticated (server-side injection becomes
   viable then).
-- Orphan-step GC over shared immutable CAS rows. (The *GDPR erasure* half of this
+- Orphan-step GC over shared immutable CAS rows. **This now has a live producer:** the
+  purge job hard-deletes a departing user's private playbooks, cascading to their versions
+  and assembly rows and leaving those steps referenced by nothing. (The *GDPR erasure* half of this
   is now settled — see the account-lifecycle section in §7: personal data is
   hard-deleted after the grace period, public published versions are reassigned to
   a system owner, and CAS `steps` stay global because they hold no personal data.
   What remains open is purely the garbage-collection question: nothing reclaims
   steps that no surviving version references.)
-- Draft vs published lifecycle if per-keystroke autosave is ever introduced
-  (would otherwise pile up throwaway versions).
+- ~~Draft vs published lifecycle~~ — **settled: there are no drafts.** Every save mints
+  an immutable version and unsaved editor state lives in the client. A mutable draft copy
+  of the steps beside the immutable ones would be two storage formats for one thing. If
+  throwaway versions ever pile up, the answer is deleting unreferenced ones, not a second
+  store.
 - **Multi-tenancy (orgs/teams)** **[post-MVP, far out — not built now]**.
   Committed strategy when it lands: **shared schema + `tenant_id` discriminator**
   (later hardened with Postgres row-level security). Migration path: add a
