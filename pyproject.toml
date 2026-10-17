@@ -27,6 +27,7 @@ dev = [
     "pytest-asyncio>=1.4.0",
     "respx>=0.23.1",
     "ruff>=0.15.21",
+    "shellcheck-py==0.10.0.1",
     "testcontainers>=4.14.2",
 ]
 
