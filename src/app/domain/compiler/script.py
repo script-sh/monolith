@@ -54,6 +54,20 @@ def subshell(payload: StepPayload, context: StepContext, os_target: OsTarget) ->
     return "\n".join(["(", *(f"{_INDENT}{line}" if line else "" for line in inner), ")"])
 
 
+def step_fragment(
+    payload: StepPayload,
+    version_context: StepContext,
+    step_context: StepContext,
+    os_target: OsTarget,
+) -> str:
+    """One step as the gate sees it: the subshell it will become, under the directives the
+    assembled script runs it with. Checking a fragment without them would judge a shell nobody
+    executes.
+    """
+    body = subshell(payload, merge(version_context, step_context), os_target)
+    return f"set -euo pipefail\n{body}\n"
+
+
 def compile_version(
     *,
     version_id: VersionId,

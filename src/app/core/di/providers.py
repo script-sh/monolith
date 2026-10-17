@@ -23,6 +23,7 @@ from src.app.application.common.ports.email_sender import EmailSender
 from src.app.application.common.ports.one_time_token import OneTimeTokens
 from src.app.application.common.ports.password_hasher import PasswordHasher
 from src.app.application.common.ports.rate_limiter import RateLimiter
+from src.app.application.common.ports.script_checker import ScriptChecker
 from src.app.application.common.ports.token_denylist import TokenDenylist
 from src.app.application.common.ports.token_service import TokenService
 from src.app.application.common.ports.unit_of_work import UnitOfWork
@@ -96,6 +97,7 @@ from src.app.infrastructure.persistence.sqlalchemy.repositories.version_reposito
 from src.app.infrastructure.persistence.sqlalchemy.unit_of_work import SqlAlchemyUnitOfWork
 from src.app.infrastructure.security.jwt_provider import JwtTokenService
 from src.app.infrastructure.security.password_hasher import BcryptPasswordHasher
+from src.app.infrastructure.validation.shellcheck_adapter import ShellcheckAdapter
 
 
 class AppProvider(Provider):
@@ -122,6 +124,12 @@ class AppProvider(Provider):
     @provide
     def token_service(self, settings: Settings) -> TokenService:
         return JwtTokenService(settings.security)
+
+    @provide
+    def script_checker(self) -> ScriptChecker:
+        """APP scope: the adapter holds no state beyond the binary's name, and every call
+        spawns its own process."""
+        return ShellcheckAdapter()
 
     @provide
     async def redis_client(self, settings: Settings) -> AsyncIterator[Redis]:
