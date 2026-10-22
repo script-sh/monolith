@@ -14,6 +14,8 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from src.app.application.playbooks.services.pull_throttle import PullThrottle
+from src.app.core.errors.base import TooManyRequestsError
 from tests.e2e.conftest import AUTH, registration
 
 if TYPE_CHECKING:
@@ -183,6 +185,25 @@ class TestTheFailurePaths:
         pulled = await client.get(f"/pull/{version_id}")
 
         assert pulled.status_code == 409
+        assert_is_commented(pulled)
+
+    async def test_a_throttled_caller_gets_429_and_not_500(
+        self, client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The guard catches everything, so deleting the 429 branch would turn a throttled
+        caller into a commented 500 and nothing else would notice - the status is the only
+        thing a pipeline can act on, and the retry delay is the only thing it can act *with*.
+        """
+
+        async def refuse(self: PullThrottle, *, client_ip: str | None) -> None:
+            raise TooManyRequestsError("too many", 42)
+
+        monkeypatch.setattr(PullThrottle, "check", refuse)
+
+        pulled = await client.get("/pull/11111111-2222-3333-4444-555555555555")
+
+        assert pulled.status_code == 429
+        assert "42" in pulled.text
         assert_is_commented(pulled)
 
     async def test_head_serves_the_headers_without_a_body(self, client: httpx.AsyncClient) -> None:

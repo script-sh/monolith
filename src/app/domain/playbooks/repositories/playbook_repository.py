@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from src.app.domain.playbooks.projections import PlaybookListing
     from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
     from src.app.domain.playbooks.value_objects.os_target import Visibility
+    from src.app.domain.playbooks.value_objects.playbook_title import PlaybookTitle
     from src.app.domain.users.value_objects.user_id import UserId
 
 
@@ -43,6 +44,20 @@ class PlaybookRepository(ABC):
     ) -> tuple[list[PlaybookListing], int]:
         """The page and the total in one call. Scoping by owner here is a filter on a
         listing, not an access decision - those go through the policy function."""
+
+    @abstractmethod
+    async def rename(self, playbook_id: PlaybookId, title: PlaybookTitle, at: datetime) -> None:
+        """Title and timestamp only.
+
+        A rename is the one write path that deliberately takes no row lock, on the grounds
+        that it touches a column nothing else reads to make a decision. Going through the
+        blanket `update` would make that false: it writes back `current_version_id` and
+        `deleted_at` from a read taken without the lock, so a rename racing a mint could
+        reset the current version - which is what the moving pull link resolves through -
+        and a rename racing a delete could clear `deleted_at` while the versions stay
+        revoked. A targeted UPDATE restores the premise instead of overturning it with
+        contention.
+        """
 
     @abstractmethod
     async def set_access(

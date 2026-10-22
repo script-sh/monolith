@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     from src.app.domain.playbooks.entities.playbook import Playbook
     from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
     from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
+    from src.app.domain.playbooks.value_objects.playbook_title import PlaybookTitle
     from src.app.domain.users.value_objects.user_id import UserId
 
 
@@ -161,6 +162,13 @@ class SqlAlchemyPlaybookRepository(PlaybookRepository):
             values["latest_link_enabled"] = latest_link_enabled
         await self._session.execute(
             update(PlaybookModel).where(PlaybookModel.id == playbook_id.value).values(**values)
+        )
+
+    async def rename(self, playbook_id: PlaybookId, title: PlaybookTitle, at: datetime) -> None:
+        await self._session.execute(
+            update(PlaybookModel)
+            .where(PlaybookModel.id == playbook_id.value)
+            .values(title=title.value, updated_at=at)
         )
 
     async def update(self, playbook: Playbook) -> None:

@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
     from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
     from src.app.domain.playbooks.value_objects.os_target import Visibility
+    from src.app.domain.playbooks.value_objects.playbook_title import PlaybookTitle
     from src.app.domain.steps.entities.step import Step
     from src.app.domain.steps.services.step_factory import CanonicalStep
     from src.app.domain.steps.value_objects.step_hash import StepHash
@@ -99,6 +100,10 @@ class FakePlaybookRepository(PlaybookRepository):
             )
             for row in owned[offset : offset + limit]
         ], len(owned)
+
+    async def rename(self, playbook_id: PlaybookId, title: PlaybookTitle, at: datetime) -> None:
+        playbook = self.rows[str(playbook_id)]
+        playbook.rename(title, at)
 
     async def set_access(
         self,

@@ -52,6 +52,10 @@ class ShellcheckAdapter(ScriptChecker):
                 "--shell=bash",
                 "--severity=info",
                 "--format=json1",
+                # Hermetic: without it shellcheck reads .shellcheckrc from the fragment's
+                # directory, its parents and the home directory, so a file nobody reviewed
+                # could change the verdict while gate_version went on saying the same thing.
+                "--norc",
                 *(f"--exclude={code}" for code in SUPPRESSED_CHECKS),
                 *paths,
             )

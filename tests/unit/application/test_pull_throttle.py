@@ -23,9 +23,13 @@ class Limiter(RateLimiter):
     def __init__(self, *, allowed: bool = True, retry_after: int = 30) -> None:
         self.decision = RateLimitDecision(allowed=allowed, retry_after_seconds=retry_after)
         self.keys: list[str] = []
+        self.windows: list[tuple[int, int]] = []
 
     async def consume(self, key: str, *, limit: int, window_seconds: int) -> RateLimitDecision:
         self.keys.append(key)
+        # Recorded, because a fake that discards them lets the limit and the window be
+        # swapped - or dropped from the call entirely - with every assertion still green.
+        self.windows.append((limit, window_seconds))
         return self.decision
 
 
@@ -52,6 +56,16 @@ async def test_the_counter_is_per_address() -> None:
     await throttle(limiter).check(client_ip="198.51.100.9")
 
     assert limiter.keys == ["pull:ip:203.0.113.7", "pull:ip:198.51.100.9"]
+
+
+async def test_the_configured_limit_and_window_are_the_ones_applied() -> None:
+    """Swapping these two arguments, or dropping them, produces a wrong or unbounded limit
+    that behaves normally until somebody tries to abuse the endpoint."""
+    limiter = Limiter()
+
+    await throttle(limiter).check(client_ip="203.0.113.7")
+
+    assert limiter.windows == [(2, 60)]
 
 
 async def test_a_limiter_outage_lets_the_pull_through() -> None:

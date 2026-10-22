@@ -49,8 +49,9 @@ class RenamePlaybook:
             raise PlaybookNotFoundError
         assert_can_access(actor, playbook)
 
-        playbook.rename(PlaybookTitle(title))
-        await self._playbooks.update(playbook)
+        renamed = PlaybookTitle(title)
+        playbook.rename(renamed)
+        await self._playbooks.rename(playbook.id, renamed, playbook.updated_at)
         await self._unit_of_work.commit()
 
         version = await self._versions.get_current(playbook_id)
