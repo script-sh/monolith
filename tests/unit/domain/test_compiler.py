@@ -74,7 +74,7 @@ class TestTheEmittedForms:
         """
         body = subshell(PackagePayload(module="package", name="nginx"), StepContext(), os_target)
 
-        assert body == f"(\n  {expected}\n)"
+        assert body == f"(\n  {expected}\n) </dev/null"
         assert "dpkg -s" not in body
 
     @pytest.mark.parametrize("os_target", [OsTarget.UBUNTU, OsTarget.ALPINE])
@@ -97,7 +97,7 @@ class TestTheEmittedForms:
             OsTarget.UBUNTU,
         )
 
-        assert body == "(\n  if [ -d /srv/app ]; then rmdir -- /srv/app; fi\n)"
+        assert body == "(\n  if [ -d /srv/app ]; then rmdir -- /srv/app; fi\n) </dev/null"
         assert "rm -rf" not in body
 
     def test_a_directory_carries_its_mode_and_owner(self) -> None:
@@ -107,7 +107,7 @@ class TestTheEmittedForms:
             OsTarget.UBUNTU,
         )
 
-        assert body == "(\n  install -d -m 0700 -o deploy -- /srv/app\n)"
+        assert body == "(\n  install -d -m 0700 -o deploy -- /srv/app\n) </dev/null"
 
 
 class TestQuoting:
@@ -119,7 +119,7 @@ class TestQuoting:
             DirectoryPayload(module="directory", path="/tmp/x;id"), StepContext(), OsTarget.UBUNTU
         )
 
-        assert body == "(\n  install -d -m 0755 -- '/tmp/x;id'\n)"
+        assert body == "(\n  install -d -m 0755 -- '/tmp/x;id'\n) </dev/null"
 
     def test_every_argv_element_is_quoted(self) -> None:
         body = subshell(
@@ -128,7 +128,7 @@ class TestQuoting:
             OsTarget.UBUNTU,
         )
 
-        assert body == "(\n  systemctl restart 'a b;id'\n)"
+        assert body == "(\n  systemctl restart 'a b;id'\n) </dev/null"
 
 
 class TestTheContextPrologue:
@@ -148,7 +148,7 @@ class TestTheContextPrologue:
             '  export SHARED="version"\n'
             '  export STEP_ONLY="yes"\n'
             "  hostname\n"
-            ")"
+            ") </dev/null"
         )
 
     def test_the_merge_lets_a_step_override_one_key_and_keep_the_rest(self) -> None:
@@ -189,7 +189,7 @@ class TestTheContextPrologue:
             OsTarget.UBUNTU,
         )
 
-        assert body == '(\n  umask 022\n  cd -- /srv\n  export A="one"\n  hostname\n)'
+        assert body == ('(\n  umask 022\n  cd -- /srv\n  export A="one"\n  hostname\n) </dev/null')
 
 
 class TestAssembly:
@@ -228,12 +228,51 @@ class TestAssembly:
         assert script.count("\n(\n") == 2
         assert script.index("ldconfig") < script.index("hostname")
 
-    def test_a_raw_shell_body_keeps_its_lines_inside_the_subshell(self) -> None:
+    def test_a_raw_shell_body_is_emitted_byte_for_byte(self) -> None:
+        """Indenting it would rewrite the contents of any multi-line string literal, and would
+        move a heredoc terminator off column zero, which makes the script unparseable and
+        reports the owner's valid input as a defect in our compiler.
+        """
         script = compile_steps(
             RawShellPayload(module="raw_shell", script='for f in a b; do\n  echo "$f"\ndone')
         )
 
-        assert '(\n  for f in a b; do\n    echo "$f"\n  done\n)' in script
+        assert '(\nfor f in a b; do\n  echo "$f"\ndone\n) </dev/null' in script
+
+    def test_a_heredoc_survives_compilation(self) -> None:
+        script = compile_steps(
+            RawShellPayload(module="raw_shell", script="cat <<EOF > /etc/motd\nhello\nEOF")
+        )
+
+        assert "(\ncat <<EOF > /etc/motd\nhello\nEOF\n) </dev/null" in script
+
+    def test_each_step_is_given_an_empty_stdin(self) -> None:
+        """The script arrives on the shell's stdin under `curl … | bash`. A step that reads it
+        - `cat`, a prompt, anything interactive - swallows the steps that follow, and the run
+        exits 0 having applied half of what was asked for.
+        """
+        script = compile_steps(
+            CommandPayload(module="command", argv=["hostname"]),
+            CommandPayload(module="command", argv=["ldconfig"]),
+        )
+
+        assert script.count(") </dev/null") == 2
+
+    @pytest.mark.parametrize("separator", ["\u2028", "\u2029", "\x0b", "\x0c"])
+    def test_an_exotic_line_separator_stays_inside_its_quotes(self, separator: str) -> None:
+        """`str.splitlines()` treats these as newlines and bash does not. Splitting on one
+        would emit a single quoted operand as two indented lines, so the step would act on a
+        different path than the one stored - and the control-character check would never see
+        the character, because by then it would be gone.
+        """
+        body = subshell(
+            CommandPayload(module="command", argv=["systemctl", f"a{separator}b"]),
+            StepContext(),
+            OsTarget.UBUNTU,
+        )
+
+        assert body.count("\n") == 2
+        assert separator in body
 
 
 class TestTheIndexRefresh:

@@ -8,8 +8,11 @@ rather than from the handler, and only a real request exercises them.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
+from uuid import UUID
 
 import pytest
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from tests.e2e.conftest import AUTH, registration
 
@@ -114,17 +117,26 @@ class TestWhatIsNotServed:
         assert pulled.status_code == 405
         assert_is_commented(pulled)
 
-    async def test_a_trailing_slash_redirects_with_nothing_to_execute(
-        self, client: httpx.AsyncClient
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/pull/11111111-2222-3333-4444-555555555555/",
+            "/pull",
+            "/pull/",
+            "/pull/a/b",
+        ],
+    )
+    async def test_every_near_miss_answers_a_commented_404(
+        self, client: httpx.AsyncClient, path: str
     ) -> None:
-        """Starlette redirects it, and `redirect_slashes` on this router cannot change that -
-        the parent router matches once the routes are included. Harmless, and asserted so it
-        stays harmless: the body is empty, so an unfollowed redirect executes nothing.
+        """`curl …/pull | bash` is the link somebody truncates by accident. Without a route of
+        our own for these, Starlette answers its own 404 through the global handler, which is
+        JSON - piped straight into a shell.
         """
-        pulled = await client.get("/pull/11111111-2222-3333-4444-555555555555/")
+        pulled = await client.get(path)
 
-        assert pulled.status_code == 307
-        assert pulled.text == ""
+        assert pulled.status_code == 404
+        assert_is_commented(pulled)
 
     async def test_a_deleted_playbook_answers_410_and_not_404(
         self, client: httpx.AsyncClient
@@ -145,6 +157,43 @@ class TestWhatIsNotServed:
 
         assert pulled.status_code == 410
         assert_is_commented(pulled)
+
+
+class TestTheFailurePaths:
+    async def test_a_version_the_gate_never_checked_answers_409(
+        self, client: httpx.AsyncClient, migrated_url: str
+    ) -> None:
+        """The case this whole design exists for: a version minted before the gate existed has
+        no stored script, so there is nothing to serve and nothing anybody checked. Simulated
+        by deleting the row, which is the only way to produce that state now.
+        """
+        headers = await sign_in(client)
+        _, version_id = await publish(client, headers)
+
+        engine = create_async_engine(migrated_url)
+        try:
+            async with engine.begin() as connection:
+                await connection.execute(
+                    text("DELETE FROM compiled_scripts WHERE version_id = :v"),
+                    {"v": UUID(version_id)},
+                )
+        finally:
+            await engine.dispose()
+
+        pulled = await client.get(f"/pull/{version_id}")
+
+        assert pulled.status_code == 409
+        assert_is_commented(pulled)
+
+    async def test_head_serves_the_headers_without_a_body(self, client: httpx.AsyncClient) -> None:
+        headers = await sign_in(client)
+        _, version_id = await publish(client, headers)
+
+        pulled = await client.head(f"/pull/{version_id}")
+
+        assert pulled.status_code == 200
+        assert pulled.headers["cache-control"] == "private, no-cache"
+        assert pulled.text == ""
 
 
 class TestWhatTheOwnerSees:

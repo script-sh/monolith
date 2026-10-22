@@ -15,6 +15,10 @@ dependencies = [
     "pydantic-settings>=2.14.2",
     "pyjwt>=2.13.0",
     "redis>=8.1.0",
+    # A runtime dependency, not a dev tool: the publish gate shells out to it, and the
+    # application refuses to start without it. The wheel carries the static 0.10.0 binary,
+    # so CI, the tests and the image all run the one version uv.lock pins.
+    "shellcheck-py==0.10.0.1",
     "sqlalchemy>=2.0.51",
 ]
 
@@ -27,7 +31,6 @@ dev = [
     "pytest-asyncio>=1.4.0",
     "respx>=0.23.1",
     "ruff>=0.15.21",
-    "shellcheck-py==0.10.0.1",
     "testcontainers>=4.14.2",
 ]
 

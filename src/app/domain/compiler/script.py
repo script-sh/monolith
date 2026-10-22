@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Final
 
 from src.app.domain.compiler._backends import APT_UPDATE, body_of, needs_index_refresh
 from src.app.domain.compiler._context import merge, prologue_lines
+from src.app.domain.steps.payloads.modules import RawShellPayload
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -24,7 +25,7 @@ if TYPE_CHECKING:
 # Bumped by hand when the emitted text changes in any way. Stored beside every compiled script, so
 # a row can always say which compiler produced it; a bump reaches new versions only, because an
 # already-stored script is never rewritten.
-COMPILER_VERSION: Final = 1
+COMPILER_VERSION: Final = 2
 
 _INDENT: Final = "  "
 
@@ -49,9 +50,30 @@ def _header(version_id: VersionId, version_number: int, os_target: OsTarget) -> 
 def subshell(payload: StepPayload, context: StepContext, os_target: OsTarget) -> str:
     """One step, isolated. The subshell stops a `cd` or an `export` leaking into the next step -
     which is all it does: it is not a sandbox and nothing here is a security boundary.
+
+    **User text is emitted byte for byte.** Only the lines this compiler writes are indented,
+    and the body is split on `\n` alone. Both rules exist because the obvious implementations
+    are wrong in ways that reach the target:
+
+    - indenting a `raw_shell` body breaks a heredoc, whose terminator must start at column
+      zero, and silently rewrites the contents of any multi-line string literal;
+    - `str.splitlines()` also splits on U+2028, U+2029, \x85 and the vertical tab, none of
+      which bash treats as a newline. A path or an argv element containing one would be
+      emitted as two indented lines inside its quotes, so the step would act on a different
+      path than the one stored - and the control-character check would never see the
+      character, because by then it is gone.
     """
-    inner = [*prologue_lines(context), *body_of(payload, os_target).splitlines()]
-    return "\n".join(["(", *(f"{_INDENT}{line}" if line else "" for line in inner), ")"])
+    body = body_of(payload, os_target)
+    indented = [f"{_INDENT}{line}" if line else "" for line in prologue_lines(context)]
+    if isinstance(payload, RawShellPayload):
+        lines = [*indented, *body.split("\n")]
+    else:
+        lines = [*indented, *(f"{_INDENT}{line}" if line else "" for line in body.split("\n"))]
+    # `) </dev/null` and not a bare `)`. The delivery is `curl … | bash`, so the script is the
+    # shell's standard input: a step that reads stdin - `cat`, an interactive prompt, `apk` on
+    # a tty-less terminal - consumes the steps that follow and the run exits 0 having applied
+    # half of what was asked for. Giving each subshell an empty stdin closes it.
+    return "\n".join(["(", *lines, ") </dev/null"])
 
 
 def step_fragment(

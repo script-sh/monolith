@@ -3,6 +3,20 @@
 **Status:** **BUILT**, and approved at round 5 before a line was written. Five adversarial rounds, each confirming the previous round's
 fixes and finding new ground: 14 blocking → 4 → 3 → 1 → 0. Round 5's nine advisories are applied below.
 
+> **What code review round 1 changed.** Four blocking findings, all real, all verified here
+> before acting. `shellcheck` never reached the runtime image, so the container would not have
+> booted — it is now a runtime dependency rather than a dev one, which also makes CI, the tests
+> and production run the one version `uv.lock` pins. A `# shellcheck disable=all` line inside a
+> `raw_shell` body switched the gate off entirely while the stamp went on claiming it ran; the
+> gate now refuses the directive. The compiler indented and re-split user text, which broke
+> every heredoc and silently rewrote multi-line strings — and `str.splitlines()` splits on
+> U+2028 and friends, which bash does not, so a quoted path could become two lines and act on
+> something else. And `/pull` could still answer JSON: the guard was a decorator in the handler
+> body rather than the route-class override §5.3 specifies, and unmatched paths like `/pull`
+> itself fell through to the global handler. One advisory turned out to matter more than its
+> label: a step that reads stdin eats the rest of a piped script and the run exits 0, so every
+> subshell now gets `</dev/null`.
+>
 > **What the build changed in this document.** Three claims here were wrong and are corrected
 > in place rather than left standing: `redirect_slashes=False` on the pull router does nothing
 > (the parent router matches once the routes are included), `SUPPRESSED_CHECKS` is
@@ -591,11 +605,12 @@ reachable by a pipeline client:
 
 The middlewares are registered above the router (`bootstrap.py:30-31`, `:39-44`). The
 sub-`Starlette`-app alternative closes the first row completely and is the upgrade path if a
-categorical guarantee is ever wanted. `/pull/<id>/` answers a framework 307, and that is accepted
-rather than suppressed: **`redirect_slashes=False` on this router does nothing**, because the
-parent router does the matching once the routes are included, and the redirect carries no body -
-an unfollowed one executes nothing and a followed one lands on the canonical URL. Found by the
-test that was written to assert the opposite.
+categorical guarantee is ever wanted. **`redirect_slashes=False` on this router does nothing** - the parent
+router does the matching once the routes are included - so the trailing slash is handled the
+same way as every other near miss: a catch-all route for `/pull` and `/pull/{rest:path}`,
+registered after the real one, answers the `#`-commented 404 itself. Without it Starlette
+answers its own 404 through the global handler, which is JSON, and `curl …/pull | bash` is the
+link a person truncates by accident.
 
 **The seven method registrations carry `include_in_schema=False`.** `docs/openapi.json` is diffed
 in CI (`.github/workflows/ci.yml:29-30`) and the frontend generates its types from it, so six

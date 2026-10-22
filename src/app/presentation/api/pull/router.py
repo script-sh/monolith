@@ -12,11 +12,13 @@ error path is the last place to start executing content.
 
 from __future__ import annotations
 
-from typing import Final
+from collections.abc import Callable, Coroutine
+from typing import Any, Final
 
 from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import PlainTextResponse
+from fastapi.routing import APIRoute
 
 from src.app.application.playbooks.use_cases.pull_script import (
     PullScript,
@@ -39,11 +41,34 @@ _METHODS: Final = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 _SCRIPT_TYPE: Final = "text/x-shellscript; charset=utf-8"
 _COMMENT_TYPE: Final = "text/plain; charset=utf-8"
 
+
+class PullRoute(APIRoute):
+    """The guard, installed where a decorator cannot reach.
+
+    A `try/except` inside the handler body runs *inside* dishka's `inject` and after FastAPI
+    has solved the parameters, so a container failure or a validation error would still escape
+    to the app-global handlers - which answer `JSONResponse`, into a shell. Overriding the
+    route handler wraps all of it.
+    """
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        handle = super().get_route_handler()
+
+        async def guarded(request: Request) -> Response:
+            try:
+                return await handle(request)
+            except Exception:
+                logger.exception("Unhandled error while serving a pull")
+                return _comment(500, "something went wrong on our side.")
+
+        return guarded
+
+
 # `/pull/<id>/` answers a framework 307, and that is left alone. Setting redirect_slashes on
 # this router does nothing - the parent router does the matching once these routes are included
 # - and the redirect is harmless where it matters: the response has no body, so a pipeline that
 # does not follow it executes nothing, and one that does lands on the canonical URL.
-router = APIRouter()
+router = APIRouter(route_class=PullRoute)
 
 
 def _comment(status_code: int, message: str) -> PlainTextResponse:
@@ -84,12 +109,6 @@ async def pull(
         )
     except TooManyRequestsError as throttled:
         return _comment(429, f"too many requests; retry in {throttled.retry_after_seconds}s.")
-    except Exception:
-        # Nothing may reach the app-global handler from here, including a defect of our own:
-        # it would answer JSON into somebody's shell. Logged as the bug it is, answered as a
-        # comment.
-        logger.exception("Unhandled error while serving a pull")
-        return _comment(500, "something went wrong on our side.")
 
     etag = f'"{pulled.content_hash}"'
     headers = {
@@ -108,3 +127,14 @@ async def pull(
         return Response(status_code=304, headers=headers)
 
     return Response(content=pulled.script, media_type=_SCRIPT_TYPE, headers=headers)
+
+
+@router.api_route("/pull", methods=_METHODS, include_in_schema=False)
+@router.api_route("/pull/{rest:path}", methods=_METHODS, include_in_schema=False)
+async def pull_nowhere() -> Response:
+    """Registered after the real route, so it only sees what that one did not match: `/pull`
+    with no id, and anything with extra segments. Without it Starlette answers its own 404
+    through the global handler, which is JSON - and `curl …/pull | bash` is exactly the
+    truncated link a person produces by accident.
+    """
+    return _comment(404, "no script at this address.")

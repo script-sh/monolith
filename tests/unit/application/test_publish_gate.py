@@ -119,6 +119,29 @@ class TestTheAllowlist:
         assert "systemctl restart x" in script
 
 
+class TestRawScripts:
+    @pytest.mark.parametrize(
+        "directive",
+        ["# shellcheck disable=all", "#shellcheck disable=SC2086", "  # shellcheck shell=sh"],
+    )
+    async def test_a_shellcheck_directive_is_refused(self, directive: str) -> None:
+        """A directive in a user script switches off the check that script is accepted on -
+        `disable=all` is enough - and the stored stamp would then attest to a check that never
+        ran. Blocking shellcheck is the only reason raw_shell is acceptable at all.
+        """
+        with pytest.raises(GateFailedError) as refused:
+            await run(RawShellPayload(module="raw_shell", script=f"{directive}\nrm -rf $X/y"))
+
+        assert codes(refused.value) == ["script_directive_not_allowed"]
+
+    async def test_the_word_shellcheck_in_ordinary_text_is_fine(self) -> None:
+        script, _ = await run(
+            RawShellPayload(module="raw_shell", script="echo 'run shellcheck yourself'")
+        )
+
+        assert "run shellcheck yourself" in script
+
+
 class TestEnvValues:
     @pytest.mark.parametrize(
         "value",
@@ -187,6 +210,16 @@ class TestPackageNames:
         """
         with pytest.raises(GateFailedError) as refused:
             await run(PackagePayload(module="package", name="my_pkg"))
+
+        assert codes(refused.value) == ["package_name_invalid"]
+
+    async def test_a_trailing_newline_is_refused_for_alpine_too(self) -> None:
+        """The payload regex is anchored with `$`, which in Python also matches before a
+        trailing newline, so `nginx\\n` is storable. Relying on it as "the superset" would send
+        a name no index contains to `apk add`.
+        """
+        with pytest.raises(GateFailedError) as refused:
+            await run(PackagePayload(module="package", name="nginx\n"), os_target=OsTarget.ALPINE)
 
         assert codes(refused.value) == ["package_name_invalid"]
 

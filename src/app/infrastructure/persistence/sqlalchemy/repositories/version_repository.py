@@ -96,7 +96,10 @@ class SqlAlchemyVersionRepository(VersionRepository):
         if row is None:
             return None
         version_model, playbook_model = row
-        return await self._with_steps(version_model), playbook_to_domain(playbook_model)
+        # Deliberately not `_with_steps`: a pull needs the version's id and revoked_at and the
+        # playbook's access columns, and nothing else. Loading up to 256 assembly rows to throw
+        # them away would make an unauthenticated endpoint do work for no reason.
+        return version_to_domain(version_model, []), playbook_to_domain(playbook_model)
 
     async def next_version_number(self, playbook_id: PlaybookId) -> int:
         """Only correct while the caller holds the playbook row lock. The unique constraint on

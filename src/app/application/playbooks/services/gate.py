@@ -56,8 +56,11 @@ SUPPRESSIONS_VERSION: Final = 1
 _SEVERITY: Final = "info"
 
 # Debian is stricter than the payload's deliberately permissive superset: no underscore, and at
-# least two characters. Alpine's rule is the superset itself, so apk targets need no second check.
-_DEBIAN_PACKAGE: Final = re.compile(r"^[a-z0-9][a-z0-9+.-]+$")
+# least two characters. Alpine gets its own check rather than relying on the payload regex: that
+# one is anchored with `$`, which in Python also matches before a trailing newline, so
+# `nginx\n` is storable and would reach `apk add` as a name no index contains.
+_DEBIAN_PACKAGE: Final = re.compile(r"[a-z0-9][a-z0-9+.-]+")
+_ALPINE_PACKAGE: Final = re.compile(r"[a-z0-9][a-z0-9+._-]*")
 
 # The env value is the one operand emitted inside double quotes, because a ${NAME} secret has to
 # expand on the target. Inside double quotes four characters are dangerous - `$`, a backtick, a
@@ -70,6 +73,12 @@ _ENV_VALUE: Final = re.compile(r"(?:[^$`\"\\]|\$\{[A-Za-z_][A-Za-z0-9_]*\})*")
 # carry ESC today (`reject_unencodable` permits every C0 byte but NUL), which would let a script
 # repaint the terminal of whoever reads it before running it.
 _FORBIDDEN_CONTROL: Final = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+# A shellcheck directive in a user script turns the check off for that script - `# shellcheck
+# disable=all` is enough - and the stored gate_version would then attest to a check that never
+# ran. Blocking shellcheck is the only thing that makes raw_shell safe to accept at all, so the
+# directive is refused rather than honoured.
+_SHELLCHECK_DIRECTIVE: Final = re.compile(r"^[ \t]*#[ \t]*shellcheck\b", re.MULTILINE)
 
 _ASSEMBLY: Final = "assembly"
 
@@ -112,16 +121,25 @@ def _context_findings(prefix: str, context: StepContext) -> list[FieldError]:
 def _payload_findings(index: int, payload: StepPayload, os_target: OsTarget) -> list[FieldError]:
     findings: list[FieldError] = []
 
-    if (
-        isinstance(payload, PackagePayload)
-        and os_target is not OsTarget.ALPINE
-        and _DEBIAN_PACKAGE.fullmatch(payload.name) is None
-    ):
+    rule = _ALPINE_PACKAGE if os_target is OsTarget.ALPINE else _DEBIAN_PACKAGE
+    if isinstance(payload, PackagePayload) and rule.fullmatch(payload.name) is None:
         findings.append(
             FieldError(
                 field=f"steps.{index}.name",
                 code="package_name_invalid",
                 message=f"{payload.name!r} is not a valid package name for {os_target.value}.",
+            )
+        )
+
+    if isinstance(payload, RawShellPayload) and _SHELLCHECK_DIRECTIVE.search(payload.script):
+        findings.append(
+            FieldError(
+                field=f"steps.{index}.script",
+                code="script_directive_not_allowed",
+                message=(
+                    "A shellcheck directive would switch off the check this script is "
+                    "accepted on. Remove it and fix what it was silencing."
+                ),
             )
         )
 
