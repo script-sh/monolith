@@ -398,6 +398,39 @@
         "title": "PasswordResetRequest",
         "type": "object"
       },
+      "PlaybookAccessRequest": {
+        "description": "Both optional, and omitting one leaves it alone rather than resetting it: these are two\nindependent access decisions and a client that only wants to change one must not have to\nrestate the other.",
+        "properties": {
+          "latest_link_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Link Enabled"
+          },
+          "visibility": {
+            "anyOf": [
+              {
+                "enum": [
+                  "public",
+                  "private"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visibility"
+          }
+        },
+        "title": "PlaybookAccessRequest",
+        "type": "object"
+      },
       "PlaybookPageResponse": {
         "properties": {
           "items": {
@@ -453,6 +486,10 @@
             "title": "Id",
             "type": "string"
           },
+          "latest_link_enabled": {
+            "title": "Latest Link Enabled",
+            "type": "boolean"
+          },
           "title": {
             "title": "Title",
             "type": "string"
@@ -461,12 +498,18 @@
             "format": "date-time",
             "title": "Updated At",
             "type": "string"
+          },
+          "visibility": {
+            "title": "Visibility",
+            "type": "string"
           }
         },
         "required": [
           "id",
           "title",
           "default_os_target",
+          "visibility",
+          "latest_link_enabled",
           "default_context",
           "current_version",
           "created_at",
@@ -494,6 +537,10 @@
             "title": "Id",
             "type": "string"
           },
+          "latest_link_enabled": {
+            "title": "Latest Link Enabled",
+            "type": "boolean"
+          },
           "title": {
             "title": "Title",
             "type": "string"
@@ -502,12 +549,18 @@
             "format": "date-time",
             "title": "Updated At",
             "type": "string"
+          },
+          "visibility": {
+            "title": "Visibility",
+            "type": "string"
           }
         },
         "required": [
           "id",
           "title",
           "default_os_target",
+          "visibility",
+          "latest_link_enabled",
           "current_version",
           "created_at",
           "updated_at"
@@ -967,6 +1020,10 @@
             "title": "Playbook Id",
             "type": "string"
           },
+          "pullable": {
+            "title": "Pullable",
+            "type": "boolean"
+          },
           "revoked_at": {
             "anyOf": [
               {
@@ -999,6 +1056,7 @@
           "context",
           "revoked_at",
           "created_at",
+          "pullable",
           "steps"
         ],
         "title": "VersionResponse",
@@ -1019,6 +1077,10 @@
           "os_target": {
             "title": "Os Target",
             "type": "string"
+          },
+          "pullable": {
+            "title": "Pullable",
+            "type": "boolean"
           },
           "revoked_at": {
             "anyOf": [
@@ -1047,7 +1109,8 @@
           "os_target",
           "step_count",
           "revoked_at",
-          "created_at"
+          "created_at",
+          "pullable"
         ],
         "title": "VersionSummaryResponse",
         "type": "object"
@@ -2439,6 +2502,105 @@
           }
         ],
         "summary": "Rename a playbook",
+        "tags": [
+          "playbooks"
+        ]
+      }
+    },
+    "/api/v1/playbooks/{playbook_id}/access": {
+      "patch": {
+        "description": "Its own route rather than part of the rename PATCH, because the write underneath is its\nown: a targeted UPDATE of the supplied access columns, so a concurrent rename cannot write\nback the visibility it read before the change.",
+        "operationId": "set_playbook_access_api_v1_playbooks__playbook_id__access_patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "playbook_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Playbook Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaybookAccessRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaybookSummaryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired access token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such resource."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Change who may pull a playbook",
         "tags": [
           "playbooks"
         ]

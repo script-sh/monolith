@@ -482,17 +482,19 @@ class RequestProvider(Provider):
         playbooks: PlaybookRepository,
         versions: VersionRepository,
         steps: StepRepository,
+        compiled: CompiledScriptRepository,
     ) -> GetPlaybook:
-        return GetPlaybook(playbooks, versions, steps)
+        return GetPlaybook(playbooks, versions, steps, compiled)
 
     @provide
     def rename_playbook(
         self,
         playbooks: PlaybookRepository,
         versions: VersionRepository,
+        compiled: CompiledScriptRepository,
         unit_of_work: UnitOfWork,
     ) -> RenamePlaybook:
-        return RenamePlaybook(playbooks, versions, unit_of_work)
+        return RenamePlaybook(playbooks, versions, compiled, unit_of_work)
 
     @provide
     def delete_playbook(
@@ -505,9 +507,10 @@ class RequestProvider(Provider):
         self,
         playbooks: PlaybookRepository,
         versions: VersionRepository,
+        compiled: CompiledScriptRepository,
         unit_of_work: UnitOfWork,
     ) -> SetPlaybookAccess:
-        return SetPlaybookAccess(playbooks, versions, unit_of_work)
+        return SetPlaybookAccess(playbooks, versions, compiled, unit_of_work)
 
     @provide
     def list_versions(
@@ -516,5 +519,10 @@ class RequestProvider(Provider):
         return ListVersions(playbooks, versions)
 
     @provide
-    def get_version(self, versions: VersionRepository, steps: StepRepository) -> GetVersion:
-        return GetVersion(versions, steps)
+    def get_version(
+        self,
+        versions: VersionRepository,
+        steps: StepRepository,
+        compiled: CompiledScriptRepository,
+    ) -> GetVersion:
+        return GetVersion(versions, steps, compiled)

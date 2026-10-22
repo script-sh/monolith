@@ -108,6 +108,8 @@ async def test_renaming_does_not_need_the_lock(
     so serialising it would cost contention for no invariant."""
     playbooks, versions, _, unit_of_work, playbook_id = world
 
-    await RenamePlaybook(playbooks, versions, unit_of_work).execute(OWNER, playbook_id, "Other")
+    await RenamePlaybook(playbooks, versions, InMemoryCompiledScripts(), unit_of_work).execute(
+        OWNER, playbook_id, "Other"
+    )
 
     assert playbooks.locked == []

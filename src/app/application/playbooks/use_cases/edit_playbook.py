@@ -14,6 +14,9 @@ from src.app.domain.playbooks.value_objects.playbook_title import PlaybookTitle
 if TYPE_CHECKING:
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.application.playbooks.dto.playbook_dto import PlaybookSummaryDTO
+    from src.app.domain.playbooks.repositories.compiled_script_repository import (
+        CompiledScriptRepository,
+    )
     from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRepository
     from src.app.domain.playbooks.repositories.version_repository import VersionRepository
     from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
@@ -30,10 +33,12 @@ class RenamePlaybook:
         self,
         playbooks: PlaybookRepository,
         versions: VersionRepository,
+        compiled: CompiledScriptRepository,
         unit_of_work: UnitOfWork,
     ) -> None:
         self._playbooks = playbooks
         self._versions = versions
+        self._compiled = compiled
         self._unit_of_work = unit_of_work
 
     async def execute(
@@ -51,7 +56,9 @@ class RenamePlaybook:
         version = await self._versions.get_current(playbook_id)
         if version is None:
             raise PlaybookNotFoundError
-        return playbook_summary(playbook, version)
+        return playbook_summary(
+            playbook, version, pullable=await self._compiled.get(version.id) is not None
+        )
 
 
 class SetPlaybookAccess:
@@ -67,10 +74,12 @@ class SetPlaybookAccess:
         self,
         playbooks: PlaybookRepository,
         versions: VersionRepository,
+        compiled: CompiledScriptRepository,
         unit_of_work: UnitOfWork,
     ) -> None:
         self._playbooks = playbooks
         self._versions = versions
+        self._compiled = compiled
         self._unit_of_work = unit_of_work
 
     async def execute(
@@ -99,7 +108,9 @@ class SetPlaybookAccess:
         version = await self._versions.get_current(playbook_id)
         if version is None:
             raise PlaybookNotFoundError
-        return playbook_summary(playbook, version)
+        return playbook_summary(
+            playbook, version, pullable=await self._compiled.get(version.id) is not None
+        )
 
 
 class DeletePlaybook:

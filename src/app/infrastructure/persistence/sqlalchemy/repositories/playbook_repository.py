@@ -13,6 +13,9 @@ from src.app.infrastructure.persistence.sqlalchemy.mappers.playbook_mapper impor
     version_steps_to_models,
     version_to_model,
 )
+from src.app.infrastructure.persistence.sqlalchemy.models.compiled_script_model import (
+    CompiledScriptModel,
+)
 from src.app.infrastructure.persistence.sqlalchemy.models.playbook_model import (
     PlaybookModel,
     PlaybookVersionModel,
@@ -89,12 +92,21 @@ class SqlAlchemyPlaybookRepository(PlaybookRepository):
             .subquery()
         )
         rows = await self._session.execute(
-            select(PlaybookModel, PlaybookVersionModel, func.coalesce(step_counts.c.step_count, 0))
+            select(
+                PlaybookModel,
+                PlaybookVersionModel,
+                func.coalesce(step_counts.c.step_count, 0),
+                CompiledScriptModel.version_id.is_not(None),
+            )
             .join(
                 PlaybookVersionModel,
                 PlaybookModel.current_version_id == PlaybookVersionModel.id,
             )
             .outerjoin(step_counts, step_counts.c.version_id == PlaybookVersionModel.id)
+            .outerjoin(
+                CompiledScriptModel,
+                CompiledScriptModel.version_id == PlaybookVersionModel.id,
+            )
             .where(
                 PlaybookModel.user_id == user_id.value,
                 PlaybookModel.deleted_at.is_(None),
@@ -123,13 +135,14 @@ class SqlAlchemyPlaybookRepository(PlaybookRepository):
                     version_number=version.version_number,
                     os_target=version.os_target,
                     step_count=step_count,
+                    pullable=pullable,
                     revoked_at=version.revoked_at,
                     created_at=version.created_at,
                 ),
                 created_at=playbook.created_at,
                 updated_at=playbook.updated_at,
             )
-            for playbook, version, step_count in rows.all()
+            for playbook, version, step_count, pullable in rows.all()
         ]
         return listings, total or 0
 

@@ -99,4 +99,6 @@ class MintVersion:
         await self._playbooks.update(playbook)
         await self._unit_of_work.commit()
 
-        return version_to_dto(candidate, {step.hash_id: step.document for step in canonical})
+        return version_to_dto(
+            candidate, {step.hash_id: step.document for step in canonical}, pullable=True
+        )

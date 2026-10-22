@@ -26,6 +26,9 @@ if TYPE_CHECKING:
         VersionSummaryDTO,
     )
     from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
+    from src.app.domain.playbooks.repositories.compiled_script_repository import (
+        CompiledScriptRepository,
+    )
     from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRepository
     from src.app.domain.playbooks.repositories.version_repository import VersionRepository
     from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
@@ -70,10 +73,12 @@ class GetPlaybook:
         playbooks: PlaybookRepository,
         versions: VersionRepository,
         steps: StepRepository,
+        compiled: CompiledScriptRepository,
     ) -> None:
         self._playbooks = playbooks
         self._versions = versions
         self._steps = steps
+        self._compiled = compiled
 
     async def execute(self, actor: UserId, playbook_id: PlaybookId) -> PlaybookDetailDTO:
         playbook = await self._playbooks.get(playbook_id)
@@ -85,7 +90,13 @@ class GetPlaybook:
         if version is None:
             # Structurally impossible: current_version_id is NOT NULL behind a foreign key.
             raise PlaybookNotFoundError
-        return playbook_detail(playbook, version, await _payloads(self._steps, version))
+        return playbook_detail(
+            playbook,
+            version,
+            await _payloads(self._steps, version),
+            # One row by primary key, not a query per row: there is exactly one.
+            pullable=await self._compiled.get(version.id) is not None,
+        )
 
 
 class ListVersions:
@@ -114,9 +125,15 @@ class GetVersion:
     """Addressed by its own id, the way the pull URL will address it - but owner-only, which
     the pull endpoint will not be. The two share an id and nothing else."""
 
-    def __init__(self, versions: VersionRepository, steps: StepRepository) -> None:
+    def __init__(
+        self,
+        versions: VersionRepository,
+        steps: StepRepository,
+        compiled: CompiledScriptRepository,
+    ) -> None:
         self._versions = versions
         self._steps = steps
+        self._compiled = compiled
 
     async def execute(self, actor: UserId, version_id: VersionId) -> VersionDTO:
         found = await self._versions.get_with_playbook(version_id)
@@ -126,4 +143,8 @@ class GetVersion:
             raise VersionNotFoundError
         version, playbook = found
         assert_can_access(actor, playbook)
-        return version_to_dto(version, await _payloads(self._steps, version))
+        return version_to_dto(
+            version,
+            await _payloads(self._steps, version),
+            pullable=await self._compiled.get(version.id) is not None,
+        )

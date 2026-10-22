@@ -86,6 +86,8 @@ class CreatePlaybook:
 
         # Assembled from what is already in memory: re-reading would cost a round trip to
         # learn what this transaction just wrote.
+        # True by construction: the gate wrote the compiled row in this transaction, and a
+        # publish that did not would have raised instead of reaching here.
         return playbook_detail(
-            playbook, version, {step.hash_id: step.document for step in canonical}
+            playbook, version, {step.hash_id: step.document for step in canonical}, pullable=True
         )

@@ -29,6 +29,7 @@ class VersionDTO:
     context: Mapping[str, Any]
     revoked_at: datetime | None
     created_at: datetime
+    pullable: bool
     steps: tuple[StepDTO, ...]
 
 
@@ -40,6 +41,7 @@ class VersionSummaryDTO:
     step_count: int
     revoked_at: datetime | None
     created_at: datetime
+    pullable: bool
 
 
 @dataclass(frozen=True, slots=True)

@@ -90,6 +90,7 @@ class FakePlaybookRepository(PlaybookRepository):
                     version_number=1,
                     os_target=row.os_target.value,
                     step_count=0,
+                    pullable=True,
                     revoked_at=None,
                     created_at=row.created_at,
                 ),
@@ -185,6 +186,7 @@ class FakeVersionRepository(VersionRepository):
                 version_number=version.version_number,
                 os_target=version.os_target.value,
                 step_count=len(version.steps),
+                pullable=True,
                 revoked_at=version.revoked_at,
                 created_at=version.created_at,
             )

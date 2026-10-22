@@ -1,8 +1,14 @@
 # Phase 2 — compile → gate → pull
 
-**Status:** **APPROVED** at round 5. Five adversarial rounds, each confirming the previous round's
-fixes and finding new ground: 14 blocking → 4 → 3 → 1 → 0. Round 5's nine advisories are applied
-below.
+**Status:** **BUILT**, and approved at round 5 before a line was written. Five adversarial rounds, each confirming the previous round's
+fixes and finding new ground: 14 blocking → 4 → 3 → 1 → 0. Round 5's nine advisories are applied below.
+
+> **What the build changed in this document.** Three claims here were wrong and are corrected
+> in place rather than left standing: `redirect_slashes=False` on the pull router does nothing
+> (the parent router matches once the routes are included), `SUPPRESSED_CHECKS` is
+> `("SC2154",)` from a measurement rather than empty pending one, and the ports here are ABCs
+> because that is this repository's house style, not `Protocol`s. Everything else was
+> implementable as written.
 **Written:** 2026-10-12, from a decision interview recorded in §1.
 **Governs:** `DESIGN.md` §4, §5.1, §5.2, §6, §8 and `FEATURES.md` Phase 2. §13 lists the documents
 this spec amends — several of them say the opposite of what is decided here, and saying so is part

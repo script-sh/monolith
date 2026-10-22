@@ -91,6 +91,7 @@ class VersionResponse(BaseModel):
     context: dict[str, Any]
     revoked_at: datetime | None
     created_at: datetime
+    pullable: bool
     steps: list[StepResponse]
 
 
@@ -101,6 +102,10 @@ class VersionSummaryResponse(BaseModel):
     step_count: int
     revoked_at: datetime | None
     created_at: datetime
+    # Whether /pull serves it. False for a version minted before the gate existed; the owner
+    # republishes to make it servable, and this is how they learn that rather than from a
+    # stranger's curl answering 409.
+    pullable: bool
 
 
 class PlaybookSummaryResponse(BaseModel):

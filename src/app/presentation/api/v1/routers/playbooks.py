@@ -78,6 +78,7 @@ def version_response(version: VersionDTO) -> VersionResponse:
         context=dict(version.context),
         revoked_at=version.revoked_at,
         created_at=version.created_at,
+        pullable=version.pullable,
         steps=[
             StepResponse(
                 index=step.index,
@@ -104,6 +105,7 @@ def summary_response(summary: PlaybookSummaryDTO) -> PlaybookSummaryResponse:
             step_count=summary.current_version.step_count,
             revoked_at=summary.current_version.revoked_at,
             created_at=summary.current_version.created_at,
+            pullable=summary.current_version.pullable,
         ),
         created_at=summary.created_at,
         updated_at=summary.updated_at,
@@ -244,6 +246,7 @@ async def list_versions(
                 step_count=item.step_count,
                 revoked_at=item.revoked_at,
                 created_at=item.created_at,
+                pullable=item.pullable,
             )
             for item in page.items
         ],

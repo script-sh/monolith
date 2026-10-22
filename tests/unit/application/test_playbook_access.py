@@ -71,11 +71,11 @@ def _calls(
     world: _World, playbook_id: PlaybookId, version_id: VersionId
 ) -> dict[str, Callable[[UserId], Awaitable[Any]]]:
     return {
-        "get": lambda actor: GetPlaybook(world.playbooks, world.versions, world.steps).execute(
-            actor, playbook_id
-        ),
+        "get": lambda actor: GetPlaybook(
+            world.playbooks, world.versions, world.steps, InMemoryCompiledScripts()
+        ).execute(actor, playbook_id),
         "rename": lambda actor: RenamePlaybook(
-            world.playbooks, world.versions, world.unit_of_work
+            world.playbooks, world.versions, InMemoryCompiledScripts(), world.unit_of_work
         ).execute(actor, playbook_id, "Renamed"),
         "mint": lambda actor: MintVersion(
             world.playbooks,
@@ -97,9 +97,9 @@ def _calls(
         "list_versions": lambda actor: ListVersions(world.playbooks, world.versions).execute(
             actor, playbook_id, 20, 0
         ),
-        "get_version": lambda actor: GetVersion(world.versions, world.steps).execute(
-            actor, version_id
-        ),
+        "get_version": lambda actor: GetVersion(
+            world.versions, world.steps, InMemoryCompiledScripts()
+        ).execute(actor, version_id),
     }
 
 

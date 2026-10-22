@@ -22,6 +22,10 @@ class VersionListing:
     step_count: int
     revoked_at: datetime | None
     created_at: datetime
+    # Whether /pull would serve it. False for a version minted before the gate existed: it was
+    # never checked, so it is never served, and the owner republishes. Without this the first
+    # sign of that is a stranger's curl answering 409.
+    pullable: bool
 
 
 @dataclass(frozen=True, slots=True)

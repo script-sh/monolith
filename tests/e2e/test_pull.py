@@ -147,6 +147,28 @@ class TestWhatIsNotServed:
         assert_is_commented(pulled)
 
 
+class TestWhatTheOwnerSees:
+    async def test_a_freshly_published_version_reports_itself_pullable(
+        self, client: httpx.AsyncClient
+    ) -> None:
+        """Without this the first sign that a version is not servable would be a stranger's
+        curl answering 409. Every owner-facing shape carries it, because the version object is
+        the same one in all of them.
+        """
+        headers = await sign_in(client)
+        playbook_id, version_id = await publish(client, headers)
+
+        detail = await client.get(f"{PLAYBOOKS}/{playbook_id}", headers=headers)
+        listed = await client.get(PLAYBOOKS, headers=headers)
+        history = await client.get(f"{PLAYBOOKS}/{playbook_id}/versions", headers=headers)
+        one = await client.get(f"/api/v1/versions/{version_id}", headers=headers)
+
+        assert detail.json()["current_version"]["pullable"] is True
+        assert listed.json()["items"][0]["current_version"]["pullable"] is True
+        assert history.json()["items"][0]["pullable"] is True
+        assert one.json()["pullable"] is True
+
+
 class TestOrderingAndCaching:
     async def test_a_revoked_private_version_answers_410_and_not_404(
         self, client: httpx.AsyncClient

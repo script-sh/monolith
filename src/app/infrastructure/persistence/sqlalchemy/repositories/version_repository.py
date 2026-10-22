@@ -12,6 +12,9 @@ from src.app.infrastructure.persistence.sqlalchemy.mappers.playbook_mapper impor
     version_to_domain,
     version_to_model,
 )
+from src.app.infrastructure.persistence.sqlalchemy.models.compiled_script_model import (
+    CompiledScriptModel,
+)
 from src.app.infrastructure.persistence.sqlalchemy.models.playbook_model import (
     PlaybookModel,
     PlaybookVersionModel,
@@ -119,8 +122,18 @@ class SqlAlchemyVersionRepository(VersionRepository):
             .subquery()
         )
         rows = await self._session.execute(
-            select(PlaybookVersionModel, func.coalesce(step_counts.c.step_count, 0))
+            select(
+                PlaybookVersionModel,
+                func.coalesce(step_counts.c.step_count, 0),
+                # One outer join rather than a lookup per row: whether a version is servable
+                # is just whether its compiled script exists.
+                CompiledScriptModel.version_id.is_not(None),
+            )
             .outerjoin(step_counts, step_counts.c.version_id == PlaybookVersionModel.id)
+            .outerjoin(
+                CompiledScriptModel,
+                CompiledScriptModel.version_id == PlaybookVersionModel.id,
+            )
             .where(PlaybookVersionModel.playbook_id == playbook_id.value)
             .order_by(PlaybookVersionModel.version_number.desc())
             .limit(limit)
@@ -137,10 +150,11 @@ class SqlAlchemyVersionRepository(VersionRepository):
                 version_number=version.version_number,
                 os_target=version.os_target,
                 step_count=step_count,
+                pullable=pullable,
                 revoked_at=version.revoked_at,
                 created_at=version.created_at,
             )
-            for version, step_count in rows.all()
+            for version, step_count, pullable in rows.all()
         ]
         return listings, total or 0
 

@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 type Payloads = Mapping[StepHash, Mapping[str, JsonValue]]
 
 
-def version_to_dto(version: PlaybookVersion, payloads: Payloads) -> VersionDTO:
+def version_to_dto(version: PlaybookVersion, payloads: Payloads, *, pullable: bool) -> VersionDTO:
     return VersionDTO(
         id=version.id.value,
         playbook_id=version.playbook_id.value,
@@ -42,6 +42,7 @@ def version_to_dto(version: PlaybookVersion, payloads: Payloads) -> VersionDTO:
         context=version.context.to_json(),
         revoked_at=version.revoked_at,
         created_at=version.created_at,
+        pullable=pullable,
         steps=tuple(
             StepDTO(
                 index=step.index,
@@ -57,7 +58,7 @@ def version_to_dto(version: PlaybookVersion, payloads: Payloads) -> VersionDTO:
     )
 
 
-def version_summary(version: PlaybookVersion) -> VersionSummaryDTO:
+def version_summary(version: PlaybookVersion, *, pullable: bool) -> VersionSummaryDTO:
     return VersionSummaryDTO(
         id=version.id.value,
         version_number=version.version_number,
@@ -65,6 +66,7 @@ def version_summary(version: PlaybookVersion) -> VersionSummaryDTO:
         step_count=len(version.steps),
         revoked_at=version.revoked_at,
         created_at=version.created_at,
+        pullable=pullable,
     )
 
 
@@ -76,6 +78,7 @@ def listing_to_summary(listing: VersionListing) -> VersionSummaryDTO:
         step_count=listing.step_count,
         revoked_at=listing.revoked_at,
         created_at=listing.created_at,
+        pullable=listing.pullable,
     )
 
 
@@ -92,24 +95,26 @@ def playbook_listing_to_summary(listing: PlaybookListing) -> PlaybookSummaryDTO:
     )
 
 
-def playbook_summary(playbook: Playbook, version: PlaybookVersion) -> PlaybookSummaryDTO:
+def playbook_summary(
+    playbook: Playbook, version: PlaybookVersion, *, pullable: bool
+) -> PlaybookSummaryDTO:
     return PlaybookSummaryDTO(
         id=playbook.id.value,
         title=playbook.title.value,
         default_os_target=playbook.os_target.value,
         visibility=playbook.visibility.value,
         latest_link_enabled=playbook.latest_link_enabled,
-        current_version=version_summary(version),
+        current_version=version_summary(version, pullable=pullable),
         created_at=playbook.created_at,
         updated_at=playbook.updated_at,
     )
 
 
 def playbook_detail(
-    playbook: Playbook, version: PlaybookVersion, payloads: Payloads
+    playbook: Playbook, version: PlaybookVersion, payloads: Payloads, *, pullable: bool
 ) -> PlaybookDetailDTO:
     return PlaybookDetailDTO(
-        summary=playbook_summary(playbook, version),
+        summary=playbook_summary(playbook, version, pullable=pullable),
         default_context=playbook.context.to_json(),
-        current_version=version_to_dto(version, payloads),
+        current_version=version_to_dto(version, payloads, pullable=pullable),
     )

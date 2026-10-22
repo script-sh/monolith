@@ -237,6 +237,43 @@ body cap bites first** — see §4.
 with the future `/pull/<version_id>`, which will be an unauthenticated capability link; the
 two are not the same endpoint and must not be treated as one.
 
+### The pull endpoint `P`
+
+**`GET /pull/{id}` is not in `openapi.json`, on purpose**, so it is specified here instead.
+The route is registered for every HTTP method in order to answer 405 itself, and six generated
+operations that exist only to do that would be contract noise.
+
+No credentials. The id is a **version id** (the pinned form) or a **playbook id** (the moving
+"latest" form, which answers 404 until its owner enables it with the access endpoint below).
+
+| Status | Body | When |
+|---|---|---|
+| `200` | the script, `text/x-shellscript; charset=utf-8` | servable |
+| `304` | empty | the caller sent a matching `If-None-Match` |
+| `404` | `# script.sh: …` | unknown or malformed id, a live private playbook, or a latest link that is off |
+| `405` | `# script.sh: …` | anything but `GET` or `HEAD` |
+| `409` | `# script.sh: …` | the version predates the gate and was never checked; the owner republishes |
+| `410` | `# script.sh: …` | the version is revoked, which includes every version of a deleted playbook |
+| `429` | `# script.sh: …` | throttled per IP |
+
+**Nothing here ever answers the JSON error envelope**, unlike every other endpoint. The body is
+piped into a shell, so every non-200 is plain text whose lines all begin with `#` — a pipeline
+that ignores the status code then executes nothing. Do not parse these bodies; read the status.
+
+Caching: the pinned form sends `Cache-Control: private, no-cache` with an `ETag`, so a repeat
+fetch costs a 304 but revocation and a visibility change take effect on the next request. The
+latest form sends `no-store`.
+
+**`PATCH /api/v1/playbooks/{id}/access`** `A` — `{"visibility": "public"|"private", "latest_link_enabled": bool}`,
+both optional, and an omitted field is left alone rather than reset. Returns the playbook
+summary. Separate from the rename PATCH because the write underneath is a targeted update of
+only the supplied columns.
+
+Two fields appear on existing shapes: `visibility` and `latest_link_enabled` on every playbook
+response, and **`pullable`** on every version object — false for a version minted before the
+gate existed, which is how an owner learns it is not servable without waiting for somebody's
+`curl` to answer 409.
+
 ## 4. Errors — one shape
 
 Every failure, whatever produced it, arrives in the same envelope:
@@ -449,9 +486,7 @@ No endpoint exists for any of this; do not build UI against it:
   Settings surface. Renaming needs D12 overturned first — flagged in §16 there.
 - **AI generation** — turning a prompt into typed steps. Steps are authored by hand today;
   generation will be a second source of the same array, not a different pipeline.
-- **The compiler and `/pull/<version_id>`** — nothing compiles a version to Bash and no
-  public script endpoint exists. `/pull` cannot ship before the blocking validation gate,
-  so do not design against it landing soon.
+- ~~**The compiler and `/pull/<version_id>`**~~ — **shipped.** See §3's pull section.
 
 Planned shapes for the first two are specified in
 [`AUTH_HARDENING.md`](./AUTH_HARDENING.md) §6 if you want to design ahead — but they are
