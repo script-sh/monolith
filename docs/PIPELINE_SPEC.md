@@ -585,8 +585,11 @@ reachable by a pipeline client:
 
 The middlewares are registered above the router (`bootstrap.py:30-31`, `:39-44`). The
 sub-`Starlette`-app alternative closes the first row completely and is the upgrade path if a
-categorical guarantee is ever wanted. The pull router also sets `redirect_slashes=False`, so
-`/pull/<id>/` answers the `#`-commented 404 rather than a framework 307.
+categorical guarantee is ever wanted. `/pull/<id>/` answers a framework 307, and that is accepted
+rather than suppressed: **`redirect_slashes=False` on this router does nothing**, because the
+parent router does the matching once the routes are included, and the redirect carries no body -
+an unfollowed one executes nothing and a followed one lands on the canonical URL. Found by the
+test that was written to assert the opposite.
 
 **The seven method registrations carry `include_in_schema=False`.** `docs/openapi.json` is diffed
 in CI (`.github/workflows/ci.yml:29-30`) and the frontend generates its types from it, so six

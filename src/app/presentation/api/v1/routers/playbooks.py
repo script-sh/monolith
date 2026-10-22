@@ -15,7 +15,11 @@ from src.app.application.playbooks.dto.playbook_dto import (
     VersionDTO,
 )
 from src.app.application.playbooks.use_cases.create_playbook import CreatePlaybook
-from src.app.application.playbooks.use_cases.edit_playbook import DeletePlaybook, RenamePlaybook
+from src.app.application.playbooks.use_cases.edit_playbook import (
+    DeletePlaybook,
+    RenamePlaybook,
+    SetPlaybookAccess,
+)
 from src.app.application.playbooks.use_cases.mint_version import MintVersion
 from src.app.application.playbooks.use_cases.read_playbooks import (
     GetPlaybook,
@@ -23,6 +27,7 @@ from src.app.application.playbooks.use_cases.read_playbooks import (
     ListVersions,
 )
 from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
+from src.app.domain.playbooks.value_objects.os_target import Visibility
 from src.app.domain.users.value_objects.user_id import UserId
 from src.app.presentation.api.v1.dependencies.auth import CurrentUser
 from src.app.presentation.api.v1.responses import (
@@ -38,6 +43,7 @@ from src.app.presentation.api.v1.schemas.playbook_schemas import (
     DeletePlaybookRequest,
     NewPlaybookRequest,
     NewVersionRequest,
+    PlaybookAccessRequest,
     PlaybookPageResponse,
     PlaybookResponse,
     PlaybookSummaryResponse,
@@ -89,6 +95,8 @@ def summary_response(summary: PlaybookSummaryDTO) -> PlaybookSummaryResponse:
         id=summary.id,
         title=summary.title,
         default_os_target=summary.default_os_target,
+        visibility=summary.visibility,
+        latest_link_enabled=summary.latest_link_enabled,
         current_version=VersionSummaryResponse(
             id=summary.current_version.id,
             version_number=summary.current_version.version_number,
@@ -107,6 +115,8 @@ def detail_response(detail: PlaybookDetailDTO) -> PlaybookResponse:
         id=detail.summary.id,
         title=detail.summary.title,
         default_os_target=detail.summary.default_os_target,
+        visibility=detail.summary.visibility,
+        latest_link_enabled=detail.summary.latest_link_enabled,
         default_context=dict(detail.default_context),
         current_version=version_response(detail.current_version),
         created_at=detail.summary.created_at,
@@ -176,6 +186,26 @@ async def rename_playbook(
     supplying them to that version, not by editing the playbook."""
     return summary_response(
         await rename.execute(UserId(current_user.id), PlaybookId(playbook_id), payload.title)
+    )
+
+
+@router.patch("/{playbook_id}/access", responses=OWNED, summary="Change who may pull a playbook")
+async def set_playbook_access(
+    playbook_id: UUID,
+    current_user: CurrentUser,
+    payload: PlaybookAccessRequest,
+    set_access: FromDishka[SetPlaybookAccess],
+) -> PlaybookSummaryResponse:
+    """Its own route rather than part of the rename PATCH, because the write underneath is its
+    own: a targeted UPDATE of the supplied access columns, so a concurrent rename cannot write
+    back the visibility it read before the change."""
+    return summary_response(
+        await set_access.execute(
+            UserId(current_user.id),
+            PlaybookId(playbook_id),
+            visibility=Visibility(payload.visibility) if payload.visibility else None,
+            latest_link_enabled=payload.latest_link_enabled,
+        )
     )
 
 

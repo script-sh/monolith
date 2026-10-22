@@ -10,7 +10,7 @@ version freezes its own copy, so editing them changes nothing about a link alrea
 """
 
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -53,6 +53,15 @@ class NewVersionRequest(BaseModel):
 
 class RenamePlaybookRequest(BaseModel):
     title: Annotated[str, Field(min_length=1, max_length=MAX_TITLE_LENGTH)]
+
+
+class PlaybookAccessRequest(BaseModel):
+    """Both optional, and omitting one leaves it alone rather than resetting it: these are two
+    independent access decisions and a client that only wants to change one must not have to
+    restate the other."""
+
+    visibility: Literal["public", "private"] | None = None
+    latest_link_enabled: bool | None = None
 
 
 class DeletePlaybookRequest(BaseModel):
@@ -98,6 +107,10 @@ class PlaybookSummaryResponse(BaseModel):
     id: UUID
     title: str
     default_os_target: str
+    visibility: str
+    # Whether /pull/<playbook_id> resolves. Off until the owner asks, because a playbook id is
+    # time-ordered and a pinned link is the one meant to be shared.
+    latest_link_enabled: bool
     current_version: VersionSummaryResponse
     created_at: datetime
     updated_at: datetime
@@ -107,6 +120,8 @@ class PlaybookResponse(BaseModel):
     id: UUID
     title: str
     default_os_target: str
+    visibility: str
+    latest_link_enabled: bool
     default_context: dict[str, Any]
     current_version: VersionResponse
     created_at: datetime

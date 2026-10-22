@@ -20,6 +20,7 @@ from src.app.infrastructure.persistence.sqlalchemy.models.playbook_model import 
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
+    from sqlalchemy.sql.elements import ColumnElement
 
     from src.app.domain.playbooks.entities.playbook import Playbook
     from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
@@ -58,6 +59,35 @@ class SqlAlchemyVersionRepository(VersionRepository):
                     PlaybookVersionModel.id == version_id.value,
                     PlaybookModel.deleted_at.is_(None),
                 )
+            )
+        ).first()
+        if row is None:
+            return None
+        version_model, playbook_model = row
+        return await self._with_steps(version_model), playbook_to_domain(playbook_model)
+
+    async def for_pull(self, version_id: VersionId) -> tuple[PlaybookVersion, Playbook] | None:
+        return await self._pull_row(PlaybookVersionModel.id == version_id.value)
+
+    async def current_for_pull(
+        self, playbook_id: PlaybookId
+    ) -> tuple[PlaybookVersion, Playbook] | None:
+        return await self._pull_row(
+            PlaybookModel.id == playbook_id.value,
+            PlaybookModel.current_version_id == PlaybookVersionModel.id,
+        )
+
+    async def _pull_row(
+        self, *where: ColumnElement[bool]
+    ) -> tuple[PlaybookVersion, Playbook] | None:
+        """No `deleted_at IS NULL`, unlike every owner-facing read in this class. The pull path
+        has to see a deleted playbook's versions in order to answer 410 for them.
+        """
+        row = (
+            await self._session.execute(
+                select(PlaybookVersionModel, PlaybookModel)
+                .join(PlaybookModel, PlaybookModel.id == PlaybookVersionModel.playbook_id)
+                .where(*where)
             )
         ).first()
         if row is None:

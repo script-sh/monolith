@@ -116,6 +116,8 @@ class SqlAlchemyPlaybookRepository(PlaybookRepository):
                 id=playbook.id,
                 title=playbook.title,
                 default_os_target=playbook.os_target,
+                visibility=playbook.visibility,
+                latest_link_enabled=playbook.latest_link_enabled,
                 current_version=VersionListing(
                     id=version.id,
                     version_number=version.version_number,
@@ -130,6 +132,23 @@ class SqlAlchemyPlaybookRepository(PlaybookRepository):
             for playbook, version, step_count in rows.all()
         ]
         return listings, total or 0
+
+    async def set_access(
+        self,
+        playbook_id: PlaybookId,
+        *,
+        visibility: Visibility | None,
+        latest_link_enabled: bool | None,
+        at: datetime,
+    ) -> None:
+        values: dict[str, object] = {"updated_at": at}
+        if visibility is not None:
+            values["visibility"] = visibility.value
+        if latest_link_enabled is not None:
+            values["latest_link_enabled"] = latest_link_enabled
+        await self._session.execute(
+            update(PlaybookModel).where(PlaybookModel.id == playbook_id.value).values(**values)
+        )
 
     async def update(self, playbook: Playbook) -> None:
         """Deliberately does not write visibility: nothing in this slice changes it, and a

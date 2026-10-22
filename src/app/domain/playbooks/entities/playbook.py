@@ -89,6 +89,14 @@ class Playbook(Entity[PlaybookId]):
         return self.user_id.value
 
     @property
+    def is_public(self) -> bool:
+        """Satisfies the PullableResource protocol. An unrecognised value reads as not public,
+        which is the safe direction: the complement of private is what the purge preserves,
+        but access is the opposite question and defaults closed.
+        """
+        return self.visibility is Visibility.PUBLIC
+
+    @property
     def is_active(self) -> bool:
         return self.deleted_at is None
 

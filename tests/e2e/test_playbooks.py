@@ -114,25 +114,37 @@ class TestTheLifecycle:
         # The version goes with it: its playbook is gone, so the link reads as missing.
         assert (await client.get(f"{VERSIONS}/{version_id}", headers=headers)).status_code == 404
 
-    async def test_no_response_anywhere_mentions_visibility(
+    async def test_visibility_is_owner_facing_and_never_on_a_version(
         self, client: httpx.AsyncClient
     ) -> None:
-        """The column exists and must not leak. Asserted over whole bodies rather than named
-        fields, so a nested schema growing one later fails here too."""
+        """This used to assert that visibility appeared nowhere at all, which was right while
+        the column had no API surface. The pull endpoint changes that: an owner must be able to
+        close a playbook, so they must be able to see whether it is open.
+
+        What has **not** changed is that access is a property of the playbook and never of a
+        version - freezing it into a version would mean a revoked link kept whatever access it
+        had when it was minted.
+        """
         headers = await sign_in(client)
         created = await create(client, headers)
         playbook_id = created.json()["id"]
         version_id = created.json()["current_version"]["id"]
 
-        bodies = [
+        for body in (
             created,
             await client.get(f"{PLAYBOOKS}/{playbook_id}", headers=headers),
             await client.get(PLAYBOOKS, headers=headers),
+        ):
+            payload = body.json()
+            playbook = payload["items"][0] if "items" in payload else payload
+            assert playbook["visibility"] == "public", body.url
+            assert playbook["latest_link_enabled"] is False, body.url
+            assert "visibility" not in json.dumps(playbook["current_version"]), body.url
+
+        for body in (
             await client.get(f"{PLAYBOOKS}/{playbook_id}/versions", headers=headers),
             await client.get(f"{VERSIONS}/{version_id}", headers=headers),
-        ]
-
-        for body in bodies:
+        ):
             assert "visibility" not in json.dumps(body.json()), body.url
 
 

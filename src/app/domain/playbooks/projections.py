@@ -29,6 +29,8 @@ class PlaybookListing:
     id: UUID
     title: str
     default_os_target: str
+    visibility: str
+    latest_link_enabled: bool
     current_version: VersionListing
     created_at: datetime
     updated_at: datetime

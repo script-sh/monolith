@@ -30,9 +30,15 @@ from src.app.application.common.ports.unit_of_work import UnitOfWork
 from src.app.application.jobs.prune_tokens import PruneRefreshTokens
 from src.app.application.jobs.purge_accounts import PurgeAccounts
 from src.app.application.playbooks.services.gate import PublishGate
+from src.app.application.playbooks.services.pull_throttle import PullThrottle
 from src.app.application.playbooks.use_cases.create_playbook import CreatePlaybook
-from src.app.application.playbooks.use_cases.edit_playbook import DeletePlaybook, RenamePlaybook
+from src.app.application.playbooks.use_cases.edit_playbook import (
+    DeletePlaybook,
+    RenamePlaybook,
+    SetPlaybookAccess,
+)
 from src.app.application.playbooks.use_cases.mint_version import MintVersion
+from src.app.application.playbooks.use_cases.pull_script import PullScript
 from src.app.application.playbooks.use_cases.read_playbooks import (
     GetPlaybook,
     GetVersion,
@@ -207,6 +213,23 @@ class RequestProvider(Provider):
     ) -> AsyncIterator[AsyncSession]:
         async with session_factory() as opened:
             yield opened
+
+    @provide
+    def pull_throttle(self, limiter: RateLimiter, settings: Settings) -> PullThrottle:
+        return PullThrottle(
+            limiter,
+            limit=settings.throttle.pull_per_ip,
+            window_seconds=settings.throttle.pull_window_seconds,
+        )
+
+    @provide
+    def pull_script(
+        self,
+        versions: VersionRepository,
+        compiled: CompiledScriptRepository,
+        throttle: PullThrottle,
+    ) -> PullScript:
+        return PullScript(versions, compiled, throttle)
 
     @provide
     def compiled_scripts(self, session: AsyncSession) -> CompiledScriptRepository:
@@ -476,6 +499,15 @@ class RequestProvider(Provider):
         self, playbooks: PlaybookRepository, unit_of_work: UnitOfWork
     ) -> DeletePlaybook:
         return DeletePlaybook(playbooks, unit_of_work)
+
+    @provide
+    def set_playbook_access(
+        self,
+        playbooks: PlaybookRepository,
+        versions: VersionRepository,
+        unit_of_work: UnitOfWork,
+    ) -> SetPlaybookAccess:
+        return SetPlaybookAccess(playbooks, versions, unit_of_work)
 
     @provide
     def list_versions(

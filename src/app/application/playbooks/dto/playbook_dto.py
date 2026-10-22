@@ -50,6 +50,8 @@ class PlaybookSummaryDTO:
     # not a property of the playbook. Each version freezes its own copy, so editing this
     # changes nothing about a link already handed out.
     default_os_target: str
+    visibility: str
+    latest_link_enabled: bool
     current_version: VersionSummaryDTO
     created_at: datetime
     updated_at: datetime
