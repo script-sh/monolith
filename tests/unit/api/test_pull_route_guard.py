@@ -38,7 +38,6 @@ async def test_an_unhandled_error_answers_commented_text_rather_than_json(
     assert answered.status_code == 500
     assert answered.headers["content-type"].startswith("text/plain")
     assert answered.text.startswith("#")
-    assert "error" not in answered.text or answered.text.lstrip().startswith("#")
 
 
 async def test_a_validation_failure_is_wrapped_too(exploding_app: FastAPI) -> None:

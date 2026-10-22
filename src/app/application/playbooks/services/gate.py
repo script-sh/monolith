@@ -78,7 +78,14 @@ _FORBIDDEN_CONTROL: Final = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 # disable=all` is enough - and the stored gate_version would then attest to a check that never
 # ran. Blocking shellcheck is the only thing that makes raw_shell safe to accept at all, so the
 # directive is refused rather than honoured.
-_SHELLCHECK_DIRECTIVE: Final = re.compile(r"^[ \t]*#[ \t]*shellcheck\b", re.MULTILINE)
+#
+# Matched **anywhere**, not at the start of a line. shellcheck honours a directive after any
+# command boundary - `true; # shellcheck disable=all` and `if true; then # shellcheck …` both
+# work - so an anchored pattern is evaded by typing two extra characters. Being coarse also
+# avoids a worse failure: a precise rule would have to enumerate the directive keywords and
+# would go stale the day the tool gains one. The cost is refusing a comment that merely talks
+# about shellcheck, which the message tells the author how to resolve.
+_SHELLCHECK_DIRECTIVE: Final = re.compile(r"#[ \t]*shellcheck\b")
 
 _ASSEMBLY: Final = "assembly"
 

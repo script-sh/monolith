@@ -1,10 +1,14 @@
 """`GET /pull/{id}` - the one endpoint whose client is a shell.
 
-Everything unusual about this router follows from one fact: the body is piped into `bash`. So
-it never answers JSON, not even for an error, and it never lets an exception reach the
-app-global handlers, which always answer JSON. Every error body is a sequence of `#` comments,
-so a pipeline that ignores the status code does nothing at all rather than something
-unpredictable.
+Everything unusual about this router follows from one fact: the body is piped into `bash`. No
+response it produces is JSON, not even for an error, and no exception reaches the app-global
+handlers, which always answer JSON. Every error body is a sequence of `#` comments, so a
+pipeline that ignores the status code does nothing at all rather than something unpredictable.
+
+One residual, named in the spec rather than hidden: a method outside the seven declared below -
+`TRACE`, `PROPFIND`, an extension verb - partial-matches in Starlette and raises its own 405,
+which the global handler answers as JSON. Reaching it means deliberately sending a
+non-standard verb and piping the result to a shell.
 
 Emitting an executable error body - a shebang and an `exit 1` - was considered and rejected: an
 error path is the last place to start executing content.
@@ -64,10 +68,9 @@ class PullRoute(APIRoute):
         return guarded
 
 
-# `/pull/<id>/` answers a framework 307, and that is left alone. Setting redirect_slashes on
-# this router does nothing - the parent router does the matching once these routes are included
-# - and the redirect is harmless where it matters: the response has no body, so a pipeline that
-# does not follow it executes nothing, and one that does lands on the canonical URL.
+# No redirect_slashes here: setting it does nothing once these routes are included in the
+# parent router, and it is not needed - the catch-all at the bottom of this module matches
+# `/pull/<id>/` before any redirect would happen and answers the commented 404.
 router = APIRouter(route_class=PullRoute)
 
 

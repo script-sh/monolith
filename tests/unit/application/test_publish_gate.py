@@ -121,16 +121,26 @@ class TestTheAllowlist:
 
 class TestRawScripts:
     @pytest.mark.parametrize(
-        "directive",
-        ["# shellcheck disable=all", "#shellcheck disable=SC2086", "  # shellcheck shell=sh"],
+        "script",
+        [
+            "# shellcheck disable=all\nrm -rf $X/y",
+            "#shellcheck disable=SC2086\nrm -rf $X/y",
+            "  # shellcheck shell=sh\nrm -rf $X/y",
+            # Every one of these is honoured by shellcheck and evades a start-of-line anchor:
+            # a directive is accepted after any command boundary.
+            "true; # shellcheck disable=all\nrm -rf $X/y",
+            "{ # shellcheck disable=all\nrm -rf $X/y\n}",
+            "if true; then # shellcheck disable=all\nrm -rf $X/y\nfi",
+            "for f in a; do # shellcheck disable=all\nrm -rf $X/y\ndone",
+        ],
     )
-    async def test_a_shellcheck_directive_is_refused(self, directive: str) -> None:
+    async def test_a_shellcheck_directive_is_refused(self, script: str) -> None:
         """A directive in a user script switches off the check that script is accepted on -
         `disable=all` is enough - and the stored stamp would then attest to a check that never
         ran. Blocking shellcheck is the only reason raw_shell is acceptable at all.
         """
         with pytest.raises(GateFailedError) as refused:
-            await run(RawShellPayload(module="raw_shell", script=f"{directive}\nrm -rf $X/y"))
+            await run(RawShellPayload(module="raw_shell", script=script))
 
         assert codes(refused.value) == ["script_directive_not_allowed"]
 

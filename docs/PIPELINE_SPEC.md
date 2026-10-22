@@ -1,6 +1,7 @@
 # Phase 2 — compile → gate → pull
 
-**Status:** **BUILT**, and approved at round 5 before a line was written. Five adversarial rounds, each confirming the previous round's
+**Status:** **BUILT, with §9's execution layer deferred.** Approved at round 5 before a line was
+written. Five adversarial rounds, each confirming the previous round's
 fixes and finding new ground: 14 blocking → 4 → 3 → 1 → 0. Round 5's nine advisories are applied below.
 
 > **What code review round 1 changed.** Four blocking findings, all real, all verified here
@@ -901,6 +902,12 @@ rigged to explode, it did not call it.
 someone's machine. Plus one golden case for the prologue with at least two env keys supplied in
 reverse-sorted order, whose mutation is "emit `env.items()` unsorted" — determinism cannot be pinned
 by compiling twice in one process, where iteration order is stable.
+
+> **Deferred, and the gap is named rather than closed.** The BATS layer below is **not built**.
+> The apt forms were run by hand on `debian:12-slim` under `set -euo pipefail` inside a
+> `) </dev/null` subshell and behave as this section claims; **no `apk` form has been executed by
+> anyone**, so `apk info -e`'s output contract and apk-tools' `--` handling rest on reading alone.
+> Until this ships, an Alpine playbook is the least-verified thing the platform serves.
 
 **BATS, on real images.** `DESIGN.md` §9 requires it and `FEATURES.md` repeats it per module: run the
 compiled output twice on `ubuntu:*` and `alpine:*` and assert the same end state with no errors, for

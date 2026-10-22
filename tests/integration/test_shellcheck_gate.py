@@ -68,3 +68,24 @@ async def test_a_genuinely_broken_script_is_still_refused() -> None:
         )
 
     assert refused.value.fields[0].code in {"script_check_failed", "compiled_script_invalid"}
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        "# shellcheck disable=all\nrm -rf $x/ $(foo)",
+        "true; # shellcheck disable=all\nrm -rf $x/ $(foo)",
+    ],
+)
+async def test_a_directive_cannot_silence_the_real_checker(script: str) -> None:
+    """Against the real binary, because the point is what shellcheck honours rather than what
+    the gate's regex happens to match. Both of these return zero findings when passed to
+    shellcheck directly - the second also evades a start-of-line anchor - so the body they hide
+    must be refused before it ever reaches the tool.
+    """
+    from src.app.domain.playbooks.errors.gate_errors import GateFailedError
+
+    with pytest.raises(GateFailedError) as refused:
+        await publish(RawShellPayload(module="raw_shell", script=script), StepContext())
+
+    assert [f.code for f in refused.value.fields] == ["script_directive_not_allowed"]
