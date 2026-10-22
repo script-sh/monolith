@@ -83,6 +83,11 @@ class ThrottleSettings(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
 
+    # Generous, and generous on purpose: a pull is a primary-key read, the endpoint is on
+    # somebody else's deploy path, and this limit exists to bound a spray rather than to
+    # ration legitimate use.
+    pull_per_ip: int = Field(default=120, alias="PULL_RATE_LIMIT_PER_IP", gt=0)
+    pull_window_seconds: int = Field(default=60, alias="PULL_RATE_LIMIT_WINDOW_SECONDS", gt=0)
     login_per_ip: int = Field(default=20, alias="LOGIN_RATE_LIMIT_PER_IP", gt=0)
     login_window_seconds: int = Field(default=900, alias="LOGIN_RATE_LIMIT_WINDOW_SECONDS", gt=0)
     login_max_account_failures: int = Field(default=5, alias="LOGIN_MAX_ACCOUNT_FAILURES", gt=0)

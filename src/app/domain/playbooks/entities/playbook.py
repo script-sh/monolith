@@ -33,6 +33,11 @@ class Playbook(Entity[PlaybookId]):
     title: PlaybookTitle
     os_target: OsTarget
     visibility: Visibility
+    # The moving "latest" pull link is off until an owner asks for it. A playbook id is a uuid7
+    # and therefore time-ordered, so turning it on publishes this playbook's creation time to
+    # anyone holding the link - a disclosure the pinned form avoids by using a uuid4, and one an
+    # owner should choose rather than inherit from a deployment.
+    latest_link_enabled: bool
     context: StepContext
     current_version_id: VersionId
     created_at: datetime
@@ -51,16 +56,17 @@ class Playbook(Entity[PlaybookId]):
         current_version_id: VersionId,
         created_at: datetime | None = None,
     ) -> Self:
-        """There is deliberately no `visibility` parameter.
+        """There is deliberately no `visibility` parameter. Nor is there one for
+        `latest_link_enabled`.
 
-        The column has no API surface, so nothing can legitimately pass one, and an
-        overridable default would make "written once, always public" a hope rather than a
-        fact. Phase 3 adds the transition to private as an explicit method, which is where a
-        reader will look for it.
+        Both are access decisions, and a playbook is created with the safe value of
+        each: public, because that is what sharing a pinned link means, and no moving
+        link at all. Changing either goes through `set_access`, which is where a reader
+        will look for it.
 
-        Both ids are supplied rather than generated here. They are what resolves the circular
-        foreign key: this row is inserted first, pointing at a version row that does not
-        exist yet, so both values must be known before either INSERT is issued.
+        Both ids are supplied rather than generated here. They are what resolves the
+        circular foreign key: this row is inserted first, pointing at a version row that
+        does not exist yet, so both values must be known before either INSERT is issued.
         """
         now = created_at or datetime.now(UTC)
         return cls(
@@ -69,6 +75,7 @@ class Playbook(Entity[PlaybookId]):
             title=title,
             os_target=os_target,
             visibility=Visibility.PUBLIC,
+            latest_link_enabled=False,
             context=context,
             current_version_id=current_version_id,
             created_at=now,
@@ -80,6 +87,14 @@ class Playbook(Entity[PlaybookId]):
         """Satisfies the OwnedResource protocol, so this plugs into the one authorization
         policy without that function changing."""
         return self.user_id.value
+
+    @property
+    def is_public(self) -> bool:
+        """Satisfies the PullableResource protocol. An unrecognised value reads as not public,
+        which is the safe direction: the complement of private is what the purge preserves,
+        but access is the opposite question and defaults closed.
+        """
+        return self.visibility is Visibility.PUBLIC
 
     @property
     def is_active(self) -> bool:
@@ -96,6 +111,24 @@ class Playbook(Entity[PlaybookId]):
         self.current_version_id = version.id
         self.os_target = version.os_target
         self.context = version.context
+        self.updated_at = at or datetime.now(UTC)
+
+    def set_access(
+        self,
+        *,
+        visibility: Visibility | None = None,
+        latest_link_enabled: bool | None = None,
+        at: datetime | None = None,
+    ) -> None:
+        """Only what was asked for. A caller that omits a field must not have it written back
+        from a value this entity read a moment ago: the repository persists these two columns
+        with a targeted UPDATE for the same reason, since a rename running concurrently would
+        otherwise restore the visibility it loaded before the change.
+        """
+        if visibility is not None:
+            self.visibility = visibility
+        if latest_link_enabled is not None:
+            self.latest_link_enabled = latest_link_enabled
         self.updated_at = at or datetime.now(UTC)
 
     def soft_delete(self, at: datetime | None = None) -> None:

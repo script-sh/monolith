@@ -1,0 +1,120 @@
+"""Assembling one version into one Bash script.
+
+The output is a pure function of the arguments: no clock, no environment, no database, no
+randomness and no iteration over an unordered collection. That is what lets the gate check exactly
+the bytes that get stored, and what lets a pinned URL promise the same script forever - so the
+header carries no generation time, and the prologue sorts its env keys rather than trusting a
+mapping's insertion order.
+"""
+
+from typing import TYPE_CHECKING, Final
+
+from src.app.domain.compiler._backends import APT_UPDATE, body_of, needs_index_refresh
+from src.app.domain.compiler._context import merge, prologue_lines
+from src.app.domain.steps.payloads.modules import RawShellPayload
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from src.app.domain.playbooks.value_objects.identifiers import VersionId
+    from src.app.domain.playbooks.value_objects.os_target import OsTarget
+    from src.app.domain.playbooks.value_objects.version_step import VersionStep
+    from src.app.domain.steps.payloads.context import StepContext
+    from src.app.domain.steps.payloads.modules import StepPayload
+
+# Bumped by hand when the emitted text changes in any way. Stored beside every compiled script, so
+# a row can always say which compiler produced it; a bump reaches new versions only, because an
+# already-stored script is never rewritten.
+COMPILER_VERSION: Final = 2
+
+_INDENT: Final = "  "
+
+
+def _header(version_id: VersionId, version_number: int, os_target: OsTarget) -> list[str]:
+    return [
+        "#!/usr/bin/env bash",
+        "set -euo pipefail",
+        "",
+        f"# script.sh - playbook version {version_number}",
+        f"# version id: {version_id}",
+        f"# target:     {os_target.value}",
+        f"# compiler:   v{COMPILER_VERSION}",
+        "#",
+        "# Run at your own risk. This script was generated from a playbook and checked",
+        "# mechanically; nothing here has been reviewed for intent. Read it before running it.",
+        "# Secrets appear as ${NAME} and are resolved on this machine; an unset one stops",
+        "# the run rather than continuing with an empty value.",
+    ]
+
+
+def subshell(payload: StepPayload, context: StepContext, os_target: OsTarget) -> str:
+    """One step, isolated. The subshell stops a `cd` or an `export` leaking into the next step -
+    which is all it does: it is not a sandbox and nothing here is a security boundary.
+
+    **User text is emitted byte for byte.** Only the lines this compiler writes are indented,
+    and the body is split on `\n` alone. Both rules exist because the obvious implementations
+    are wrong in ways that reach the target:
+
+    - indenting a `raw_shell` body breaks a heredoc, whose terminator must start at column
+      zero, and silently rewrites the contents of any multi-line string literal;
+    - `str.splitlines()` also splits on U+2028, U+2029, \x85 and the vertical tab, none of
+      which bash treats as a newline. A path or an argv element containing one would be
+      emitted as two indented lines inside its quotes, so the step would act on a different
+      path than the one stored - and the control-character check would never see the
+      character, because by then it is gone.
+    """
+    body = body_of(payload, os_target)
+    indented = [f"{_INDENT}{line}" if line else "" for line in prologue_lines(context)]
+    if isinstance(payload, RawShellPayload):
+        lines = [*indented, *body.split("\n")]
+    else:
+        lines = [*indented, *(f"{_INDENT}{line}" if line else "" for line in body.split("\n"))]
+    # `) </dev/null` and not a bare `)`. The delivery is `curl … | bash`, so the script is the
+    # shell's standard input: a step that reads stdin - `cat`, an interactive prompt, `apk` on
+    # a tty-less terminal - consumes the steps that follow and the run exits 0 having applied
+    # half of what was asked for. Giving each subshell an empty stdin closes it.
+    return "\n".join(["(", *lines, ") </dev/null"])
+
+
+def step_fragment(
+    payload: StepPayload,
+    version_context: StepContext,
+    step_context: StepContext,
+    os_target: OsTarget,
+) -> str:
+    """One step as the gate sees it: the subshell it will become, under the directives the
+    assembled script runs it with. Checking a fragment without them would judge a shell nobody
+    executes.
+    """
+    body = subshell(payload, merge(version_context, step_context), os_target)
+    return f"set -euo pipefail\n{body}\n"
+
+
+def compile_version(
+    *,
+    version_id: VersionId,
+    version_number: int,
+    os_target: OsTarget,
+    version_context: StepContext,
+    steps: Sequence[tuple[VersionStep, StepPayload]],
+) -> str:
+    """`steps` carries the payloads alongside the assembly rows because `VersionStep` does not:
+    it references its step by hash across an aggregate boundary, which is the whole point of
+    content addressing. The gate validates the payloads and hands them here, so this function
+    reads no repository and stays pure.
+    """
+    ordered = sorted(steps, key=lambda pair: pair[0].index)
+    payloads = [payload for _, payload in ordered]
+
+    blocks = [
+        subshell(payload, merge(version_context, step.context), os_target)
+        for step, payload in ordered
+    ]
+    refresh = [APT_UPDATE] if needs_index_refresh(os_target, payloads) else []
+
+    sections = [
+        "\n".join(_header(version_id, version_number, os_target)),
+        *refresh,
+        *blocks,
+    ]
+    return "\n\n".join(sections) + "\n"

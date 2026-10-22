@@ -1,0 +1,343 @@
+"""The blocking deterministic gate.
+
+Nothing is published until this passes, and what it checks is the text that will be stored - not
+an approximation of it. The checks run cheapest and most attributable first, and they **collect**
+rather than stop at the first failure, so one round trip tells the owner everything that is wrong.
+
+A failure here refuses the whole publish: no version row, no compiled script, `current_version_id`
+unmoved. The alternative - minting a version that cannot be served - would put unservable rows in
+a table of immutable facts and make `version_number` count failures.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import TYPE_CHECKING, Final
+
+import bashlex
+from pydantic import TypeAdapter
+
+from src.app.application.common.ports.script_checker import (
+    ScriptChecker,
+    ScriptCheckerUnavailableError,
+    ScriptFinding,
+)
+from src.app.core.errors.base import FieldError
+from src.app.domain.compiler import COMPILER_VERSION, compile_version, step_fragment
+from src.app.domain.playbooks.entities.compiled_script import CompiledScript
+from src.app.domain.playbooks.errors.gate_errors import GateFailedError, GateUnavailableError
+from src.app.domain.playbooks.value_objects.os_target import OsTarget
+from src.app.domain.steps.allowlist import ALLOWED_BINARIES, ALLOWLIST_VERSION
+from src.app.domain.steps.payloads.modules import (
+    CommandPayload,
+    PackagePayload,
+    RawShellPayload,
+    StepPayload,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Sequence
+
+    from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
+    from src.app.domain.playbooks.value_objects.identifiers import VersionId
+    from src.app.domain.playbooks.value_objects.version_step import VersionStep
+    from src.app.domain.steps.payloads.context import StepContext
+    from src.app.domain.steps.services.step_factory import CanonicalStep
+
+# Excluded after measuring, not by guesswork. The platform's secrets model guarantees references
+# to variables assigned outside the script, and SC2154 cannot tell such a reference from a typo -
+# it fires on a lowercase `${db_password}` and stays quiet on `${DB_PASSWORD}`, so a difference in
+# case would decide whether a legitimate playbook can be published. The typo case is not left
+# unguarded: `set -u` turns an unset variable into a named error that stops the run, which is a
+# louder signal than a refusal that would also block the legitimate case.
+SUPPRESSED_CHECKS: Final = ("SC2154",)
+SUPPRESSIONS_VERSION: Final = 1
+
+_SEVERITY: Final = "info"
+
+# Debian is stricter than the payload's deliberately permissive superset: no underscore, and at
+# least two characters. Alpine gets its own check rather than relying on the payload regex: that
+# one is anchored with `$`, which in Python also matches before a trailing newline, so
+# `nginx\n` is storable and would reach `apk add` as a name no index contains.
+_DEBIAN_PACKAGE: Final = re.compile(r"[a-z0-9][a-z0-9+.-]+")
+_ALPINE_PACKAGE: Final = re.compile(r"[a-z0-9][a-z0-9+._-]*")
+
+# The env value is the one operand emitted inside double quotes, because a ${NAME} secret has to
+# expand on the target. Inside double quotes four characters are dangerous - `$`, a backtick, a
+# backslash and the quote itself - and `clean_text` rejects none of them, so `` `id` `` and
+# `"; id; "` are storable today. A whole-value match is the only shape that closes this: a search
+# for bad substrings would miss the backtick, which contains no `$` at all.
+_ENV_VALUE: Final = re.compile(r"(?:[^$`\"\\]|\$\{[A-Za-z_][A-Za-z0-9_]*\})*")
+
+# \n and \t are the only control characters an emitted fragment may contain. An argv element can
+# carry ESC today (`reject_unencodable` permits every C0 byte but NUL), which would let a script
+# repaint the terminal of whoever reads it before running it.
+_FORBIDDEN_CONTROL: Final = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+# A shellcheck directive in a user script turns the check off for that script - `# shellcheck
+# disable=all` is enough - and the stored gate_version would then attest to a check that never
+# ran. Blocking shellcheck is the only thing that makes raw_shell safe to accept at all, so the
+# directive is refused rather than honoured.
+#
+# Matched **anywhere**, not at the start of a line. shellcheck honours a directive after any
+# command boundary - `true; # shellcheck disable=all` and `if true; then # shellcheck …` both
+# work - so an anchored pattern is evaded by typing two extra characters. Being coarse also
+# avoids a worse failure: a precise rule would have to enumerate the directive keywords and
+# would go stale the day the tool gains one. The cost is refusing a comment that merely talks
+# about shellcheck, which the message tells the author how to resolve.
+_SHELLCHECK_DIRECTIVE: Final = re.compile(r"#[ \t]*shellcheck\b")
+
+_ASSEMBLY: Final = "assembly"
+
+
+def gate_version(checker_version: str) -> str:
+    return (
+        f"shellcheck={checker_version};"
+        f"severity={_SEVERITY};"
+        f"suppressed={'+'.join(SUPPRESSED_CHECKS) or 'none'}@{SUPPRESSIONS_VERSION};"
+        f"allowlist@{ALLOWLIST_VERSION}"
+    )
+
+
+def _env_findings(prefix: str, context: StepContext) -> Iterable[FieldError]:
+    for name, value in (context.env or {}).items():
+        if _ENV_VALUE.fullmatch(value) is None:
+            yield FieldError(
+                field=f"{prefix}.env.{name}",
+                code="context_value_invalid",
+                message=(
+                    "An environment value may contain ${NAME} placeholders and no other "
+                    "dollar sign, backtick, backslash or double quote."
+                ),
+            )
+
+
+def _context_findings(prefix: str, context: StepContext) -> list[FieldError]:
+    findings = list(_env_findings(prefix, context))
+    if context.run_as is not None:
+        findings.append(
+            FieldError(
+                field=f"{prefix}.run_as",
+                code="context_not_supported",
+                message="Running a step as another user is not supported yet.",
+            )
+        )
+    return findings
+
+
+def _payload_findings(index: int, payload: StepPayload, os_target: OsTarget) -> list[FieldError]:
+    findings: list[FieldError] = []
+
+    rule = _ALPINE_PACKAGE if os_target is OsTarget.ALPINE else _DEBIAN_PACKAGE
+    if isinstance(payload, PackagePayload) and rule.fullmatch(payload.name) is None:
+        findings.append(
+            FieldError(
+                field=f"steps.{index}.name",
+                code="package_name_invalid",
+                message=f"{payload.name!r} is not a valid package name for {os_target.value}.",
+            )
+        )
+
+    if isinstance(payload, RawShellPayload) and _SHELLCHECK_DIRECTIVE.search(payload.script):
+        findings.append(
+            FieldError(
+                field=f"steps.{index}.script",
+                code="script_directive_not_allowed",
+                message=(
+                    "A shellcheck directive would switch off the check this script is "
+                    "accepted on. Remove it and fix what it was silencing."
+                ),
+            )
+        )
+
+    if isinstance(payload, CommandPayload):
+        program = payload.argv[0]
+        # A slash is refused before any matching, never normalised to a basename: `/bin/systemctl`
+        # would otherwise pass a basename check while naming a binary nobody vetted.
+        if "/" in program or program not in ALLOWED_BINARIES:
+            findings.append(
+                FieldError(
+                    field=f"steps.{index}.argv.0",
+                    code="command_not_allowed",
+                    message=f"{program!r} is not one of the programs a command step may run.",
+                )
+            )
+
+    return findings
+
+
+_PAYLOADS: Final = TypeAdapter[StepPayload](StepPayload)
+
+
+class PublishGate:
+    def __init__(self, checker: ScriptChecker) -> None:
+        self._checker = checker
+
+    async def verify(
+        self, version: PlaybookVersion, canonical: Sequence[CanonicalStep]
+    ) -> CompiledScript:
+        """The whole gate for one version, from stored documents to the bytes that will be
+        served.
+
+        Validating each canonical document back into its module model is the first check and
+        also what produces the payloads the compiler needs - `VersionStep` carries only a hash,
+        because the step lives across an aggregate boundary. A document that fails here is a
+        deployment defect rather than user input, since the ingest path already validated it, so
+        it raises loudly instead of becoming a finding somebody is asked to fix.
+        """
+        payloads = [_PAYLOADS.validate_python(dict(step.document)) for step in canonical]
+        script, stamp = await self.compile_and_check(
+            version_id=version.id,
+            version_number=version.version_number,
+            os_target=version.os_target,
+            version_context=version.context,
+            steps=list(zip(version.steps, payloads, strict=True)),
+        )
+        return CompiledScript.build(
+            version_id=version.id,
+            script=script,
+            compiler_version=COMPILER_VERSION,
+            gate_version=stamp,
+        )
+
+    async def compile_and_check(
+        self,
+        *,
+        version_id: VersionId,
+        version_number: int,
+        os_target: OsTarget,
+        version_context: StepContext,
+        steps: Sequence[tuple[VersionStep, StepPayload]],
+    ) -> tuple[str, str]:
+        """The compiled script and the `gate_version` that judged it.
+
+        Raises `GateFailedError` when the input is at fault and `GateUnavailableError` when the
+        checker is - two different answers, because only one of them is the caller's doing.
+        """
+        ordered = sorted(steps, key=lambda pair: pair[0].index)
+
+        findings = self._static_findings(os_target, version_context, ordered)
+        if findings:
+            raise GateFailedError(findings)
+
+        script = compile_version(
+            version_id=version_id,
+            version_number=version_number,
+            os_target=os_target,
+            version_context=version_context,
+            steps=ordered,
+        )
+
+        findings = self._emitted_findings(os_target, version_context, ordered)
+        findings.extend(await self._checked_findings(script, os_target, version_context, ordered))
+        if findings:
+            raise GateFailedError(findings)
+
+        return script, gate_version(await self._version())
+
+    def _static_findings(
+        self,
+        os_target: OsTarget,
+        version_context: StepContext,
+        ordered: Sequence[tuple[VersionStep, StepPayload]],
+    ) -> list[FieldError]:
+        findings = _context_findings("context", version_context)
+        for step, payload in ordered:
+            findings.extend(_payload_findings(step.index, payload, os_target))
+            findings.extend(_context_findings(f"steps.{step.index}.context", step.context))
+        return findings
+
+    def _emitted_findings(
+        self,
+        os_target: OsTarget,
+        version_context: StepContext,
+        ordered: Sequence[tuple[VersionStep, StepPayload]],
+    ) -> list[FieldError]:
+        findings: list[FieldError] = []
+        for step, payload in ordered:
+            fragment = self._fragment(os_target, version_context, step, payload)
+            if _FORBIDDEN_CONTROL.search(fragment):
+                findings.append(
+                    FieldError(
+                        field=f"steps.{step.index}",
+                        code="step_check_failed",
+                        message="This step would emit a control character into the script.",
+                    )
+                )
+        return findings
+
+    async def _checked_findings(
+        self,
+        script: str,
+        os_target: OsTarget,
+        version_context: StepContext,
+        ordered: Sequence[tuple[VersionStep, StepPayload]],
+    ) -> list[FieldError]:
+        try:
+            bashlex.parse(script)
+        except Exception as cause:
+            return [
+                FieldError(
+                    field="steps",
+                    code="compiled_script_invalid",
+                    message=f"The compiled script does not parse: {cause}",
+                )
+            ]
+
+        fragments = {
+            f"steps.{step.index}": self._fragment(os_target, version_context, step, payload)
+            for step, payload in ordered
+        }
+        fragments[_ASSEMBLY] = script
+
+        try:
+            found = await self._checker.check(fragments)
+        except ScriptCheckerUnavailableError as cause:
+            raise GateUnavailableError from cause
+
+        authored = frozenset(
+            f"steps.{step.index}"
+            for step, payload in ordered
+            if isinstance(payload, RawShellPayload)
+        )
+        return [self._as_field_error(finding, authored) for finding in found]
+
+    @staticmethod
+    def _fragment(
+        os_target: OsTarget,
+        version_context: StepContext,
+        step: VersionStep,
+        payload: StepPayload,
+    ) -> str:
+        return step_fragment(payload, version_context, step.context, os_target)
+
+    @staticmethod
+    def _as_field_error(finding: ScriptFinding, authored: frozenset[str]) -> FieldError:
+        """A finding in a script the user wrote is theirs to fix and names the field they wrote.
+        A finding in a fragment this compiler generated is **ours** - it is surfaced rather than
+        hidden, under a different code, because telling an owner to fix our output would be a
+        lie.
+        """
+        if finding.label == _ASSEMBLY:
+            return FieldError(
+                field="steps",
+                code="compiled_script_invalid",
+                message=f"{finding.code}: {finding.message}",
+            )
+        if finding.label in authored:
+            return FieldError(
+                field=f"{finding.label}.script",
+                code="script_check_failed",
+                message=f"{finding.code}: {finding.message}",
+            )
+        return FieldError(
+            field=finding.label,
+            code="step_check_failed",
+            message=f"{finding.code}: {finding.message}",
+        )
+
+    async def _version(self) -> str:
+        try:
+            return await self._checker.version()
+        except ScriptCheckerUnavailableError as cause:
+            raise GateUnavailableError from cause

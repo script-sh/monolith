@@ -23,14 +23,22 @@ from src.app.application.common.ports.email_sender import EmailSender
 from src.app.application.common.ports.one_time_token import OneTimeTokens
 from src.app.application.common.ports.password_hasher import PasswordHasher
 from src.app.application.common.ports.rate_limiter import RateLimiter
+from src.app.application.common.ports.script_checker import ScriptChecker
 from src.app.application.common.ports.token_denylist import TokenDenylist
 from src.app.application.common.ports.token_service import TokenService
 from src.app.application.common.ports.unit_of_work import UnitOfWork
 from src.app.application.jobs.prune_tokens import PruneRefreshTokens
 from src.app.application.jobs.purge_accounts import PurgeAccounts
+from src.app.application.playbooks.services.gate import PublishGate
+from src.app.application.playbooks.services.pull_throttle import PullThrottle
 from src.app.application.playbooks.use_cases.create_playbook import CreatePlaybook
-from src.app.application.playbooks.use_cases.edit_playbook import DeletePlaybook, RenamePlaybook
+from src.app.application.playbooks.use_cases.edit_playbook import (
+    DeletePlaybook,
+    RenamePlaybook,
+    SetPlaybookAccess,
+)
 from src.app.application.playbooks.use_cases.mint_version import MintVersion
+from src.app.application.playbooks.use_cases.pull_script import PullScript
 from src.app.application.playbooks.use_cases.read_playbooks import (
     GetPlaybook,
     GetVersion,
@@ -66,6 +74,9 @@ from src.app.application.users.use_cases.verify_email import (
     RequestEmailVerification,
 )
 from src.app.core.config.settings import Settings
+from src.app.domain.playbooks.repositories.compiled_script_repository import (
+    CompiledScriptRepository,
+)
 from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRepository
 from src.app.domain.playbooks.repositories.version_repository import VersionRepository
 from src.app.domain.steps.repositories.step_repository import StepRepository
@@ -78,6 +89,9 @@ from src.app.infrastructure.cache.redis_token_denylist import RedisTokenDenylist
 from src.app.infrastructure.email.console_email_sender import ConsoleEmailSender
 from src.app.infrastructure.email.smtp_email_sender import SmtpEmailSender
 from src.app.infrastructure.persistence.sqlalchemy.advisory_lock import PostgresAdvisoryLock
+from src.app.infrastructure.persistence.sqlalchemy.repositories.compiled_script_repository import (
+    SqlAlchemyCompiledScriptRepository,
+)
 from src.app.infrastructure.persistence.sqlalchemy.repositories.playbook_repository import (
     SqlAlchemyPlaybookRepository,
 )
@@ -96,6 +110,7 @@ from src.app.infrastructure.persistence.sqlalchemy.repositories.version_reposito
 from src.app.infrastructure.persistence.sqlalchemy.unit_of_work import SqlAlchemyUnitOfWork
 from src.app.infrastructure.security.jwt_provider import JwtTokenService
 from src.app.infrastructure.security.password_hasher import BcryptPasswordHasher
+from src.app.infrastructure.validation.shellcheck_adapter import ShellcheckAdapter
 
 
 class AppProvider(Provider):
@@ -122,6 +137,12 @@ class AppProvider(Provider):
     @provide
     def token_service(self, settings: Settings) -> TokenService:
         return JwtTokenService(settings.security)
+
+    @provide
+    def script_checker(self) -> ScriptChecker:
+        """APP scope: the adapter holds no state beyond the binary's name, and every call
+        spawns its own process."""
+        return ShellcheckAdapter()
 
     @provide
     async def redis_client(self, settings: Settings) -> AsyncIterator[Redis]:
@@ -192,6 +213,31 @@ class RequestProvider(Provider):
     ) -> AsyncIterator[AsyncSession]:
         async with session_factory() as opened:
             yield opened
+
+    @provide
+    def pull_throttle(self, limiter: RateLimiter, settings: Settings) -> PullThrottle:
+        return PullThrottle(
+            limiter,
+            limit=settings.throttle.pull_per_ip,
+            window_seconds=settings.throttle.pull_window_seconds,
+        )
+
+    @provide
+    def pull_script(
+        self,
+        versions: VersionRepository,
+        compiled: CompiledScriptRepository,
+        throttle: PullThrottle,
+    ) -> PullScript:
+        return PullScript(versions, compiled, throttle)
+
+    @provide
+    def compiled_scripts(self, session: AsyncSession) -> CompiledScriptRepository:
+        return SqlAlchemyCompiledScriptRepository(session)
+
+    @provide
+    def publish_gate(self, checker: ScriptChecker) -> PublishGate:
+        return PublishGate(checker)
 
     @provide
     def advisory_lock(self, session: AsyncSession) -> AdvisoryLock:
@@ -408,9 +454,11 @@ class RequestProvider(Provider):
         self,
         playbooks: PlaybookRepository,
         steps: StepRepository,
+        compiled: CompiledScriptRepository,
+        gate: PublishGate,
         unit_of_work: UnitOfWork,
     ) -> CreatePlaybook:
-        return CreatePlaybook(playbooks, steps, unit_of_work)
+        return CreatePlaybook(playbooks, steps, compiled, gate, unit_of_work)
 
     @provide
     def mint_version(
@@ -418,9 +466,11 @@ class RequestProvider(Provider):
         playbooks: PlaybookRepository,
         versions: VersionRepository,
         steps: StepRepository,
+        compiled: CompiledScriptRepository,
+        gate: PublishGate,
         unit_of_work: UnitOfWork,
     ) -> MintVersion:
-        return MintVersion(playbooks, versions, steps, unit_of_work)
+        return MintVersion(playbooks, versions, steps, compiled, gate, unit_of_work)
 
     @provide
     def list_playbooks(self, playbooks: PlaybookRepository) -> ListPlaybooks:
@@ -432,17 +482,19 @@ class RequestProvider(Provider):
         playbooks: PlaybookRepository,
         versions: VersionRepository,
         steps: StepRepository,
+        compiled: CompiledScriptRepository,
     ) -> GetPlaybook:
-        return GetPlaybook(playbooks, versions, steps)
+        return GetPlaybook(playbooks, versions, steps, compiled)
 
     @provide
     def rename_playbook(
         self,
         playbooks: PlaybookRepository,
         versions: VersionRepository,
+        compiled: CompiledScriptRepository,
         unit_of_work: UnitOfWork,
     ) -> RenamePlaybook:
-        return RenamePlaybook(playbooks, versions, unit_of_work)
+        return RenamePlaybook(playbooks, versions, compiled, unit_of_work)
 
     @provide
     def delete_playbook(
@@ -451,11 +503,26 @@ class RequestProvider(Provider):
         return DeletePlaybook(playbooks, unit_of_work)
 
     @provide
+    def set_playbook_access(
+        self,
+        playbooks: PlaybookRepository,
+        versions: VersionRepository,
+        compiled: CompiledScriptRepository,
+        unit_of_work: UnitOfWork,
+    ) -> SetPlaybookAccess:
+        return SetPlaybookAccess(playbooks, versions, compiled, unit_of_work)
+
+    @provide
     def list_versions(
         self, playbooks: PlaybookRepository, versions: VersionRepository
     ) -> ListVersions:
         return ListVersions(playbooks, versions)
 
     @provide
-    def get_version(self, versions: VersionRepository, steps: StepRepository) -> GetVersion:
-        return GetVersion(versions, steps)
+    def get_version(
+        self,
+        versions: VersionRepository,
+        steps: StepRepository,
+        compiled: CompiledScriptRepository,
+    ) -> GetVersion:
+        return GetVersion(versions, steps, compiled)

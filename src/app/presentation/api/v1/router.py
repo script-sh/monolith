@@ -1,5 +1,6 @@
 from fastapi import APIRouter
 
+from src.app.presentation.api.pull.router import router as pull_router
 from src.app.presentation.api.v1.routers.auth import router as auth_router
 from src.app.presentation.api.v1.routers.health import router as health_router
 from src.app.presentation.api.v1.routers.playbooks import router as playbooks_router
@@ -9,6 +10,9 @@ from src.app.presentation.api.v1.routers.versions import router as versions_rout
 router = APIRouter()
 # Health stays at the root so probes do not depend on an API version.
 router.include_router(health_router)
+# So does /pull: the URL is embedded in other people's deploy scripts forever, and /api/v1 in
+# it would be a promise we do not intend to keep.
+router.include_router(pull_router)
 
 v1_router = APIRouter(prefix="/api/v1")
 v1_router.include_router(auth_router)

@@ -45,8 +45,9 @@ core/ = config, di, errors, logging, types
 - `infrastructure/` — adapters: `persistence/sqlalchemy` (models, mappers, repositories, unit_of_work), `security`, `cache`, `email`, `messaging`.
 - `presentation/api/v1/` — routers, schemas, dependencies, error handlers.
 
-**Identity**, **CAS/Steps** and **Playbooks** are built. Generation, Validation,
-Compilation and Delivery are not — there is no compiler and no `/pull`.
+**Identity**, **CAS/Steps**, **Playbooks**, the **compiler**, the **blocking gate** and
+**`/pull`** are built. Only AI generation is not — and the pipeline runs without it,
+since the API has always accepted hand-authored IR.
 
 **Keep the DDD ceremony proportional.** Playbooks/Steps have real invariants and
 deserve it; don't gold-plate trivial CRUD. Domain events are optional for MVP —
@@ -96,9 +97,11 @@ AI analysis).
   403 — but an authenticated owner API request for someone else's playbook
   returns **403** via `assert_can_access`, since hiding existence from a known
   actor buys nothing and would make "deleted" and "not yours" the same answer.
-  **Status:** the `visibility` **column exists** and has **no API surface** — its
-  only consumer is the purge job, which partitions on it. `playbook_ip_rules` and
-  `assert_can_pull` are **Phase 3, not built**.
+  **Status:** `assert_can_pull` is **built** and is the single policy function `/pull`
+  goes through; `visibility` now has an API surface (`PATCH /playbooks/{id}/access`),
+  alongside `latest_link_enabled`, which gates the opt-in moving link and defaults to
+  false. `playbook_ip_rules` and the IP branch are still **Phase 3** — the branch lands
+  inside `assert_can_pull`, which already takes the request context for that reason.
 - **Ghost account:** the purge moves a departing user's **non-private** playbooks
   to a seeded `ghost` user so existing pull URLs survive, and hard-deletes the
   private ones. The reassignment predicate is the **complement** of private, never
@@ -164,7 +167,15 @@ Identity is complete. The **CAS + playbook versioning spine** is built: typed st
 payloads, the canonical normalizer/hasher, content-addressed `steps`, immutable
 `playbook_versions`, and an owner-facing HTTP API over hand-authored IR.
 
-**Not built:** AI generation, the compiler backends, the blocking deterministic
-validation gate, and `/pull`. Note the ordering constraint — **`/pull` may not ship
-before the gate**, or versions minted now become executable having never been checked.
-The MVP build-out follows `DESIGN.md` §5–§8.
+The **compile → gate → pull** pipeline is built, specified by `docs/PIPELINE_SPEC.md`
+(five adversarial review rounds). A publish compiles, checks and stores the script it will
+serve; `GET /pull/{id}` reads those stored bytes. The ordering constraint that `/pull` may
+not ship before the gate is now satisfied **by construction**: a version with no
+`compiled_scripts` row has nothing to serve, so versions minted before the gate existed
+stay unexecutable without a backfill.
+
+`/pull` never answers JSON — its client pipes the body into a shell, so every error is
+`#`-commented text and the router answers each status itself rather than letting an
+exception reach the app-global handlers.
+
+**Not built:** AI generation. The MVP build-out follows `DESIGN.md` §5–§8.

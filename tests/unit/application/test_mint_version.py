@@ -16,6 +16,7 @@ from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
 from src.app.domain.steps.payloads.context import StepContext
 from src.app.domain.steps.payloads.modules import PackagePayload
 from src.app.domain.users.value_objects.user_id import UserId
+from tests._doubles import InMemoryCompiledScripts, stub_gate
 from tests.unit.application.playbook_fakes import (
     FakePlaybookRepository,
     FakeStepRepository,
@@ -36,8 +37,18 @@ class _World:
         self.versions = FakeVersionRepository(self.playbooks)
         self.steps = FakeStepRepository()
         self.unit_of_work = FakeUnitOfWork()
-        self.create = CreatePlaybook(self.playbooks, self.steps, self.unit_of_work)
-        self.mint = MintVersion(self.playbooks, self.versions, self.steps, self.unit_of_work)
+        self.compiled = InMemoryCompiledScripts()
+        self.create = CreatePlaybook(
+            self.playbooks, self.steps, self.compiled, stub_gate(), self.unit_of_work
+        )
+        self.mint = MintVersion(
+            self.playbooks,
+            self.versions,
+            self.steps,
+            self.compiled,
+            stub_gate(),
+            self.unit_of_work,
+        )
 
 
 async def _world_with_playbook(*, context: StepContext | None = None) -> tuple[_World, PlaybookId]:

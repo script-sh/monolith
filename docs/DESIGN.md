@@ -163,6 +163,7 @@ CREATE TABLE playbooks (
     title              text   NOT NULL,
     os_target          varchar(30) NOT NULL,       -- default for the NEXT mint, not a property
     visibility         varchar(10) NOT NULL DEFAULT 'public', -- public | private (LIVE, not frozen)
+    latest_link_enabled boolean NOT NULL DEFAULT false,  -- opt-in moving /pull link
     context            jsonb  NOT NULL DEFAULT '{}',-- default for the NEXT mint, not a property
     current_version_id uuid   NOT NULL,             -- deferrable FK added after versions table
     created_at         timestamptz NOT NULL DEFAULT now(),
@@ -208,6 +209,24 @@ CREATE TABLE playbook_version_steps (
     context    jsonb       NOT NULL DEFAULT '{}',   -- per-step context override
     PRIMARY KEY (version_id, step_index)            -- NOT (version_id, step_id)!
 );
+
+-- The bytes /pull serves ---------------------------------------------------
+-- Written when the gate passes and never updated: the absence of an UPDATE path is what
+-- makes "a pinned URL serves the same script forever" a property rather than a promise. A
+-- version with no row here is one the gate never passed, so it is never served - which is
+-- how versions minted before the gate existed stay unexecutable without a backfill.
+CREATE TABLE compiled_scripts (
+    version_id       uuid PRIMARY KEY REFERENCES playbook_versions(id) ON DELETE CASCADE,
+    script           text        NOT NULL,
+    byte_size        int         NOT NULL,
+    content_hash     char(64)    NOT NULL,          -- sha256 of script; also the ETag
+    compiler_version int         NOT NULL,
+    gate_version     varchar(200) NOT NULL,         -- shellcheck + severity + suppressions + allowlist
+    created_at       timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT ck_compiled_scripts_byte_size_non_negative CHECK (byte_size >= 0)
+);
+-- NOT deferrable, unlike fk_current_version above: this reference is not circular, so the
+-- compiled row is simply inserted after the version row it points at.
 
 -- Advisory AI analysis (first-class feature, non-blocking) ------------------
 -- [Phase 3 — NOT CREATED YET.] Nothing writes it until the advisory validator ships.
@@ -453,9 +472,14 @@ resolves `playbooks.current_version_id` and serves whatever the current version
 is (a deliberately moving target). Never make the moving link the default — the
 pinned one is the reproducibility guarantee.
 
-Compilation is deterministic given `(version, os_target, compiler_version)`, so
-it is safe to cache the output later **[post-MVP: `compiled_scripts` audit
-table]**. For MVP, compile on the fly.
+Compilation is deterministic given `(version, os_target, compiler_version)`.
+**The compiled script is stored at publish time** in `compiled_scripts`, one row per version,
+written when the gate passes and never rewritten — not compiled per request, as an earlier
+draft of this section said. Three things follow. The gate checks exactly the bytes that will be
+served rather than an approximation of them; a pinned URL returns identical bytes forever,
+because a later compiler change cannot reach a row that is already written; and `/pull` does no
+work beyond a primary-key read. A version with no row is one the gate never passed, which is
+what keeps versions minted before it existed unexecutable. See `PIPELINE_SPEC.md` D4 and D5.
 
 ## 6. Validation gate
 
@@ -816,8 +840,13 @@ everyone — configure the trusted-proxy hop count explicitly.
 
 | Module | Ubuntu/Debian (apt) | Alpine (apk) |
 |---|---|---|
-| `package` present | `dpkg -s <p> >/dev/null 2>&1 \|\| apt-get install -y <p>` | `apk info -e <p> >/dev/null \|\| apk add <p>` |
-| `package` absent | guarded `apt-get remove -y` | guarded `apk del` |
+| `package` present | `if ! dpkg-query -W -f='${db:Status-Status}' -- <p> 2>/dev/null \| grep -qx installed; then apt-get install -y -- <p>; fi` | `if ! apk info -e -- <p> \| grep -q .; then apk add -- <p>; fi` |
+| `package` absent | the same guard, inverted, around `apt-get remove -y` | the same, around `apk del` |
+
+> **Not `dpkg -s`, and not `||`.** `dpkg -s` exits 0 for a package removed but not purged, so a
+> guard built on it skips the install for a package that is not installed and the step reports
+> success having changed nothing. And `guard || action` returns non-zero whenever the guard is
+> true, which under `set -e` aborts the run on the happy path — so every form is an `if`.
 | `directory` | `install -d -m <mode> -o <owner> <path>` (idempotent) | same |
 | `command` | exec allowlisted `argv` (no shell interpolation) | same |
 | `raw_shell` | embed shellcheck-passed script verbatim in subshell | same |
@@ -858,7 +887,7 @@ identity-based private pulls; multi-tenancy (orgs/teams); CLI client + private
 endpoints; transactional email provider (SES/Resend/Postmark);
 Kafka+ClickHouse telemetry; Airflow/Dagster ETL + local-LLM fine-tuning; pgvector
 RAG; LangGraph AI-antivirus + sandbox; self-healing agents; marketplace;
-`compiled_scripts` audit cache; authenticated secret delivery; **multi-target
+authenticated secret delivery; **multi-target
 compilation (steps as IR → Dockerfile / cloud-init / Ansible / systemd)**;
 SBOM/CVE scanning; runtime OS auto-detection. See `FEATURES.md` for the full,
 dependency-ordered sequence.

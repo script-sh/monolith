@@ -10,6 +10,8 @@ if TYPE_CHECKING:
     from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
     from src.app.domain.playbooks.projections import PlaybookListing
     from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
+    from src.app.domain.playbooks.value_objects.os_target import Visibility
+    from src.app.domain.playbooks.value_objects.playbook_title import PlaybookTitle
     from src.app.domain.users.value_objects.user_id import UserId
 
 
@@ -42,6 +44,37 @@ class PlaybookRepository(ABC):
     ) -> tuple[list[PlaybookListing], int]:
         """The page and the total in one call. Scoping by owner here is a filter on a
         listing, not an access decision - those go through the policy function."""
+
+    @abstractmethod
+    async def rename(self, playbook_id: PlaybookId, title: PlaybookTitle, at: datetime) -> None:
+        """Title and timestamp only.
+
+        A rename is the one write path that deliberately takes no row lock, on the grounds
+        that it touches a column nothing else reads to make a decision. Going through the
+        blanket `update` would make that false: it writes back `current_version_id` and
+        `deleted_at` from a read taken without the lock, so a rename racing a mint could
+        reset the current version - which is what the moving pull link resolves through -
+        and a rename racing a delete could clear `deleted_at` while the versions stay
+        revoked. A targeted UPDATE restores the premise instead of overturning it with
+        contention.
+        """
+
+    @abstractmethod
+    async def set_access(
+        self,
+        playbook_id: PlaybookId,
+        *,
+        visibility: Visibility | None,
+        latest_link_enabled: bool | None,
+        at: datetime,
+    ) -> None:
+        """Writes only the access columns that were supplied, and nothing else.
+
+        Not folded into `update`, which deliberately refuses to touch visibility: a rename
+        reads its playbook without a row lock, so a blanket UPDATE would let it write back the
+        visibility it loaded a moment before somebody made the playbook private - returning 200
+        from both requests and quietly restoring public.
+        """
 
     @abstractmethod
     async def update(self, playbook: Playbook) -> None:

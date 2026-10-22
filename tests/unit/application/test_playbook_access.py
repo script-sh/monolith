@@ -29,6 +29,7 @@ from src.app.core.errors.base import ForbiddenError
 from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
 from src.app.domain.steps.payloads.modules import PackagePayload
 from src.app.domain.users.value_objects.user_id import UserId
+from tests._doubles import InMemoryCompiledScripts, stub_gate
 from tests.unit.application.playbook_fakes import (
     FakePlaybookRepository,
     FakeStepRepository,
@@ -53,7 +54,9 @@ class _World:
 
 async def _seeded() -> tuple[_World, PlaybookId, VersionId]:
     world = _World()
-    created = await CreatePlaybook(world.playbooks, world.steps, world.unit_of_work).execute(
+    created = await CreatePlaybook(
+        world.playbooks, world.steps, InMemoryCompiledScripts(), stub_gate(), world.unit_of_work
+    ).execute(
         OWNER,
         NewPlaybookCommand(
             title="Nginx",
@@ -68,14 +71,19 @@ def _calls(
     world: _World, playbook_id: PlaybookId, version_id: VersionId
 ) -> dict[str, Callable[[UserId], Awaitable[Any]]]:
     return {
-        "get": lambda actor: GetPlaybook(world.playbooks, world.versions, world.steps).execute(
-            actor, playbook_id
-        ),
+        "get": lambda actor: GetPlaybook(
+            world.playbooks, world.versions, world.steps, InMemoryCompiledScripts()
+        ).execute(actor, playbook_id),
         "rename": lambda actor: RenamePlaybook(
-            world.playbooks, world.versions, world.unit_of_work
+            world.playbooks, world.versions, InMemoryCompiledScripts(), world.unit_of_work
         ).execute(actor, playbook_id, "Renamed"),
         "mint": lambda actor: MintVersion(
-            world.playbooks, world.versions, world.steps, world.unit_of_work
+            world.playbooks,
+            world.versions,
+            world.steps,
+            InMemoryCompiledScripts(),
+            stub_gate(),
+            world.unit_of_work,
         ).execute(
             actor,
             playbook_id,
@@ -89,9 +97,9 @@ def _calls(
         "list_versions": lambda actor: ListVersions(world.playbooks, world.versions).execute(
             actor, playbook_id, 20, 0
         ),
-        "get_version": lambda actor: GetVersion(world.versions, world.steps).execute(
-            actor, version_id
-        ),
+        "get_version": lambda actor: GetVersion(
+            world.versions, world.steps, InMemoryCompiledScripts()
+        ).execute(actor, version_id),
     }
 
 

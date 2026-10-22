@@ -1,0 +1,115 @@
+"""Serving a compiled script.
+
+The order of the checks below is part of the contract, not an implementation detail.
+Revocation is evaluated **before** anything that could answer "no such thing", because deleting
+a playbook revokes every one of its versions and `/pull` is documented to answer 410 for a
+revoked version. Resolving through a loader that filtered deleted playboots out first - as every
+owner-facing read does - would make that 410 unreachable for the commonest cause of revocation
+and tell the owner the link never existed instead.
+
+The cost of that order is stated rather than hidden: a revoked **private** version answers 410,
+which confirms it exists. The rule that a private playbook must not be confirmed is therefore
+about a *live* one.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+from uuid import UUID
+
+from src.app.application.common.policies.access_policy import PullContext, assert_can_pull
+from src.app.domain.playbooks.errors.playbook_errors import VersionNotFoundError
+from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
+
+if TYPE_CHECKING:
+    from src.app.application.playbooks.services.pull_throttle import PullThrottle
+    from src.app.domain.playbooks.entities.playbook import Playbook
+    from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
+    from src.app.domain.playbooks.repositories.compiled_script_repository import (
+        CompiledScriptRepository,
+    )
+    from src.app.domain.playbooks.repositories.version_repository import VersionRepository
+
+
+class ScriptRevokedError(Exception):
+    """Not an `AppError`: `/pull` answers in plain text and never through the JSON envelope, so
+    mapping this to a status belongs to its router rather than to the global handlers."""
+
+
+class ScriptNotCompiledError(Exception):
+    """A version minted before the gate existed. It was never checked, so it is never served -
+    the owner republishes, and that is the only way it becomes servable."""
+
+
+@dataclass(frozen=True, slots=True)
+class PulledScript:
+    script: str
+    content_hash: str
+    pinned: bool
+
+
+class PullScript:
+    def __init__(
+        self,
+        versions: VersionRepository,
+        compiled: CompiledScriptRepository,
+        throttle: PullThrottle,
+    ) -> None:
+        self._versions = versions
+        self._compiled = compiled
+        self._throttle = throttle
+
+    async def execute(self, raw_id: str, *, client_ip: str | None) -> PulledScript:
+        await self._throttle.check(client_ip=client_ip)
+
+        found, pinned = await self._resolve(raw_id)
+        if found is None:
+            raise VersionNotFoundError
+        version, playbook = found
+
+        if version.revoked_at is not None:
+            raise ScriptRevokedError
+        assert_can_pull(PullContext(client_ip=client_ip), playbook)
+
+        compiled = await self._compiled.get(version.id)
+        if compiled is None:
+            raise ScriptNotCompiledError
+
+        return PulledScript(
+            script=compiled.script, content_hash=compiled.content_hash, pinned=pinned
+        )
+
+    async def _resolve(self, raw_id: str) -> tuple[tuple[PlaybookVersion, Playbook] | None, bool]:
+        """A version id first, then a playbook id. Both are uuids from different tables, so a
+        collision is not a practical concern; the order simply makes the pinned form - the one
+        meant to be shared - cost one query.
+
+        The playbook form is **opt-in**: it stays unresolvable until its owner turns it on,
+        because a playbook id is a uuid7 and therefore carries its creation time, and because
+        nobody who shared a pinned link agreed to a moving one.
+        """
+        parsed = self._parse(raw_id)
+        if parsed is None:
+            return None, True
+
+        by_version = await self._versions.for_pull(VersionId(parsed))
+        if by_version is not None:
+            return by_version, True
+
+        by_playbook = await self._versions.current_for_pull(PlaybookId(parsed))
+        if by_playbook is None or not by_playbook[1].latest_link_enabled:
+            return None, False
+        return by_playbook, False
+
+    @staticmethod
+    def _parse(raw_id: str) -> UUID | None:
+        """Parsed here rather than by the framework. A `UUID`-typed path parameter makes FastAPI
+        raise during parameter solving, before the handler runs, and the app-global handler for
+        that answers JSON - which this endpoint must never do, because its client pipes the body
+        into a shell.
+        """
+        try:
+            return UUID(raw_id)
+        except ValueError:
+            return None

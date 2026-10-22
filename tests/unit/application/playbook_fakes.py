@@ -19,6 +19,8 @@ if TYPE_CHECKING:
     from src.app.domain.playbooks.entities.playbook import Playbook
     from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
     from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
+    from src.app.domain.playbooks.value_objects.os_target import Visibility
+    from src.app.domain.playbooks.value_objects.playbook_title import PlaybookTitle
     from src.app.domain.steps.entities.step import Step
     from src.app.domain.steps.services.step_factory import CanonicalStep
     from src.app.domain.steps.value_objects.step_hash import StepHash
@@ -82,11 +84,14 @@ class FakePlaybookRepository(PlaybookRepository):
                 id=row.id.value,
                 title=row.title.value,
                 default_os_target=row.os_target.value,
+                visibility=row.visibility.value,
+                latest_link_enabled=row.latest_link_enabled,
                 current_version=VersionListing(
                     id=row.current_version_id.value,
                     version_number=1,
                     os_target=row.os_target.value,
                     step_count=0,
+                    pullable=True,
                     revoked_at=None,
                     created_at=row.created_at,
                 ),
@@ -95,6 +100,21 @@ class FakePlaybookRepository(PlaybookRepository):
             )
             for row in owned[offset : offset + limit]
         ], len(owned)
+
+    async def rename(self, playbook_id: PlaybookId, title: PlaybookTitle, at: datetime) -> None:
+        playbook = self.rows[str(playbook_id)]
+        playbook.rename(title, at)
+
+    async def set_access(
+        self,
+        playbook_id: PlaybookId,
+        *,
+        visibility: Visibility | None,
+        latest_link_enabled: bool | None,
+        at: datetime,
+    ) -> None:
+        playbook = self.rows[str(playbook_id)]
+        playbook.set_access(visibility=visibility, latest_link_enabled=latest_link_enabled, at=at)
 
     async def update(self, playbook: Playbook) -> None:
         self.updates += 1
@@ -130,6 +150,21 @@ class FakeVersionRepository(VersionRepository):
                 return version
         return None
 
+    async def for_pull(self, version_id: VersionId) -> tuple[PlaybookVersion, Playbook] | None:
+        for key, versions in self._playbooks.versions.items():
+            for version in versions:
+                if version.id == version_id:
+                    return version, self._playbooks.rows[key]
+        return None
+
+    async def current_for_pull(
+        self, playbook_id: PlaybookId
+    ) -> tuple[PlaybookVersion, Playbook] | None:
+        playbook = self._playbooks.rows.get(str(playbook_id))
+        if playbook is None:
+            return None
+        return await self.for_pull(playbook.current_version_id)
+
     async def get_with_playbook(
         self, version_id: VersionId
     ) -> tuple[PlaybookVersion, Playbook] | None:
@@ -156,6 +191,7 @@ class FakeVersionRepository(VersionRepository):
                 version_number=version.version_number,
                 os_target=version.os_target.value,
                 step_count=len(version.steps),
+                pullable=True,
                 revoked_at=version.revoked_at,
                 created_at=version.created_at,
             )

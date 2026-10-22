@@ -29,6 +29,7 @@ class VersionDTO:
     context: Mapping[str, Any]
     revoked_at: datetime | None
     created_at: datetime
+    pullable: bool
     steps: tuple[StepDTO, ...]
 
 
@@ -40,6 +41,7 @@ class VersionSummaryDTO:
     step_count: int
     revoked_at: datetime | None
     created_at: datetime
+    pullable: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +52,8 @@ class PlaybookSummaryDTO:
     # not a property of the playbook. Each version freezes its own copy, so editing this
     # changes nothing about a link already handed out.
     default_os_target: str
+    visibility: str
+    latest_link_enabled: bool
     current_version: VersionSummaryDTO
     created_at: datetime
     updated_at: datetime

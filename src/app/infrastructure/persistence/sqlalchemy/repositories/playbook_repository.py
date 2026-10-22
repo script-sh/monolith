@@ -13,6 +13,9 @@ from src.app.infrastructure.persistence.sqlalchemy.mappers.playbook_mapper impor
     version_steps_to_models,
     version_to_model,
 )
+from src.app.infrastructure.persistence.sqlalchemy.models.compiled_script_model import (
+    CompiledScriptModel,
+)
 from src.app.infrastructure.persistence.sqlalchemy.models.playbook_model import (
     PlaybookModel,
     PlaybookVersionModel,
@@ -27,6 +30,7 @@ if TYPE_CHECKING:
     from src.app.domain.playbooks.entities.playbook import Playbook
     from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
     from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
+    from src.app.domain.playbooks.value_objects.playbook_title import PlaybookTitle
     from src.app.domain.users.value_objects.user_id import UserId
 
 
@@ -89,12 +93,21 @@ class SqlAlchemyPlaybookRepository(PlaybookRepository):
             .subquery()
         )
         rows = await self._session.execute(
-            select(PlaybookModel, PlaybookVersionModel, func.coalesce(step_counts.c.step_count, 0))
+            select(
+                PlaybookModel,
+                PlaybookVersionModel,
+                func.coalesce(step_counts.c.step_count, 0),
+                CompiledScriptModel.version_id.is_not(None),
+            )
             .join(
                 PlaybookVersionModel,
                 PlaybookModel.current_version_id == PlaybookVersionModel.id,
             )
             .outerjoin(step_counts, step_counts.c.version_id == PlaybookVersionModel.id)
+            .outerjoin(
+                CompiledScriptModel,
+                CompiledScriptModel.version_id == PlaybookVersionModel.id,
+            )
             .where(
                 PlaybookModel.user_id == user_id.value,
                 PlaybookModel.deleted_at.is_(None),
@@ -116,20 +129,47 @@ class SqlAlchemyPlaybookRepository(PlaybookRepository):
                 id=playbook.id,
                 title=playbook.title,
                 default_os_target=playbook.os_target,
+                visibility=playbook.visibility,
+                latest_link_enabled=playbook.latest_link_enabled,
                 current_version=VersionListing(
                     id=version.id,
                     version_number=version.version_number,
                     os_target=version.os_target,
                     step_count=step_count,
+                    pullable=pullable,
                     revoked_at=version.revoked_at,
                     created_at=version.created_at,
                 ),
                 created_at=playbook.created_at,
                 updated_at=playbook.updated_at,
             )
-            for playbook, version, step_count in rows.all()
+            for playbook, version, step_count, pullable in rows.all()
         ]
         return listings, total or 0
+
+    async def set_access(
+        self,
+        playbook_id: PlaybookId,
+        *,
+        visibility: Visibility | None,
+        latest_link_enabled: bool | None,
+        at: datetime,
+    ) -> None:
+        values: dict[str, object] = {"updated_at": at}
+        if visibility is not None:
+            values["visibility"] = visibility.value
+        if latest_link_enabled is not None:
+            values["latest_link_enabled"] = latest_link_enabled
+        await self._session.execute(
+            update(PlaybookModel).where(PlaybookModel.id == playbook_id.value).values(**values)
+        )
+
+    async def rename(self, playbook_id: PlaybookId, title: PlaybookTitle, at: datetime) -> None:
+        await self._session.execute(
+            update(PlaybookModel)
+            .where(PlaybookModel.id == playbook_id.value)
+            .values(title=title.value, updated_at=at)
+        )
 
     async def update(self, playbook: Playbook) -> None:
         """Deliberately does not write visibility: nothing in this slice changes it, and a

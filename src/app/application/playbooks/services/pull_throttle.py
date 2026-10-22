@@ -1,0 +1,53 @@
+"""Rate limiting for the one endpoint with no account behind it.
+
+Modelled on `AuthThrottle.check_refresh`, including the part that matters most here: it fails
+**open**. Somebody's deployment runs through this URL, and our cache being unavailable is not
+their outage - a 503 from here would break a `curl … | bash` that had nothing to do with us.
+
+It also skips rather than refuses when the client address cannot be established.
+`resolve_client_ip` tells callers to fail closed, and that is right for a login; here a
+misconfigured `TRUSTED_PROXY_HOPS` would return None for *every* request and take the whole
+endpoint down to protect a rate limit.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Final
+
+from src.app.application.common.ports.rate_limiter import RateLimiterUnavailableError
+from src.app.core.errors.base import TooManyRequestsError
+from src.app.core.logging.logger import get_logger
+
+if TYPE_CHECKING:
+    from src.app.application.common.ports.rate_limiter import RateLimiter
+
+logger = get_logger(__name__)
+
+_KEY: Final = "pull:ip"
+
+
+class PullThrottle:
+    def __init__(self, limiter: RateLimiter, *, limit: int, window_seconds: int) -> None:
+        self._limiter = limiter
+        self._limit = limit
+        self._window_seconds = window_seconds
+
+    async def check(self, *, client_ip: str | None) -> None:
+        if client_ip is None:
+            logger.warning("Client address unresolved; allowing pull unthrottled")
+            return
+
+        try:
+            decision = await self._limiter.consume(
+                f"{_KEY}:{client_ip}",
+                limit=self._limit,
+                window_seconds=self._window_seconds,
+            )
+        except RateLimiterUnavailableError:
+            logger.warning("Rate limiter unavailable; allowing pull unthrottled")
+            return
+
+        if not decision.allowed:
+            raise TooManyRequestsError(
+                "Too many requests for this script.", decision.retry_after_seconds
+            )

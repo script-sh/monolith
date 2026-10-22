@@ -25,6 +25,22 @@ class VersionRepository(ABC):
         second round trip is a race as well as a cost."""
 
     @abstractmethod
+    async def for_pull(self, version_id: VersionId) -> tuple[PlaybookVersion, Playbook] | None:
+        """Like `get_with_playbook` but **without** the soft-delete filter.
+
+        Deleting a playbook revokes every one of its versions, and `/pull` is documented to
+        answer 410 for a revoked version. Filtering deleted playbooks out first would make that
+        410 unreachable for the commonest cause of revocation and answer 404 instead - the
+        owner would be told the link never existed rather than that they killed it.
+        """
+
+    @abstractmethod
+    async def current_for_pull(
+        self, playbook_id: PlaybookId
+    ) -> tuple[PlaybookVersion, Playbook] | None:
+        """The same, resolved through a playbook's current version, for the opt-in latest link."""
+
+    @abstractmethod
     async def next_version_number(self, playbook_id: PlaybookId) -> int:
         """max+1, which is only correct while the caller holds the playbook row lock. The
         unique constraint on (playbook_id, version_number) is the backstop if a future path

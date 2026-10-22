@@ -133,12 +133,23 @@ The product's reason to exist. This is the critical path.
   _**Partly delivered:** the typed model and both storage layers exist and are returned
   separately; the merge is deliberately **not** implemented, since it happens at compile
   time and its shallow-vs-deep semantics stay changeable until then._
-- 🎯 **Compiler backends** — Ubuntu/Debian (apt) + Alpine (apk); each step in an
+- ✔ **Compiler backends** — Ubuntu/Debian (apt) + Alpine (apk); each step in an
   isolating subshell; idempotent guard-before-act. _Depends on: modules, context._
-- 🎯 **Deterministic validation gate (blocking)** — Pydantic schema + binary/
+  _Done. Pure by contract — no clock, no environment, no unordered iteration — so the gate can
+  check the exact bytes that get stored. Guards are `if`, never `guard && action`, which under
+  `set -e` aborts on the happy path; the apt guard queries installed state rather than using
+  `dpkg -s`, which exits 0 for a package removed but not purged. Every operand is
+  `shlex.quote`d, because the payload validators accept `/tmp/x;id`._
+- ✔ **Deterministic validation gate (blocking)** — Pydantic schema + binary/
   package allowlist + `bashlex` parse + `shellcheck`. _Depends on: compiler._
-- 🎯 **`raw_shell` module** — custom scripts, gated by `shellcheck`, isolated in a
+  _Done. Collects every finding rather than stopping at the first, and names the step each
+  belongs to. `shellcheck` runs at `--severity=info` behind a port, with one measured
+  suppression: SC2154 fires on a lowercase `${db_password}` and not on `${DB_PASSWORD}`, so
+  without it a legitimate secret would be unpublishable depending on its case._
+- ✔ **`raw_shell` module** — custom scripts, gated by `shellcheck`, isolated in a
   subshell. _Depends on: validation gate (needs shellcheck to be blocking)._
+  _Done by the gate shipping: the schema and storage existed since Phase 1, and the blocking
+  check is what the module was waiting for._
 - 💡 **Module library expansion (own track)** — grow the module set by demand,
   starting with `service` (systemd) and `file`/`template` (the two you'll miss
   first), then `user`/`group`, `cron`, `download` (checksum-verified fetch),
@@ -147,11 +158,19 @@ The product's reason to exist. This is the critical path.
 - 💡 **Preflight / assertion step** — checks preconditions (OS version, arch, disk
   space, port free) and aborts early with a clear message; hardens `curl | bash`.
   _Depends on: step modules._
-- 🎯 **Public pull endpoint** — `GET /pull/<version_id>` (pinned/immutable) +
-  `/pull/<playbook_id>` (opt-in "latest"); `revoked_at` kill switch (410);
-  `text/x-shellscript` output. _Depends on: compiler, versioning._
+- ✔ **Public pull endpoint** — `GET /pull/<version_id>` (pinned) +
+  `/pull/<playbook_id>` (opt-in "latest", gated by `playbooks.latest_link_enabled`,
+  default false); `revoked_at` kill switch (410); `text/x-shellscript` output.
+  _Done. Serves stored bytes rather than compiling per request, so the gate checked exactly
+  what ships. Revocation is evaluated before visibility, or a deleted playbook would answer
+  404 and the documented 410 would be unreachable. Pinned links are `private, no-cache`
+  rather than `public, immutable`: the bytes never change but the authorisation can, and a
+  shared cache would keep serving a playbook that has since been made private._
 - 🎯 **ToS / "run at your own risk" banner** — acceptance + banner on pull page
   and inside emitted script. _Depends on: pull endpoint._
+  _Partly delivered: the banner is in the emitted script, including what an unset `${NAME}`
+  does. **Acceptance moves to Phase 3** — it needs a document, a screen and a column, none of
+  which are the compiler._
 
 ## Phase 3 — Safety, delivery & access control 🎯
 
@@ -262,9 +281,12 @@ Larger investments; several gate on tenancy.
   OTP. _Depends on: proven email deliverability._
 - 🔮 **Authenticated secret delivery** — real secret injection once pull is
   private. _Depends on: PAT / private pull._
-- 🔮 **Compiled-artifact audit cache** — `compiled_scripts` keyed by
-  `(version, compiler_version)`; byte-exact record of what each pull served.
-  _Depends on: stable compiler._
+- 🔮 **Compiled-artifact audit history** — a second row per version when the
+  compiler changes, keyed by `(version, compiler_version)`.
+  _Superseded in part: `compiled_scripts` shipped in Phase 2, keyed on `version_id` alone and
+  written once. What remains for later is the **history** — keeping the output of an older
+  compiler beside a newer one. A pinned URL deliberately keeps serving the row it was published
+  with, so this buys an audit trail rather than a behaviour change._
 - 🔮 💡 **Scheduled pulls / drift detection** — re-run to keep target in desired
   state. _Depends on: pull endpoint, run beacon._
 
