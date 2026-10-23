@@ -196,13 +196,20 @@ per-step `context`:
   "context": { "cwd": "/opt/app", "env": { "NODE_ENV": "production" } },
   "steps": [
     { "payload": { "module": "package", "name": "nginx" },
-      "context": { "run_as": "root" } },
+      "context": { "cwd": "/opt/app" } },
     { "payload": { "module": "command", "argv": ["systemctl", "enable", "nginx"] } }
   ] }
 ```
 
 Four modules exist: `package`, `directory`, `command`, `raw_shell`. Every payload and every
 context object **forbids unknown keys** — a stray field is a `422`, not a silent drop.
+
+**`run_as` is storable and not compilable.** The field is in the context schema and
+`DESIGN.md` §3 documents its pattern, but the gate refuses it in either context layer with
+`422 context_not_supported` — the compiler has no form for it, and emitting one quietly as
+`su`/`sudo` would change who the script runs as without saying so. Do not offer it in the
+editor. It was in this section's own example until 2026-10-24, when the first publish against
+a live stack refused that example.
 
 **Editing sends the whole array, never a delta.** The client holds the full step list and
 posts all of it; the server mints from that. An array identical to the current version
