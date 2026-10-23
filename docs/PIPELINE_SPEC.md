@@ -903,17 +903,85 @@ someone's machine. Plus one golden case for the prologue with at least two env k
 reverse-sorted order, whose mutation is "emit `env.items()` unsorted" — determinism cannot be pinned
 by compiling twice in one process, where iteration order is stable.
 
-> **Deferred, and the gap is named rather than closed.** The BATS layer below is **not built**.
-> The apt forms were run by hand on `debian:12-slim` under `set -euo pipefail` inside a
-> `) </dev/null` subshell and behave as this section claims; **no `apk` form has been executed by
-> anyone**, so `apk info -e`'s output contract and apk-tools' `--` handling rest on reading alone.
-> Until this ships, an Alpine playbook is the least-verified thing the platform serves.
+> **Built 2026-10-24, after release — and the gap it closed was smaller than the one it found.**
+> `tests/shell/test_compiled_scripts.py` runs compiled scripts on `ubuntu:24.04`, `debian:12-slim`
+> and `alpine:3.22`. Every claim in §3.3–§3.5 held on execution, including the first `apk` forms
+> anyone has run. What did not hold is a premise none of them states: **a fresh Alpine has no
+> `bash`**, so the headline `curl … | bash` cannot run there at all. See *The Alpine precondition*
+> below.
 
-**BATS, on real images.** `DESIGN.md` §9 requires it and `FEATURES.md` repeats it per module: run the
-compiled output twice on `ubuntu:*` and `alpine:*` and assert the same end state with no errors, for
-all four modules. Every claim in §3.3 — the `dpkg-query` state, `apk info -e`'s output, `install -d`
-re-applying mode, `rmdir` on a non-empty directory, the `if` form under `set -e` — is verifiable only
-by execution, and row 3 is exactly the defect a text assertion cannot catch.
+**Shell, on real images.** `DESIGN.md` §9 asked for BATS. The layer is **pytest driving `docker
+exec`** instead, and that is a decision, not a shortcut: this repository has one test runner and
+one CI invocation, a BATS file would still need Python to produce the script it tests, and what §9
+actually requires — execute on the target, twice, and compare the end state — does not depend on
+the assertion syntax. `DESIGN.md` §9 is amended to match.
+
+Three properties of the harness carry the weight, and each is there because the obvious version
+would have been wrong:
+
+- **The script arrives on stdin**, as `curl … | bash` delivers it, never as a file. Only that
+  arrangement lets a step that reads stdin swallow the rest of the script, so only that one tests
+  the `</dev/null` on every subshell.
+- **The oracle is not the guard.** "Is `nano` installed" is answered by `command -v nano`, not by
+  `dpkg-query` or `apk info`. An oracle built on the guard's own query shares every mistake the
+  guard can make.
+- **The box is fresh where freshness is the claim.** Preinstalling a package runs `apt-get update`,
+  so the harness wipes `/var/lib/apt/lists` afterwards. Without that, removing the script's own
+  `apt-get update` line would not red anything — the first draft of this harness had exactly that
+  hole, found before its first run by asking which mutation each row was meant to catch.
+
+| # | Under test | Mutation that reds it |
+|---|---|---|
+| S1 | A second run on each target reaches the same state with exit 0, through both branches of both package guards | `guard && action` instead of `if`; dropping the `apt-get update` line |
+| S2 | A package removed but not purged is installed again | guard on `dpkg -s` |
+| S3 | A directory whose mode drifted is put back | guard `install -d` behind `[ -d … ] \|\|` |
+| S4 | A step that reads stdin does not swallow the rest of the script | drop `</dev/null` |
+| S5 | Neither `cd`, a variable, nor a step's own env override reaches the next step | `{ … }` instead of `( … )` |
+| S6 | An unset `${NAME}` stops the run before the step body | `set -eo` without `-u` |
+| S7 | A non-empty directory marked absent stops the run and keeps its contents (D21) | `rm -rf` instead of `rmdir` |
+
+Nine compiler mutations were run against the layer. Seven red exactly the row named for them.
+**Dropping the `apt-get update` line** also reds S2 — not over-coupling: S2 reinstalls a package on
+a fresh box, and any install there needs the index. **Matching `apk info -e` on its exit code
+instead of its output reds nothing**, and cannot here: on apk-tools 2.14.12 (Alpine 3.22) an absent
+package exits 1 with empty output and a present one exits 0 printing its name, so the two forms are
+indistinguishable on this image. §3.3's reason for preferring output — that the exit status "has
+differed across apk-tools versions" — is itself still reading rather than measurement. The output
+form costs nothing and is kept; the claim is named as unverified rather than counted as pinned, and
+the first image with apk-tools 3 is where to check it.
+
+It runs as its own CI job (`pytest -m shell`, `make test-shell`), parallel to the main check, so
+it executes on every PR without adding its minutes to the one that gates the merge.
+
+#### The Alpine precondition
+
+| Fresh image | `bash` | `curl` |
+|---|---|---|
+| `alpine:3.22` | **no** | **no** |
+| `ubuntu:24.04` | yes | no |
+| `debian:12-slim` | yes | no |
+
+The missing `curl` on the Debian family is a property of minimal *container* images; their cloud
+and server images ship it. The missing `bash` on Alpine is a property of the **distribution** —
+busybox `ash` is its shell by design, on servers as much as in containers. The compiler emits
+`#!/usr/bin/env bash` for every target, and `raw_shell` is checked with `--shell=bash`, so an
+author can rely on bashisms there.
+
+The harness installs `bash` before an Alpine run and says so in the code, because the precondition
+is the product's to state, not this layer's to hide. Three ways to close it, in rising cost:
+
+1. **State it.** `FRONTEND_INTEGRATION.md` now says that an Alpine target needs `apk add bash
+   curl` first, so the client can print that line above the command for an Alpine playbook.
+   Nothing in the compiler changes.
+2. **A different one-liner for Alpine**, along the lines of `apk add bash curl && curl … | bash`.
+   The client can render it; the server does not care. It turns a precondition into part of the
+   command, at the price of the command no longer being uniform across targets.
+3. **Emit POSIX `sh` for Alpine.** The real fix and a large one: `raw_shell` would have to be
+   checked under `--shell=sh` for that target, bash-only constructs the gate now accepts would have
+   to be refused there, and the golden files double.
+
+Option 1 is what this branch does. The choice between it and 2 is the customer's; 3 is a separate
+piece of work.
 
 ---
 
