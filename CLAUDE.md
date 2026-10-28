@@ -112,10 +112,14 @@ AI analysis).
 - **Deleting a playbook revokes every version** (`revoked_at`), so `/pull` will
   answer 410. Deliberate contrast with the ghost rule: there the owner decided
   nothing, here they acted explicitly on their own playbook.
+- **Emailed codes are not links.** Six digits is ~20 bits, so a code's stored form is an
+  **HMAC** (never `sha256` — reversed in milliseconds) and it **dies after N wrong guesses**,
+  which is what bounds guessing; verification is one atomic Redis script. Never reuse
+  `OneTimeTokens` for one. See `docs/OTP_SPEC.md`.
 - **Auth:** every method (password/bcrypt, email OTP via Redis, OAuth
   GitHub/Google **[fast-follow]**) ends by minting our own JWT access+refresh;
   `password_hash`/`username` are nullable for OAuth/OTP-only accounts. OTP codes
-  are hashed + rate-limited in Redis; email goes through the `EmailSender` port
+  are HMAC'd, attempt-limited and rate-limited in Redis; email goes through the `EmailSender` port
   (Gmail SMTP stopgap → transactional provider for production).
 - **Session invariants** (see `DESIGN.md §7`): tokens carry a `token_type` claim
   that is **checked on decode** — an access token must never work as a refresh

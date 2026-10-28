@@ -622,8 +622,10 @@ session system.
 **Methods.**
 - **Email + password** (bcrypt) — the confirmed MVP baseline.
 - **Email OTP (passwordless)** — user enters a one-time code emailed to them
-  instead of a password. Codes live in **Redis** (store a *hash*, short TTL
-  ~5–10 min, single-use). **Rate-limit both send and verify**, throttle sends to
+  instead of a password. Codes live in **Redis** (store a *keyed hash* — an HMAC, because
+  a plain hash of a six-digit number is reversed in milliseconds — with a short TTL of
+  ~5–10 min, single-use, **and destroyed after a handful of wrong guesses**, which is what
+  actually bounds guessing; see `OTP_SPEC.md`). **Rate-limit both send and verify**, throttle sends to
   prevent email-bombing / SMTP-cost abuse, and return identical responses
   whether or not the account exists (no enumeration). No new table needed.
 - **OAuth — GitHub then Google** **[fast-follow]**. Use a library
@@ -659,7 +661,8 @@ deliverability is a hard requirement, not a nicety.
 
 `/auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout`, `/auth/logout-all`,
 `/auth/verify-email/request`, `/auth/verify-email/confirm`, `/auth/password/forgot`,
-`/auth/password/reset`, `/auth/password/change`, `/users/me`. The frontend-facing contract
+`/auth/password/reset`, `/auth/password/change`, `/auth/otp/request`, `/auth/otp/verify`,
+`/users/me`. The frontend-facing contract
 for these is [`FRONTEND_INTEGRATION.md`](./FRONTEND_INTEGRATION.md).
 
 One-time links (verification, reset) live in Redis as a **sha256 of the token** and are

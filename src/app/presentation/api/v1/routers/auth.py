@@ -10,6 +10,7 @@ from src.app.application.users.use_cases.authenticate_user import AuthenticateUs
 from src.app.application.users.use_cases.change_password import ChangePassword
 from src.app.application.users.use_cases.check_email import CheckEmail
 from src.app.application.users.use_cases.get_session import GetSession
+from src.app.application.users.use_cases.login_with_code import LoginWithCode, RequestLoginCode
 from src.app.application.users.use_cases.logout import Logout
 from src.app.application.users.use_cases.logout_everywhere import LogoutEverywhere
 from src.app.application.users.use_cases.manage_sessions import ListSessions, RevokeSession
@@ -42,6 +43,7 @@ from src.app.presentation.api.v1.schemas.auth_schemas import (
     AccessTokenResponse,
     EmailCheckResponse,
     EmailSubmission,
+    LoginCodeSubmission,
     PasswordChangeRequest,
     PasswordResetRequest,
     RefreshRequest,
@@ -116,6 +118,52 @@ async def login(
     session = await authenticate_user.execute(
         email=payload.email,
         password=payload.password,
+        client_ip=resolve_client_ip(request, settings.platform.trusted_proxy_hops),
+        user_agent=request.headers.get("user-agent"),
+    )
+    return _respond_with_session(
+        response, settings, session.access_token, session.expires_in, session.refresh_token
+    )
+
+
+@router.post(
+    "/otp/request",
+    responses=THROTTLED,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Email a six-digit sign-in code",
+)
+async def request_login_code(
+    request: Request,
+    payload: EmailSubmission,
+    request_code: FromDishka[RequestLoginCode],
+    settings: FromDishka[Settings],
+) -> None:
+    """Always 202, for the reason `/password/forgot` is: whether the address is registered
+    must not be learnable from here. Existing accounts only."""
+    await request_code.execute(
+        payload.email,
+        client_ip=resolve_client_ip(request, settings.platform.trusted_proxy_hops),
+    )
+
+
+@router.post(
+    "/otp/verify",
+    responses=REJECTS_CREDENTIALS | THROTTLED,
+    summary="Exchange an emailed code for a session",
+)
+async def verify_login_code(
+    request: Request,
+    payload: LoginCodeSubmission,
+    response: Response,
+    login_with_code: FromDishka[LoginWithCode],
+    settings: FromDishka[Settings],
+) -> AccessTokenResponse:
+    """The same 401 for an unknown address, a malformed code, a wrong one, an expired one and a
+    spent one. A code dies after its attempt budget, so guessing is bounded by the code and
+    not only by the throttle."""
+    session = await login_with_code.execute(
+        email=payload.email,
+        code=payload.code,
         client_ip=resolve_client_ip(request, settings.platform.trusted_proxy_hops),
         user_agent=request.headers.get("user-agent"),
     )
