@@ -188,13 +188,18 @@ Completes the MVP: the trust story and who-can-pull.
   never blocks; provider-down → `pending`. _Depends on: generation, versioning._
 - 🎯 **Generation quota / rate limit** — per-user, Redis-backed (cost-DoS
   guard). _Depends on: generation, Redis._
-- 🎯 **Email OTP (passwordless)** — code emailed, hashed in Redis, TTL,
+- ✔ **Email OTP (passwordless)** — code emailed, hashed in Redis, TTL,
   single-use, rate-limited send+verify, no enumeration. Uses `EmailSender` port
   with the **Gmail SMTP stopgap**. _Depends on: users, Redis, email adapter._
   _No longer owns the password throttle or the access-token denylist — both moved
   earlier to Phase 1b, along with Redis itself and the email adapter. What remains
   here is the OTP flow proper. Stamping `users.email_verified_at` on a successful
   OTP is what makes Phase 4 OAuth auto-linking safe._
+  _**Done, for existing accounts** (`OTP_SPEC.md`). The stored value is an HMAC rather than a
+  hash, because a plain hash of a six-digit number is reversed in milliseconds, and the code
+  dies after five wrong guesses, because that — not the length — is what bounds guessing.
+  Creating an account from a code is **not** built: it needs the system-generated handle and the
+  one-time username claim, a larger decision (`OTP_SPEC.md` D12)._
 - 🎯 **Public/private visibility + IP allow/deny policy** — `playbooks.visibility`
   + `playbook_ip_rules` (CIDR), evaluated live in `assert_can_pull`. Real client
   IP from Traefik's trusted `X-Forwarded-For`.

@@ -84,6 +84,8 @@ its other devices.
 | | `GET` | `/auth/session` | — (cookie, or `Bearer`) | `200` `{authenticated, user}` |
 | | `POST` | `/auth/register` | `{email, password, username}` | `201` + session |
 | | `POST` | `/auth/login` | `{email, password}` | `200` + session |
+| | `POST` | `/auth/otp/request` | `{email}` | `202` **always** |
+| | `POST` | `/auth/otp/verify` | `{email, code}` | `200` + session |
 | | `POST` | `/auth/refresh` | — (cookie) | `200` + session |
 | | `POST` | `/auth/logout` | — (cookie) | `204` |
 | A | `POST` | `/auth/logout-all` | — | `204` |
@@ -169,6 +171,30 @@ submit. Shape rules answer `422` and collisions `409`, both in the one envelope 
 both naming the offending field — registering with the address *and* the handle already
 taken reports both at once, so the form is corrected in a single round trip.
 
+
+### Signing in with an emailed code
+
+A six-digit code replaces the password. `POST /auth/otp/request` takes an address and **always
+answers 202**, whether or not it is registered — the same blindness as `/password/forgot`. A
+registered address is mailed a code valid for **10 minutes** and usable **once**.
+`POST /auth/otp/verify` takes `{email, code}` and answers exactly like `/auth/login` on
+success: `200`, an `access_token` and the refresh cookie. **Every failure is the same `401`** —
+unknown address, malformed code, wrong code, expired, already used — so do not try to tell the
+user which one it was; there is nothing in the response to read.
+
+What the screen has to own:
+
+- **Five wrong guesses destroy the code**, and the correct one is refused after that. Say "request
+  a new code", not "try again". Requesting one replaces the old code and gives a fresh budget.
+- **A resend inside 60 seconds mails nothing** and still answers 202. Disable the button for a
+  minute rather than letting people hammer it; a second press does not make the first mail late.
+- Failures share the **per-account backoff with password login**, so after five of them in a row
+  expect `429` with `Retry-After`, for the password form too. Existing accounts only: an address
+  nobody registered gets a `202` and no mail, and cannot be told from one that did.
+- A deactivated account gets no code. It still reaches the reactivation offer by the password
+  route.
+
+Treat the code as a secret: it signs somebody in. Never log it, never put it in a URL.
 
 ### Playbooks and versions `A`
 

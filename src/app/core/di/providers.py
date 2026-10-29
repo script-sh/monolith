@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import (
 from src.app.application.common.ports.advisory_lock import AdvisoryLock
 from src.app.application.common.ports.cache import Cache
 from src.app.application.common.ports.email_sender import EmailSender
+from src.app.application.common.ports.login_code import LoginCodes
 from src.app.application.common.ports.one_time_token import OneTimeTokens
 from src.app.application.common.ports.password_hasher import PasswordHasher
 from src.app.application.common.ports.rate_limiter import RateLimiter
@@ -48,6 +49,7 @@ from src.app.application.playbooks.use_cases.read_playbooks import (
 from src.app.application.users.services.access_revoker import AccessRevoker
 from src.app.application.users.services.account_mailer import AccountMailer
 from src.app.application.users.services.auth_throttle import AuthThrottle
+from src.app.application.users.services.login_code_mailer import LoginCodeMailer
 from src.app.application.users.services.session_issuer import SessionIssuer
 from src.app.application.users.services.username_policy import UsernamePolicy
 from src.app.application.users.use_cases.account_lifecycle import (
@@ -60,6 +62,7 @@ from src.app.application.users.use_cases.check_email import CheckEmail
 from src.app.application.users.use_cases.get_public_profile import GetPublicProfile
 from src.app.application.users.use_cases.get_session import GetSession
 from src.app.application.users.use_cases.get_user import GetUser
+from src.app.application.users.use_cases.login_with_code import LoginWithCode, RequestLoginCode
 from src.app.application.users.use_cases.logout import Logout
 from src.app.application.users.use_cases.logout_everywhere import LogoutEverywhere
 from src.app.application.users.use_cases.manage_sessions import ListSessions, RevokeSession
@@ -83,6 +86,7 @@ from src.app.domain.steps.repositories.step_repository import StepRepository
 from src.app.domain.users.repositories.refresh_token_repository import RefreshTokenRepository
 from src.app.domain.users.repositories.user_repository import UserRepository
 from src.app.infrastructure.cache.redis_cache import RedisCache
+from src.app.infrastructure.cache.redis_login_codes import RedisLoginCodes
 from src.app.infrastructure.cache.redis_one_time_token import RedisOneTimeTokens
 from src.app.infrastructure.cache.redis_rate_limiter import RedisRateLimiter
 from src.app.infrastructure.cache.redis_token_denylist import RedisTokenDenylist
@@ -175,6 +179,13 @@ class AppProvider(Provider):
         return RedisOneTimeTokens(client)
 
     @provide
+    def login_codes(self, client: Redis, settings: Settings) -> LoginCodes:
+        """Keyed with the active signing key, so there is one secret to manage. Rotating it
+        invalidates codes in flight, which live at most ten minutes."""
+        security = settings.security
+        return RedisLoginCodes(client, security.keyring[security.active_kid].encode())
+
+    @provide
     def email_sender(self, settings: Settings) -> EmailSender:
         """The console backend keeps a local run from needing an SMTP server; swapping in a
         transactional provider later is one more branch here."""
@@ -191,6 +202,12 @@ class AppProvider(Provider):
         settings: Settings,
     ) -> AccountMailer:
         return AccountMailer(tokens, sender, cache, settings.email, settings.token_ttls)
+
+    @provide
+    def login_code_mailer(
+        self, codes: LoginCodes, sender: EmailSender, cache: Cache, settings: Settings
+    ) -> LoginCodeMailer:
+        return LoginCodeMailer(codes, sender, cache, settings.login_codes)
 
     @provide
     def auth_throttle(self, limiter: RateLimiter, cache: Cache, settings: Settings) -> AuthThrottle:
@@ -324,6 +341,24 @@ class RequestProvider(Provider):
         unit_of_work: UnitOfWork,
     ) -> AuthenticateUser:
         return AuthenticateUser(users, hasher, sessions, throttle, mailer, unit_of_work)
+
+    @provide
+    def request_login_code(
+        self, users: UserRepository, mailer: LoginCodeMailer, throttle: AuthThrottle
+    ) -> RequestLoginCode:
+        return RequestLoginCode(users, mailer, throttle)
+
+    @provide
+    def login_with_code(
+        self,
+        users: UserRepository,
+        codes: LoginCodes,
+        sessions: SessionIssuer,
+        throttle: AuthThrottle,
+        settings: Settings,
+        unit_of_work: UnitOfWork,
+    ) -> LoginWithCode:
+        return LoginWithCode(users, codes, sessions, throttle, settings.login_codes, unit_of_work)
 
     @provide
     def refresh_session(

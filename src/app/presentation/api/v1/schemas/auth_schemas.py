@@ -28,6 +28,13 @@ class TokenSubmission(BaseModel):
     token: str = Field(min_length=1, max_length=512)
 
 
+class LoginCodeSubmission(BaseModel):
+    # Both unconstrained beyond a length cap, for the reason LoginRequest is: a 422 for a
+    # malformed code would say which inputs are worth trying, so the use case answers 401.
+    email: str = Field(max_length=320)
+    code: str = Field(max_length=32)
+
+
 class EmailSubmission(BaseModel):
     # Unconstrained beyond a length cap on purpose: a 422 on a malformed address would
     # answer differently from an unknown one, which is the enumeration leak this avoids.

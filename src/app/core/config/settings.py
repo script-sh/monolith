@@ -173,6 +173,21 @@ class TokenTtlSettings(BaseSettings):
     ghost_username: str = Field(default="ghost", alias="GHOST_USERNAME", min_length=1)
 
 
+class LoginCodeSettings(BaseSettings):
+    """Emailed sign-in codes. Six digits is only ~20 bits, so the attempt budget is what bounds
+    guessing, not the length: five tries against a million values is a 1-in-200 000 chance per
+    code. The resend cooldown is a minute where a link's is fifteen, because a code that did
+    not arrive has to be asked for again."""
+
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
+
+    ttl_seconds: int = Field(default=600, alias="LOGIN_CODE_TTL_SECONDS", gt=0)
+    max_attempts: int = Field(default=5, alias="LOGIN_CODE_MAX_ATTEMPTS", gt=0, le=20)
+    resend_cooldown_seconds: int = Field(
+        default=60, alias="LOGIN_CODE_RESEND_COOLDOWN_SECONDS", gt=0
+    )
+
+
 class SecuritySettings(BaseSettings):
     """A signing key has no default: a missing secret must crash startup, not fall back."""
 
@@ -351,6 +366,7 @@ class Settings(BaseSettings):
     throttle: ThrottleSettings = Field(default_factory=ThrottleSettings)
     email: EmailSettings = Field(default_factory=EmailSettings)
     token_ttls: TokenTtlSettings = Field(default_factory=TokenTtlSettings)
+    login_codes: LoginCodeSettings = Field(default_factory=LoginCodeSettings)
 
 
 @lru_cache(maxsize=1)

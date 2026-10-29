@@ -62,6 +62,7 @@ def bare_client(app: FastAPI) -> httpx.AsyncClient:
 
 
 _LINK_TOKEN = re.compile(r"token=([A-Za-z0-9_-]+)")
+_SIGN_IN_CODE = re.compile(r"\b(\d{6})\b")
 _CONSOLE_SENDER_LOGGER = "src.app.infrastructure.email.console_email_sender"
 
 
@@ -83,6 +84,19 @@ class Mailbox(logging.Handler):
     @property
     def links(self) -> list[str]:
         return [token for message in self.messages for token in _LINK_TOKEN.findall(message)]
+
+    @property
+    def codes(self) -> list[str]:
+        return [
+            code
+            for message in self.messages
+            if "sign-in code" in message
+            for code in _SIGN_IN_CODE.findall(message)
+        ]
+
+    def last_code(self) -> str:
+        assert self.codes, f"no sign-in code was mailed; captured:\n{self.messages}"
+        return self.codes[-1]
 
     def last_token(self) -> str:
         assert self.links, f"no link was mailed; captured:\n{self.messages}"
