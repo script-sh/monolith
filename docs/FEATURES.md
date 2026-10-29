@@ -140,6 +140,10 @@ The product's reason to exist. This is the critical path.
   `set -e` aborts on the happy path; the apt guard queries installed state rather than using
   `dpkg -s`, which exits 0 for a package removed but not purged. Every operand is
   `shlex.quote`d, because the payload validators accept `/tmp/x;id`._
+  _**Executed, 2026-10-24:** `tests/shell/` runs the output twice on `ubuntu:24.04`,
+  `debian:12-slim` and `alpine:3.22`, and every claim held — the first time any `apk` form
+  was run. It also found that **a fresh Alpine has no `bash`**, which the emitted shebang
+  needs; stated as a precondition for now (`PIPELINE_SPEC.md` §9 lists the alternatives)._
 - ✔ **Deterministic validation gate (blocking)** — Pydantic schema + binary/
   package allowlist + `bashlex` parse + `shellcheck`. _Depends on: compiler._
   _Done. Collects every finding rather than stopping at the first, and names the step each

@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install run test lint format typecheck openapi openapi-check check migrate revision up down secrets purge prune
+.PHONY: help install run test test-shell lint format typecheck openapi openapi-check check migrate revision up down secrets purge prune
 
 SECRETS_DIR := secrets
 SECRET_FILES := postgres_password postgres_app_password redis_password jwt_secret_key smtp_password
@@ -14,8 +14,11 @@ install: ## Install all dependencies (incl. dev) into the uv-managed venv
 run: ## Run the API locally with autoreload
 	uv run uvicorn src.app.main:app --reload
 
-test: ## Run the test suite
-	uv run pytest
+test: ## Run the test suite, minus the slow shell layer
+	uv run pytest -m "not shell"
+
+test-shell: ## Run compiled scripts on real Ubuntu, Debian and Alpine images
+	uv run pytest -m shell
 
 lint: ## Lint the codebase with ruff
 	uv run ruff check .

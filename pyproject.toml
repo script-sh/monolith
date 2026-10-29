@@ -104,7 +104,10 @@ asyncio_mode = "auto"
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-ra"
-markers = ["integration: needs a Docker daemon for testcontainers"]
+markers = [
+    "integration: needs a Docker daemon for testcontainers",
+    "shell: runs compiled scripts in real distro containers; needs Docker and package mirrors",
+]
 filterwarnings = [
     "ignore:Using `httpx` with `starlette.testclient` is deprecated:UserWarning",
 ]

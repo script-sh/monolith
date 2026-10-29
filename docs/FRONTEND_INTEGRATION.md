@@ -263,6 +263,14 @@ No credentials. The id is a **version id** (the pinned form) or a **playbook id*
 | `410` | `# script.sh: …` | the version is revoked, which includes every version of a deleted playbook |
 | `429` | `# script.sh: …` | throttled per IP |
 
+**An Alpine target needs `bash` and `curl` installed first.** Every compiled script is bash —
+`#!/usr/bin/env bash`, `set -euo pipefail`, and `raw_shell` is checked as bash — and a fresh
+Alpine has neither: busybox `ash` is its shell by design, on servers as well as in containers.
+For a version whose `os_target` is `alpine`, show `apk add bash curl` above the command, or the
+first thing a user sees is `bash: not found`. The Debian family ships `bash`; its minimal
+*container* images lack `curl`, its server images do not. Found by executing the scripts, not by
+reading them — `PIPELINE_SPEC.md` §9.
+
 **Nothing here ever answers the JSON error envelope**, unlike every other endpoint. The body is
 piped into a shell, so every non-200 is plain text whose lines all begin with `#` — a pipeline
 that ignores the status code then executes nothing. Do not parse these bodies; read the status.

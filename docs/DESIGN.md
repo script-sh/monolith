@@ -870,8 +870,11 @@ says so. Unsupported `os_target` → reject at publish time.
   backend (golden-output tests), validators.
 - **Integration** — repositories against real Postgres via **testcontainers**;
   OpenAI mocked with **respx**.
-- **Shell** — **BATS** over compiled output on real Ubuntu/Alpine images
-  (idempotency: running twice = same end state, no errors).
+- **Shell** — compiled output **executed on real Ubuntu, Debian and Alpine images**
+  (idempotency: running twice = same end state, no errors). Built as pytest driving
+  `docker exec` rather than BATS — one runner, one CI invocation, and the script under
+  test has to come from Python anyway; `PIPELINE_SPEC.md` §9 records the reasoning.
+  Runs as its own job: `make test-shell`.
 - **Gates** — `make check` = ruff + mypy(strict) + pytest; CI runs on PRs.
 
 ## 10. MVP vs post-MVP

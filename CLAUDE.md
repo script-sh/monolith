@@ -136,7 +136,8 @@ AI analysis).
 make install     # uv sync (deps incl. dev)
 make run         # uvicorn with autoreload
 make check       # lint + typecheck + test  ← run before considering work done
-make test        # pytest
+make test        # pytest, minus the shell layer
+make test-shell  # compiled scripts executed on real Ubuntu/Debian/Alpine images
 make lint        # ruff check
 make format      # ruff format + --fix
 make typecheck   # mypy (strict)
