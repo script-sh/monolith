@@ -86,9 +86,8 @@ async def test_a_departing_author_leaves_their_public_playbook_behind(
     owner = await insert_user(session, "leaving@example.com", "leavinguser")
     public_id = await _playbook_for(session, owner, "Kept")
     private_id = await _playbook_for(session, owner, "Erased")
-    # Directly in SQL because no endpoint can produce this state - visibility has no API
-    # until the pull endpoint gives it meaning. Going through the API would silently
-    # exercise the reassignment branch twice and prove nothing about the other one.
+    # Directly in SQL so this test does not depend on the access endpoint's own behaviour:
+    # what matters here is only that one row is private and the other is not.
     await session.execute(
         text("UPDATE playbooks SET visibility = 'private' WHERE id = :id"), {"id": private_id}
     )
@@ -128,6 +127,38 @@ async def test_a_departing_author_leaves_their_public_playbook_behind(
     )
     # Global, shared and impersonal: they survive whoever wrote them.
     assert await session.scalar(text("SELECT count(*) FROM steps")) == 1
+
+
+async def test_ip_rules_go_with_a_destroyed_playbook_and_stay_with_a_kept_one(
+    session: AsyncSession,
+) -> None:
+    """The purge deletes private playbooks with a plain DELETE. Without `ON DELETE CASCADE` on the
+    rule table - which `DESIGN.md` §3 originally omitted - one rule on one private playbook would
+    fail the whole purge on the foreign key, and nobody would see it for thirty days."""
+    owner = await insert_user(session, "ruled@example.com", "ruleduser")
+    public_id = await _playbook_for(session, owner, "Kept")
+    private_id = await _playbook_for(session, owner, "Erased")
+    await session.execute(
+        text("UPDATE playbooks SET visibility = 'private' WHERE id = :id"), {"id": private_id}
+    )
+    for playbook_id, mode in ((private_id, "allow"), (public_id, "deny")):
+        await session.execute(
+            text(
+                "INSERT INTO playbook_ip_rules (playbook_id, mode, cidr) "
+                "VALUES (:id, :mode, '203.0.113.0/24')"
+            ),
+            {"id": playbook_id, "mode": mode},
+        )
+    await _deactivate(session, owner, days_ago=31)
+    await session.commit()
+
+    report = await _purge(session).execute(NOW)
+
+    assert (report.purged, report.destroyed, report.reassigned) == (1, 1, 1)
+    remaining = (
+        await session.execute(text("SELECT playbook_id::text, mode FROM playbook_ip_rules"))
+    ).all()
+    assert [(str(pid), mode) for pid, mode in remaining] == [(public_id, "deny")]
 
 
 async def test_the_sweep_refuses_to_run_without_the_ghost(session: AsyncSession) -> None:

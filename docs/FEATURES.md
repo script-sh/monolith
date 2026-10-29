@@ -200,7 +200,7 @@ Completes the MVP: the trust story and who-can-pull.
   dies after five wrong guesses, because that — not the length — is what bounds guessing.
   Creating an account from a code is **not** built: it needs the system-generated handle and the
   one-time username claim, a larger decision (`OTP_SPEC.md` D12)._
-- 🎯 **Public/private visibility + IP allow/deny policy** — `playbooks.visibility`
+- ✔ **Public/private visibility + IP allow/deny policy** — `playbooks.visibility`
   + `playbook_ip_rules` (CIDR), evaluated live in `assert_can_pull`. Real client
   IP from Traefik's trusted `X-Forwarded-For`.
   _Depends on: pull endpoint, authorization policy function._
@@ -209,6 +209,10 @@ Completes the MVP: the trust story and who-can-pull.
   `private`, `playbook_ip_rules`, and `assert_can_pull` itself. Until then nothing can
   create a private playbook, so the purge's private branch is correct but unreachable
   through HTTP._
+  _**Done** (`IP_RULES_SPEC.md`). Rules are read on every pull, uncached, and the policy runs
+  before the ETag comparison, so a rule refuses even a client revalidating a copy it holds.
+  `DESIGN.md` §3 had declared the table without `ON DELETE CASCADE`, which would have failed the
+  purge for any departing user with a rule on a private playbook; corrected before shipping._
 - 💡 **Structured run result** — the emitted script prints a machine-readable
   per-step summary (JSON trailer); cheap now, and the seed for the run beacon →
   telemetry → self-healing chain. _Depends on: compiler, pull endpoint._

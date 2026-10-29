@@ -97,11 +97,11 @@ AI analysis).
   403 — but an authenticated owner API request for someone else's playbook
   returns **403** via `assert_can_access`, since hiding existence from a known
   actor buys nothing and would make "deleted" and "not yours" the same answer.
-  **Status:** `assert_can_pull` is **built** and is the single policy function `/pull`
-  goes through; `visibility` now has an API surface (`PATCH /playbooks/{id}/access`),
-  alongside `latest_link_enabled`, which gates the opt-in moving link and defaults to
-  false. `playbook_ip_rules` and the IP branch are still **Phase 3** — the branch lands
-  inside `assert_can_pull`, which already takes the request context for that reason.
+  **Status:** built. `assert_can_pull` is the single policy function `/pull` goes through;
+  `visibility` and `latest_link_enabled` are set by `PATCH /playbooks/{id}/access`, and
+  `playbook_ip_rules` by `/playbooks/{id}/ip-rules` (`docs/IP_RULES_SPEC.md`). **Deny
+  applies in both visibilities and wins; allow only opens a private playbook.** Rules are
+  read on every pull and evaluated before the ETag comparison.
 - **Ghost account:** the purge moves a departing user's **non-private** playbooks
   to a seeded `ghost` user so existing pull URLs survive, and hard-deletes the
   private ones. The reassignment predicate is the **complement** of private, never
@@ -160,6 +160,9 @@ make up / down   # docker compose stack
   vars / `.env`); the DB URL is built there and injected into Alembic `env.py`.
 - Migrations live in `src/app/infrastructure/persistence/migrations/versions/`
   and are excluded from ruff/mypy.
+- **Test file basenames must be unique across all of `tests/`.** The subdirectories have no
+  `__init__.py`, so `tests/unit/domain/test_x.py` and `tests/e2e/test_x.py` import as the same
+  module: each passes on its own and the full run fails at collection, which is what CI runs.
 - Match the existing hexagonal layout: new external dependency → define a **port**
   in `application/common/ports/`, implement the **adapter** in `infrastructure/`,
   wire it in `core/di`.

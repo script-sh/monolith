@@ -20,6 +20,12 @@ from src.app.application.playbooks.use_cases.edit_playbook import (
     RenamePlaybook,
     SetPlaybookAccess,
 )
+from src.app.application.playbooks.use_cases.ip_rules import (
+    AddIpRule,
+    IpRuleDTO,
+    ListIpRules,
+    RemoveIpRule,
+)
 from src.app.application.playbooks.use_cases.mint_version import MintVersion
 from src.app.application.playbooks.use_cases.read_playbooks import (
     GetPlaybook,
@@ -27,6 +33,7 @@ from src.app.application.playbooks.use_cases.read_playbooks import (
     ListVersions,
 )
 from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
+from src.app.domain.playbooks.value_objects.ip_rule import IpRuleMode
 from src.app.domain.playbooks.value_objects.os_target import Visibility
 from src.app.domain.users.value_objects.user_id import UserId
 from src.app.presentation.api.v1.dependencies.auth import CurrentUser
@@ -41,6 +48,9 @@ from src.app.presentation.api.v1.responses import (
 from src.app.presentation.api.v1.schemas.playbook_schemas import (
     MAX_PAGE_SIZE,
     DeletePlaybookRequest,
+    IpRuleListResponse,
+    IpRuleRequest,
+    IpRuleResponse,
     NewPlaybookRequest,
     NewVersionRequest,
     PlaybookAccessRequest,
@@ -209,6 +219,64 @@ async def set_playbook_access(
             latest_link_enabled=payload.latest_link_enabled,
         )
     )
+
+
+def _rule(rule: IpRuleDTO) -> IpRuleResponse:
+    return IpRuleResponse(
+        id=rule.id,
+        mode="allow" if rule.mode == IpRuleMode.ALLOW.value else "deny",
+        cidr=rule.cidr,
+        created_at=rule.created_at,
+    )
+
+
+@router.get("/{playbook_id}/ip-rules", responses=OWNED, summary="List a playbook's IP rules")
+async def list_ip_rules(
+    playbook_id: UUID, current_user: CurrentUser, list_rules: FromDishka[ListIpRules]
+) -> IpRuleListResponse:
+    """Oldest first. Deny applies in both visibilities and wins over allow; allow only opens a
+    private playbook, so on a public one it is stored but has no effect."""
+    rules = await list_rules.execute(UserId(current_user.id), PlaybookId(playbook_id))
+    return IpRuleListResponse(items=[_rule(rule) for rule in rules])
+
+
+@router.post(
+    "/{playbook_id}/ip-rules",
+    responses=OWNED | CONFLICTS,
+    status_code=status.HTTP_201_CREATED,
+    summary="Allow or deny a network",
+)
+async def add_ip_rule(
+    playbook_id: UUID,
+    current_user: CurrentUser,
+    payload: IpRuleRequest,
+    add_rule: FromDishka[AddIpRule],
+) -> IpRuleResponse:
+    """`cidr` with host bits set is refused rather than widened: `10.0.0.1/8` is far likelier a
+    typo for `/32` than a request for sixteen million addresses. Takes effect on the next pull."""
+    return _rule(
+        await add_rule.execute(
+            UserId(current_user.id),
+            PlaybookId(playbook_id),
+            mode=IpRuleMode(payload.mode),
+            cidr=payload.cidr,
+        )
+    )
+
+
+@router.delete(
+    "/{playbook_id}/ip-rules/{rule_id}",
+    responses=OWNED,
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Remove an IP rule",
+)
+async def remove_ip_rule(
+    playbook_id: UUID,
+    rule_id: int,
+    current_user: CurrentUser,
+    remove_rule: FromDishka[RemoveIpRule],
+) -> None:
+    await remove_rule.execute(UserId(current_user.id), PlaybookId(playbook_id), rule_id)
 
 
 @router.post(

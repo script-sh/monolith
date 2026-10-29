@@ -69,3 +69,29 @@ class ConfirmationMismatchError(ValidationError):
 
     def __init__(self) -> None:
         super().__init__("The confirmation does not match the playbook title.")
+
+
+class InvalidCidrError(ValidationError):
+    code = "invalid_cidr"
+    field = "cidr"
+
+
+class IpRuleExistsError(ConflictError):
+    code = "ip_rule_exists"
+
+    def __init__(self) -> None:
+        super().__init__("This playbook already has that rule.")
+
+
+class IpRuleLimitError(ConflictError):
+    code = "ip_rule_limit"
+
+    def __init__(self, limit: int) -> None:
+        super().__init__(f"A playbook may have at most {limit} IP rules.")
+
+
+class IpRuleNotFoundError(NotFoundError):
+    code = "ip_rule_not_found"
+
+    def __init__(self) -> None:
+        super().__init__("No such rule on this playbook.")

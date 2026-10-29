@@ -243,16 +243,16 @@ CREATE TABLE version_analyses (
 
 -- Access policy: LIVE (mutable), on the playbook — NOT frozen into a version.
 -- Revoking an IP / flipping visibility takes effect on all existing pull URLs.
--- [Phase 3 — NOT CREATED YET.] The `visibility` column above ships ahead of this table,
--- but with NO API SURFACE: nothing can set it to 'private' yet and no endpoint reads it.
--- Its only consumer today is the purge job, which is why it could not wait for Phase 3.
--- What Phase 3 adds is this table, `assert_can_pull`, and the transition that sets it.
+-- Built (IP_RULES_SPEC.md). CASCADE is load-bearing: the purge job hard-deletes private
+-- playbooks with a plain DELETE, and without it one rule would fail the purge for its owner.
+-- The native `cidr` type refuses host bits set, the same refusal the domain makes.
 CREATE TABLE playbook_ip_rules (
     id          bigserial PRIMARY KEY,
-    playbook_id uuid NOT NULL REFERENCES playbooks(id),
-    mode        varchar(5) NOT NULL,     -- allow | deny
-    cidr        cidr       NOT NULL,     -- native pg type; containment via >>=
-    created_at  timestamptz NOT NULL DEFAULT now()
+    playbook_id uuid NOT NULL REFERENCES playbooks(id) ON DELETE CASCADE,
+    mode        varchar(5) NOT NULL CHECK (mode IN ('allow', 'deny')),
+    cidr        cidr       NOT NULL,
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (playbook_id, mode, cidr)         -- leading column also serves the per-pull lookup
 );
 
 CREATE INDEX ix_refresh_tokens_expires_at ON refresh_tokens(expires_at);       -- prune sweep
@@ -265,7 +265,6 @@ CREATE INDEX ix_playbooks_user        ON playbooks(user_id, created_at DESC);
 -- column of each table's unique constraint / primary key already covers those lookups.
 CREATE INDEX ix_steps_module          ON steps(module_id);
 CREATE INDEX ix_identities_user       ON user_identities(user_id);
-CREATE INDEX ix_ip_rules_playbook     ON playbook_ip_rules(playbook_id);
 ```
 
 ### Why these shapes (decisions, not defaults)
@@ -797,7 +796,9 @@ Two **orthogonal** axes; do not conflate them:
   The **column exists** from Phase 1; its API surface, the transition that can set it to
   `private`, and every read of it outside the purge job are **Phase 3**.
 - **IP policy** (`playbook_ip_rules`, allow/deny CIDRs) — a network-layer refinement.
-  **Phase 3, table not created yet.**
+  **Built** — `IP_RULES_SPEC.md` settles what this section leaves open: deny applies in both
+  visibilities and wins, allow only opens a private playbook, an unresolved address serves
+  public and refuses private, and a CIDR with host bits set is refused rather than widened.
 
 **403 on the owner API, 404 on `/pull` — the split is deliberate.** An authenticated
 owner-facing request for someone else's playbook answers `403` via `assert_can_access`:
@@ -816,7 +817,8 @@ enforcement for private playbooks. When PAT lands it composes with **AND**
 
 **Evaluation** — single policy fn `assert_can_pull(request_ctx, playbook)`:
 - `public`  → allow, unless `client_ip` matches a **deny** rule (abuse-blocking).
-- `private` → **default-deny**; allow if `client_ip` ∈ **allow** rules
+  Allow rules on a public playbook are stored and inert.
+- `private` → **default-deny**; allow if `client_ip` ∈ **allow** rules and ∉ any deny rule
   (LATER: or an authenticated, authorized actor). Denied private pulls return
   **404, not 403** — don't reveal that a private playbook exists.
 
