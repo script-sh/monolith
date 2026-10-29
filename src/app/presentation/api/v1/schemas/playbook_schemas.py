@@ -1,8 +1,8 @@
 """The wire shapes.
 
-`visibility` appears nowhere in this file, on purpose: the column exists because the purge
-job partitions on it, and until the pull endpoint gives it meaning there is nothing it could
-affect. Exposing it now would hand the client a switch that saves and does nothing.
+`visibility` is writable only through `PlaybookAccessRequest`, never through the rename body:
+the two are separate writes underneath, so a concurrent rename cannot restore a visibility it
+read before the change.
 
 Playbook-level target and context are named `default_*` in responses because that is what
 they are - the starting point for the NEXT version, not a property of the playbook. Each
@@ -145,3 +145,22 @@ class VersionPageResponse(BaseModel):
     total: int
     limit: int
     offset: int
+
+
+class IpRuleRequest(BaseModel):
+    """`cidr` is a bare string here and parsed in the domain, which is what can say *why* a value
+    is refused - including naming both readings of a network written with host bits set."""
+
+    mode: Literal["allow", "deny"]
+    cidr: str = Field(min_length=1, max_length=64)
+
+
+class IpRuleResponse(BaseModel):
+    id: int
+    mode: Literal["allow", "deny"]
+    cidr: str
+    created_at: datetime
+
+
+class IpRuleListResponse(BaseModel):
+    items: list[IpRuleResponse]

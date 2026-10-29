@@ -310,6 +310,23 @@ both optional, and an omitted field is left alone rather than reset. Returns the
 summary. Separate from the rename PATCH because the write underneath is a targeted update of
 only the supplied columns.
 
+**IP rules** `A` — `GET /api/v1/playbooks/{id}/ip-rules` → `{items: [{id, mode, cidr, created_at}]}`,
+oldest first; `POST` the same path with `{mode: "allow"|"deny", cidr}` → `201` the rule;
+`DELETE /api/v1/playbooks/{id}/ip-rules/{rule_id}` → `204`. A bare address is one host and comes
+back as `/32` or `/128`. A network written with host bits set, such as `10.0.0.1/8`, is
+**`422 invalid_cidr`** whose message names both readings — show it as is; a duplicate is
+`409 ip_rule_exists`; more than fifty is `409 ip_rule_limit`.
+
+What the screen has to say, because the rules alone do not:
+
+- **Deny applies whether the playbook is public or private, and wins over allow.**
+- **Allow only matters on a private playbook.** On a public one it is stored and has no effect —
+  show such rules as inactive rather than hiding them, so going private does not surprise anyone.
+- A private playbook with **no allow rule is refused to everyone**, the owner included. IP is not
+  identity: anyone behind an allowed office NAT or VPN can pull.
+- A rule takes effect **on the next pull** of every existing link, including a client that holds
+  a cached copy.
+
 Two fields appear on existing shapes: `visibility` and `latest_link_enabled` on every playbook
 response, and **`pullable`** on every version object — false for a version minted before the
 gate existed, which is how an owner learns it is not servable without waiting for somebody's

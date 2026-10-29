@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from src.app.domain.playbooks.repositories.compiled_script_repository import (
         CompiledScriptRepository,
     )
+    from src.app.domain.playbooks.repositories.ip_rule_repository import IpRuleRepository
     from src.app.domain.playbooks.repositories.version_repository import VersionRepository
 
 
@@ -54,10 +55,12 @@ class PullScript:
         self,
         versions: VersionRepository,
         compiled: CompiledScriptRepository,
+        rules: IpRuleRepository,
         throttle: PullThrottle,
     ) -> None:
         self._versions = versions
         self._compiled = compiled
+        self._rules = rules
         self._throttle = throttle
 
     async def execute(self, raw_id: str, *, client_ip: str | None) -> PulledScript:
@@ -70,7 +73,9 @@ class PullScript:
 
         if version.revoked_at is not None:
             raise ScriptRevokedError
-        assert_can_pull(PullContext(client_ip=client_ip), playbook)
+        # Read on every pull and never cached: a rule takes effect on the next request.
+        rules = await self._rules.for_playbook(playbook.id)
+        assert_can_pull(PullContext(client_ip=client_ip), playbook, rules)
 
         compiled = await self._compiled.get(version.id)
         if compiled is None:

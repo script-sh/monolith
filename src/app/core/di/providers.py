@@ -38,6 +38,7 @@ from src.app.application.playbooks.use_cases.edit_playbook import (
     RenamePlaybook,
     SetPlaybookAccess,
 )
+from src.app.application.playbooks.use_cases.ip_rules import AddIpRule, ListIpRules, RemoveIpRule
 from src.app.application.playbooks.use_cases.mint_version import MintVersion
 from src.app.application.playbooks.use_cases.pull_script import PullScript
 from src.app.application.playbooks.use_cases.read_playbooks import (
@@ -80,6 +81,7 @@ from src.app.core.config.settings import Settings
 from src.app.domain.playbooks.repositories.compiled_script_repository import (
     CompiledScriptRepository,
 )
+from src.app.domain.playbooks.repositories.ip_rule_repository import IpRuleRepository
 from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRepository
 from src.app.domain.playbooks.repositories.version_repository import VersionRepository
 from src.app.domain.steps.repositories.step_repository import StepRepository
@@ -95,6 +97,9 @@ from src.app.infrastructure.email.smtp_email_sender import SmtpEmailSender
 from src.app.infrastructure.persistence.sqlalchemy.advisory_lock import PostgresAdvisoryLock
 from src.app.infrastructure.persistence.sqlalchemy.repositories.compiled_script_repository import (
     SqlAlchemyCompiledScriptRepository,
+)
+from src.app.infrastructure.persistence.sqlalchemy.repositories.ip_rule_repository import (
+    SqlAlchemyIpRuleRepository,
 )
 from src.app.infrastructure.persistence.sqlalchemy.repositories.playbook_repository import (
     SqlAlchemyPlaybookRepository,
@@ -244,9 +249,30 @@ class RequestProvider(Provider):
         self,
         versions: VersionRepository,
         compiled: CompiledScriptRepository,
+        rules: IpRuleRepository,
         throttle: PullThrottle,
     ) -> PullScript:
-        return PullScript(versions, compiled, throttle)
+        return PullScript(versions, compiled, rules, throttle)
+
+    @provide
+    def ip_rules(self, session: AsyncSession) -> IpRuleRepository:
+        return SqlAlchemyIpRuleRepository(session)
+
+    @provide
+    def list_ip_rules(self, playbooks: PlaybookRepository, rules: IpRuleRepository) -> ListIpRules:
+        return ListIpRules(playbooks, rules)
+
+    @provide
+    def add_ip_rule(
+        self, playbooks: PlaybookRepository, rules: IpRuleRepository, unit_of_work: UnitOfWork
+    ) -> AddIpRule:
+        return AddIpRule(playbooks, rules, unit_of_work)
+
+    @provide
+    def remove_ip_rule(
+        self, playbooks: PlaybookRepository, rules: IpRuleRepository, unit_of_work: UnitOfWork
+    ) -> RemoveIpRule:
+        return RemoveIpRule(playbooks, rules, unit_of_work)
 
     @provide
     def compiled_scripts(self, session: AsyncSession) -> CompiledScriptRepository:
