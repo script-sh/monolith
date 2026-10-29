@@ -24,6 +24,13 @@ fixes and finding new ground: 14 blocking → 4 → 3 → 1 → 0. Round 5's nin
 > `("SC2154",)` from a measurement rather than empty pending one, and the ports here are ABCs
 > because that is this repository's house style, not `Protocol`s. Everything else was
 > implementable as written.
+>
+> **What *running* it changed, 2026-10-24.** The first multi-step publish attempted against the
+> deployed stack was refused. Every version carrying a `context.env` key and more than one step
+> was unpublishable: the per-step subshell that provides isolation makes shellcheck report
+> SC2030/SC2031 on the assembly. Five spec rounds and three code reviews missed it because the
+> integration helper built exactly one step. §4.5 now carries the second, assembly-scoped
+> suppression list and the account of how the fixture hid the shape.
 **Written:** 2026-10-12, from a decision interview recorded in §1.
 **Governs:** `DESIGN.md` §4, §5.1, §5.2, §6, §8 and `FEATURES.md` Phase 2. §13 lists the documents
 this spec amends — several of them say the opposite of what is decided here, and saying so is part
@@ -460,6 +467,7 @@ compiler is required to emit*.
 | a `raw_shell` body referencing `${DB_PASSWORD}` | **clean at `info`**, same reason |
 | the same with **lowercase** names — `${db_password}` | **SC2154**, and at **`warning`**, not `info` |
 | an unquoted expansion of an unknown value (`cp $1 …`) | **SC2086 at `info`**, confirming D20's premise: a `warning` floor would have missed it |
+| **two steps and one `context.env` key**, assembled | **SC2030 + SC2031** — added 2026-10-24, after the build; see below |
 
 So the collision this section was written to catch is real but narrower than feared: it bites only
 **lowercase** placeholder names, which `context.py:16`'s `^[A-Za-z_][A-Za-z0-9_]*$` permits. A
@@ -472,6 +480,36 @@ assigned outside the script (`CLAUDE.md:76-78`), so SC2154 cannot tell a secret 
 typo case is not left unguarded: `set -euo pipefail` (§3.5) turns an unset variable into
 `NAME: unbound variable` and stops the run, which is a better signal than a publish-time refusal
 that would also block the legitimate case.
+
+#### The assembly-scoped list, added after release
+
+The measurement above was taken on **one** step, and so was every test that exercised it. That blind
+spot shipped a defect: from the **second** step onward, a version carrying any `context.env` key was
+unpublishable. `GET /api/v1/playbooks` would take it, the gate would answer `422 gate_failed`, and
+the example `FRONTEND_INTEGRATION.md` §3 hands the client was one of the payloads it refused.
+
+The cause is structural, not a corner case. §3.4 emits every step inside its own `( … )` so that one
+step's `cd` or `export` cannot reach the next, which means the version's context is re-applied in
+each of those subshells. Reading the assembled script, shellcheck sees `NODE_ENV` assigned in one
+subshell and assigned again in another and reports that the change will be lost — **the isolation
+this compiler exists to produce, reported as a defect in it.** Measured on a four-step version with
+two env keys: 15 findings, all SC2030/SC2031, identical on `ubuntu` and `alpine`, and every one of
+them from the assembly rather than from a fragment.
+
+**`_ASSEMBLY_SUPPRESSED = ("SC2030", "SC2031")`, dropped from the assembly check only.** It is a
+second list beside `SUPPRESSED_CHECKS`, sharing `SUPPRESSIONS_VERSION` (now `2`) and named separately
+in `gate_version`, so a stored row still says exactly what it was judged against.
+
+The scoping is the whole point and is not cosmetic. `SUPPRESSED_CHECKS` is passed to the binary as
+`--exclude`, which would switch these codes off everywhere, including inside a `raw_shell` body where
+a subshell really can swallow an assignment the author meant to keep. `_ASSEMBLY_SUPPRESSED` is
+therefore applied to **findings**, after the check, and only where `label == _ASSEMBLY`. Row 33 of §9
+is the pin that keeps the two apart.
+
+What this says about the earlier process: five spec rounds and three code reviews passed over it
+because the integration helper hard-coded a single step, and the one test aimed at `context.env`
+passed an empty context on purpose. No reviewer was wrong about the code in front of them; the
+fixture could not express the failing shape. The helper now takes a list.
 
 Two corrections this measurement forces on earlier text: SC2086 is `info` as D20 assumed, and
 SC2154 is `warning`, not `info` as round 3's review supposed — so even D10's original "error and
@@ -892,6 +930,8 @@ alone.
 | 29 | A PATCH enabling `latest_link_enabled`, interleaved with one setting `visibility=private`, leaves **both** set | build `.values()` from the loaded entity rather than from the supplied arguments |
 | 30 | A **POST** to a pull URL answers `text/plain` with every line `#`-commented. The method must be one of the seven the route declares; a `TRACE` would red a correct implementation, per §5.1's table | declare the route `methods=["GET", "HEAD"]` |
 | 31 | A second pinned fetch carrying the matching `If-None-Match` answers 304 with an empty body | ignore `If-None-Match` and answer 200 with the script |
+| 32 | **Two steps sharing one `context.env` key publish**, and the prologue really is emitted twice | drop the `_ASSEMBLY_SUPPRESSED` filter — the shape that shipped broken |
+| 33 | A `raw_shell` body that loses an assignment to a `( … )` subshell is **still refused** | widen the filter to every label, i.e. what adding the codes to `--exclude` would do |
 
 Rows 6 and 7 are deliberately distinct, and 7 needs a seam the spec must provide: `compile_version`
 is a free function (§3.1) with nothing to spy on, so row 7 is written as an import assertion plus a
@@ -945,6 +985,10 @@ decided instead, as D24 and D25.
 3. **`SUPPRESSED_CHECKS` ships empty and is filled by the §4.5 measurement.** If that measurement
    shows the mandated `${NAME}` pattern tripping a check, the exclusion is a safety-relevant
    decision and should be confirmed rather than taken by whoever runs the measurement.
+   **Now two lists, and the second was forced rather than chosen** — without it no multi-step
+   playbook with an environment variable can be published at all. Confirm both, and in particular
+   that `_ASSEMBLY_SUPPRESSED` stays scoped to the assembly instead of being folded into
+   `--exclude`, which would read simpler and would silently weaken `raw_shell`.
 4. **`find`'s removal from the allowlist** (§4.3) amended an approved decision. Confirm the removal,
    or confirm the argument denylist it would need to return.
 

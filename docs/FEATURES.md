@@ -143,9 +143,13 @@ The product's reason to exist. This is the critical path.
 - ✔ **Deterministic validation gate (blocking)** — Pydantic schema + binary/
   package allowlist + `bashlex` parse + `shellcheck`. _Depends on: compiler._
   _Done. Collects every finding rather than stopping at the first, and names the step each
-  belongs to. `shellcheck` runs at `--severity=info` behind a port, with one measured
-  suppression: SC2154 fires on a lowercase `${db_password}` and not on `${DB_PASSWORD}`, so
-  without it a legitimate secret would be unpublishable depending on its case._
+  belongs to. `shellcheck` runs at `--severity=info` behind a port, with two measured
+  suppressions. SC2154 fires on a lowercase `${db_password}` and not on `${DB_PASSWORD}`, so
+  without it a legitimate secret would be unpublishable depending on its case. SC2030/SC2031
+  are dropped **from the assembly only**, added 2026-10-24 after a live publish showed that any
+  version with two steps and one `context.env` key was refused: the per-step subshell that
+  provides isolation is what makes shellcheck call the re-applied `export` a lost change. They
+  stay live per step, where the same codes still catch a `raw_shell` body losing an assignment._
 - ✔ **`raw_shell` module** — custom scripts, gated by `shellcheck`, isolated in a
   subshell. _Depends on: validation gate (needs shellcheck to be blocking)._
   _Done by the gate shipping: the schema and storage existed since Phase 1, and the blocking

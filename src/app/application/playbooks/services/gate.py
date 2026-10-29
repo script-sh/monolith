@@ -51,7 +51,10 @@ if TYPE_CHECKING:
 # unguarded: `set -u` turns an unset variable into a named error that stops the run, which is a
 # louder signal than a refusal that would also block the legitimate case.
 SUPPRESSED_CHECKS: Final = ("SC2154",)
-SUPPRESSIONS_VERSION: Final = 1
+
+# Covers both suppression lists - the global one above and the assembly-scoped one below - so a
+# stored `gate_version` can never name a check set the row was not actually judged against.
+SUPPRESSIONS_VERSION: Final = 2
 
 _SEVERITY: Final = "info"
 
@@ -89,12 +92,26 @@ _SHELLCHECK_DIRECTIVE: Final = re.compile(r"#[ \t]*shellcheck\b")
 
 _ASSEMBLY: Final = "assembly"
 
+# Dropped from the **assembly** only, where both are false by construction rather than by
+# measurement of a corner case. Every step is emitted inside its own `( … )` so that one step's
+# `cd` or `export` cannot leak into the next, and the version's context is therefore re-applied
+# in each of those subshells. Reading the whole script, shellcheck sees the same name assigned
+# in one subshell and again in another and reports that the change will be lost - which is
+# exactly the isolation the compiler exists to produce, not a defect in it.
+#
+# Narrow on purpose. These codes stay live on a single step's fragment, where a subshell inside
+# somebody's own `raw_shell` really can swallow an assignment they meant to keep; excluding them
+# at the shellcheck invocation, the way `SUPPRESSED_CHECKS` is, would lose that. The filter is
+# applied to findings rather than to the command line for the same reason.
+_ASSEMBLY_SUPPRESSED: Final = ("SC2030", "SC2031")
+
 
 def gate_version(checker_version: str) -> str:
     return (
         f"shellcheck={checker_version};"
         f"severity={_SEVERITY};"
-        f"suppressed={'+'.join(SUPPRESSED_CHECKS) or 'none'}@{SUPPRESSIONS_VERSION};"
+        f"suppressed={'+'.join(SUPPRESSED_CHECKS) or 'none'};"
+        f"assembly_suppressed={'+'.join(_ASSEMBLY_SUPPRESSED) or 'none'}@{SUPPRESSIONS_VERSION};"
         f"allowlist@{ALLOWLIST_VERSION}"
     )
 
@@ -300,7 +317,11 @@ class PublishGate:
             for step, payload in ordered
             if isinstance(payload, RawShellPayload)
         )
-        return [self._as_field_error(finding, authored) for finding in found]
+        return [
+            self._as_field_error(finding, authored)
+            for finding in found
+            if not (finding.label == _ASSEMBLY and finding.code in _ASSEMBLY_SUPPRESSED)
+        ]
 
     @staticmethod
     def _fragment(
