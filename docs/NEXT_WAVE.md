@@ -36,6 +36,7 @@ the Dockerfile (one BuildKit-heredoc `RUN` per step from the same fragments, re-
 express refuses the whole target. Verified by building the Dockerfile with `docker buildx` on three
 OSes and by `cloud-init schema`.
 
-## Next
+## Deploy — prepared
 
-C1 — the advisory AI analysis of every version (`DESIGN.md` §7), then deploy.
+`docs/DEPLOY_SPEC.md`: Traefik overlay, release workflows to GHCR, SSH deploy opt-in per repository.
+Verified as a full local production stack; waiting for a server, a domain and an ACME e-mail.

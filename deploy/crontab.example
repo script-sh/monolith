@@ -1,0 +1,9 @@
+# Maintenance sweeps (docs/DEPLOY_SPEC.md). Install with `crontab -e` as the deploy user, with
+# REPO set to the checkout. Each job is one container that exits; an in-process scheduler would
+# run in every API replica.
+REPO=/opt/script.sh/monolith
+COMPOSE="docker compose -f docker-compose.yml -f deploy/compose.prod.yml --env-file deploy/.env.prod"
+
+*/10 * * * * cd "$REPO" && $COMPOSE run --rm jobs analyze-pending >> /var/log/scriptsh-jobs.log 2>&1
+17 3 * * *   cd "$REPO" && $COMPOSE run --rm jobs purge-accounts  >> /var/log/scriptsh-jobs.log 2>&1
+47 3 * * *   cd "$REPO" && $COMPOSE run --rm jobs prune-tokens    >> /var/log/scriptsh-jobs.log 2>&1

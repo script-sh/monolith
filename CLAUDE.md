@@ -233,4 +233,9 @@ LOCKED`; identical content (`content_key`) shares one judgement per analyzer; th
 below the worst finding; its own allowance (50/day) **fails closed** to `skipped`. Nothing in publish
 or pull reads it.
 
+Deploy (`docs/DEPLOY_SPEC.md`): `deploy/compose.prod.yml` overlays the base file with Traefik
+(the only published ports, Let's Encrypt, `app.`/`api.` hosts); images come from the `Release`
+workflow (GHCR, `sha-<7>` tags) and `deploy/deploy.sh` rolls one side at a time. Traefik must be
+≥ 3.6 - 3.5 cannot talk to Docker Engine 29.
+
 The MVP build-out follows `DESIGN.md` §5–§8.
