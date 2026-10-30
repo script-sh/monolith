@@ -49,6 +49,7 @@ from src.app.application.playbooks.use_cases.generate_steps import (
     GenerateSteps,
     GetGenerationStatus,
 )
+from src.app.application.playbooks.use_cases.get_overview import GetOverview
 from src.app.application.playbooks.use_cases.ip_rules import AddIpRule, ListIpRules, RemoveIpRule
 from src.app.application.playbooks.use_cases.mint_version import MintVersion
 from src.app.application.playbooks.use_cases.pull_script import PullScript
@@ -101,6 +102,7 @@ from src.app.domain.playbooks.repositories.compiled_script_repository import (
     CompiledScriptRepository,
 )
 from src.app.domain.playbooks.repositories.ip_rule_repository import IpRuleRepository
+from src.app.domain.playbooks.repositories.overview_repository import OverviewRepository
 from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRepository
 from src.app.domain.playbooks.repositories.pull_stats_repository import PullStatsRepository
 from src.app.domain.playbooks.repositories.tag_repository import TagRepository
@@ -129,6 +131,9 @@ from src.app.infrastructure.persistence.sqlalchemy.repositories.compiled_script_
 )
 from src.app.infrastructure.persistence.sqlalchemy.repositories.ip_rule_repository import (
     SqlAlchemyIpRuleRepository,
+)
+from src.app.infrastructure.persistence.sqlalchemy.repositories.overview_repository import (
+    SqlAlchemyOverviewRepository,
 )
 from src.app.infrastructure.persistence.sqlalchemy.repositories.playbook_repository import (
     SqlAlchemyPlaybookRepository,
@@ -710,6 +715,14 @@ class RequestProvider(Provider):
         unit_of_work: UnitOfWork,
     ) -> SetPlaybookTags:
         return SetPlaybookTags(playbooks, versions, compiled, tags, insights, unit_of_work)
+
+    @provide
+    def overview(self, session: AsyncSession) -> OverviewRepository:
+        return SqlAlchemyOverviewRepository(session)
+
+    @provide
+    def get_overview(self, overview: OverviewRepository) -> GetOverview:
+        return GetOverview(overview)
 
     @provide
     def list_tags(self, tags: TagRepository) -> ListTags:

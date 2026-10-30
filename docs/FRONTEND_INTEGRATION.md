@@ -356,6 +356,13 @@ response, and **`pullable`** on every version object — false for a version min
 gate existed, which is how an owner learns it is not servable without waiting for somebody's
 `curl` to answer 409.
 
+### Account overview `A`
+
+**`GET /api/v1/overview`** → `{playbooks, private, versions, tags, pulls: {count, last_pulled_at},
+most_pulled: [{id, title, count}], recently_updated: [{id, title, updated_at}]}`. Owner-scoped,
+deleted playbooks excluded everywhere; `tags` counts distinct tags; both lists hold at most five,
+and `most_pulled` only playbooks pulled at least once. For the top of the home page.
+
 ### Script view, pull counts, tags and search `A`
 
 Specified in [`INSIGHTS_SPEC.md`](./INSIGHTS_SPEC.md).
