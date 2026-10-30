@@ -10,6 +10,7 @@ from redis import Redis
 from sqlalchemy import create_engine, text
 
 from src.app.bootstrap import create_app
+from src.app.core.config.settings import GenerationSettings
 from tests.conftest import seed_system_rows, settings_for
 
 if TYPE_CHECKING:
@@ -149,3 +150,33 @@ def age_revocations(migrated_url: str) -> Callable[[int], None]:
             engine.dispose()
 
     return shift
+
+
+GENERATING_DAILY_LIMIT = 3
+
+
+@pytest.fixture
+async def generating(
+    app: FastAPI, migrated_url: str, redis_endpoint: tuple[str, int]
+) -> AsyncIterator[httpx.AsyncClient]:
+    """Depends on `app` for its truncation and flush, then builds one with the fake provider."""
+    host, port = redis_endpoint
+    settings = settings_for(migrated_url, redis_host=host, redis_port=port)
+    configured = create_app(
+        settings.model_copy(
+            update={
+                "generation": GenerationSettings(
+                    _env_file=None,
+                    GENERATION_PROVIDER="fake",
+                    GENERATION_DAILY_LIMIT=GENERATING_DAILY_LIMIT,
+                )
+            }
+        )
+    )
+    async with (
+        configured.router.lifespan_context(configured),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=configured), base_url="https://testserver"
+        ) as opened,
+    ):
+        yield opened

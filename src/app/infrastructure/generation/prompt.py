@@ -16,6 +16,7 @@ from src.app.domain.steps.catalog import CATALOG
 from src.app.domain.steps.payloads.modules import StepPayload
 
 if TYPE_CHECKING:
+    from src.app.application.common.ports.script_explainer import ExplanationRequest
     from src.app.application.common.ports.step_generator import GenerationRequest
 
 _RULES = """\
@@ -85,4 +86,64 @@ def answer_schema() -> dict[str, Any]:
         "required": ["title", "notes", "steps", "refusal"],
         "additionalProperties": False,
         "$defs": definitions,
+    }
+
+
+_EXPLAIN_RULES = """\
+You explain a server playbook to the person who owns it, before they run it. A playbook is an
+ordered list of typed steps that script.sh compiles into a Bash script for one target OS. Typed
+steps change nothing when the machine already matches them; command and raw_shell steps run
+every time.
+
+Answer with one JSON object:
+{"summary": str, "steps": [{"index": int, "text": str}], "cautions": [str], "refusal": null}.
+
+- summary: two or three plain sentences on what the machine looks like afterwards.
+- steps: one short sentence per step, by its index. Say what it does, not how it is compiled.
+- cautions: only what deserves a second look before running - anything that deletes, stops,
+  opens network access, fetches from the internet, changes the kernel, or a raw_shell script
+  that does something its author may not expect. Name the step number (index + 1). Empty if
+  nothing does.
+- Never invent behaviour a step does not have.
+
+Modules:
+"""
+
+
+@cache
+def explain_system_prompt() -> str:
+    lines = [_EXPLAIN_RULES]
+    lines += [f"- {info.name.value}: {info.summary}" for info in CATALOG]
+    return "\n".join(lines)
+
+
+def explain_user_prompt(request: ExplanationRequest) -> str:
+    indexed = [{"index": index, **step} for index, step in enumerate(request.steps)]
+    parts = [f"Target OS: {request.os_target}"]
+    if request.context:
+        parts += ["Context shared by every step:", json.dumps(request.context, sort_keys=True)]
+    parts += ["Steps:", json.dumps(indexed, indent=1)]
+    return "\n".join(parts)
+
+
+@cache
+def explanation_schema() -> dict[str, Any]:
+    return {
+        "type": "object",
+        "properties": {
+            "summary": {"type": "string"},
+            "steps": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {"index": {"type": "integer"}, "text": {"type": "string"}},
+                    "required": ["index", "text"],
+                    "additionalProperties": False,
+                },
+            },
+            "cautions": {"type": "array", "items": {"type": "string"}},
+            "refusal": {"type": ["string", "null"]},
+        },
+        "required": ["summary", "steps", "cautions", "refusal"],
+        "additionalProperties": False,
     }

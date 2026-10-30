@@ -16,7 +16,7 @@ from src.app.application.common.ports.step_generator import (
     GeneratorUnavailableError,
 )
 from src.app.domain.steps.catalog import CATALOG
-from src.app.infrastructure.generation.openai_generator import OpenAiStepGenerator
+from src.app.infrastructure.generation.openai_generator import OpenAiClient, OpenAiStepGenerator
 from src.app.infrastructure.generation.prompt import answer_schema, system_prompt
 
 BASE = "https://llm.test/v1"
@@ -25,7 +25,11 @@ REQUEST = GenerationRequest(description="install nginx on port 8080", os_target=
 
 
 def adapter() -> OpenAiStepGenerator:
-    return OpenAiStepGenerator(api_key=KEY, base_url=BASE, model="gpt-4o-mini", timeout_seconds=5)
+    return OpenAiStepGenerator(client())
+
+
+def client() -> OpenAiClient:
+    return OpenAiClient(api_key=KEY, base_url=BASE, model="gpt-4o-mini", timeout_seconds=5)
 
 
 def completion(content: str | None, refusal: str | None = None) -> dict[str, Any]:
