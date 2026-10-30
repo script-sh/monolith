@@ -487,6 +487,22 @@ reported_at}]}`, newest first across every version. `step` is where it stopped (
 when it finished); `os` is like `debian-12`, or null. A report is a **claim** — anyone who can pull
 a version can post one — so present it as "reported", with the address.
 
+### Explaining a version `A`
+
+Specified in [`EXPLAIN_SPEC.md`](./EXPLAIN_SPEC.md). **`POST /api/v1/versions/{id}/explain`**, no
+body → `200 {summary, steps: [{index, text}], cautions: [string], cached, remaining}`.
+
+- Advisory text written by a model (or the offline explainer): label it as such. The steps remain
+  the truth; nothing is stored on the version and nobody else sees it.
+- `steps` has at most one entry per step, ordered by `index`, every index inside the version — render
+  each beside its step. A step may have none.
+- `cautions` name step numbers (index + 1) in prose; show them prominently.
+- Cached for 30 days per version: a repeat is instant, `cached: true`, `remaining: null`, and costs
+  nothing. Otherwise it spends one of the generation allowance (`GET /generation`).
+- Errors: 403/404 as for reading the version; `429`; `503 generation_disabled` /
+  `generation_unavailable`; `422 explanation_refused`. Offer it only when `GET /generation` says
+  `available`.
+
 ## 4. Errors — one shape
 
 Every failure, whatever produced it, arrives in the same envelope:

@@ -3,6 +3,7 @@ from uuid import UUID
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter
 
+from src.app.application.playbooks.use_cases.explain_version import ExplainVersion
 from src.app.application.playbooks.use_cases.read_playbooks import GetVersion, GetVersionScript
 from src.app.domain.playbooks.value_objects.identifiers import VersionId
 from src.app.domain.users.value_objects.user_id import UserId
@@ -13,9 +14,15 @@ from src.app.presentation.api.v1.responses import (
     FORBIDDEN,
     MAY_BE_MISSING,
     REQUIRES_TOKEN,
+    THROTTLED,
 )
 from src.app.presentation.api.v1.routers.playbooks import version_response
-from src.app.presentation.api.v1.schemas.playbook_schemas import ScriptResponse, VersionResponse
+from src.app.presentation.api.v1.schemas.playbook_schemas import (
+    ExplanationResponse,
+    ScriptResponse,
+    StepExplanationResponse,
+    VersionResponse,
+)
 
 router = APIRouter(
     prefix="/versions", tags=["playbooks"], route_class=DishkaRoute, responses=COMMON_ERRORS
@@ -62,4 +69,27 @@ async def read_version_script(
         compiler_version=found.compiler_version,
         gate_version=found.gate_version,
         created_at=found.created_at,
+    )
+
+
+@router.post(
+    "/{version_id}/explain",
+    responses=REQUIRES_TOKEN | FORBIDDEN | MAY_BE_MISSING | THROTTLED,
+    summary="What this version will do, in words",
+)
+async def explain_version(
+    version_id: UUID,
+    current_user: CurrentUser,
+    explain: FromDishka[ExplainVersion],
+) -> ExplanationResponse:
+    """Owner-only and advisory; nothing is stored in the database. Cached per version for 30 days,
+    so a repeat costs nothing. Shares the daily allowance with generation: 429 when it is spent,
+    503 `generation_disabled` / `generation_unavailable`, 422 `explanation_refused`."""
+    result = await explain.execute(UserId(current_user.id), VersionId(version_id))
+    return ExplanationResponse(
+        summary=result.summary,
+        steps=[StepExplanationResponse(index=s.index, text=s.text) for s in result.steps],
+        cautions=list(result.cautions),
+        cached=result.cached,
+        remaining=result.remaining,
     )

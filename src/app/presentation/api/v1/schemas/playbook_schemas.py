@@ -295,3 +295,20 @@ class RunResponse(BaseModel):
 
 class RunListResponse(BaseModel):
     items: list[RunResponse]
+
+
+class StepExplanationResponse(BaseModel):
+    index: int
+    text: str
+
+
+class ExplanationResponse(BaseModel):
+    """Written by a model and advisory: the steps stay the truth. `steps` holds at most one entry
+    per step, ordered by index; a step may have none. `remaining` is null when the answer came
+    from the cache and cost nothing."""
+
+    summary: str
+    steps: list[StepExplanationResponse]
+    cautions: list[str]
+    cached: bool
+    remaining: int | None

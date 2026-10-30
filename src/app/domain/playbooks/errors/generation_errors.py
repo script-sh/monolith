@@ -35,3 +35,7 @@ class GenerationFailedError(ValidationError):
             "No usable steps could be produced from this description. Try describing the "
             "result in more concrete terms."
         )
+
+
+class ExplanationRefusedError(ValidationError):
+    code = "explanation_refused"

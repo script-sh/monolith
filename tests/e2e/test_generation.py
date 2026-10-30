@@ -4,51 +4,19 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-import httpx
 import pytest
 
-from src.app.bootstrap import create_app
-from src.app.core.config.settings import GenerationSettings
-from tests.conftest import settings_for
+from tests.e2e.conftest import GENERATING_DAILY_LIMIT
 from tests.e2e.test_pull import PLAYBOOKS, sign_in
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
-
-    from fastapi import FastAPI
+    import httpx
 
 pytestmark = pytest.mark.integration
 
 GENERATE = f"{PLAYBOOKS}/generate"
 STATUS = "/api/v1/generation"
-DAILY_LIMIT = 3
-
-
-@pytest.fixture
-async def generating(
-    app: FastAPI, migrated_url: str, redis_endpoint: tuple[str, int]
-) -> AsyncIterator[httpx.AsyncClient]:
-    """Depends on `app` for its truncation and flush, then builds one with the fake provider."""
-    host, port = redis_endpoint
-    settings = settings_for(migrated_url, redis_host=host, redis_port=port)
-    configured = create_app(
-        settings.model_copy(
-            update={
-                "generation": GenerationSettings(
-                    _env_file=None,
-                    GENERATION_PROVIDER="fake",
-                    GENERATION_DAILY_LIMIT=DAILY_LIMIT,
-                )
-            }
-        )
-    )
-    async with (
-        configured.router.lifespan_context(configured),
-        httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=configured), base_url="https://testserver"
-        ) as opened,
-    ):
-        yield opened
+DAILY_LIMIT = GENERATING_DAILY_LIMIT
 
 
 def ask(description: str, **extra: object) -> dict[str, object]:

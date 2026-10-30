@@ -215,5 +215,10 @@ compiled into every script and dormant without it, so the served bytes stay iden
 caller. Reports go through `assert_can_pull`, are claims (30 per address per hour, 100 kept per
 version) and are listed to the owner by `GET /playbooks/{id}/runs`.
 
+Explaining a version (`docs/EXPLAIN_SPEC.md`): `POST /versions/{id}/explain`, owner-only and
+advisory, through the `ScriptExplainer` port with the same three providers. Never stored in the
+database; cached per version **and provider** for 30 days, so a repeat costs nothing and a new model
+never serves the old one's text. It spends the generation allowance only on a cache miss.
+
 **Not built:** the advisory AI analysis (`DESIGN.md` §7). The MVP build-out follows `DESIGN.md`
 §5–§8.
