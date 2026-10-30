@@ -136,8 +136,9 @@ def test_the_visibility_constraint_refuses_a_third_value(engine: Engine) -> None
         with pytest.raises(IntegrityError, match="ck_playbooks_visibility"):
             connection.execute(
                 text(
-                    "INSERT INTO playbooks (id, user_id, title, os_target, visibility, "
-                    "current_version_id) VALUES (:pb, :user, 't', 'ubuntu', 'unknown', :ver)"
+                    "INSERT INTO playbooks (id, workspace_id, user_id, title, os_target, "
+                    "visibility, current_version_id) VALUES (:pb, (SELECT id FROM workspaces "
+                    "WHERE personal_owner_id = :user), :user, 't', 'ubuntu', 'unknown', :ver)"
                 ),
                 {"pb": playbook_id, "user": user_id, "ver": version_id},
             )
@@ -203,3 +204,67 @@ def test_the_migration_reverses_and_reapplies(engine: Engine, migrated_url: str)
 
     assert not {"users", "refresh_tokens", "playbooks", "steps"} & after_downgrade
     assert {"users", "refresh_tokens", "playbooks", "steps", "modules"} <= after_upgrade
+
+
+def test_the_workspace_backfill_gives_every_playbook_its_authors_workspace(
+    engine: Engine, migrated_url: str
+) -> None:
+    """WORKSPACES_SPEC K4: rows that existed before tenancy land in their author's personal
+    workspace, and every user - the ghost included - comes out owning exactly one."""
+    config = alembic_config(migrated_url)
+    command.downgrade(config, "c4e7a2b9d1f6")
+    playbook_id, version_id = uuid4(), uuid4()
+    try:
+        with engine.begin() as connection:
+            author = connection.execute(
+                text(
+                    "INSERT INTO users (email, username, confusable_skeleton) "
+                    "VALUES ('legacy@example.com', 'legacy', 'legacy') RETURNING id"
+                )
+            ).scalar_one()
+            connection.execute(
+                text(
+                    "INSERT INTO playbooks (id, user_id, title, os_target, current_version_id) "
+                    "VALUES (:pb, :user, 'Old', 'ubuntu', :ver)"
+                ),
+                {"pb": playbook_id, "user": author, "ver": version_id},
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO playbook_versions (id, playbook_id, version_number, os_target) "
+                    "VALUES (:ver, :pb, 1, 'ubuntu')"
+                ),
+                {"pb": playbook_id, "ver": version_id},
+            )
+        command.upgrade(config, "head")
+
+        with engine.connect() as connection:
+            landed = connection.execute(
+                text(
+                    "SELECT w.kind, w.personal_owner_id, m.role FROM playbooks p "
+                    "JOIN workspaces w ON w.id = p.workspace_id "
+                    "JOIN workspace_members m ON m.workspace_id = w.id AND m.user_id = :user "
+                    "WHERE p.id = :pb"
+                ),
+                {"pb": playbook_id, "user": author},
+            ).one()
+            without_exactly_one = connection.execute(
+                text(
+                    "SELECT count(*) FROM users u WHERE (SELECT count(*) FROM workspaces w "
+                    "WHERE w.personal_owner_id = u.id) <> 1"
+                )
+            ).scalar_one()
+
+        assert tuple(landed) == ("personal", author, "owner")
+        assert without_exactly_one == 0
+    finally:
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            connection.execute(text("DELETE FROM playbooks WHERE id = :pb"), {"pb": playbook_id})
+            connection.execute(
+                text(
+                    "DELETE FROM workspaces WHERE personal_owner_id = "
+                    "(SELECT id FROM users WHERE username = 'legacy')"
+                )
+            )
+            connection.execute(text("DELETE FROM users WHERE username = 'legacy'"))

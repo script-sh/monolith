@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from src.app.application.common.ports.one_time_token import TokenPurpose
@@ -12,6 +13,7 @@ from src.app.domain.users.errors.user_errors import (
 from src.app.domain.users.value_objects.password import RawPassword
 from src.app.domain.users.value_objects.revocation_reason import RevocationReason
 from src.app.domain.users.value_objects.user_id import UserId
+from src.app.domain.workspaces.errors import SoleOwnerError
 
 if TYPE_CHECKING:
     from src.app.application.common.ports.one_time_token import OneTimeTokens
@@ -22,6 +24,7 @@ if TYPE_CHECKING:
         RefreshTokenRepository,
     )
     from src.app.domain.users.repositories.user_repository import UserRepository
+    from src.app.domain.workspaces.repositories import WorkspaceRepository
 
 
 class DeactivateAccount:
@@ -37,9 +40,11 @@ class DeactivateAccount:
         refresh_tokens: RefreshTokenRepository,
         hasher: PasswordHasher,
         access_revoker: AccessRevoker,
+        workspaces: WorkspaceRepository,
         unit_of_work: UnitOfWork,
     ) -> None:
         self._users = users
+        self._workspaces = workspaces
         self._refresh_tokens = refresh_tokens
         self._hasher = hasher
         self._access_revoker = access_revoker
@@ -57,6 +62,7 @@ class DeactivateAccount:
             raise InvalidCredentialsError from exc
         if not await self._hasher.verify(presented, user.password_hash):
             raise InvalidCredentialsError
+        await self._settle_organizations(user_id)
 
         user.soft_delete()
         await self._users.update(user)
@@ -64,6 +70,17 @@ class DeactivateAccount:
         await self._access_revoker.revoke_all_for(user_id)
         await self._access_revoker.revoke(access_token)
         await self._unit_of_work.commit()
+
+    async def _settle_organizations(self, user_id: UserId) -> None:
+        """Refused while the user is the only owner of an organisation others still belong to;
+        an organisation with nobody else in it goes with the account (WORKSPACES_SPEC K13)."""
+        owned = await self._workspaces.organizations_of_owner(user_id)
+        if any(owners <= 1 and members > 1 for _, owners, members in owned):
+            raise SoleOwnerError
+        now = datetime.now(UTC)
+        for workspace_id, _, members in owned:
+            if members <= 1:
+                await self._workspaces.set_deleted(workspace_id, now)
 
 
 class ConfirmReactivation:

@@ -27,7 +27,7 @@ from src.app.infrastructure.persistence.sqlalchemy.repositories.step_repository 
     SqlAlchemyStepRepository,
 )
 from src.app.infrastructure.persistence.sqlalchemy.unit_of_work import SqlAlchemyUnitOfWork
-from tests._doubles import stub_gate
+from tests._doubles import principal, stub_gate
 from tests.integration._playbook_factory import insert_user
 
 if TYPE_CHECKING:
@@ -51,7 +51,10 @@ async def _playbook_for(session: AsyncSession, owner: UserId, title: str) -> str
         SqlAlchemyCompiledScriptRepository(session),
         stub_gate(),
         SqlAlchemyUnitOfWork(session),
-    ).execute(owner, NewPlaybookCommand(title=title, os_target="ubuntu", steps=[_step("nginx")]))
+    ).execute(
+        principal(owner),
+        NewPlaybookCommand(title=title, os_target="ubuntu", steps=[_step("nginx")]),
+    )
     return str(created.summary.id)
 
 
@@ -67,10 +70,14 @@ def _purge(session: AsyncSession) -> PurgeAccounts:
     from src.app.infrastructure.persistence.sqlalchemy.repositories.user_repository import (
         SqlAlchemyUserRepository,
     )
+    from src.app.infrastructure.persistence.sqlalchemy.repositories.workspace_repository import (
+        SqlAlchemyWorkspaceRepository,
+    )
 
     return PurgeAccounts(
         SqlAlchemyUserRepository(session),
         SqlAlchemyPlaybookRepository(session),
+        SqlAlchemyWorkspaceRepository(session),
         PostgresAdvisoryLock(session),
         SqlAlchemyUnitOfWork(session),
         grace_period_days=30,
@@ -200,6 +207,12 @@ async def test_the_sweep_refuses_to_run_without_the_ghost(session: AsyncSession)
     owner = await insert_user(session, "orphan@example.com", "orphanuser")
     await _playbook_for(session, owner, "Kept")
     await _deactivate(session, owner, days_ago=31)
+    await session.execute(
+        text(
+            "DELETE FROM workspaces WHERE personal_owner_id = "
+            "(SELECT id FROM users WHERE username = 'ghost')"
+        )
+    )
     await session.execute(text("DELETE FROM users WHERE username = 'ghost'"))
     await session.commit()
 
@@ -208,5 +221,68 @@ async def test_the_sweep_refuses_to_run_without_the_ghost(session: AsyncSession)
 
     assert (
         await session.scalar(text("SELECT count(*) FROM users WHERE id = :id"), {"id": owner.value})
+        == 1
+    )
+
+
+async def test_an_organisation_keeps_what_a_departing_member_wrote_for_it(
+    session: AsyncSession,
+) -> None:
+    """WORKSPACES_SPEC K20: private or not, it was written for the organisation, so it stays
+    there and only its author column moves to the ghost. The personal workspace goes, after its
+    public playbook has moved to the ghost's."""
+    owner = await insert_user(session, "boss@example.com", "bossuser")
+    leaving = await insert_user(session, "leaver@example.com", "leaveruser")
+    team = await session.scalar(
+        text(
+            "INSERT INTO workspaces (id, kind, name) VALUES (gen_random_uuid(), "
+            "'organization', 'Acme') RETURNING id"
+        )
+    )
+    await session.execute(
+        text(
+            "INSERT INTO workspace_members (workspace_id, user_id, role) "
+            "VALUES (:team, :owner, 'owner'), (:team, :leaving, 'editor')"
+        ),
+        {"team": team, "owner": owner.value, "leaving": leaving.value},
+    )
+    team_playbook = await _playbook_for(session, leaving, "Team")
+    personal_playbook = await _playbook_for(session, leaving, "Personal")
+    await session.execute(
+        text("UPDATE playbooks SET workspace_id = :team, visibility = 'private' WHERE id = :id"),
+        {"team": team, "id": team_playbook},
+    )
+    await _deactivate(session, leaving, days_ago=31)
+    await session.commit()
+
+    report = await _purge(session).execute(NOW)
+
+    assert report.purged == 1
+    rows = (
+        await session.execute(
+            text(
+                "SELECT p.id::text, u.username, w.kind FROM playbooks p "
+                "JOIN users u ON u.id = p.user_id JOIN workspaces w ON w.id = p.workspace_id "
+                "WHERE p.id IN (:team_playbook, :personal_playbook)"
+            ),
+            {"team_playbook": team_playbook, "personal_playbook": personal_playbook},
+        )
+    ).all()
+    assert {tuple(row) for row in rows} == {
+        (team_playbook, "ghost", "organization"),
+        (personal_playbook, "ghost", "personal"),
+    }
+    assert (
+        await session.scalar(
+            text("SELECT count(*) FROM workspaces WHERE personal_owner_id = :id"),
+            {"id": leaving.value},
+        )
+        == 0
+    )
+    assert (
+        await session.scalar(
+            text("SELECT count(*) FROM workspace_members WHERE workspace_id = :team"),
+            {"team": team},
+        )
         == 1
     )

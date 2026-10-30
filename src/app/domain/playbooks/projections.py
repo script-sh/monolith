@@ -31,6 +31,7 @@ class VersionListing:
 @dataclass(frozen=True, slots=True)
 class PlaybookListing:
     id: UUID
+    workspace_id: UUID
     title: str
     default_os_target: str
     visibility: str

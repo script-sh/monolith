@@ -38,7 +38,7 @@ from src.app.infrastructure.persistence.sqlalchemy.repositories.version_reposito
     SqlAlchemyVersionRepository,
 )
 from src.app.infrastructure.persistence.sqlalchemy.unit_of_work import SqlAlchemyUnitOfWork
-from tests._doubles import stub_gate
+from tests._doubles import principal, stub_gate
 from tests.integration._playbook_factory import insert_user
 
 if TYPE_CHECKING:
@@ -71,7 +71,10 @@ async def _create(session: AsyncSession, owner: UserId) -> PlaybookId:
         SqlAlchemyCompiledScriptRepository(session),
         stub_gate(),
         SqlAlchemyUnitOfWork(session),
-    ).execute(owner, NewPlaybookCommand(title="Nginx", os_target="ubuntu", steps=[_step("nginx")]))
+    ).execute(
+        principal(owner),
+        NewPlaybookCommand(title="Nginx", os_target="ubuntu", steps=[_step("nginx")]),
+    )
     return PlaybookId(created.summary.id)
 
 
@@ -84,7 +87,7 @@ async def _race(
         async with factory() as opened:
             try:
                 return await _mint_for(opened).execute(
-                    owner, playbook_id, NewVersionCommand(steps=[_step(name)])
+                    principal(owner), playbook_id, NewVersionCommand(steps=[_step(name)])
                 )
             except Exception as failure:
                 return failure

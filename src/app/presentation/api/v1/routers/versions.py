@@ -13,9 +13,8 @@ from src.app.application.playbooks.use_cases.explain_version import ExplainVersi
 from src.app.application.playbooks.use_cases.read_playbooks import GetVersion, GetVersionScript
 from src.app.domain.compiler.targets import Target
 from src.app.domain.playbooks.value_objects.identifiers import VersionId
-from src.app.domain.users.value_objects.user_id import UserId
 from src.app.presentation.api.v1.background import analyze_later
-from src.app.presentation.api.v1.dependencies.auth import CurrentUser
+from src.app.presentation.api.v1.dependencies.auth import CurrentPrincipal
 from src.app.presentation.api.v1.responses import (
     COMMON_ERRORS,
     CONFLICTS,
@@ -48,7 +47,7 @@ router = APIRouter(
 )
 async def read_version(
     version_id: UUID,
-    current_user: CurrentUser,
+    actor: CurrentPrincipal,
     version: FromDishka[GetVersion],
 ) -> VersionResponse:
     """Flat rather than nested under the playbook, so there is no "what if the pair does not
@@ -57,7 +56,7 @@ async def read_version(
     It shares an id with that future endpoint and nothing else: this one is owner-only, that
     one will be an unauthenticated capability link. They must not be unified later.
     """
-    return version_response(await version.execute(UserId(current_user.id), VersionId(version_id)))
+    return version_response(await version.execute(actor, VersionId(version_id)))
 
 
 @router.get(
@@ -67,13 +66,13 @@ async def read_version(
 )
 async def read_version_script(
     version_id: UUID,
-    current_user: CurrentUser,
+    actor: CurrentPrincipal,
     script: FromDishka[GetVersionScript],
 ) -> ScriptResponse:
     """Owner-only, and JSON - this is for reading the script, not for running it, so it is not
     a second pull endpoint. 409 `version_not_compiled` for a version minted before the gate,
     which has no script to show. A revoked version's script stays readable."""
-    found = await script.execute(UserId(current_user.id), VersionId(version_id))
+    found = await script.execute(actor, VersionId(version_id))
     return ScriptResponse(
         script=found.script,
         content_hash=found.content_hash,
@@ -91,13 +90,13 @@ async def read_version_script(
 )
 async def explain_version(
     version_id: UUID,
-    current_user: CurrentUser,
+    actor: CurrentPrincipal,
     explain: FromDishka[ExplainVersion],
 ) -> ExplanationResponse:
     """Owner-only and advisory; nothing is stored in the database. Cached per version for 30 days,
     so a repeat costs nothing. Shares the daily allowance with generation: 429 when it is spent,
     503 `generation_disabled` / `generation_unavailable`, 422 `explanation_refused`."""
-    result = await explain.execute(UserId(current_user.id), VersionId(version_id))
+    result = await explain.execute(actor, VersionId(version_id))
     return ExplanationResponse(
         summary=result.summary,
         steps=[StepExplanationResponse(index=s.index, text=s.text) for s in result.steps],
@@ -115,7 +114,7 @@ async def explain_version(
 async def compile_target(
     version_id: UUID,
     target: Target,
-    current_user: CurrentUser,
+    actor: CurrentPrincipal,
     compile_to: FromDishka[CompileTarget],
 ) -> TargetResponse:
     """Owner-only, derived on demand and never stored (`COMPILE_TARGETS_SPEC.md`). `bash` is the
@@ -123,7 +122,7 @@ async def compile_target(
     gate, so it is throttled like the dry run. `cloud-init` carries the stored script byte for byte
     and refuses a version that needs variables. A step a target cannot express makes it `ok: false`
     with findings naming the step. 409 `version_not_compiled` as for the script."""
-    result = await compile_to.execute(UserId(current_user.id), VersionId(version_id), target)
+    result = await compile_to.execute(actor, VersionId(version_id), target)
     return TargetResponse(
         target=result.target.value,
         ok=result.ok,
@@ -163,12 +162,12 @@ def _analysis(result: AnalysisDTO) -> AnalysisResponse:
 )
 async def read_analysis(
     version_id: UUID,
-    current_user: CurrentUser,
+    actor: CurrentPrincipal,
     analysis: FromDishka[GetAnalysis],
 ) -> AnalysisResponse:
     """Written after the version was published, by a model or the offline rules
     (`ANALYSIS_SPEC.md`). `pending` until then; advisory, never a gate."""
-    return _analysis(await analysis.execute(UserId(current_user.id), VersionId(version_id)))
+    return _analysis(await analysis.execute(actor, VersionId(version_id)))
 
 
 @router.post(
@@ -180,12 +179,12 @@ async def retry_analysis(
     request: Request,
     background: BackgroundTasks,
     version_id: UUID,
-    current_user: CurrentUser,
+    actor: CurrentPrincipal,
     retry: FromDishka[RetryAnalysis],
 ) -> AnalysisResponse:
     """Only a `failed` or `skipped` review, or a version that has none; 409
     `analysis_not_retryable` otherwise. Answers `pending` and runs after the response."""
-    result = await retry.execute(UserId(current_user.id), VersionId(version_id))
+    result = await retry.execute(actor, VersionId(version_id))
     if result.status == "pending":
         background.add_task(analyze_later, request.app, version_id)
     return _analysis(result)

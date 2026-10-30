@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from src.app.domain.playbooks.value_objects.playbook_title import PlaybookTitle
     from src.app.domain.steps.payloads.context import StepContext
     from src.app.domain.users.value_objects.user_id import UserId
+    from src.app.domain.workspaces.value_objects import WorkspaceId
 
 
 @dataclass(eq=False, kw_only=True)
@@ -29,6 +30,8 @@ class Playbook(Entity[PlaybookId]):
 
     # Narrowed from Entity's `IdT | None`, as on PlaybookVersion: create requires an id.
     id: PlaybookId
+    # Where it lives decides who may touch it; `user_id` only records who wrote it (K3).
+    workspace_id: WorkspaceId
     user_id: UserId
     title: PlaybookTitle
     os_target: OsTarget
@@ -49,6 +52,7 @@ class Playbook(Entity[PlaybookId]):
         cls,
         *,
         id: PlaybookId,
+        workspace_id: WorkspaceId,
         user_id: UserId,
         title: PlaybookTitle,
         os_target: OsTarget,
@@ -71,6 +75,7 @@ class Playbook(Entity[PlaybookId]):
         now = created_at or datetime.now(UTC)
         return cls(
             id=id,
+            workspace_id=workspace_id,
             user_id=user_id,
             title=title,
             os_target=os_target,
@@ -81,12 +86,6 @@ class Playbook(Entity[PlaybookId]):
             created_at=now,
             updated_at=now,
         )
-
-    @property
-    def owner_id(self) -> int:
-        """Satisfies the OwnedResource protocol, so this plugs into the one authorization
-        policy without that function changing."""
-        return self.user_id.value
 
     @property
     def is_public(self) -> bool:
@@ -129,6 +128,10 @@ class Playbook(Entity[PlaybookId]):
             self.visibility = visibility
         if latest_link_enabled is not None:
             self.latest_link_enabled = latest_link_enabled
+        self.updated_at = at or datetime.now(UTC)
+
+    def move_to(self, workspace_id: WorkspaceId, at: datetime | None = None) -> None:
+        self.workspace_id = workspace_id
         self.updated_at = at or datetime.now(UTC)
 
     def soft_delete(self, at: datetime | None = None) -> None:

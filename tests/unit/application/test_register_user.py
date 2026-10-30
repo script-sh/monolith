@@ -16,6 +16,7 @@ from src.app.domain.users.errors.user_errors import (
 from src.app.domain.users.value_objects.email import Email
 from src.app.domain.users.value_objects.password import RawPassword
 from src.app.domain.users.value_objects.username import Username
+from tests.unit.application.workspace_fakes import FakeWorkspaceRepository
 
 if TYPE_CHECKING:
     from src.app.application.users.services.account_mailer import AccountMailer
@@ -42,7 +43,16 @@ def register(
     usernames: UsernamePolicy,
     unit_of_work: FakeUnitOfWork,
 ) -> RegisterUser:
-    return RegisterUser(users, hasher, sessions, throttle, mailer, usernames, unit_of_work)
+    return RegisterUser(
+        users,
+        hasher,
+        sessions,
+        throttle,
+        mailer,
+        usernames,
+        FakeWorkspaceRepository(),
+        unit_of_work,
+    )
 
 
 async def test_it_returns_a_usable_session(register: RegisterUser) -> None:

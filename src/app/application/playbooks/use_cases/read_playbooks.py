@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from src.app.application.common.policies.access_policy import assert_can_access
+from src.app.application.common.policies.access_policy import Permission, assert_can
 from src.app.application.playbooks.dto.playbook_dto import PageDTO, ScriptDTO, TagCountDTO
 from src.app.application.playbooks.mappers.playbook_dto_mapper import (
     listing_to_summary,
@@ -21,6 +21,7 @@ from src.app.domain.playbooks.errors.playbook_errors import (
 from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
 
 if TYPE_CHECKING:
+    from src.app.application.common.policies.access_policy import Principal
     from src.app.application.playbooks.dto.playbook_dto import (
         PlaybookDetailDTO,
         PlaybookSummaryDTO,
@@ -41,7 +42,7 @@ if TYPE_CHECKING:
     from src.app.domain.steps.repositories.step_repository import StepRepository
     from src.app.domain.steps.services.canonical_json import JsonValue
     from src.app.domain.steps.value_objects.step_hash import StepHash
-    from src.app.domain.users.value_objects.user_id import UserId
+    from src.app.domain.workspaces.value_objects import WorkspaceId
 
 
 async def _payloads(
@@ -53,18 +54,25 @@ async def _payloads(
 
 
 class ListPlaybooks:
-    """Scoped by owner in the query. That is a filter on a listing, not an access decision -
-    there is no deny branch to route through the policy, and turning it into one would mean
-    loading everybody's playbooks and discarding most of them in Python."""
+    """One workspace at a time, the caller's personal one when none is named. Whether the
+    caller may see that workspace goes through the policy; which rows are in it is a filter
+    in the query."""
 
     def __init__(self, playbooks: PlaybookRepository, insights: PlaybookInsights) -> None:
         self._playbooks = playbooks
         self._insights = insights
 
     async def execute(
-        self, actor: UserId, limit: int, offset: int, matching: PlaybookFilter
+        self,
+        actor: Principal,
+        limit: int,
+        offset: int,
+        matching: PlaybookFilter,
+        workspace_id: WorkspaceId | None = None,
     ) -> PageDTO[PlaybookSummaryDTO]:
-        listings, total = await self._playbooks.list_for_owner(actor, limit, offset, matching)
+        scope = workspace_id or actor.personal_workspace_id
+        assert_can(actor, scope, Permission.VIEW)
+        listings, total = await self._playbooks.list_in(scope, limit, offset, matching)
         insights = await self._insights.for_playbooks(
             [PlaybookId(listing.id) for listing in listings]
         )
@@ -104,11 +112,11 @@ class GetPlaybook:
         self._compiled = compiled
         self._insights = insights
 
-    async def execute(self, actor: UserId, playbook_id: PlaybookId) -> PlaybookDetailDTO:
+    async def execute(self, actor: Principal, playbook_id: PlaybookId) -> PlaybookDetailDTO:
         playbook = await self._playbooks.get(playbook_id)
         if playbook is None:
             raise PlaybookNotFoundError
-        assert_can_access(actor, playbook)
+        assert_can(actor, playbook.workspace_id, Permission.VIEW)
 
         version = await self._versions.get_current(playbook_id)
         if version is None:
@@ -137,12 +145,12 @@ class ListVersions:
         self._insights = insights
 
     async def execute(
-        self, actor: UserId, playbook_id: PlaybookId, limit: int, offset: int
+        self, actor: Principal, playbook_id: PlaybookId, limit: int, offset: int
     ) -> PageDTO[VersionSummaryDTO]:
         playbook = await self._playbooks.get(playbook_id)
         if playbook is None:
             raise PlaybookNotFoundError
-        assert_can_access(actor, playbook)
+        assert_can(actor, playbook.workspace_id, Permission.VIEW)
 
         listings, total = await self._versions.list_for_playbook(playbook_id, limit, offset)
         pulls = await self._insights.for_versions([VersionId(listing.id) for listing in listings])
@@ -173,14 +181,14 @@ class GetVersion:
         self._compiled = compiled
         self._insights = insights
 
-    async def execute(self, actor: UserId, version_id: VersionId) -> VersionDTO:
+    async def execute(self, actor: Principal, version_id: VersionId) -> VersionDTO:
         found = await self._versions.get_with_playbook(version_id)
         if found is None:
             # Also the answer when the owning playbook is soft-deleted, so the policy never
             # runs for that case and a prober learns nothing from the difference.
             raise VersionNotFoundError
         version, playbook = found
-        assert_can_access(actor, playbook)
+        assert_can(actor, playbook.workspace_id, Permission.VIEW)
         return version_to_dto(
             version,
             await _payloads(self._steps, version),
@@ -202,12 +210,12 @@ class GetVersionScript:
         self._versions = versions
         self._compiled = compiled
 
-    async def execute(self, actor: UserId, version_id: VersionId) -> ScriptDTO:
+    async def execute(self, actor: Principal, version_id: VersionId) -> ScriptDTO:
         found = await self._versions.get_with_playbook(version_id)
         if found is None:
             raise VersionNotFoundError
         _, playbook = found
-        assert_can_access(actor, playbook)
+        assert_can(actor, playbook.workspace_id, Permission.VIEW)
 
         compiled = await self._compiled.get(version_id)
         if compiled is None:
@@ -223,13 +231,16 @@ class GetVersionScript:
 
 
 class ListTags:
-    """Scoped by owner in the query, like `ListPlaybooks`, and for the same reason."""
+    """One workspace at a time, like `ListPlaybooks`."""
 
     def __init__(self, tags: TagRepository) -> None:
         self._tags = tags
 
-    async def execute(self, actor: UserId) -> list[TagCountDTO]:
+    async def execute(
+        self, actor: Principal, workspace_id: WorkspaceId | None = None
+    ) -> list[TagCountDTO]:
+        scope = workspace_id or actor.personal_workspace_id
+        assert_can(actor, scope, Permission.VIEW)
         return [
-            TagCountDTO(tag=row.tag, count=row.count)
-            for row in await self._tags.counts_for_owner(actor)
+            TagCountDTO(tag=row.tag, count=row.count) for row in await self._tags.counts_in(scope)
         ]

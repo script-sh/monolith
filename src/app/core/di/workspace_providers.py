@@ -1,0 +1,162 @@
+"""Workspaces, members and invitations (`WORKSPACES_SPEC.md`), wired explicitly for the same
+reason as `providers.py`."""
+
+from dishka import Provider, Scope, provide
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.app.application.common.ports.email_sender import EmailSender
+from src.app.application.common.ports.rate_limiter import RateLimiter
+from src.app.application.common.ports.unit_of_work import UnitOfWork
+from src.app.application.playbooks.services.insights import PlaybookInsights
+from src.app.application.playbooks.services.pull_identity import PullIdentity
+from src.app.application.playbooks.use_cases.edit_playbook import MovePlaybook
+from src.app.application.workspaces.mailer import InvitationMailer
+from src.app.application.workspaces.use_cases import (
+    AcceptInvitation,
+    ChangeRole,
+    CreateOrganization,
+    DeleteWorkspace,
+    GetWorkspace,
+    InspectInvitation,
+    InviteMember,
+    ListInvitations,
+    ListMembers,
+    ListWorkspaces,
+    LoadPrincipal,
+    RemoveMember,
+    RenameWorkspace,
+    RestoreWorkspace,
+    RevokeInvitation,
+)
+from src.app.core.config.settings import Settings
+from src.app.domain.playbooks.repositories.compiled_script_repository import (
+    CompiledScriptRepository,
+)
+from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRepository
+from src.app.domain.playbooks.repositories.version_repository import VersionRepository
+from src.app.domain.users.repositories.api_token_repository import ApiTokenRepository
+from src.app.domain.users.repositories.user_repository import UserRepository
+from src.app.domain.workspaces.repositories import InvitationRepository, WorkspaceRepository
+from src.app.infrastructure.persistence.sqlalchemy.repositories.workspace_repository import (
+    SqlAlchemyInvitationRepository,
+    SqlAlchemyWorkspaceRepository,
+)
+
+
+class WorkspaceProvider(Provider):
+    scope = Scope.REQUEST
+
+    @provide
+    def workspaces(self, session: AsyncSession) -> WorkspaceRepository:
+        return SqlAlchemyWorkspaceRepository(session)
+
+    @provide
+    def invitations(self, session: AsyncSession) -> InvitationRepository:
+        return SqlAlchemyInvitationRepository(session)
+
+    @provide
+    def invitation_mailer(self, sender: EmailSender, settings: Settings) -> InvitationMailer:
+        return InvitationMailer(sender, settings.email)
+
+    @provide
+    def pull_identity(
+        self, tokens: ApiTokenRepository, workspaces: WorkspaceRepository
+    ) -> PullIdentity:
+        return PullIdentity(tokens, workspaces)
+
+    @provide
+    def load_principal(self, workspaces: WorkspaceRepository) -> LoadPrincipal:
+        return LoadPrincipal(workspaces)
+
+    @provide
+    def list_workspaces(self, workspaces: WorkspaceRepository) -> ListWorkspaces:
+        return ListWorkspaces(workspaces)
+
+    @provide
+    def get_workspace(self, workspaces: WorkspaceRepository) -> GetWorkspace:
+        return GetWorkspace(workspaces)
+
+    @provide
+    def create_organization(
+        self, workspaces: WorkspaceRepository, unit_of_work: UnitOfWork
+    ) -> CreateOrganization:
+        return CreateOrganization(workspaces, unit_of_work)
+
+    @provide
+    def rename_workspace(
+        self, workspaces: WorkspaceRepository, unit_of_work: UnitOfWork
+    ) -> RenameWorkspace:
+        return RenameWorkspace(workspaces, unit_of_work)
+
+    @provide
+    def delete_workspace(
+        self, workspaces: WorkspaceRepository, unit_of_work: UnitOfWork
+    ) -> DeleteWorkspace:
+        return DeleteWorkspace(workspaces, unit_of_work)
+
+    @provide
+    def restore_workspace(
+        self, workspaces: WorkspaceRepository, unit_of_work: UnitOfWork
+    ) -> RestoreWorkspace:
+        return RestoreWorkspace(workspaces, unit_of_work)
+
+    @provide
+    def list_members(self, workspaces: WorkspaceRepository) -> ListMembers:
+        return ListMembers(workspaces)
+
+    @provide
+    def change_role(self, workspaces: WorkspaceRepository, unit_of_work: UnitOfWork) -> ChangeRole:
+        return ChangeRole(workspaces, unit_of_work)
+
+    @provide
+    def remove_member(
+        self, workspaces: WorkspaceRepository, unit_of_work: UnitOfWork
+    ) -> RemoveMember:
+        return RemoveMember(workspaces, unit_of_work)
+
+    @provide
+    def list_invitations(self, invitations: InvitationRepository) -> ListInvitations:
+        return ListInvitations(invitations)
+
+    @provide
+    def invite_member(
+        self,
+        workspaces: WorkspaceRepository,
+        invitations: InvitationRepository,
+        users: UserRepository,
+        limiter: RateLimiter,
+        mailer: InvitationMailer,
+        unit_of_work: UnitOfWork,
+    ) -> InviteMember:
+        return InviteMember(workspaces, invitations, users, limiter, mailer, unit_of_work)
+
+    @provide
+    def revoke_invitation(
+        self, invitations: InvitationRepository, unit_of_work: UnitOfWork
+    ) -> RevokeInvitation:
+        return RevokeInvitation(invitations, unit_of_work)
+
+    @provide
+    def inspect_invitation(self, invitations: InvitationRepository) -> InspectInvitation:
+        return InspectInvitation(invitations)
+
+    @provide
+    def accept_invitation(
+        self,
+        workspaces: WorkspaceRepository,
+        invitations: InvitationRepository,
+        users: UserRepository,
+        unit_of_work: UnitOfWork,
+    ) -> AcceptInvitation:
+        return AcceptInvitation(workspaces, invitations, users, unit_of_work)
+
+    @provide
+    def move_playbook(
+        self,
+        playbooks: PlaybookRepository,
+        versions: VersionRepository,
+        compiled: CompiledScriptRepository,
+        insights: PlaybookInsights,
+        unit_of_work: UnitOfWork,
+    ) -> MovePlaybook:
+        return MovePlaybook(playbooks, versions, compiled, insights, unit_of_work)

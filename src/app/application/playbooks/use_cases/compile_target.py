@@ -26,6 +26,7 @@ from src.app.domain.steps.payloads.context import StepContext
 from src.app.domain.steps.payloads.modules import StepPayload
 
 if TYPE_CHECKING:
+    from src.app.application.common.policies.access_policy import Principal
     from src.app.application.playbooks.dto.playbook_dto import VersionDTO
     from src.app.application.playbooks.services.validate_throttle import ValidateThrottle
     from src.app.application.playbooks.use_cases.read_playbooks import GetVersion
@@ -33,7 +34,6 @@ if TYPE_CHECKING:
     from src.app.domain.playbooks.repositories.compiled_script_repository import (
         CompiledScriptRepository,
     )
-    from src.app.domain.users.value_objects.user_id import UserId
 
 _PAYLOADS: Final[TypeAdapter[StepPayload]] = TypeAdapter(StepPayload)
 
@@ -82,7 +82,7 @@ class CompileTarget:
         self._validate = validate
         self._throttle = throttle
 
-    async def execute(self, actor: UserId, version_id: VersionId, target: Target) -> TargetDTO:
+    async def execute(self, actor: Principal, version_id: VersionId, target: Target) -> TargetDTO:
         version = await self._version.execute(actor, version_id)
         stored = await self._compiled.get(version_id)
         if stored is None:
@@ -103,7 +103,7 @@ class CompileTarget:
                     target, version, result.content, tuple(_field(f) for f in result.findings)
                 )
             case Target.DOCKERFILE:
-                await self._throttle.check(actor)
+                await self._throttle.check(actor.user_id)
                 return await self._dockerfile(version)
 
     async def _dockerfile(self, version: VersionDTO) -> TargetDTO:

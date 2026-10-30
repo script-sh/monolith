@@ -43,7 +43,7 @@ from src.app.infrastructure.persistence.sqlalchemy.repositories.version_reposito
     SqlAlchemyVersionRepository,
 )
 from src.app.infrastructure.persistence.sqlalchemy.unit_of_work import SqlAlchemyUnitOfWork
-from tests._doubles import stub_gate
+from tests._doubles import principal, stub_gate
 from tests.integration._playbook_factory import insert_user
 from tests.unit.application.fakes import FakeRateLimiter
 
@@ -122,7 +122,7 @@ async def publish(session: AsyncSession, owner: UserId, title: str) -> VersionId
         stub_gate(),
         SqlAlchemyUnitOfWork(session),
     ).execute(
-        owner,
+        principal(owner),
         NewPlaybookCommand(
             title=title,
             os_target="ubuntu",
@@ -197,7 +197,7 @@ async def test_provider_failures_retry_then_fail_and_only_then_can_be_reopened(
     after_one = await stored(session, version_id)
     assert (after_one.status, after_one.attempts) == (AnalysisStatus.PENDING, 1)
     with pytest.raises(AnalysisNotRetryableError):
-        await retry.execute(owner, version_id)
+        await retry.execute(principal(owner), version_id)
 
     await analyze(session, analyzer).execute(version_id)
     await analyze(session, analyzer).execute(version_id)
@@ -205,7 +205,7 @@ async def test_provider_failures_retry_then_fail_and_only_then_can_be_reopened(
     await analyze(session, analyzer).execute(version_id)
     assert len(analyzer.requests) == 3
 
-    reopened = await retry.execute(owner, version_id)
+    reopened = await retry.execute(principal(owner), version_id)
     assert reopened.status == "pending"
     assert (await stored(session, version_id)).attempts == 0
 

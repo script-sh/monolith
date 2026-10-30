@@ -37,7 +37,7 @@ from src.app.infrastructure.persistence.sqlalchemy.repositories.version_reposito
     SqlAlchemyVersionRepository,
 )
 from src.app.infrastructure.persistence.sqlalchemy.unit_of_work import SqlAlchemyUnitOfWork
-from tests._doubles import stub_gate
+from tests._doubles import principal, stub_gate
 from tests.integration._playbook_factory import insert_user
 
 if TYPE_CHECKING:
@@ -97,7 +97,7 @@ class TestARefusedPublish:
 
         with pytest.raises(GateFailedError):
             await creating(session).execute(
-                owner,
+                principal(owner),
                 NewPlaybookCommand(title="Nginx", os_target="ubuntu", steps=[REFUSED]),
             )
 
@@ -111,14 +111,14 @@ class TestARefusedPublish:
         happened to be bad, it is a version that never existed.
         """
         created = await creating(session).execute(
-            owner, NewPlaybookCommand(title="Nginx", os_target="ubuntu", steps=[ALLOWED])
+            principal(owner), NewPlaybookCommand(title="Nginx", os_target="ubuntu", steps=[ALLOWED])
         )
         await session.commit()
         before = await counts(session)
 
         with pytest.raises(GateFailedError):
             await minting(session).execute(
-                owner, PlaybookId(created.summary.id), NewVersionCommand(steps=[REFUSED])
+                principal(owner), PlaybookId(created.summary.id), NewVersionCommand(steps=[REFUSED])
             )
 
         await session.rollback()
@@ -139,7 +139,7 @@ class TestAPassedPublish:
         fails on every publish rather than in some rare ordering.
         """
         created = await creating(session).execute(
-            owner, NewPlaybookCommand(title="Nginx", os_target="ubuntu", steps=[ALLOWED])
+            principal(owner), NewPlaybookCommand(title="Nginx", os_target="ubuntu", steps=[ALLOWED])
         )
         await session.commit()
 
@@ -160,12 +160,12 @@ class TestAPassedPublish:
         self, session: AsyncSession, owner: UserId
     ) -> None:
         created = await creating(session).execute(
-            owner, NewPlaybookCommand(title="Nginx", os_target="ubuntu", steps=[ALLOWED])
+            principal(owner), NewPlaybookCommand(title="Nginx", os_target="ubuntu", steps=[ALLOWED])
         )
         await session.commit()
 
         minted = await minting(session).execute(
-            owner,
+            principal(owner),
             PlaybookId(created.summary.id),
             NewVersionCommand(
                 steps=[

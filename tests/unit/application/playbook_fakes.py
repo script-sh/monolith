@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     from src.app.domain.steps.services.step_factory import CanonicalStep
     from src.app.domain.steps.value_objects.step_hash import StepHash
     from src.app.domain.users.value_objects.user_id import UserId
+    from src.app.domain.workspaces.value_objects import WorkspaceId
 
 
 class FakeUnitOfWork(UnitOfWork):
@@ -80,13 +81,16 @@ class FakePlaybookRepository(PlaybookRepository):
         # otherwise see a read that the production code never makes.
         return self._active(playbook_id)
 
-    async def list_for_owner(
-        self, user_id: UserId, limit: int, offset: int, matching: PlaybookFilter
+    async def list_in(
+        self, workspace_id: WorkspaceId, limit: int, offset: int, matching: PlaybookFilter
     ) -> tuple[list[PlaybookListing], int]:
-        owned = [row for row in self.rows.values() if row.user_id == user_id and row.is_active]
+        owned = [
+            row for row in self.rows.values() if row.workspace_id == workspace_id and row.is_active
+        ]
         return [
             PlaybookListing(
                 id=row.id.value,
+                workspace_id=row.workspace_id.value,
                 title=row.title.value,
                 default_os_target=row.os_target.value,
                 visibility=row.visibility.value,
@@ -105,6 +109,9 @@ class FakePlaybookRepository(PlaybookRepository):
             )
             for row in owned[offset : offset + limit]
         ], len(owned)
+
+    async def move(self, playbook_id: PlaybookId, workspace_id: WorkspaceId, at: datetime) -> None:
+        self.rows[str(playbook_id)].move_to(workspace_id, at)
 
     async def rename(self, playbook_id: PlaybookId, title: PlaybookTitle, at: datetime) -> None:
         playbook = self.rows[str(playbook_id)]
@@ -132,10 +139,13 @@ class FakePlaybookRepository(PlaybookRepository):
             version.revoke(at)
         return len(versions)
 
-    async def reassign_non_private_to(self, from_user: UserId, to_user: UserId) -> int:
+    async def move_non_private(self, from_workspace: WorkspaceId, to_workspace: WorkspaceId) -> int:
         raise NotImplementedError
 
-    async def delete_private_for_owner(self, user_id: UserId) -> int:
+    async def delete_private_in(self, workspace_id: WorkspaceId) -> int:
+        raise NotImplementedError
+
+    async def reassign_author(self, from_user: UserId, to_user: UserId) -> int:
         raise NotImplementedError
 
 
@@ -216,7 +226,7 @@ class FakeTagRepository(TagRepository):
     async def replace(self, playbook_id: PlaybookId, tags: Sequence[str]) -> None:
         self.tags[playbook_id] = tuple(tags)
 
-    async def counts_for_owner(self, user_id: UserId) -> list[TagCount]:
+    async def counts_in(self, workspace_id: WorkspaceId) -> list[TagCount]:
         return []
 
 

@@ -26,6 +26,11 @@ from src.app.infrastructure.persistence.sqlalchemy.models.retired_username_model
 from src.app.infrastructure.persistence.sqlalchemy.models.run_model import VersionRunModel
 from src.app.infrastructure.persistence.sqlalchemy.models.step_model import ModuleModel, StepModel
 from src.app.infrastructure.persistence.sqlalchemy.models.user_model import UserModel
+from src.app.infrastructure.persistence.sqlalchemy.models.workspace_model import (
+    WorkspaceInvitationModel,
+    WorkspaceMemberModel,
+    WorkspaceModel,
+)
 
 __all__ = [
     "ApiTokenModel",
@@ -43,4 +48,7 @@ __all__ = [
     "VersionAnalysisModel",
     "VersionPullStatsModel",
     "VersionRunModel",
+    "WorkspaceInvitationModel",
+    "WorkspaceMemberModel",
+    "WorkspaceModel",
 ]

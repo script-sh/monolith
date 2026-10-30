@@ -8,6 +8,7 @@ if TYPE_CHECKING:
 
     from src.app.domain.steps.payloads.context import StepContext
     from src.app.domain.steps.payloads.modules import StepPayload
+    from src.app.domain.workspaces.value_objects import WorkspaceId
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,6 +23,8 @@ class NewPlaybookCommand:
     os_target: str
     steps: Sequence[NewStepCommand]
     context: StepContext | None = None
+    # None means the caller's personal workspace.
+    workspace_id: WorkspaceId | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -9,19 +9,23 @@ already prove.
 
 from __future__ import annotations
 
+import uuid
 from typing import TYPE_CHECKING
 
+from src.app.application.common.policies.access_policy import Principal
 from src.app.application.common.ports.script_checker import ScriptChecker, ScriptFinding
 from src.app.application.playbooks.services.gate import PublishGate
 from src.app.domain.playbooks.repositories.compiled_script_repository import (
     CompiledScriptRepository,
 )
+from src.app.domain.workspaces.value_objects import Role, WorkspaceId
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
     from src.app.domain.playbooks.entities.compiled_script import CompiledScript
     from src.app.domain.playbooks.value_objects.identifiers import VersionId
+    from src.app.domain.users.value_objects.user_id import UserId
 
 
 class StubScriptChecker(ScriptChecker):
@@ -48,3 +52,17 @@ class InMemoryCompiledScripts(CompiledScriptRepository):
 
     async def exists_for(self, version_ids: list[VersionId]) -> set[VersionId]:
         return {v for v in version_ids if v in self.rows}
+
+
+def personal_workspace(user: UserId) -> WorkspaceId:
+    """Deterministic, so a test can name a user's personal workspace without a repository, and
+    a row inserted by hand can carry the same id."""
+    return WorkspaceId(uuid.uuid5(uuid.NAMESPACE_OID, f"personal:{user.value}"))
+
+
+def principal(user: UserId, **elsewhere: Role) -> Principal:
+    """The user as owner of their personal workspace, plus any role in a workspace named by
+    `str(WorkspaceId)`."""
+    roles = {personal_workspace(user): Role.OWNER}
+    roles.update({WorkspaceId(uuid.UUID(key)): role for key, role in elsewhere.items()})
+    return Principal(user_id=user, personal_workspace_id=personal_workspace(user), roles=roles)

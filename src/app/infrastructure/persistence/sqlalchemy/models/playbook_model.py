@@ -36,12 +36,18 @@ class PlaybookModel(Base):
         # purge must see soft-deleted rows too, and a partial index would degrade it to a
         # sequential scan on the largest table in the system.
         Index("ix_playbooks_user_id_created_at", "user_id", text("created_at DESC")),
+        Index("ix_playbooks_workspace_id_updated_at", "workspace_id", text("updated_at DESC")),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
-    # No ON DELETE action, deliberately the opposite of refresh_tokens: a CASCADE would
-    # silently delete the content the ghost reassignment exists to preserve, so a forgotten
-    # case in the purge job must be a loud foreign-key violation instead.
+    # Cascades: an organisation is purged with everything in it (WORKSPACES_SPEC K14). The
+    # author column below keeps its loud NO ACTION, since a person leaving is a different event.
+    workspace_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    # The author (K3). No ON DELETE action, deliberately the opposite of refresh_tokens: a
+    # CASCADE would silently delete the content the ghost reassignment exists to preserve, so a
+    # forgotten case in the purge job must be a loud foreign-key violation instead.
     user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id"), nullable=False)
     title: Mapped[str] = mapped_column(Text, nullable=False)
     # Defaults for the NEXT mint, not properties of the playbook: each version freezes its

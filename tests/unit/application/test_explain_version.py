@@ -29,12 +29,14 @@ from src.app.domain.playbooks.errors.generation_errors import (
 )
 from src.app.domain.playbooks.value_objects.identifiers import VersionId
 from src.app.domain.users.value_objects.user_id import UserId
+from tests._doubles import principal
 from tests.unit.application.fakes import FakeCache, FakeRateLimiter
 
 if TYPE_CHECKING:
+    from src.app.application.common.policies.access_policy import Principal
     from src.app.application.common.ports.script_explainer import ExplanationRequest
 
-ACTOR = UserId(7)
+ACTOR = principal(UserId(7))
 VERSION_ID = VersionId(uuid.UUID("11111111-2222-3333-4444-555555555555"))
 QUOTA_KEY = "generate:user:7"
 
@@ -67,7 +69,7 @@ class StubVersions(GetVersion):
     def __init__(self, found: VersionDTO | Exception) -> None:
         self.found = found
 
-    async def execute(self, actor: UserId, version_id: VersionId) -> VersionDTO:
+    async def execute(self, actor: Principal, version_id: VersionId) -> VersionDTO:
         if isinstance(self.found, Exception):
             raise self.found
         return self.found

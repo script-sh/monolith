@@ -20,6 +20,9 @@ from src.app.domain.users.repositories.user_repository import UserRepository
 from src.app.domain.users.value_objects.email import Email
 from src.app.domain.users.value_objects.token_jti import TokenJti
 from src.app.domain.users.value_objects.username import Username
+from src.app.domain.workspaces.entities import Membership, Workspace
+from src.app.domain.workspaces.repositories import WorkspaceRepository
+from src.app.domain.workspaces.value_objects import Role
 from tests.conftest import seed_system_rows, settings_for
 
 if TYPE_CHECKING:
@@ -27,7 +30,18 @@ if TYPE_CHECKING:
 
     from dishka import AsyncContainer
 
+    from src.app.domain.users.value_objects.user_id import UserId
+
 pytestmark = pytest.mark.integration
+
+
+async def _give_personal_workspace(scope: AsyncContainer, user_id: UserId) -> None:
+    """What registration does beside `users.add`, which these tests call directly."""
+    personal = Workspace.personal(user_id, NOW)
+    await (await scope.get(WorkspaceRepository)).add(
+        personal, Membership(personal.id, user_id, Role.OWNER, NOW)
+    )
+
 
 NOW = datetime(2026, 8, 20, 12, 0, tzinfo=UTC)
 
@@ -64,6 +78,7 @@ async def seed_deactivated_user_with_tokens(container: AsyncContainer, days_ago:
             )
         )
         assert user.id is not None
+        await _give_personal_workspace(scope, user.id)
         await tokens.add(
             RefreshToken(
                 jti=TokenJti.generate(),
@@ -180,6 +195,7 @@ async def test_expired_tokens_are_pruned_past_the_forensic_tail(
             )
         )
         assert user.id is not None
+        await _give_personal_workspace(scope, user.id)
         for age in (FORENSIC_TAIL_DAYS + 5, FORENSIC_TAIL_DAYS - 1):
             await tokens.add(
                 RefreshToken(

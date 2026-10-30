@@ -24,15 +24,18 @@ from src.app.infrastructure.persistence.sqlalchemy.models.playbook_model import 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
-    from src.app.domain.users.value_objects.user_id import UserId
+    from src.app.domain.workspaces.value_objects import WorkspaceId
 
 
 class SqlAlchemyOverviewRepository(OverviewRepository):
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def for_owner(self, user_id: UserId, *, top: int) -> Overview:
-        live = (PlaybookModel.user_id == user_id.value, PlaybookModel.deleted_at.is_(None))
+    async def for_workspace(self, workspace_id: WorkspaceId, *, top: int) -> Overview:
+        live = (
+            PlaybookModel.workspace_id == workspace_id.value,
+            PlaybookModel.deleted_at.is_(None),
+        )
 
         playbooks, private = (
             await self._session.execute(

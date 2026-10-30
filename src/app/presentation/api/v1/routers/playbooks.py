@@ -19,6 +19,7 @@ from src.app.application.playbooks.dto.playbook_dto import (
 from src.app.application.playbooks.use_cases.create_playbook import CreatePlaybook
 from src.app.application.playbooks.use_cases.edit_playbook import (
     DeletePlaybook,
+    MovePlaybook,
     RenamePlaybook,
     SetPlaybookAccess,
     SetPlaybookTags,
@@ -42,9 +43,10 @@ from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
 from src.app.domain.playbooks.value_objects.ip_rule import IpRuleMode
 from src.app.domain.playbooks.value_objects.os_target import Visibility
 from src.app.domain.playbooks.value_objects.tag import MAX_TAG_LENGTH
-from src.app.domain.users.value_objects.user_id import UserId
+from src.app.domain.workspaces.value_objects import WorkspaceId
 from src.app.presentation.api.v1.background import analyze_later
-from src.app.presentation.api.v1.dependencies.auth import CurrentUser
+from src.app.presentation.api.v1.dependencies.auth import CurrentPrincipal
+from src.app.presentation.api.v1.dependencies.scope import WorkspaceFilter, workspace_scope
 from src.app.presentation.api.v1.responses import (
     COMMON_ERRORS,
     CONFLICTS,
@@ -62,6 +64,7 @@ from src.app.presentation.api.v1.schemas.playbook_schemas import (
     IpRuleListResponse,
     IpRuleRequest,
     IpRuleResponse,
+    MovePlaybookRequest,
     NewPlaybookRequest,
     NewVersionRequest,
     PlaybookAccessRequest,
@@ -142,6 +145,7 @@ def version_summary_response(version: VersionSummaryDTO) -> VersionSummaryRespon
 def summary_response(summary: PlaybookSummaryDTO) -> PlaybookSummaryResponse:
     return PlaybookSummaryResponse(
         id=summary.id,
+        workspace_id=summary.workspace_id,
         title=summary.title,
         default_os_target=summary.default_os_target,
         visibility=summary.visibility,
@@ -157,6 +161,7 @@ def summary_response(summary: PlaybookSummaryDTO) -> PlaybookSummaryResponse:
 def detail_response(detail: PlaybookDetailDTO) -> PlaybookResponse:
     return PlaybookResponse(
         id=detail.summary.id,
+        workspace_id=detail.summary.workspace_id,
         title=detail.summary.title,
         default_os_target=detail.summary.default_os_target,
         visibility=detail.summary.visibility,
@@ -179,19 +184,20 @@ def detail_response(detail: PlaybookDetailDTO) -> PlaybookResponse:
 async def create_playbook(
     request: Request,
     background: BackgroundTasks,
-    current_user: CurrentUser,
+    actor: CurrentPrincipal,
     payload: NewPlaybookRequest,
     create: FromDishka[CreatePlaybook],
 ) -> PlaybookResponse:
     """One transaction: a playbook with no versions never exists. The new version's advisory
     analysis is scheduled after the response (`ANALYSIS_SPEC.md`)."""
     detail = await create.execute(
-        UserId(current_user.id),
+        actor,
         NewPlaybookCommand(
             title=payload.title,
             os_target=payload.os_target,
             context=payload.context,
             steps=to_commands(payload.steps),
+            workspace_id=workspace_scope(payload.workspace_id),
         ),
     )
     background.add_task(analyze_later, request.app, detail.current_version.id)
@@ -204,7 +210,7 @@ async def create_playbook(
     summary="Check steps without publishing anything",
 )
 async def validate_steps(
-    current_user: CurrentUser,
+    actor: CurrentPrincipal,
     payload: ValidateRequest,
     validate: FromDishka[ValidateSteps],
 ) -> ValidateResponse:
@@ -212,7 +218,7 @@ async def validate_steps(
     refusal is a 200 with `ok: false` and the same findings a publish would answer with. Throttled
     per account, because every call runs shellcheck."""
     result = await validate.execute(
-        UserId(current_user.id),
+        actor.user_id,
         os_target=payload.os_target,
         context=payload.context,
         steps=to_commands(payload.steps),
@@ -228,14 +234,15 @@ async def validate_steps(
     )
 
 
-@router.get("", responses=REQUIRES_TOKEN, summary="The caller's playbooks")
+@router.get("", responses=REQUIRES_TOKEN | FORBIDDEN, summary="The playbooks of one workspace")
 async def list_playbooks(
-    current_user: CurrentUser,
+    actor: CurrentPrincipal,
     playbooks: FromDishka[ListPlaybooks],
     limit: Limit = 20,
     offset: Offset = 0,
     q: Search = None,
     tag: TagFilter = None,
+    workspace: WorkspaceFilter = None,
 ) -> PlaybookPageResponse:
     """Without steps: a page of them would carry up to 256 payloads per row.
 
@@ -244,7 +251,11 @@ async def list_playbooks(
     what matched.
     """
     page = await playbooks.execute(
-        UserId(current_user.id), limit, offset, PlaybookFilter(title_contains=q, tag=tag)
+        actor,
+        limit,
+        offset,
+        PlaybookFilter(title_contains=q, tag=tag),
+        workspace_scope(workspace),
     )
     return PlaybookPageResponse(
         items=[summary_response(item) for item in page.items],
@@ -257,31 +268,29 @@ async def list_playbooks(
 @router.get("/{playbook_id}", responses=OWNED, summary="A playbook with its current version")
 async def read_playbook(
     playbook_id: UUID,
-    current_user: CurrentUser,
+    actor: CurrentPrincipal,
     playbook: FromDishka[GetPlaybook],
 ) -> PlaybookResponse:
     """With the steps, so opening an editor is one request rather than two."""
-    return detail_response(await playbook.execute(UserId(current_user.id), PlaybookId(playbook_id)))
+    return detail_response(await playbook.execute(actor, PlaybookId(playbook_id)))
 
 
 @router.patch("/{playbook_id}", responses=OWNED, summary="Rename a playbook")
 async def rename_playbook(
     playbook_id: UUID,
-    current_user: CurrentUser,
+    actor: CurrentPrincipal,
     payload: RenamePlaybookRequest,
     rename: FromDishka[RenamePlaybook],
 ) -> PlaybookSummaryResponse:
     """Title only. The target OS and context are defaults for the next version and are set by
     supplying them to that version, not by editing the playbook."""
-    return summary_response(
-        await rename.execute(UserId(current_user.id), PlaybookId(playbook_id), payload.title)
-    )
+    return summary_response(await rename.execute(actor, PlaybookId(playbook_id), payload.title))
 
 
 @router.patch("/{playbook_id}/access", responses=OWNED, summary="Change who may pull a playbook")
 async def set_playbook_access(
     playbook_id: UUID,
-    current_user: CurrentUser,
+    actor: CurrentPrincipal,
     payload: PlaybookAccessRequest,
     set_access: FromDishka[SetPlaybookAccess],
 ) -> PlaybookSummaryResponse:
@@ -290,7 +299,7 @@ async def set_playbook_access(
     back the visibility it read before the change."""
     return summary_response(
         await set_access.execute(
-            UserId(current_user.id),
+            actor,
             PlaybookId(playbook_id),
             visibility=Visibility(payload.visibility) if payload.visibility else None,
             latest_link_enabled=payload.latest_link_enabled,
@@ -310,14 +319,14 @@ def _rule(rule: IpRuleDTO) -> IpRuleResponse:
 @router.get("/{playbook_id}/runs", responses=OWNED, summary="What its runs reported back")
 async def list_runs(
     playbook_id: UUID,
-    current_user: CurrentUser,
+    actor: CurrentPrincipal,
     runs: FromDishka[ListRuns],
     limit: Annotated[int, Query(ge=1, le=MAX_LISTED_RUNS)] = 20,
 ) -> RunListResponse:
     """Newest first, across every version. Each is what a script claimed about itself when run
     with `SCRIPTSH_REPORT` set (`RUN_HISTORY_SPEC.md`): anyone who can pull a version can post
     one, so it is a report, not proof."""
-    found = await runs.execute(UserId(current_user.id), PlaybookId(playbook_id), limit=limit)
+    found = await runs.execute(actor, PlaybookId(playbook_id), limit=limit)
     return RunListResponse(
         items=[
             RunResponse(
@@ -340,11 +349,11 @@ async def list_runs(
 
 @router.get("/{playbook_id}/ip-rules", responses=OWNED, summary="List a playbook's IP rules")
 async def list_ip_rules(
-    playbook_id: UUID, current_user: CurrentUser, list_rules: FromDishka[ListIpRules]
+    playbook_id: UUID, actor: CurrentPrincipal, list_rules: FromDishka[ListIpRules]
 ) -> IpRuleListResponse:
     """Oldest first. Deny applies in both visibilities and wins over allow; allow only opens a
     private playbook, so on a public one it is stored but has no effect."""
-    rules = await list_rules.execute(UserId(current_user.id), PlaybookId(playbook_id))
+    rules = await list_rules.execute(actor, PlaybookId(playbook_id))
     return IpRuleListResponse(items=[_rule(rule) for rule in rules])
 
 
@@ -356,7 +365,7 @@ async def list_ip_rules(
 )
 async def add_ip_rule(
     playbook_id: UUID,
-    current_user: CurrentUser,
+    actor: CurrentPrincipal,
     payload: IpRuleRequest,
     add_rule: FromDishka[AddIpRule],
 ) -> IpRuleResponse:
@@ -364,7 +373,7 @@ async def add_ip_rule(
     typo for `/32` than a request for sixteen million addresses. Takes effect on the next pull."""
     return _rule(
         await add_rule.execute(
-            UserId(current_user.id),
+            actor,
             PlaybookId(playbook_id),
             mode=IpRuleMode(payload.mode),
             cidr=payload.cidr,
@@ -381,24 +390,22 @@ async def add_ip_rule(
 async def remove_ip_rule(
     playbook_id: UUID,
     rule_id: int,
-    current_user: CurrentUser,
+    actor: CurrentPrincipal,
     remove_rule: FromDishka[RemoveIpRule],
 ) -> None:
-    await remove_rule.execute(UserId(current_user.id), PlaybookId(playbook_id), rule_id)
+    await remove_rule.execute(actor, PlaybookId(playbook_id), rule_id)
 
 
 @router.put("/{playbook_id}/tags", responses=OWNED, summary="Replace a playbook's tags")
 async def set_playbook_tags(
     playbook_id: UUID,
-    current_user: CurrentUser,
+    actor: CurrentPrincipal,
     payload: PlaybookTagsRequest,
     set_tags: FromDishka[SetPlaybookTags],
 ) -> PlaybookSummaryResponse:
     """The whole set; `[]` clears it. Each tag is trimmed and lowercased, duplicates collapse,
     and at most ten remain. Tagging does not change `updated_at`, so it never reorders the list."""
-    return summary_response(
-        await set_tags.execute(UserId(current_user.id), PlaybookId(playbook_id), payload.tags)
-    )
+    return summary_response(await set_tags.execute(actor, PlaybookId(playbook_id), payload.tags))
 
 
 @router.post(
@@ -409,24 +416,38 @@ async def set_playbook_tags(
 )
 async def delete_playbook(
     playbook_id: UUID,
-    current_user: CurrentUser,
+    actor: CurrentPrincipal,
     payload: DeletePlaybookRequest,
     delete: FromDishka[DeletePlaybook],
 ) -> None:
     """POST rather than DELETE, and it takes the title back: every pull URL for this playbook
     stops working permanently, and there is no undo."""
-    await delete.execute(UserId(current_user.id), PlaybookId(playbook_id), payload.confirm_title)
+    await delete.execute(actor, PlaybookId(playbook_id), payload.confirm_title)
+
+
+@router.post("/{playbook_id}/move", responses=OWNED, summary="Move a playbook to another workspace")
+async def move_playbook(
+    playbook_id: UUID,
+    actor: CurrentPrincipal,
+    payload: MovePlaybookRequest,
+    move: FromDishka[MovePlaybook],
+) -> PlaybookSummaryResponse:
+    """Needs manage where it is and edit where it goes. Every version id - every pull link -
+    stays the same, and its IP rules, tags, pulls and runs move with it."""
+    return summary_response(
+        await move.execute(actor, PlaybookId(playbook_id), WorkspaceId(payload.workspace_id))
+    )
 
 
 @router.get("/{playbook_id}/versions", responses=OWNED, summary="A playbook's history")
 async def list_versions(
     playbook_id: UUID,
-    current_user: CurrentUser,
+    actor: CurrentPrincipal,
     versions: FromDishka[ListVersions],
     limit: Limit = 20,
     offset: Offset = 0,
 ) -> VersionPageResponse:
-    page = await versions.execute(UserId(current_user.id), PlaybookId(playbook_id), limit, offset)
+    page = await versions.execute(actor, PlaybookId(playbook_id), limit, offset)
     return VersionPageResponse(
         items=[version_summary_response(item) for item in page.items],
         total=page.total,
@@ -445,14 +466,14 @@ async def mint_version(
     request: Request,
     background: BackgroundTasks,
     playbook_id: UUID,
-    current_user: CurrentUser,
+    actor: CurrentPrincipal,
     payload: NewVersionRequest,
     mint: FromDishka[MintVersion],
 ) -> VersionResponse:
     """Send the whole step array, never a delta. An array identical to the current version
     answers 409 and mints nothing. The new version is analysed after the response."""
     minted = await mint.execute(
-        UserId(current_user.id),
+        actor,
         PlaybookId(playbook_id),
         NewVersionCommand(
             os_target=payload.os_target,

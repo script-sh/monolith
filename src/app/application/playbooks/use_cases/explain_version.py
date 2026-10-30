@@ -24,6 +24,7 @@ from src.app.domain.playbooks.errors.generation_errors import (
 )
 
 if TYPE_CHECKING:
+    from src.app.application.common.policies.access_policy import Principal
     from src.app.application.common.ports.cache import Cache
     from src.app.application.common.ports.script_explainer import (
         ExplanationAnswer,
@@ -32,7 +33,6 @@ if TYPE_CHECKING:
     from src.app.application.playbooks.services.generation_quota import GenerationQuota
     from src.app.application.playbooks.use_cases.read_playbooks import GetVersion
     from src.app.domain.playbooks.value_objects.identifiers import VersionId
-    from src.app.domain.users.value_objects.user_id import UserId
 
 logger = get_logger(__name__)
 
@@ -66,7 +66,7 @@ class ExplainVersion:
         self._quota = quota
         self._cache = cache
 
-    async def execute(self, actor: UserId, version_id: VersionId) -> ExplanationDTO:
+    async def execute(self, actor: Principal, version_id: VersionId) -> ExplanationDTO:
         version = await self._version.execute(actor, version_id)
         if not self._explainer.available:
             raise GenerationDisabledError
@@ -76,7 +76,7 @@ class ExplainVersion:
         if cached is not None:
             return cached
 
-        remaining = await self._quota.consume(actor)
+        remaining = await self._quota.consume(actor.user_id)
         try:
             answer = await self._explainer.explain(
                 ExplanationRequest(

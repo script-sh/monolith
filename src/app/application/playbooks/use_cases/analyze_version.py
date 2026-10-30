@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Final
 
-from src.app.application.common.policies.access_policy import assert_can_access
+from src.app.application.common.policies.access_policy import Permission, assert_can
 from src.app.application.common.ports.rate_limiter import RateLimiterUnavailableError
 from src.app.application.common.ports.step_generator import GeneratorUnavailableError
 from src.app.application.common.ports.version_analyzer import AnalysisRequest
@@ -27,6 +27,7 @@ from src.app.domain.playbooks.value_objects.analysis import (
 )
 
 if TYPE_CHECKING:
+    from src.app.application.common.policies.access_policy import Principal
     from src.app.application.common.ports.rate_limiter import RateLimiter
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.application.common.ports.version_analyzer import (
@@ -207,11 +208,11 @@ class GetAnalysis:
         self._analyses = analyses
         self._analyzer = analyzer
 
-    async def execute(self, actor: UserId, version_id: VersionId) -> AnalysisDTO:
+    async def execute(self, actor: Principal, version_id: VersionId) -> AnalysisDTO:
         found = await self._versions.get_with_playbook(version_id)
         if found is None:
             raise VersionNotFoundError
-        assert_can_access(actor, found[1])
+        assert_can(actor, found[1].workspace_id, Permission.VIEW)
         analysis = await self._analyses.get(version_id)
         if analysis is not None:
             return _dto(analysis)
@@ -235,12 +236,12 @@ class RetryAnalysis:
         self._analyzer = analyzer
         self._unit_of_work = unit_of_work
 
-    async def execute(self, actor: UserId, version_id: VersionId) -> AnalysisDTO:
+    async def execute(self, actor: Principal, version_id: VersionId) -> AnalysisDTO:
         found = await self._versions.get_with_playbook(version_id)
         if found is None:
             raise VersionNotFoundError
         version, playbook = found
-        assert_can_access(actor, playbook)
+        assert_can(actor, playbook.workspace_id, Permission.EDIT)
         if not self._analyzer.available:
             return AnalysisDTO("unavailable", None, None, None, (), None)
 

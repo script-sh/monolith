@@ -23,11 +23,11 @@ from src.app.application.common.policies.access_policy import PullContext, asser
 from src.app.core.logging.logger import get_logger
 from src.app.domain.playbooks.errors.playbook_errors import VersionNotFoundError
 from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
-from src.app.domain.users.entities.api_token import hash_secret, looks_like_a_token
 
 if TYPE_CHECKING:
     from src.app.application.common.ports.pull_counter import PullCounter
     from src.app.application.common.ports.token_usage import TokenUsage
+    from src.app.application.playbooks.services.pull_identity import PullIdentity
     from src.app.application.playbooks.services.pull_throttle import PullThrottle
     from src.app.domain.playbooks.entities.playbook import Playbook
     from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
@@ -36,7 +36,7 @@ if TYPE_CHECKING:
     )
     from src.app.domain.playbooks.repositories.ip_rule_repository import IpRuleRepository
     from src.app.domain.playbooks.repositories.version_repository import VersionRepository
-    from src.app.domain.users.repositories.api_token_repository import ApiTokenRepository
+    from src.app.domain.workspaces.repositories import WorkspaceRepository
 
 logger = get_logger(__name__)
 
@@ -66,7 +66,8 @@ class PullScript:
         rules: IpRuleRepository,
         throttle: PullThrottle,
         counter: PullCounter,
-        tokens: ApiTokenRepository,
+        identity: PullIdentity,
+        workspaces: WorkspaceRepository,
         token_usage: TokenUsage,
     ) -> None:
         self._versions = versions
@@ -74,7 +75,8 @@ class PullScript:
         self._rules = rules
         self._throttle = throttle
         self._counter = counter
-        self._tokens = tokens
+        self._identity = identity
+        self._workspaces = workspaces
         self._token_usage = token_usage
 
     async def execute(
@@ -90,21 +92,18 @@ class PullScript:
             raise VersionNotFoundError
         version, playbook = found
 
-        if version.revoked_at is not None:
+        # A deleted organisation is a revocation of everything in it (WORKSPACES_SPEC K14), and
+        # answers the same 410 for the same reason a deleted playbook does.
+        if (
+            version.revoked_at is not None
+            or await self._workspaces.get(playbook.workspace_id) is None
+        ):
             raise ScriptRevokedError
         # Read on every pull and never cached: a rule takes effect on the next request.
         rules = await self._rules.for_playbook(playbook.id)
-        token_hash = (
-            hash_secret(bearer) if bearer is not None and looks_like_a_token(bearer) else None
-        )
-        token_owner = None if token_hash is None else await self._tokens.owner_of(token_hash)
+        presented = await self._identity.resolve(bearer, playbook.workspace_id)
         assert_can_pull(
-            PullContext(
-                client_ip=client_ip,
-                token_owner=None if token_owner is None else token_owner.value,
-            ),
-            playbook,
-            rules,
+            PullContext(client_ip=client_ip, token_role=presented.role), playbook, rules
         )
 
         compiled = await self._compiled.get(version.id)
@@ -113,8 +112,8 @@ class PullScript:
 
         if count:
             await self._record(version)
-        if token_owner is not None and token_hash is not None:
-            await self._touch(token_hash)
+        if presented.token_hash is not None:
+            await self._touch(presented.token_hash)
         return PulledScript(
             script=compiled.script, content_hash=compiled.content_hash, pinned=pinned
         )

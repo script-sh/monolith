@@ -106,3 +106,22 @@ def seed_system_rows(connection: Connection) -> None:
         ),
         {"email": GHOST_EMAIL, "username": GHOST_USERNAME},
     )
+    # The truncate cascades into workspaces through the members' foreign key only, so the
+    # ghost's personal workspace is restored by hand, as the migration made it.
+    connection.execute(
+        text(
+            "INSERT INTO workspaces (id, kind, name, personal_owner_id) "
+            "SELECT gen_random_uuid(), 'personal', 'Personal', id FROM users "
+            "WHERE username = :username ON CONFLICT DO NOTHING"
+        ),
+        {"username": GHOST_USERNAME},
+    )
+    connection.execute(
+        text(
+            "INSERT INTO workspace_members (workspace_id, user_id, role) "
+            "SELECT w.id, w.personal_owner_id, 'owner' FROM workspaces w "
+            "JOIN users u ON u.id = w.personal_owner_id WHERE u.username = :username "
+            "ON CONFLICT DO NOTHING"
+        ),
+        {"username": GHOST_USERNAME},
+    )

@@ -1,34 +1,74 @@
+"""The policy as a table (WORKSPACES_SPEC K6): every role against every permission, plus the two
+ways of holding no role at all."""
+
 from __future__ import annotations
 
-from dataclasses import dataclass
+import uuid
 
 import pytest
 
-from src.app.application.common.policies.access_policy import assert_can_access, can_access
+from src.app.application.common.policies.access_policy import (
+    Permission,
+    Principal,
+    PullContext,
+    assert_can,
+    can,
+    can_pull,
+)
 from src.app.core.errors.base import ForbiddenError
+from src.app.domain.users.value_objects.user_id import UserId
+from src.app.domain.workspaces.value_objects import Role, WorkspaceId
+
+HOME = WorkspaceId(uuid.uuid4())
+TEAM = WorkspaceId(uuid.uuid4())
+
+ALLOWED = {
+    Role.VIEWER: {Permission.VIEW},
+    Role.EDITOR: {Permission.VIEW, Permission.EDIT},
+    Role.ADMIN: {Permission.VIEW, Permission.EDIT, Permission.MANAGE},
+    Role.OWNER: set(Permission),
+}
 
 
-@dataclass(frozen=True)
-class Viewer:
-    actor_id: int
+def _member(role: Role) -> Principal:
+    return Principal(user_id=UserId(1), personal_workspace_id=HOME, roles={TEAM: role})
 
 
-@dataclass(frozen=True)
-class Playbook:
-    owner_id: int
+@pytest.mark.parametrize("role", list(Role))
+@pytest.mark.parametrize("permission", list(Permission))
+def test_each_role_holds_exactly_its_permissions(role: Role, permission: Permission) -> None:
+    expected = permission in ALLOWED[role]
+    assert can(_member(role), TEAM, permission) is expected
+    if not expected:
+        with pytest.raises(ForbiddenError):
+            assert_can(_member(role), TEAM, permission)
 
 
-def test_the_owner_is_allowed() -> None:
-    assert can_access(Viewer(actor_id=1), Playbook(owner_id=1)) is True
-    assert_can_access(Viewer(actor_id=1), Playbook(owner_id=1))
+@pytest.mark.parametrize("permission", list(Permission))
+def test_a_role_elsewhere_grants_nothing_here(permission: Permission) -> None:
+    """An owner of one workspace is a stranger to the next: roles are per workspace, never a
+    rank the user carries around."""
+    assert can(_member(Role.OWNER), WorkspaceId(uuid.uuid4()), permission) is False
 
 
-def test_anyone_else_is_refused() -> None:
-    assert can_access(Viewer(actor_id=2), Playbook(owner_id=1)) is False
-    with pytest.raises(ForbiddenError):
-        assert_can_access(Viewer(actor_id=2), Playbook(owner_id=1))
+def test_workspace_ids_are_compared_by_value() -> None:
+    copy = WorkspaceId(uuid.UUID(str(TEAM.value)))
+    assert can(_member(Role.VIEWER), copy, Permission.VIEW) is True
 
 
-def test_ids_are_compared_by_value_not_identity() -> None:
-    """Large ints are not interned, so an identity check would start failing past 256."""
-    assert can_access(Viewer(actor_id=10**6), Playbook(owner_id=10**6)) is True
+class _Public:
+    is_public = True
+
+
+class _Private:
+    is_public = False
+
+
+@pytest.mark.parametrize("role", list(Role))
+def test_any_member_token_opens_a_private_playbook(role: Role) -> None:
+    assert can_pull(PullContext(client_ip="203.0.113.9", token_role=role), _Private()) is True
+
+
+def test_no_token_and_no_rule_keeps_a_private_playbook_closed() -> None:
+    assert can_pull(PullContext(client_ip="203.0.113.9"), _Private()) is False
+    assert can_pull(PullContext(client_ip="203.0.113.9"), _Public()) is True

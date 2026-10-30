@@ -11,6 +11,8 @@ from src.app.presentation.api.v1.routers.playbooks import router as playbooks_ro
 from src.app.presentation.api.v1.routers.tags import router as tags_router
 from src.app.presentation.api.v1.routers.users import router as users_router
 from src.app.presentation.api.v1.routers.versions import router as versions_router
+from src.app.presentation.api.v1.routers.workspaces import invitations_router
+from src.app.presentation.api.v1.routers.workspaces import router as workspaces_router
 
 router = APIRouter()
 # Health stays at the root so probes do not depend on an API version.
@@ -29,4 +31,6 @@ v1_router.include_router(versions_router)
 v1_router.include_router(tags_router)
 v1_router.include_router(modules_router)
 v1_router.include_router(overview_router)
+v1_router.include_router(workspaces_router)
+v1_router.include_router(invitations_router)
 router.include_router(v1_router)

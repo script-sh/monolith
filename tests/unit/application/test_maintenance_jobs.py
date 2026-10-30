@@ -14,10 +14,14 @@ from src.app.domain.users.value_objects.email import Email
 from src.app.domain.users.value_objects.token_jti import TokenJti
 from src.app.domain.users.value_objects.user_id import UserId
 from src.app.domain.users.value_objects.username import Username
+from src.app.domain.workspaces.entities import Membership, Workspace
+from src.app.domain.workspaces.value_objects import Role, WorkspaceName
 from tests.unit.application.fakes import FakeAdvisoryLock
 from tests.unit.application.playbook_fakes import FakePlaybookRepository
+from tests.unit.application.workspace_fakes import FakeWorkspaceRepository
 
 if TYPE_CHECKING:
+    from src.app.domain.workspaces.value_objects import WorkspaceId
     from tests.unit.application.fakes import (
         FakeRefreshTokenRepository,
         FakeUnitOfWork,
@@ -71,24 +75,36 @@ class FakeOwnedPlaybooks(FakePlaybookRepository):
 
     def __init__(self, owned: dict[int, list[str]] | None = None) -> None:
         super().__init__()
-        # user id -> visibility of each of their playbooks
+        # user id -> visibility of each playbook in their personal workspace
         self.owned = owned or {}
         self.order: list[str] = []
+        self.workspaces = FakeWorkspaceRepository()
 
-    async def reassign_non_private_to(self, from_user: UserId, to_user: UserId) -> int:
+    def _owner(self, workspace_id: WorkspaceId) -> int:
+        owner = self.workspaces.workspaces[workspace_id].personal_owner_id
+        assert owner is not None
+        return owner.value
+
+    async def move_non_private(self, from_workspace: WorkspaceId, to_workspace: WorkspaceId) -> int:
         self.order.append("reassign")
-        rows = self.owned.get(from_user.value, [])
+        source, target = self._owner(from_workspace), self._owner(to_workspace)
+        rows = self.owned.get(source, [])
         moved = [row for row in rows if row != "private"]
-        self.owned[from_user.value] = [row for row in rows if row == "private"]
-        self.owned.setdefault(to_user.value, []).extend(moved)
+        self.owned[source] = [row for row in rows if row == "private"]
+        self.owned.setdefault(target, []).extend(moved)
         return len(moved)
 
-    async def delete_private_for_owner(self, user_id: UserId) -> int:
+    async def delete_private_in(self, workspace_id: WorkspaceId) -> int:
         self.order.append("delete")
-        rows = self.owned.get(user_id.value, [])
+        owner = self._owner(workspace_id)
+        rows = self.owned.get(owner, [])
         destroyed = [row for row in rows if row == "private"]
-        self.owned[user_id.value] = [row for row in rows if row != "private"]
+        self.owned[owner] = [row for row in rows if row != "private"]
         return len(destroyed)
+
+    async def reassign_author(self, from_user: UserId, to_user: UserId) -> int:
+        self.order.append("author")
+        return 0
 
 
 class TestPurgeAccounts:
@@ -98,10 +114,24 @@ class TestPurgeAccounts:
         unit_of_work: FakeUnitOfWork,
         lock: FakeAdvisoryLock,
         playbooks: FakeOwnedPlaybooks | None = None,
+        workspaces: FakeWorkspaceRepository | None = None,
     ) -> PurgeAccounts:
+        playbooks = playbooks or FakeOwnedPlaybooks()
+        if workspaces is not None:
+            playbooks.workspaces = workspaces
+        for user in users.rows:
+            if user.id is not None and not any(
+                w.personal_owner_id == user.id for w in playbooks.workspaces.workspaces.values()
+            ):
+                personal = Workspace.personal(user.id, NOW)
+                playbooks.workspaces.workspaces[personal.id] = personal
+                playbooks.workspaces.memberships[(personal.id, user.id)] = Membership(
+                    personal.id, user.id, Role.OWNER, NOW
+                )
         return PurgeAccounts(
             users,
-            playbooks or FakeOwnedPlaybooks(),
+            playbooks,
+            playbooks.workspaces,
             lock,
             unit_of_work,
             GRACE_DAYS,
@@ -251,7 +281,7 @@ class TestPurgeAccounts:
 
         await self.build(users, unit_of_work, FakeAdvisoryLock(), playbooks).execute(NOW)
 
-        assert playbooks.order == ["reassign", "delete"]
+        assert playbooks.order == ["reassign", "delete", "author"]
 
     async def test_it_exits_without_acting_when_the_lock_is_held(
         self, users: FakeUserRepository, unit_of_work: FakeUnitOfWork
@@ -267,6 +297,40 @@ class TestPurgeAccounts:
         assert report.skipped_locked
         assert report.purged == 0
         assert len(survivors(users)) == 1
+
+    async def test_the_personal_workspace_goes_with_the_account(
+        self, users: FakeUserRepository, unit_of_work: FakeUnitOfWork
+    ) -> None:
+        """Explicitly, after its playbooks are settled: its foreign key to the user does not
+        cascade, so forgetting this would fail the sweep loudly rather than lose content."""
+        await seed_ghost(users)
+        departing = await deactivated(users, days_ago=31, handle="marat", email="a@b.co")
+        assert departing.id is not None
+        playbooks = FakeOwnedPlaybooks()
+
+        await self.build(users, unit_of_work, FakeAdvisoryLock(), playbooks).execute(NOW)
+
+        assert await playbooks.workspaces.personal_of(departing.id) is None
+        assert playbooks.order == ["reassign", "delete", "author"]
+
+    async def test_a_deleted_organisation_goes_only_after_the_restore_window(
+        self, users: FakeUserRepository, unit_of_work: FakeUnitOfWork
+    ) -> None:
+        await seed_ghost(users)
+        workspaces = FakeWorkspaceRepository()
+        expired = Workspace.organization(WorkspaceName("Old"), NOW - timedelta(days=60))
+        recent = Workspace.organization(WorkspaceName("Recent"), NOW - timedelta(days=60))
+        workspaces.workspaces[expired.id] = expired
+        workspaces.workspaces[recent.id] = recent
+        await workspaces.set_deleted(expired.id, NOW - timedelta(days=31))
+        await workspaces.set_deleted(recent.id, NOW - timedelta(days=29))
+
+        report = await self.build(
+            users, unit_of_work, FakeAdvisoryLock(), workspaces=workspaces
+        ).execute(NOW)
+
+        assert report.organizations == 1
+        assert workspaces.hard_deleted == [expired.id]
 
 
 class TestPruneRefreshTokens:

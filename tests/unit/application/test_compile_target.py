@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
 from src.app.application.playbooks.dto.playbook_dto import PullsDTO, StepDTO, VersionDTO
 from src.app.application.playbooks.services.gate import PublishGate
@@ -16,11 +17,14 @@ from src.app.domain.compiler.targets import Target
 from src.app.domain.playbooks.entities.compiled_script import CompiledScript
 from src.app.domain.playbooks.value_objects.identifiers import VersionId
 from src.app.domain.users.value_objects.user_id import UserId
-from tests._doubles import InMemoryCompiledScripts
+from tests._doubles import InMemoryCompiledScripts, principal
 from tests.unit.application.fakes import FakeRateLimiter
 from tests.unit.application.test_generate_steps import FlaggingChecker
 
-ACTOR = UserId(7)
+if TYPE_CHECKING:
+    from src.app.application.common.policies.access_policy import Principal
+
+ACTOR = principal(UserId(7))
 VERSION_ID = VersionId(uuid.UUID("11111111-2222-3333-4444-555555555555"))
 
 
@@ -28,7 +32,7 @@ class StubVersions(GetVersion):
     def __init__(self, script: str) -> None:
         self.script = script
 
-    async def execute(self, actor: UserId, version_id: VersionId) -> VersionDTO:
+    async def execute(self, actor: Principal, version_id: VersionId) -> VersionDTO:
         return VersionDTO(
             id=VERSION_ID.value,
             playbook_id=uuid.uuid4(),

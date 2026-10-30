@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from src.app.domain.playbooks.value_objects.os_target import Visibility
     from src.app.domain.playbooks.value_objects.playbook_title import PlaybookTitle
     from src.app.domain.users.value_objects.user_id import UserId
+    from src.app.domain.workspaces.value_objects import WorkspaceId
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,12 +50,16 @@ class PlaybookRepository(ABC):
         """
 
     @abstractmethod
-    async def list_for_owner(
-        self, user_id: UserId, limit: int, offset: int, matching: PlaybookFilter
+    async def list_in(
+        self, workspace_id: WorkspaceId, limit: int, offset: int, matching: PlaybookFilter
     ) -> tuple[list[PlaybookListing], int]:
         """The page and the total in one call, the total counting what the filter matched.
-        Scoping by owner here is a filter on a listing, not an access decision - those go
+        Scoping by workspace here is a filter on a listing, not an access decision - those go
         through the policy function."""
+
+    @abstractmethod
+    async def move(self, playbook_id: PlaybookId, workspace_id: WorkspaceId, at: datetime) -> None:
+        """Workspace and timestamp only, under the playbook row lock (WORKSPACES_SPEC K19)."""
 
     @abstractmethod
     async def rename(self, playbook_id: PlaybookId, title: PlaybookTitle, at: datetime) -> None:
@@ -99,13 +104,13 @@ class PlaybookRepository(ABC):
         rather than blanket so an already-revoked version keeps the timestamp that says when
         its link actually died."""
 
-    # The purge partition. These two must between them cover EVERY row belonging to the
-    # user, or hard-deleting them raises on the NO ACTION foreign key - and because the purge
-    # commits per batch, the exception leaves the sweep re-reading the same batch and failing
-    # again on every subsequent run, for every user, on the account-erasure path.
+    # The purge partition (WORKSPACES_SPEC K20). The first two must between them cover EVERY
+    # row in the departing user's personal workspace, or deleting that workspace raises on its
+    # NO ACTION foreign key; the third settles what they wrote anywhere else. The purge commits
+    # per batch, so a gap here would wedge the account-erasure sweep on every later run.
     @abstractmethod
-    async def reassign_non_private_to(self, from_user: UserId, to_user: UserId) -> int:
-        """WHERE user_id = :from_user AND visibility <> 'private'.
+    async def move_non_private(self, from_workspace: WorkspaceId, to_workspace: WorkspaceId) -> int:
+        """WHERE workspace_id = :from_workspace AND visibility <> 'private'.
 
         Deliberately the COMPLEMENT rather than `= 'public'`, so this and the method below
         are total for any value the column can ever hold - not only the two the CHECK
@@ -114,17 +119,22 @@ class PlaybookRepository(ABC):
 
         The complement sits on this side rather than on the deletion side because an
         unrecognised value is not evidence that a row is private, and preserving content is
-        what this reassignment is for. If the CHECK were ever dropped, a stray value would
-        then be preserved on the ghost rather than destroyed.
+        what this move is for. If the CHECK were ever dropped, a stray value would then be
+        preserved on the ghost rather than destroyed.
         """
 
     @abstractmethod
-    async def delete_private_for_owner(self, user_id: UserId) -> int:
-        """WHERE user_id = :user_id AND visibility = 'private' - an exact match, because this
-        one destroys data and destruction must require a positive determination.
+    async def delete_private_in(self, workspace_id: WorkspaceId) -> int:
+        """WHERE workspace_id = :workspace_id AND visibility = 'private' - an exact match,
+        because this one destroys data and destruction must require a positive determination.
 
-        A private playbook's title and context are the departing owner's own words and no
+        A private playbook in a personal workspace is the departing owner's own words and no
         third party can pull a private link, so there is nothing to preserve and something to
         erase. Versions and assembly rows cascade with it; CAS steps do not, because they are
         global and hold no personal data.
         """
+
+    @abstractmethod
+    async def reassign_author(self, from_user: UserId, to_user: UserId) -> int:
+        """Every remaining row the user wrote, in any workspace: an organisation keeps what was
+        written for it, and the author column must stop naming a user who is about to vanish."""

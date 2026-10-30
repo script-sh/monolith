@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from src.app.application.common.policies.access_policy import Permission, assert_can
 from src.app.application.playbooks.dto.playbook_dto import PlaybookInsightDTO, PullsDTO
 from src.app.application.playbooks.mappers.playbook_dto_mapper import playbook_detail
 from src.app.application.playbooks.services.step_assembly import assemble_steps, parse_os_target
@@ -12,6 +13,7 @@ from src.app.domain.playbooks.value_objects.playbook_title import PlaybookTitle
 from src.app.domain.steps.payloads.context import StepContext
 
 if TYPE_CHECKING:
+    from src.app.application.common.policies.access_policy import Principal
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.application.playbooks.dto.commands import NewPlaybookCommand
     from src.app.application.playbooks.dto.playbook_dto import PlaybookDetailDTO
@@ -21,14 +23,13 @@ if TYPE_CHECKING:
     )
     from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRepository
     from src.app.domain.steps.repositories.step_repository import StepRepository
-    from src.app.domain.users.value_objects.user_id import UserId
 
 
 class CreatePlaybook:
     """Creates the playbook and its version 1 in one transaction.
 
-    There is no authorization call: the actor is creating their own resource and there is no
-    existing resource to check against.
+    Into the workspace the command names, or the caller's personal one; creating there needs
+    edit (WORKSPACES_SPEC K10). The caller is recorded as the author.
     """
 
     def __init__(
@@ -45,7 +46,9 @@ class CreatePlaybook:
         self._gate = gate
         self._unit_of_work = unit_of_work
 
-    async def execute(self, actor: UserId, command: NewPlaybookCommand) -> PlaybookDetailDTO:
+    async def execute(self, actor: Principal, command: NewPlaybookCommand) -> PlaybookDetailDTO:
+        workspace_id = command.workspace_id or actor.personal_workspace_id
+        assert_can(actor, workspace_id, Permission.EDIT)
         title = PlaybookTitle(command.title)
         os_target = parse_os_target(command.os_target)
         context = command.context or StepContext()
@@ -68,7 +71,8 @@ class CreatePlaybook:
         )
         playbook = Playbook.create(
             id=playbook_id,
-            user_id=actor,
+            workspace_id=workspace_id,
+            user_id=actor.user_id,
             title=title,
             os_target=os_target,
             context=context,

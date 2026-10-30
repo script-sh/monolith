@@ -31,8 +31,9 @@ async def test_a_playbook_whose_version_never_arrives_fails_at_commit(
 
     await session.execute(
         text(
-            "INSERT INTO playbooks (id, user_id, title, os_target, current_version_id) "
-            "VALUES (:pb, :user, 'Orphan', 'ubuntu', :ver)"
+            "INSERT INTO playbooks (id, workspace_id, user_id, title, os_target, "
+            "current_version_id) VALUES (:pb, (SELECT id FROM workspaces WHERE "
+            "personal_owner_id = :user), :user, 'Orphan', 'ubuntu', :ver)"
         ),
         {"pb": uuid4(), "user": user.value, "ver": uuid4()},
     )

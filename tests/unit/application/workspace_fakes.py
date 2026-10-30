@@ -1,0 +1,240 @@
+"""In-memory workspaces and invitations, holding the same invariants the tables do: one personal
+workspace per user, one membership per user and workspace, live-only reads where the port says
+so."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from typing import TYPE_CHECKING
+
+from src.app.domain.workspaces.repositories import (
+    InvitationRepository,
+    MemberListing,
+    OpenInvitation,
+    WorkspaceListing,
+    WorkspaceRepository,
+)
+from src.app.domain.workspaces.value_objects import Role, WorkspaceKind, WorkspaceName
+
+if TYPE_CHECKING:
+    from datetime import datetime
+
+    from src.app.domain.users.value_objects.user_id import UserId
+    from src.app.domain.workspaces.entities import Invitation, Membership, Workspace
+    from src.app.domain.workspaces.value_objects import WorkspaceId
+
+
+class FakeWorkspaceRepository(WorkspaceRepository):
+    def __init__(self) -> None:
+        self.workspaces: dict[WorkspaceId, Workspace] = {}
+        self.memberships: dict[tuple[WorkspaceId, UserId], Membership] = {}
+        self.emails: dict[UserId, str] = {}
+        self.hard_deleted: list[WorkspaceId] = []
+
+    def _live(self, workspace_id: WorkspaceId) -> Workspace | None:
+        found = self.workspaces.get(workspace_id)
+        return found if found is not None and found.deleted_at is None else None
+
+    async def add(self, workspace: Workspace, owner: Membership) -> None:
+        if workspace.personal_owner_id is not None and any(
+            other.personal_owner_id == workspace.personal_owner_id
+            for other in self.workspaces.values()
+        ):
+            raise AssertionError("a second personal workspace for one user")
+        self.workspaces[workspace.id] = workspace
+        await self.add_member(owner)
+
+    async def get(self, workspace_id: WorkspaceId) -> Workspace | None:
+        return self._live(workspace_id)
+
+    async def get_deleted(self, workspace_id: WorkspaceId) -> Workspace | None:
+        found = self.workspaces.get(workspace_id)
+        return found if found is not None and found.deleted_at is not None else None
+
+    async def lock(self, workspace_id: WorkspaceId) -> Workspace | None:
+        return self._live(workspace_id)
+
+    async def personal_of(self, user_id: UserId) -> Workspace | None:
+        return next((w for w in self.workspaces.values() if w.personal_owner_id == user_id), None)
+
+    async def list_for(self, user_id: UserId) -> list[WorkspaceListing]:
+        listings = [
+            WorkspaceListing(
+                workspace=workspace,
+                role=self.memberships[(workspace.id, user_id)].role,
+                member_count=await self.count_members(workspace.id),
+            )
+            for workspace in self.workspaces.values()
+            if workspace.deleted_at is None and (workspace.id, user_id) in self.memberships
+        ]
+        return sorted(
+            listings,
+            key=lambda listing: (
+                listing.workspace.kind is not WorkspaceKind.PERSONAL,
+                listing.workspace.name.value.lower(),
+            ),
+        )
+
+    async def count_owned_organizations(self, user_id: UserId) -> int:
+        return sum(
+            1
+            for (workspace_id, member), membership in self.memberships.items()
+            if member == user_id
+            and membership.role is Role.OWNER
+            and (live := self._live(workspace_id)) is not None
+            and not live.is_personal
+        )
+
+    async def set_name(self, workspace_id: WorkspaceId, name: str) -> None:
+        self.workspaces[workspace_id] = replace(
+            self.workspaces[workspace_id], name=WorkspaceName(name)
+        )
+
+    async def set_deleted(self, workspace_id: WorkspaceId, at: datetime | None) -> None:
+        self.workspaces[workspace_id] = replace(self.workspaces[workspace_id], deleted_at=at)
+
+    async def roles_of(self, user_id: UserId) -> dict[WorkspaceId, Role]:
+        return {
+            workspace_id: membership.role
+            for (workspace_id, member), membership in self.memberships.items()
+            if member == user_id and self._live(workspace_id) is not None
+        }
+
+    async def role_of(
+        self, workspace_id: WorkspaceId, user_id: UserId, *, include_deleted: bool = False
+    ) -> Role | None:
+        if not include_deleted and self._live(workspace_id) is None:
+            return None
+        membership = self.memberships.get((workspace_id, user_id))
+        return None if membership is None else membership.role
+
+    async def members(self, workspace_id: WorkspaceId) -> list[MemberListing]:
+        rows = [m for (w, _), m in self.memberships.items() if w == workspace_id]
+        rows.sort(key=lambda m: (-m.role.rank, m.created_at))
+        return [
+            MemberListing(
+                user_id=m.user_id,
+                username=f"user{m.user_id.value}",
+                email=self.emails.get(m.user_id, f"user{m.user_id.value}@example.com"),
+                role=m.role,
+                joined_at=m.created_at,
+            )
+            for m in rows
+        ]
+
+    async def add_member(self, membership: Membership) -> None:
+        key = (membership.workspace_id, membership.user_id)
+        if key in self.memberships:
+            raise AssertionError("duplicate membership")
+        self.memberships[key] = membership
+
+    async def set_role(self, workspace_id: WorkspaceId, user_id: UserId, role: Role) -> None:
+        self.memberships[(workspace_id, user_id)] = replace(
+            self.memberships[(workspace_id, user_id)], role=role
+        )
+
+    async def remove_member(self, workspace_id: WorkspaceId, user_id: UserId) -> None:
+        self.memberships.pop((workspace_id, user_id), None)
+
+    async def count_members(self, workspace_id: WorkspaceId) -> int:
+        return sum(1 for (w, _) in self.memberships if w == workspace_id)
+
+    async def count_owners(self, workspace_id: WorkspaceId) -> int:
+        return sum(
+            1
+            for (w, _), m in self.memberships.items()
+            if w == workspace_id and m.role is Role.OWNER
+        )
+
+    async def has_member_with_email(self, workspace_id: WorkspaceId, email: str) -> bool:
+        return any(listing.email == email for listing in await self.members(workspace_id))
+
+    async def organizations_of_owner(self, user_id: UserId) -> list[tuple[WorkspaceId, int, int]]:
+        return [
+            (w, await self.count_owners(w), await self.count_members(w))
+            for (w, member), m in self.memberships.items()
+            if member == user_id
+            and m.role is Role.OWNER
+            and (live := self._live(w)) is not None
+            and not live.is_personal
+        ]
+
+    async def purgeable(self, cutoff: datetime, limit: int) -> list[WorkspaceId]:
+        return [
+            w.id
+            for w in self.workspaces.values()
+            if not w.is_personal and w.deleted_at is not None and w.deleted_at < cutoff
+        ][:limit]
+
+    async def hard_delete(self, workspace_id: WorkspaceId) -> None:
+        self.workspaces.pop(workspace_id, None)
+        for key in [key for key in self.memberships if key[0] == workspace_id]:
+            del self.memberships[key]
+        self.hard_deleted.append(workspace_id)
+
+
+class FakeInvitationRepository(InvitationRepository):
+    def __init__(self, workspaces: FakeWorkspaceRepository) -> None:
+        self._workspaces = workspaces
+        self.rows: list[Invitation] = []
+
+    def _open(self, invitation: Invitation, now: datetime) -> bool:
+        return (
+            invitation.is_open(now) and self._workspaces._live(invitation.workspace_id) is not None
+        )
+
+    async def add(self, invitation: Invitation) -> Invitation:
+        stored = replace(invitation, id=len(self.rows) + 1)
+        self.rows.append(stored)
+        return stored
+
+    async def pending(self, workspace_id: WorkspaceId, now: datetime) -> list[Invitation]:
+        return [i for i in self.rows if i.workspace_id == workspace_id and i.is_open(now)]
+
+    async def count_pending(self, workspace_id: WorkspaceId, now: datetime) -> int:
+        return len(await self.pending(workspace_id, now))
+
+    def _update(self, invitation_id: int, **changes: object) -> None:
+        index = next(n for n, i in enumerate(self.rows) if i.id == invitation_id)
+        self.rows[index] = replace(self.rows[index], **changes)  # type: ignore[arg-type]
+
+    async def revoke(self, workspace_id: WorkspaceId, invitation_id: int, at: datetime) -> bool:
+        for invitation in self.rows:
+            if (
+                invitation.id == invitation_id
+                and invitation.workspace_id == workspace_id
+                and invitation.accepted_at is None
+                and invitation.revoked_at is None
+            ):
+                self._update(invitation_id, revoked_at=at)
+                return True
+        return False
+
+    async def revoke_for_email(self, workspace_id: WorkspaceId, email: str, at: datetime) -> None:
+        for invitation in list(self.rows):
+            if (
+                invitation.workspace_id == workspace_id
+                and invitation.email == email
+                and invitation.accepted_at is None
+                and invitation.revoked_at is None
+                and invitation.id is not None
+            ):
+                self._update(invitation.id, revoked_at=at)
+
+    async def find_open(self, token_hash: str, now: datetime) -> OpenInvitation | None:
+        for invitation in self.rows:
+            if invitation.token_hash == token_hash and self._open(invitation, now):
+                workspace = self._workspaces.workspaces[invitation.workspace_id]
+                return OpenInvitation(invitation, workspace.name.value, "inviter")
+        return None
+
+    async def mark_accepted(self, invitation_id: int, at: datetime) -> bool:
+        for invitation in self.rows:
+            if (
+                invitation.id == invitation_id
+                and invitation.accepted_at is None
+                and invitation.revoked_at is None
+            ):
+                self._update(invitation_id, accepted_at=at)
+                return True
+        return False

@@ -18,6 +18,7 @@ from src.app.domain.users.errors.user_errors import (
 from src.app.domain.users.value_objects.email import Email
 from src.app.domain.users.value_objects.password import PasswordHash
 from src.app.domain.users.value_objects.username import Username
+from tests.unit.application.workspace_fakes import FakeWorkspaceRepository
 
 if TYPE_CHECKING:
     from src.app.application.users.services.access_revoker import AccessRevoker
@@ -43,7 +44,9 @@ def deactivate(
     access_revoker: AccessRevoker,
     unit_of_work: FakeUnitOfWork,
 ) -> DeactivateAccount:
-    return DeactivateAccount(users, refresh_tokens, hasher, access_revoker, unit_of_work)
+    return DeactivateAccount(
+        users, refresh_tokens, hasher, access_revoker, FakeWorkspaceRepository(), unit_of_work
+    )
 
 
 @pytest.fixture

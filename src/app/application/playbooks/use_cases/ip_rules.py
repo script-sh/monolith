@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from src.app.application.common.policies.access_policy import assert_can_access
+from src.app.application.common.policies.access_policy import Permission, assert_can
 from src.app.domain.playbooks.errors.playbook_errors import (
     IpRuleLimitError,
     IpRuleNotFoundError,
@@ -24,11 +24,11 @@ from src.app.domain.playbooks.value_objects.ip_rule import (
 if TYPE_CHECKING:
     from datetime import datetime
 
+    from src.app.application.common.policies.access_policy import Principal
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.domain.playbooks.repositories.ip_rule_repository import IpRuleRepository
     from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRepository
     from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
-    from src.app.domain.users.value_objects.user_id import UserId
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,11 +46,16 @@ def _dto(rule: IpRule) -> IpRuleDTO:
     )
 
 
-async def _owned(playbooks: PlaybookRepository, actor: UserId, playbook_id: PlaybookId) -> None:
+async def _require(
+    playbooks: PlaybookRepository,
+    actor: Principal,
+    playbook_id: PlaybookId,
+    permission: Permission,
+) -> None:
     playbook = await playbooks.get(playbook_id)
     if playbook is None:
         raise PlaybookNotFoundError
-    assert_can_access(actor, playbook)
+    assert_can(actor, playbook.workspace_id, permission)
 
 
 class ListIpRules:
@@ -58,8 +63,8 @@ class ListIpRules:
         self._playbooks = playbooks
         self._rules = rules
 
-    async def execute(self, actor: UserId, playbook_id: PlaybookId) -> list[IpRuleDTO]:
-        await _owned(self._playbooks, actor, playbook_id)
+    async def execute(self, actor: Principal, playbook_id: PlaybookId) -> list[IpRuleDTO]:
+        await _require(self._playbooks, actor, playbook_id, Permission.VIEW)
         return [_dto(rule) for rule in await self._rules.for_playbook(playbook_id)]
 
 
@@ -76,9 +81,9 @@ class AddIpRule:
         self._unit_of_work = unit_of_work
 
     async def execute(
-        self, actor: UserId, playbook_id: PlaybookId, *, mode: IpRuleMode, cidr: str
+        self, actor: Principal, playbook_id: PlaybookId, *, mode: IpRuleMode, cidr: str
     ) -> IpRuleDTO:
-        await _owned(self._playbooks, actor, playbook_id)
+        await _require(self._playbooks, actor, playbook_id, Permission.MANAGE)
         network = parse_cidr(cidr)
         if len(await self._rules.for_playbook(playbook_id)) >= MAX_RULES_PER_PLAYBOOK:
             raise IpRuleLimitError(MAX_RULES_PER_PLAYBOOK)
@@ -95,8 +100,8 @@ class RemoveIpRule:
         self._rules = rules
         self._unit_of_work = unit_of_work
 
-    async def execute(self, actor: UserId, playbook_id: PlaybookId, rule_id: int) -> None:
-        await _owned(self._playbooks, actor, playbook_id)
+    async def execute(self, actor: Principal, playbook_id: PlaybookId, rule_id: int) -> None:
+        await _require(self._playbooks, actor, playbook_id, Permission.MANAGE)
         if not await self._rules.remove(playbook_id, rule_id):
             raise IpRuleNotFoundError
         await self._unit_of_work.commit()

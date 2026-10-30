@@ -64,6 +64,7 @@ class VersionSummaryDTO:
 @dataclass(frozen=True, slots=True)
 class PlaybookSummaryDTO:
     id: UUID
+    workspace_id: UUID
     title: str
     # Named `default_` because that is what it is: the value the next mint will start from,
     # not a property of the playbook. Each version freezes its own copy, so editing this

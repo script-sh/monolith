@@ -84,9 +84,11 @@ AI analysis).
   behavior. Don't describe them as a security boundary.
 - **One authorization policy:** route every access check through a single policy
   function (e.g. `assert_can_access_playbook`) in the app/domain layer — never
-  inline `user_id == current_user.id` in handlers. This keeps future
-  multi-tenancy a one-function change. Tenancy itself is **post-MVP — do not
-  build tenant tables/columns now** (see `DESIGN.md §11`).
+  inline `user_id == current_user.id` in handlers. Tenancy arrived as exactly that
+  change: `assert_can(principal, workspace_id, Permission.X)` (`docs/WORKSPACES_SPEC.md`).
+  A playbook belongs to a **workspace** (personal or organisation); `playbooks.user_id` is
+  only its author. Roles are owner > admin > editor > viewer, read fresh per request into a
+  `Principal`, never from a token.
 - **Access control:** playbooks are `public | private` (`playbooks.visibility`)
   with an IP allow/deny policy (`playbook_ip_rules`, CIDR). Access policy is
   **live/mutable** (on the playbook), **not** frozen into versions — revoking
@@ -102,12 +104,13 @@ AI analysis).
   `playbook_ip_rules` by `/playbooks/{id}/ip-rules` (`docs/IP_RULES_SPEC.md`). **Deny
   applies in both visibilities and wins; allow only opens a private playbook.** Rules are
   read on every pull and evaluated before the ETag comparison. **Personal access tokens**
-  (`docs/ACCESS_TOKENS_SPEC.md`): the owner's `Authorization: Bearer sspat_…` opens their private
-  playbook on `/pull` without an allow rule; a deny rule still wins; any other token is ignored
-  and the answer stays the plain 404.
-- **Ghost account:** the purge moves a departing user's **non-private** playbooks
-  to a seeded `ghost` user so existing pull URLs survive, and hard-deletes the
-  private ones. The reassignment predicate is the **complement** of private, never
+  (`docs/ACCESS_TOKENS_SPEC.md`): a token whose owner is a **member of the playbook's workspace**
+  opens a private playbook on `/pull` without an allow rule; a deny rule still wins; any other
+  token is ignored and the answer stays the plain 404.
+- **Ghost account:** the purge moves the **non-private** playbooks of a departing user's
+  personal workspace to the seeded `ghost` user's personal workspace so existing pull URLs
+  survive, and hard-deletes the private ones; what they wrote in an organisation stays there
+  with the ghost as author. The reassignment predicate is the **complement** of private, never
   an equality on public — that makes the two branches a total partition whatever
   the column holds, and makes an unrecognised value preserved rather than
   destroyed. Look the ghost up **by username**; its `bigserial` id is not stable
@@ -237,5 +240,10 @@ Deploy (`docs/DEPLOY_SPEC.md`): `deploy/compose.prod.yml` overlays the base file
 (the only published ports, Let's Encrypt, `app.`/`api.` hosts); images come from the `Release`
 workflow (GHCR, `sha-<7>` tags) and `deploy/deploy.sh` rolls one side at a time. Traefik must be
 ≥ 3.6 - 3.5 cannot talk to Docker Engine 29.
+
+Workspaces (`docs/WORKSPACES_SPEC.md`, wave plan `docs/ORGS_WAVE.md`): every user has a personal
+workspace, organisations are workspaces with owners, admins, editors and viewers, joined by
+emailed invitation (7 days, verified matching address only). Listings, tags and the overview take
+`?workspace=`; a deleted organisation answers 410 on every link and is purged after 30 days.
 
 The MVP build-out follows `DESIGN.md` §5–§8.
