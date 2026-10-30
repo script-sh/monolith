@@ -15,7 +15,7 @@ level, so any `raw_shell` using one is refused today with `compiled_script_inval
 |---|---|
 | **H1** | bashlex parses a **copy** of the script in which every heredoc is replaced by a redirect from `/dev/null`, its body and terminator removed. shellcheck and storage see the real script, unchanged. (The first draft kept an empty unquoted heredoc; bashlex refuses even that inside a subshell, and every step is compiled into one) |
 | **H2** | Bodies are removed rather than kept: an unquoted heredoc body is parsed for expansions, and the body of a quoted one is literal text that may not parse at all (`$(` in a config file) |
-| **H3** | A `<<` that is not a heredoc operator (inside quotes, `<<<`) is left alone; if the rewrite misreads something, the cost is a bashlex finding on a script shellcheck would also judge — never a script reaching storage unchecked, because shellcheck always runs on the real text |
+| **H3** | A `<<` that is not a heredoc operator (inside quotes - tracked across lines since `RUN_REPORT_SPEC.md` -, in a comment, `<<<`) is left alone; if the rewrite misreads something, the cost is a bashlex finding on a script shellcheck would also judge — never a script reaching storage unchecked, because shellcheck always runs on the real text |
 
 ## C — `GET /api/v1/modules`
 

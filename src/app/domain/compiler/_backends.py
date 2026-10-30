@@ -476,6 +476,35 @@ def _template(payload: TemplatePayload) -> str:
     )
 
 
+_LABEL_LIMIT = 80
+
+
+def label_of(payload: StepPayload) -> str:
+    """What the run report prints for a step: the module and the one field that names its
+    subject. One line, bounded, because it goes to somebody's terminal mid-run."""
+    match payload:
+        case PackagePayload() | ServicePayload() | UserPayload() | GroupPayload():
+            subject = payload.name
+        case DirectoryPayload() | FilePayload() | LineInFilePayload() | TemplatePayload():
+            subject = payload.path
+        case DownloadPayload():
+            subject = payload.path
+        case CommandPayload():
+            subject = " ".join(payload.argv)
+        case RawShellPayload():
+            subject = next(
+                (line.strip() for line in payload.script.split("\n") if line.strip()), ""
+            )
+        case SysctlPayload():
+            subject = f"{payload.key} = {payload.value}"
+        case CronPayload():
+            subject = payload.name
+        case AssertPayload():
+            subject = "preconditions"
+    label = f"{payload.module} {subject}".replace("\t", " ")
+    return label if len(label) <= _LABEL_LIMIT else f"{label[: _LABEL_LIMIT - 1]}…"
+
+
 def body_of(payload: StepPayload, os_target: OsTarget) -> str:
     match payload:
         case PackagePayload():

@@ -192,7 +192,9 @@ Fourteen step modules exist: the original four and the library in `docs/MODULES_
 place in `test_module_library_gate.py`. Author text in a compiled body goes
 through `literal()` (double-quoted), never `shlex.quote`: shellcheck's SC2016 would refuse any
 single-quoted `$X`. bashlex cannot parse a heredoc inside a subshell, so the gate parses
-`bashlex_view(script)` - heredocs turned into `</dev/null` - while shellcheck sees the real text.
+`bashlex_view(script)` - heredocs turned into `</dev/null`, quote-aware across lines - while
+shellcheck sees the real text. Every compiled script reports progress on stderr
+(`docs/RUN_REPORT_SPEC.md`); a change to emitted text bumps `COMPILER_VERSION`.
 
 Generation groundwork (`docs/GROUNDWORK_SPEC.md`): `GET /modules` describes the vocabulary from
 `domain/steps/catalog.py`, `POST /playbooks/validate` runs the gate and stores nothing, and every
