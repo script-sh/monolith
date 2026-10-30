@@ -186,4 +186,9 @@ stay unexecutable without a backfill.
 `#`-commented text and the router answers each status itself rather than letting an
 exception reach the app-global handlers.
 
+Ten step modules exist: the original four and the library in `docs/MODULES_SPEC.md` (`file`,
+`line_in_file`, `service`, `user`, `download`, `sysctl`). Author text in a compiled body goes
+through `literal()` (double-quoted), never `shlex.quote`: shellcheck's SC2016 would refuse any
+single-quoted `$X`, and bashlex cannot parse a quoted heredoc.
+
 **Not built:** AI generation. The MVP build-out follows `DESIGN.md` §5–§8.

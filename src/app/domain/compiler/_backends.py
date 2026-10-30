@@ -18,9 +18,15 @@ from src.app.domain.playbooks.value_objects.os_target import OsTarget
 from src.app.domain.steps.payloads.modules import (
     CommandPayload,
     DirectoryPayload,
+    DownloadPayload,
+    FilePayload,
+    LineInFilePayload,
     PackagePayload,
     RawShellPayload,
+    ServicePayload,
     StepPayload,
+    SysctlPayload,
+    UserPayload,
 )
 
 _APT_TARGETS = frozenset({OsTarget.UBUNTU, OsTarget.DEBIAN})
@@ -85,6 +91,219 @@ def _command(payload: CommandPayload) -> str:
     return " ".join(quote(argument) for argument in payload.argv)
 
 
+def literal(text: str) -> str:
+    """Text the author wrote, as one double-quoted word that expands to exactly itself.
+
+    Not `shlex.quote`: single quotes would be inert too, but shellcheck reports `$X` inside them
+    as SC2016 at info severity, so every file mentioning a variable would be refused by the gate.
+    Not a quoted heredoc either: bashlex, which the gate also runs, rejects `<<'EOF'` outright.
+    Inside double quotes exactly four characters are special, and escaping each of them leaves
+    nothing to expand - newlines and tabs pass through, so a multi-line file stays readable.
+    """
+    escaped = text.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$").replace("`", "\\`")
+    return f'"{escaped}"'
+
+
+def _ownership(path: str, mode: str, owner: str | None) -> list[str]:
+    """Applied on every run, outside any content guard: mode and owner drift on their own."""
+    lines = [f"chmod {quote(mode)} {path}"]
+    if owner is not None:
+        lines.append(f"chown {quote(owner)} {path}")
+    return lines
+
+
+def _file(payload: FilePayload) -> str:
+    path = quote(payload.path)
+    if payload.state == "absent":
+        # `rm -f` on a directory fails, which is the point: "this file should not exist" said
+        # nothing about a directory that happens to be there.
+        return f"if [ -e {path} ] || [ -L {path} ]; then rm -f {path}; fi"
+    # Assigned once and compared with `cmp` against the exact bytes. Not through `$(…)`, which
+    # strips trailing newlines: a file differing only in its final newline would compare equal
+    # and never be fixed. A missing file makes `cmp` exit 2, which `!` turns into a write.
+    return "\n".join(
+        [
+            f"_content={literal(payload.content)}",
+            f"if ! printf '%s' \"$_content\" | cmp -s - {path}; then",
+            f"  _tmp=$(mktemp {quote(payload.path + '.XXXXXX')})",
+            '  printf \'%s\' "$_content" > "$_tmp"',
+            f'  mv -f "$_tmp" {path}',
+            "fi",
+            *_ownership(path, payload.mode, payload.owner),
+        ]
+    )
+
+
+def _line_in_file(payload: LineInFilePayload) -> str:
+    path = quote(payload.path)
+    line = literal(payload.line)
+    if payload.state == "present":
+        # The newline is added first when the file lacks a trailing one, or the new line would
+        # fuse with the last - `tail -c1` captured through `$(…)` is empty exactly when the last
+        # byte is a newline.
+        return "\n".join(
+            [
+                f"if ! grep -qxF -- {line} {path} 2>/dev/null; then",
+                f'  if [ -s {path} ] && [ -n "$(tail -c1 {path})" ]; then',
+                f"    printf '\\n' >> {path}",
+                "  fi",
+                f"  printf '%s\\n' {line} >> {path}",
+                "fi",
+            ]
+        )
+    # Rewritten through `cat >` rather than `mv`, so the file keeps its inode, mode and owner.
+    # `grep -v` exits 1 when it selects nothing - every line was the one being removed - which
+    # is a success here, not a failure.
+    return "\n".join(
+        [
+            f"if grep -qxF -- {line} {path} 2>/dev/null; then",
+            f"  _tmp=$(mktemp {quote(payload.path + '.XXXXXX')})",
+            f'  grep -vxF -- {line} {path} > "$_tmp" || true',
+            f'  cat "$_tmp" > {path}',
+            '  rm -f "$_tmp"',
+            "fi",
+        ]
+    )
+
+
+def _service(payload: ServicePayload, os_target: OsTarget) -> str:
+    name = quote(payload.name)
+    lines: list[str] = []
+    if uses_apt(os_target):
+        if payload.enabled is True:
+            lines.append(
+                f"if ! systemctl is-enabled --quiet {name}; then systemctl enable {name}; fi"
+            )
+        elif payload.enabled is False:
+            lines.append(
+                f"if systemctl is-enabled --quiet {name}; then systemctl disable {name}; fi"
+            )
+        if payload.state == "started":
+            lines.append(
+                f"if ! systemctl is-active --quiet {name}; then systemctl start {name}; fi"
+            )
+        elif payload.state == "stopped":
+            lines.append(f"if systemctl is-active --quiet {name}; then systemctl stop {name}; fi")
+        return "\n".join(lines)
+
+    # OpenRC. `rc-update show` prints "  name | runlevels"; the first field is compared whole,
+    # because a word match would find `nginx` inside `nginx-debug`. The match happens inside awk,
+    # which reads to the end: a `| grep -q` would exit on the first hit, and under pipefail the
+    # SIGPIPE it leaves upstream makes the pipeline report "absent" for a service that is there -
+    # turning an idempotent enable into a repeat and silently skipping a disable. CI caught it.
+    in_default = (
+        f"rc-update show default | awk -v s={name} '$1 == s {{ found = 1 }} END {{ exit !found }}'"
+    )
+    running = f"rc-service {name} status >/dev/null 2>&1"
+    if payload.enabled is True:
+        lines.append(f"if ! {in_default}; then rc-update add {name} default; fi")
+    elif payload.enabled is False:
+        lines.append(f"if {in_default}; then rc-update del {name} default; fi")
+    if payload.state == "started":
+        lines.append(f"if ! {running}; then rc-service {name} start; fi")
+    elif payload.state == "stopped":
+        lines.append(f"if {running}; then rc-service {name} stop; fi")
+    return "\n".join(lines)
+
+
+def _user(payload: UserPayload, os_target: OsTarget) -> str:
+    name = quote(payload.name)
+    exists = f"id -u {name} >/dev/null 2>&1"
+    if payload.state == "absent":
+        # The home directory stays (M11): deleting data on the strength of a JSON field is the
+        # `rm -rf` the directory module already refuses.
+        remove = f"userdel {name}" if uses_apt(os_target) else f"deluser {name}"
+        return f"if {exists}; then {remove}; fi"
+
+    shell = None if payload.shell is None else quote(payload.shell)
+    home = None if payload.home is None else quote(payload.home)
+    if uses_apt(os_target):
+        create = ["useradd"]
+        create += ["--system"] if payload.system else ["--create-home"]
+        create += [] if shell is None else ["--shell", shell]
+        create += [] if home is None else ["--home-dir", home]
+    else:
+        create = ["adduser", "-D"]
+        create += ["-S"] if payload.system else []
+        create += [] if shell is None else ["-s", shell]
+        create += [] if home is None else ["-h", home]
+    lines = [f"if ! {exists}; then {' '.join([*create, name])}; fi"]
+
+    if shell is not None and uses_apt(os_target):
+        # Reconciled where `usermod` exists. BusyBox has none, so on Alpine the shell is set at
+        # creation only (M10) - a stated limit rather than a package installed behind the
+        # author's back.
+        current = f"awk -F: -v u={name} '$1 == u {{print $7}}' /etc/passwd"
+        lines.append(f'if [ "$({current})" != {shell} ]; then usermod --shell {shell} {name}; fi')
+
+    for group in payload.groups or []:
+        # Matched inside awk for the same pipefail reason as the OpenRC guard above: a pipeline
+        # ending in `grep -q` can report a group as missing when it is not. And not a `case` or a
+        # `[[ == ]]` glob, which bashlex cannot parse.
+        member = (
+            f"id -nG {name} | awk -v g={quote(group)} "
+            "'{ for (i = 1; i <= NF; i++) if ($i == g) found = 1 } END { exit !found }'"
+        )
+        if uses_apt(os_target):
+            add = f"usermod -aG {quote(group)} {name}"
+        else:
+            add = f"addgroup {name} {quote(group)}"
+        lines.append(f"if ! {member}; then {add}; fi")
+    return "\n".join(lines)
+
+
+def _download(payload: DownloadPayload) -> str:
+    path = quote(payload.path)
+    url = quote(payload.url)
+    digest = quote(payload.sha256)
+    # Hashed from stdin, so the output is "<hash>  -" whatever the path contains: GNU sha256sum
+    # prefixes a line with a backslash when the file name needs escaping.
+    matches = f'[ -f {path} ] && [ "$(sha256sum < {path} | cut -c1-64)" = {digest} ]'
+    fetched = f'[ "$(sha256sum < "$_tmp" | cut -c1-64)" = {digest} ]'
+    return "\n".join(
+        [
+            f"if ! {{ {matches}; }}; then",
+            f"  _tmp=$(mktemp {quote(payload.path + '.XXXXXX')})",
+            "  if command -v curl >/dev/null 2>&1; then",
+            f"    curl -fsSL --proto '=https' -o \"$_tmp\" {url}",
+            "  elif command -v wget >/dev/null 2>&1; then",
+            f'    wget -q -O "$_tmp" {url}',
+            "  else",
+            '    rm -f "$_tmp"',
+            "    echo 'script.sh: download needs curl or wget' >&2",
+            "    exit 1",
+            "  fi",
+            f"  if ! {fetched}; then",
+            '    rm -f "$_tmp"',
+            f"    echo {quote('script.sh: checksum mismatch for ' + payload.url)} >&2",
+            "    exit 1",
+            "  fi",
+            f'  mv -f "$_tmp" {path}',
+            "fi",
+            *_ownership(path, payload.mode, payload.owner),
+        ]
+    )
+
+
+def _sysctl(payload: SysctlPayload) -> str:
+    key = quote(payload.key)
+    value = literal(payload.value)
+    conf = quote(f"/etc/sysctl.d/60-script-sh-{payload.key}.conf")
+    setting = literal(f"{payload.key} = {payload.value}")
+    # Persisted first, applied second: a value that cannot be applied live (a read-only key in a
+    # container) still stops the run, but only after the reboot-time setting is in place.
+    return "\n".join(
+        [
+            f"if ! printf '%s\\n' {setting} | cmp -s - {conf}; then",
+            f"  printf '%s\\n' {setting} > {conf}",
+            "fi",
+            f'if [ "$(sysctl -n {key})" != {value} ]; then',
+            f"  sysctl -w {literal(payload.key + '=' + payload.value)} >/dev/null",
+            "fi",
+        ]
+    )
+
+
 def body_of(payload: StepPayload, os_target: OsTarget) -> str:
     match payload:
         case PackagePayload():
@@ -95,3 +314,15 @@ def body_of(payload: StepPayload, os_target: OsTarget) -> str:
             return _command(payload)
         case RawShellPayload():
             return payload.script
+        case FilePayload():
+            return _file(payload)
+        case LineInFilePayload():
+            return _line_in_file(payload)
+        case ServicePayload():
+            return _service(payload, os_target)
+        case UserPayload():
+            return _user(payload, os_target)
+        case DownloadPayload():
+            return _download(payload)
+        case SysctlPayload():
+            return _sysctl(payload)
