@@ -226,10 +226,16 @@ The Dockerfile is one BuildKit-heredoc `RUN` per step from the **same** fragment
 whole gate; cloud-init embeds the **stored** script byte for byte. A step a target cannot express
 refuses the whole target with per-step findings - never a partial document.
 
+Version analysis (`docs/ANALYSIS_SPEC.md`): the advisory review of `DESIGN.md` §7. Create and mint
+schedule it as a **background task after the response**; `python -m src.app.jobs analyze-pending`
+sweeps what a restart dropped. One `version_analyses` row per version, claimed with `FOR UPDATE SKIP
+LOCKED`; identical content (`content_key`) shares one judgement per analyzer; the verdict is never
+below the worst finding; its own allowance (50/day) **fails closed** to `skipped`. Nothing in publish
+or pull reads it.
+
 Deploy (`docs/DEPLOY_SPEC.md`): `deploy/compose.prod.yml` overlays the base file with Traefik
 (the only published ports, Let's Encrypt, `app.`/`api.` hosts); images come from the `Release`
 workflow (GHCR, `sha-<7>` tags) and `deploy/deploy.sh` rolls one side at a time. Traefik must be
 ≥ 3.6 - 3.5 cannot talk to Docker Engine 29.
 
-**Not built:** the advisory AI analysis (`DESIGN.md` §7). The MVP build-out follows `DESIGN.md`
-§5–§8.
+The MVP build-out follows `DESIGN.md` §5–§8.

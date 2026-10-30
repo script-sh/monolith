@@ -229,7 +229,8 @@ CREATE TABLE compiled_scripts (
 -- compiled row is simply inserted after the version row it points at.
 
 -- Advisory AI analysis (first-class feature, non-blocking) ------------------
--- [Phase 3 — NOT CREATED YET.] Nothing writes it until the advisory validator ships.
+-- Built: `ANALYSIS_SPEC.md`. Keyed by version_id (one per version), with content_key, attempts,
+-- summary and updated_at; the sketch below is the original intent.
 CREATE TABLE version_analyses (
     id         serial PRIMARY KEY,
     version_id uuid NOT NULL REFERENCES playbook_versions(id),

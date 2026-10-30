@@ -18,6 +18,7 @@ from src.app.domain.steps.payloads.modules import StepPayload
 if TYPE_CHECKING:
     from src.app.application.common.ports.script_explainer import ExplanationRequest
     from src.app.application.common.ports.step_generator import GenerationRequest
+    from src.app.application.common.ports.version_analyzer import AnalysisRequest
 
 _RULES = """\
 You write server setup playbooks for script.sh. A playbook is an ordered list of typed steps;
@@ -145,5 +146,71 @@ def explanation_schema() -> dict[str, Any]:
             "refusal": {"type": ["string", "null"]},
         },
         "required": ["summary", "steps", "cautions", "refusal"],
+        "additionalProperties": False,
+    }
+
+
+_ANALYSIS_RULES = """\
+You review a server playbook for intent before anyone runs it. A playbook is an ordered list of
+typed steps that script.sh compiles into a Bash script; the steps already passed shellcheck and an
+allowlist, so do not report style or syntax. Judge what the steps mean to do.
+
+Answer with one JSON object:
+{"verdict": "info"|"low"|"medium"|"high"|"critical", "risk_score": 0-100, "summary": str,
+ "findings": [{"step_index": int|null, "severity": ..., "category": "destructive"|"exfiltration"|
+ "obfuscation"|"privilege"|"persistence"|"network"|"other", "message": str}]}
+
+- Report what an owner should look at twice: deleting data or system paths, sending data off the
+  machine, running code fetched or decoded at run time, widening privileges or access (sudo, root
+  SSH, world-writable files, disabled firewalls), and anything that keeps running afterwards.
+- Ordinary setup - installing packages, writing config, creating users and directories - is info.
+- step_index is the 0-based index of the step; null for the playbook as a whole.
+- The summary is two sentences for the owner. Never invent behaviour a step does not have.
+
+Modules:
+"""
+
+
+@cache
+def analysis_system_prompt() -> str:
+    lines = [_ANALYSIS_RULES]
+    lines += [f"- {info.name.value}: {info.summary}" for info in CATALOG]
+    return "\n".join(lines)
+
+
+def analysis_user_prompt(request: AnalysisRequest) -> str:
+    indexed = [{"index": index, **step} for index, step in enumerate(request.steps)]
+    parts = [f"Target OS: {request.os_target}"]
+    if request.context:
+        parts += ["Context shared by every step:", json.dumps(request.context, sort_keys=True)]
+    parts += ["Steps:", json.dumps(indexed, indent=1)]
+    return "\n".join(parts)
+
+
+@cache
+def analysis_schema() -> dict[str, Any]:
+    severity = {"type": "string", "enum": ["info", "low", "medium", "high", "critical"]}
+    return {
+        "type": "object",
+        "properties": {
+            "verdict": severity,
+            "risk_score": {"type": "integer"},
+            "summary": {"type": "string"},
+            "findings": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "step_index": {"type": ["integer", "null"]},
+                        "severity": severity,
+                        "category": {"type": "string"},
+                        "message": {"type": "string"},
+                    },
+                    "required": ["step_index", "severity", "category", "message"],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        "required": ["verdict", "risk_score", "summary", "findings"],
         "additionalProperties": False,
     }

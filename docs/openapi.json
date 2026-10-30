@@ -25,6 +25,111 @@
         "title": "AccessTokenResponse",
         "type": "object"
       },
+      "AnalysisFindingResponse": {
+        "properties": {
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "severity": {
+            "title": "Severity",
+            "type": "string"
+          },
+          "step_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step Index"
+          }
+        },
+        "required": [
+          "step_index",
+          "severity",
+          "category",
+          "message"
+        ],
+        "title": "AnalysisFindingResponse",
+        "type": "object"
+      },
+      "AnalysisResponse": {
+        "description": "Advisory - nothing about publishing or pulling depends on it. `status` is `none` when this\nversion was never analysed and `unavailable` when no analyzer is configured; the result fields\nare filled only when it is `completed`. The verdict is never below the worst finding.",
+        "properties": {
+          "analyzer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analyzer"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/AnalysisFindingResponse"
+            },
+            "title": "Findings",
+            "type": "array"
+          },
+          "risk_score": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Risk Score"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verdict"
+          }
+        },
+        "required": [
+          "status",
+          "verdict",
+          "risk_score",
+          "summary",
+          "findings",
+          "analyzer"
+        ],
+        "title": "AnalysisResponse",
+        "type": "object"
+      },
       "ApiTokenListResponse": {
         "properties": {
           "items": {
@@ -4133,7 +4238,7 @@
         ]
       },
       "post": {
-        "description": "One transaction: a playbook with no versions never exists.",
+        "description": "One transaction: a playbook with no versions never exists. The new version's advisory\nanalysis is scheduled after the response (`ANALYSIS_SPEC.md`).",
         "operationId": "create_playbook_api_v1_playbooks_post",
         "requestBody": {
           "content": {
@@ -5376,7 +5481,7 @@
         ]
       },
       "post": {
-        "description": "Send the whole step array, never a delta. An array identical to the current version\nanswers 409 and mints nothing.",
+        "description": "Send the whole step array, never a delta. An array identical to the current version\nanswers 409 and mints nothing. The new version is analysed after the response.",
         "operationId": "mint_version_api_v1_playbooks__playbook_id__versions_post",
         "parameters": [
           {
@@ -6016,6 +6121,192 @@
           }
         ],
         "summary": "One version, addressed by its own id",
+        "tags": [
+          "playbooks"
+        ]
+      }
+    },
+    "/api/v1/versions/{version_id}/analysis": {
+      "get": {
+        "description": "Written after the version was published, by a model or the offline rules\n(`ANALYSIS_SPEC.md`). `pending` until then; advisory, never a gate.",
+        "operationId": "read_analysis_api_v1_versions__version_id__analysis_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired access token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such resource."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "The advisory safety review of this version",
+        "tags": [
+          "playbooks"
+        ]
+      },
+      "post": {
+        "description": "Only a `failed` or `skipped` review, or a version that has none; 409\n`analysis_not_retryable` otherwise. Answers `pending` and runs after the response.",
+        "operationId": "retry_analysis_api_v1_versions__version_id__analysis_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired access token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such resource."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "A field is already taken."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Run the safety review again",
         "tags": [
           "playbooks"
         ]
