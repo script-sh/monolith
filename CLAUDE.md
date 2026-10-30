@@ -209,6 +209,12 @@ version - produce, check with the whole gate, repair, at most three attempts. Th
 tests, `openai` for any OpenAI-compatible endpoint. The daily quota **fails closed** - the only
 throttle that does, because the endpoint costs money per call.
 
+Run history (`docs/RUN_HISTORY_SPEC.md`): a v5+ script posts its outcome to `POST
+/pull/{version_id}/runs` **only when run with `SCRIPTSH_REPORT=<api origin>`** - the reporting code is
+compiled into every script and dormant without it, so the served bytes stay identical for every
+caller. Reports go through `assert_can_pull`, are claims (30 per address per hour, 100 kept per
+version) and are listed to the owner by `GET /playbooks/{id}/runs`.
+
 Explaining a version (`docs/EXPLAIN_SPEC.md`): `POST /versions/{id}/explain`, owner-only and
 advisory, through the `ScriptExplainer` port with the same three providers. Never stored in the
 database; cached per version **and provider** for 30 days, so a repeat costs nothing and a new model

@@ -35,6 +35,7 @@ from src.app.application.playbooks.use_cases.read_playbooks import (
     ListPlaybooks,
     ListVersions,
 )
+from src.app.application.playbooks.use_cases.run_history import MAX_LISTED_RUNS, ListRuns
 from src.app.application.playbooks.use_cases.validate_steps import ValidateSteps
 from src.app.domain.playbooks.repositories.playbook_repository import PlaybookFilter
 from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
@@ -69,6 +70,8 @@ from src.app.presentation.api.v1.schemas.playbook_schemas import (
     PlaybookTagsRequest,
     PullsResponse,
     RenamePlaybookRequest,
+    RunListResponse,
+    RunResponse,
     StepRequest,
     StepResponse,
     ValidateRequest,
@@ -296,6 +299,37 @@ def _rule(rule: IpRuleDTO) -> IpRuleResponse:
         mode="allow" if rule.mode == IpRuleMode.ALLOW.value else "deny",
         cidr=rule.cidr,
         created_at=rule.created_at,
+    )
+
+
+@router.get("/{playbook_id}/runs", responses=OWNED, summary="What its runs reported back")
+async def list_runs(
+    playbook_id: UUID,
+    current_user: CurrentUser,
+    runs: FromDishka[ListRuns],
+    limit: Annotated[int, Query(ge=1, le=MAX_LISTED_RUNS)] = 20,
+) -> RunListResponse:
+    """Newest first, across every version. Each is what a script claimed about itself when run
+    with `SCRIPTSH_REPORT` set (`RUN_HISTORY_SPEC.md`): anyone who can pull a version can post
+    one, so it is a report, not proof."""
+    found = await runs.execute(UserId(current_user.id), PlaybookId(playbook_id), limit=limit)
+    return RunListResponse(
+        items=[
+            RunResponse(
+                id=run.id,
+                version_id=run.version_id.value,
+                version_number=run.version_number,
+                status=run.status.value,
+                step=run.step,
+                total=run.total,
+                exit_code=run.exit_code,
+                seconds=run.seconds,
+                os=run.os,
+                client_ip=run.client_ip,
+                reported_at=run.reported_at,
+            )
+            for run in found
+        ]
     )
 
 

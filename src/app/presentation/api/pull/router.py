@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Coroutine
 from typing import Any, Final
+from uuid import UUID
 
 from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, Request, Response
@@ -29,10 +30,17 @@ from src.app.application.playbooks.use_cases.pull_script import (
     ScriptNotCompiledError,
     ScriptRevokedError,
 )
+from src.app.application.playbooks.use_cases.run_history import RecordRun
 from src.app.core.config.settings import Settings
 from src.app.core.errors.base import NotFoundError, TooManyRequestsError
 from src.app.core.logging.logger import get_logger
 from src.app.domain.playbooks.errors.playbook_errors import VersionNotFoundError
+from src.app.domain.playbooks.value_objects.identifiers import VersionId
+from src.app.domain.playbooks.value_objects.run_report import (
+    InvalidRunReportError,
+    RunReport,
+    RunStatus,
+)
 from src.app.presentation.api.client_ip import resolve_client_ip
 
 logger = get_logger(__name__)
@@ -143,6 +151,52 @@ async def pull(
         return Response(status_code=304, headers=headers)
 
     return Response(content=pulled.script, media_type=_SCRIPT_TYPE, headers=headers)
+
+
+def _report_from(raw_id: str, request: Request, client_ip: str | None) -> RunReport | None:
+    """Parsed by hand for the same reason as the pull id: a typed parameter that fails to parse
+    answers JSON from the global handler. Anything malformed is one commented 400."""
+    query = request.query_params
+    try:
+        os = query.get("os") or None
+        return RunReport(
+            version_id=VersionId(UUID(raw_id)),
+            status=RunStatus(query.get("status", "")),
+            step=int(query.get("step", "")),
+            total=int(query.get("total", "")),
+            exit_code=int(query.get("exit", "")),
+            seconds=int(query.get("seconds", "")),
+            os=os,
+            client_ip=client_ip,
+        )
+    except ValueError, InvalidRunReportError:
+        return None
+
+
+@router.api_route("/pull/{raw_id}/runs", methods=_METHODS, include_in_schema=False)
+@inject
+async def report_run(
+    request: Request,
+    raw_id: str,
+    record: FromDishka[RecordRun],
+    settings: FromDishka[Settings],
+) -> Response:
+    """A compiled script posts its own outcome here when `SCRIPTSH_REPORT` is set
+    (`RUN_HISTORY_SPEC.md`). Its client discards the body, but the rule of this router holds
+    anyway: nothing here answers JSON."""
+    if request.method != "POST":
+        return _comment(405, "only POST is supported here.")
+    client_ip = resolve_client_ip(request, settings.platform.trusted_proxy_hops)
+    report = _report_from(raw_id, request, client_ip)
+    if report is None:
+        return _comment(400, "malformed run report.")
+    try:
+        await record.execute(report, bearer=_bearer(request))
+    except NotFoundError:
+        return _comment(404, "no script at this address.")
+    except TooManyRequestsError as throttled:
+        return _comment(429, f"too many reports; retry in {throttled.retry_after_seconds}s.")
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
 
 @router.api_route("/pull", methods=_METHODS, include_in_schema=False)

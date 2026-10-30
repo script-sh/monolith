@@ -20,6 +20,7 @@ from src.app.infrastructure.persistence.sqlalchemy.models.refresh_token_model im
 from src.app.infrastructure.persistence.sqlalchemy.models.retired_username_model import (
     RetiredUsernameModel,
 )
+from src.app.infrastructure.persistence.sqlalchemy.models.run_model import VersionRunModel
 from src.app.infrastructure.persistence.sqlalchemy.models.step_model import ModuleModel, StepModel
 from src.app.infrastructure.persistence.sqlalchemy.models.user_model import UserModel
 
@@ -37,4 +38,5 @@ __all__ = [
     "StepModel",
     "UserModel",
     "VersionPullStatsModel",
+    "VersionRunModel",
 ]
