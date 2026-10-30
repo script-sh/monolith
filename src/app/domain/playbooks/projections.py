@@ -53,3 +53,30 @@ class PullStats:
 class TagCount:
     tag: str
     count: int
+
+
+@dataclass(frozen=True, slots=True)
+class PlaybookPulls:
+    id: UUID
+    title: str
+    count: int
+
+
+@dataclass(frozen=True, slots=True)
+class RecentPlaybook:
+    id: UUID
+    title: str
+    updated_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class Overview:
+    """One owner's account at a glance. Deleted playbooks are not counted anywhere."""
+
+    playbooks: int
+    private: int
+    versions: int
+    tags: int
+    pulls: PullStats
+    most_pulled: tuple[PlaybookPulls, ...]
+    recently_updated: tuple[RecentPlaybook, ...]

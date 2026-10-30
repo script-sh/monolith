@@ -382,6 +382,13 @@ deleted — the filter chips.
 together must both hold, and `total` counts what matched, so pagination keeps working under a
 filter. An empty `q` is a `422`: omit the parameter instead.
 
+### Account overview `A`
+
+**`GET /api/v1/overview`** → `{playbooks, private, versions, tags, pulls: {count, last_pulled_at},
+most_pulled: [{id, title, count}], recently_updated: [{id, title, updated_at}]}`. Owner-scoped,
+deleted playbooks excluded everywhere; `tags` counts distinct tags; both lists hold at most five,
+and `most_pulled` only playbooks pulled at least once. For the top of the home page.
+
 ### Module catalog, dry run, required variables
 
 Specified in [`GROUNDWORK_SPEC.md`](./GROUNDWORK_SPEC.md).
