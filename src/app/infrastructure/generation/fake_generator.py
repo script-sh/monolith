@@ -90,7 +90,8 @@ class FakeStepGenerator(StepGenerator):
             # raw_shell, not command: ufw is not on the command module's allowlist.
             rules = "".join(f"ufw allow {port}/tcp\n" for port in ports)
             steps.append({"module": "raw_shell", "script": f"{rules}ufw --force enable\n"})
-            notes.append("Port 22 is not opened for you; add it if you connect over SSH.")
+            if "22" not in ports:
+                notes.append("Port 22 is not opened for you; add it if you connect over SSH.")
 
         if len(steps) == len(request.current_steps):
             notes.append("Nothing in the description matched what the offline generator knows.")

@@ -63,3 +63,14 @@ async def test_a_refinement_keeps_the_current_draft_first() -> None:
 
     assert answer.steps[0] == current[0]
     assert not any(step["module"] == "assert" for step in answer.steps)
+
+
+@pytest.mark.parametrize(("ports", "warned"), [("80 and 443", True), ("22 and 443", False)])
+async def test_the_ssh_warning_appears_only_when_port_22_was_not_asked_for(
+    ports: str, warned: bool
+) -> None:
+    answer = await FakeStepGenerator().generate(
+        GenerationRequest(description=f"ufw with ports {ports}", os_target="ubuntu")
+    )
+
+    assert any("Port 22" in note for note in answer.notes) is warned
