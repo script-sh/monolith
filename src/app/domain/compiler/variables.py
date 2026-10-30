@@ -107,14 +107,18 @@ def _read_by(script: str) -> set[str]:
     return read - assigned - PROVIDED_BY_THE_SYSTEM
 
 
-def required_variables(envs: Iterable[Mapping[str, str]], scripts: Iterable[str]) -> list[str]:
-    """`envs` are the version's and every step's `env`, `scripts` every `raw_shell` body."""
+def required_variables(
+    envs: Iterable[Mapping[str, str]],
+    scripts: Iterable[str],
+    templates: Iterable[str] = (),
+) -> list[str]:
+    """`envs` are the version's and every step's `env`, `scripts` every `raw_shell` body and
+    `templates` every `template` content, whose placeholders are as exact as an env value's."""
     environments = list(envs)
     placeholders = {
         name
-        for env in environments
-        for value in env.values()
-        for name in _PLACEHOLDER.findall(value)
+        for text in [*(value for env in environments for value in env.values()), *templates]
+        for name in _PLACEHOLDER.findall(text)
     }
     exported = {key for env in environments for key in env}
     from_scripts = {name for script in scripts for name in _read_by(script)} - exported

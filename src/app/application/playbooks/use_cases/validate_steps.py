@@ -13,7 +13,7 @@ from src.app.application.playbooks.services.step_assembly import assemble_steps,
 from src.app.domain.compiler.variables import required_variables
 from src.app.domain.playbooks.errors.gate_errors import GateFailedError
 from src.app.domain.steps.payloads.context import StepContext
-from src.app.domain.steps.payloads.modules import RawShellPayload
+from src.app.domain.steps.payloads.modules import RawShellPayload, TemplatePayload
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -65,9 +65,10 @@ class ValidateSteps:
 
         envs = [version_context.env or {}, *(step.context.env or {} for step in version_steps)]
         scripts = [payload.script for payload in payloads if isinstance(payload, RawShellPayload)]
+        templates = [p.content for p in payloads if isinstance(p, TemplatePayload)]
         return ValidationDTO(
             ok=True,
             findings=(),
             script=script,
-            required_variables=tuple(required_variables(envs, scripts)),
+            required_variables=tuple(required_variables(envs, scripts, templates)),
         )

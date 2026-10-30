@@ -25,6 +25,83 @@
         "title": "AccessTokenResponse",
         "type": "object"
       },
+      "AssertPayload": {
+        "additionalProperties": false,
+        "description": "Preconditions that stop the run with a named reason (`MODULES_SPEC.md` N1). The lists are\nsets, stored sorted, for the same one-spelling reason as `user.groups`.",
+        "properties": {
+          "arch": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 8,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Arch"
+          },
+          "commands": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 32,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commands"
+          },
+          "min_free_mb": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 10000000.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Free Mb"
+          },
+          "min_memory_mb": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 10000000.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Memory Mb"
+          },
+          "module": {
+            "const": "assert",
+            "title": "Module",
+            "type": "string"
+          },
+          "path": {
+            "default": "/",
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "module"
+        ],
+        "title": "AssertPayload",
+        "type": "object"
+      },
       "CommandPayload": {
         "additionalProperties": false,
         "properties": {
@@ -48,6 +125,55 @@
           "argv"
         ],
         "title": "CommandPayload",
+        "type": "object"
+      },
+      "CronPayload": {
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Command",
+            "type": "string"
+          },
+          "module": {
+            "const": "cron",
+            "title": "Module",
+            "type": "string"
+          },
+          "name": {
+            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+            "title": "Name",
+            "type": "string"
+          },
+          "schedule": {
+            "title": "Schedule",
+            "type": "string"
+          },
+          "state": {
+            "default": "present",
+            "enum": [
+              "present",
+              "absent"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "user": {
+            "default": "root",
+            "maxLength": 32,
+            "pattern": "^[a-z_][a-z0-9_-]{0,31}\\$?$",
+            "title": "User",
+            "type": "string"
+          }
+        },
+        "required": [
+          "module",
+          "name",
+          "schedule",
+          "command"
+        ],
+        "title": "CronPayload",
         "type": "object"
       },
       "DeactivateRequest": {
@@ -353,6 +479,42 @@
           "message"
         ],
         "title": "FindingResponse",
+        "type": "object"
+      },
+      "GroupPayload": {
+        "additionalProperties": false,
+        "properties": {
+          "module": {
+            "const": "group",
+            "title": "Module",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 32,
+            "pattern": "^[a-z_][a-z0-9_-]{0,31}\\$?$",
+            "title": "Name",
+            "type": "string"
+          },
+          "state": {
+            "default": "present",
+            "enum": [
+              "present",
+              "absent"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "system": {
+            "default": false,
+            "title": "System",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "module",
+          "name"
+        ],
+        "title": "GroupPayload",
         "type": "object"
       },
       "IpRuleListResponse": {
@@ -1287,15 +1449,19 @@
       "StepPayload": {
         "discriminator": {
           "mapping": {
+            "assert": "#/components/schemas/AssertPayload",
             "command": "#/components/schemas/CommandPayload",
+            "cron": "#/components/schemas/CronPayload",
             "directory": "#/components/schemas/DirectoryPayload",
             "download": "#/components/schemas/DownloadPayload",
             "file": "#/components/schemas/FilePayload",
+            "group": "#/components/schemas/GroupPayload",
             "line_in_file": "#/components/schemas/LineInFilePayload",
             "package": "#/components/schemas/PackagePayload",
             "raw_shell": "#/components/schemas/RawShellPayload",
             "service": "#/components/schemas/ServicePayload",
             "sysctl": "#/components/schemas/SysctlPayload",
+            "template": "#/components/schemas/TemplatePayload",
             "user": "#/components/schemas/UserPayload"
           },
           "propertyName": "module"
@@ -1330,6 +1496,18 @@
           },
           {
             "$ref": "#/components/schemas/SysctlPayload"
+          },
+          {
+            "$ref": "#/components/schemas/GroupPayload"
+          },
+          {
+            "$ref": "#/components/schemas/AssertPayload"
+          },
+          {
+            "$ref": "#/components/schemas/CronPayload"
+          },
+          {
+            "$ref": "#/components/schemas/TemplatePayload"
           }
         ]
       },
@@ -1447,6 +1625,52 @@
           "items"
         ],
         "title": "TagListResponse",
+        "type": "object"
+      },
+      "TemplatePayload": {
+        "additionalProperties": false,
+        "description": "Like `file`, except that every `${NAME}` is expanded on the target from its environment,\nand nothing else is (N8). An unset one stops the run (N9).",
+        "properties": {
+          "content": {
+            "default": "",
+            "maxLength": 65536,
+            "title": "Content",
+            "type": "string"
+          },
+          "mode": {
+            "default": "0644",
+            "pattern": "^[0-7]{3,4}$",
+            "title": "Mode",
+            "type": "string"
+          },
+          "module": {
+            "const": "template",
+            "title": "Module",
+            "type": "string"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "pattern": "^[a-z_][a-z0-9_-]{0,31}\\$?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "module",
+          "path"
+        ],
+        "title": "TemplatePayload",
         "type": "object"
       },
       "TokenSubmission": {

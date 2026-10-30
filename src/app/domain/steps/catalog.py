@@ -10,15 +10,19 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
 from src.app.domain.steps.payloads.modules import (
+    AssertPayload,
     CommandPayload,
+    CronPayload,
     DirectoryPayload,
     DownloadPayload,
     FilePayload,
+    GroupPayload,
     LineInFilePayload,
     PackagePayload,
     RawShellPayload,
     ServicePayload,
     SysctlPayload,
+    TemplatePayload,
     UserPayload,
 )
 from src.app.domain.steps.value_objects.module_name import ModuleName
@@ -36,6 +40,13 @@ class ModuleInfo:
 
 
 CATALOG: Final[tuple[ModuleInfo, ...]] = (
+    ModuleInfo(
+        ModuleName.ASSERT,
+        AssertPayload,
+        "Stop the run early, with a named reason, unless the machine has the expected "
+        "architecture, commands, free disk space or memory. Put it first.",
+        {"module": "assert", "arch": ["x86_64"], "min_free_mb": 1024},
+    ),
     ModuleInfo(
         ModuleName.PACKAGE,
         PackagePayload,
@@ -56,6 +67,13 @@ CATALOG: Final[tuple[ModuleInfo, ...]] = (
         {"module": "file", "path": "/etc/app/app.ini", "content": "port = 8080\n"},
     ),
     ModuleInfo(
+        ModuleName.TEMPLATE,
+        TemplatePayload,
+        "Write a file like `file`, but expand every ${NAME} on the target from its environment. "
+        "Nothing else expands; an unset ${NAME} stops the run.",
+        {"module": "template", "path": "/etc/app/.env", "content": "DB_PASSWORD=${DB_PASSWORD}\n"},
+    ),
+    ModuleInfo(
         ModuleName.LINE_IN_FILE,
         LineInFilePayload,
         "Ensure one exact line is present in, or absent from, a file.",
@@ -72,6 +90,24 @@ CATALOG: Final[tuple[ModuleInfo, ...]] = (
         UserPayload,
         "Ensure a user account exists and belongs to groups; absent removes it but keeps its home.",
         {"module": "user", "name": "deploy", "shell": "/bin/bash", "groups": ["docker"]},
+    ),
+    ModuleInfo(
+        ModuleName.GROUP,
+        GroupPayload,
+        "Ensure a group exists or is removed.",
+        {"module": "group", "name": "deploy"},
+    ),
+    ModuleInfo(
+        ModuleName.CRON,
+        CronPayload,
+        "Schedule a command with cron. On Ubuntu/Debian install the `cron` package first; Alpine "
+        "has crond built in. `%` is escaped for you.",
+        {
+            "module": "cron",
+            "name": "backup",
+            "schedule": "@daily",
+            "command": "/usr/local/bin/backup",
+        },
     ),
     ModuleInfo(
         ModuleName.DOWNLOAD,

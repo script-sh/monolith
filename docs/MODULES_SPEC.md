@@ -90,3 +90,42 @@ needs its own per-OS design), group creation, firewall rules, `git` checkouts.
   for multi-line content inside quotes that indentation would have been written into the file.
 - **The download fixture moved to Alpine's CDN** after a general web host rate-limited the suite.
 - Mutation-checked: twelve mutations, four of them on real containers, all caught.
+
+---
+
+# Part 2 — `group`, `assert`, `cron`, `template`
+
+**Written:** 2026-10-30, after Part 1 merged. Same rules: guard-before-act in `if` form, author
+text through `literal()`, every module executed twice on Ubuntu, Debian and Alpine.
+
+| Module | Payload | Present / effect |
+|---|---|---|
+| `group` | `name`, `state`, `system=false` | `groupadd`/`groupdel` on apt targets, `addgroup`/`delgroup` on Alpine; existence read from `/etc/group` |
+| `assert` | `arch?`, `commands?`, `min_free_mb?` + `path="/"`, `min_memory_mb?` | stops the run with a named reason when the machine is not what the playbook expects |
+| `cron` | `name`, `schedule`, `command`, `user="root"`, `state` | `/etc/cron.d/script-sh-<name>` on apt targets; a marked line in `/etc/crontabs/<user>` on Alpine |
+| `template` | `path`, `content`, `mode="0644"`, `owner?` | like `file`, but every `${NAME}` is expanded **on the target** from its environment |
+
+| # | Decision | Reason |
+|---|---|---|
+| **N1** | `assert` needs at least one check, and each failure names what it found and what it wanted | "assertion failed" on somebody's server is not a diagnosis |
+| **N2** | `assert` goes first by convention, but the compiler does not reorder it | Steps are an ordered IR; moving one would change what the version means |
+| **N3** | `cron` names are `[a-z0-9][a-z0-9-]{0,63}` | cron ignores `/etc/cron.d` files whose names contain a dot, and the name is also the Alpine marker |
+| **N4** | `@hourly`… shortcuts are expanded to five fields; `@reboot` is refused | BusyBox `crond` does not reliably support the shortcuts, and has no `@reboot` at all |
+| **N5** | `%` in a cron command is escaped | cron turns an unescaped `%` into a newline and feeds the rest to stdin — the classic `date +%F` bug |
+| **N6** | The Alpine marker is matched as the exact **end** of a line, inside `awk` | A substring match would let `web` remove `web-2`'s entry; a `grep -q` would race under pipefail (Part 1) |
+| **N7** | `cron` does not install a cron daemon | Debian and Ubuntu minimal images have none; `package: cron` is a separate step, and the catalog says so |
+| **N8** | `template` expands `${NAME}` and nothing else: `$NAME`, `$(…)` and backticks stay literal | One expansion form, the documented secrets placeholder. An nginx `$host` in a template is written as `$host` |
+| **N9** | An unset `${NAME}` in a template stops the run under `set -u` | Writing an empty secret into a config file is worse than not writing it |
+| **N10** | Template placeholders count as **required variables**, exactly | They are the same placeholders env values use |
+
+## Part 2 — as built
+
+- Every Part 2 body passes the real gate on all three targets (54 combinations with Part 1) and
+  runs twice on real images: groups created and removed; an assertion that passes is silent, a
+  failing one names what it found and stops the steps after it; cron files carry `\%`; an Alpine
+  entry is replaced rather than duplicated and its `web-2` neighbour survives the removal of `web`;
+  a template writes a secret containing quotes and `$` exactly, keeps `$host`, `$(y)` and
+  backticks literal, and refuses to run with the placeholder unset.
+- The images ship `/etc/cron.d/e2scrub_all`, which is why the leftover-file check looks only at
+  `script-sh-*`.
+- Seven mutations, three of them on real containers, all caught.

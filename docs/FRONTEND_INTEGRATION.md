@@ -230,8 +230,9 @@ per-step `context`:
   ] }
 ```
 
-Ten modules exist: `package`, `directory`, `command`, `raw_shell`, and the library added on
-2026-10-30 — `file`, `line_in_file`, `service`, `user`, `download`, `sysctl`. Shapes and examples
+Fourteen modules exist: `package`, `directory`, `command`, `raw_shell`, and the library added on
+2026-10-30 — `file`, `line_in_file`, `service`, `user`, `download`, `sysctl`, then `group`,
+`assert`, `cron`, `template`. `GET /api/v1/modules` lists them with schemas and examples. Shapes and examples
 are in `DESIGN.md` §4, the decisions behind them in [`MODULES_SPEC.md`](./MODULES_SPEC.md). Every
 payload and every context object **forbids unknown keys** — a stray field is a `422`, not a
 silent drop.
@@ -247,6 +248,11 @@ What an editor has to say about the library, because the schema cannot:
   image has neither `curl` nor `wget`; the step then fails with a message saying so — worth a
   hint when the target is not Alpine.
 - **`sysctl` needs the `sysctl` binary** (`procps` on Debian/Ubuntu, built into Alpine).
+- **`template` expands `${NAME}` on the target and nothing else**; its placeholders appear in
+  `required_variables`. `file` is the literal one — offer both, and say which is which.
+- **`cron` needs a cron daemon on Ubuntu/Debian** (`package: cron`); Alpine has `crond`. `%` is
+  escaped for the author; `@reboot` is refused.
+- **`assert` stops the run** with a named reason; it belongs first.
 
 **`run_as` is storable and not compilable.** The field is in the context schema and
 `DESIGN.md` §3 documents its pattern, but the gate refuses it in either context layer with
