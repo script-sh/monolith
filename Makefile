@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install run test test-shell lint format typecheck openapi openapi-check check migrate revision up down secrets analyze purge prune prune-pulls
+.PHONY: help install run test test-shell lint format typecheck openapi openapi-check check migrate revision up down secrets analyze purge prune prune-pulls prune-activity
 
 SECRETS_DIR := secrets
 SECRET_FILES := postgres_password postgres_app_password redis_password jwt_secret_key smtp_password
@@ -72,6 +72,9 @@ prune: ## Remove refresh tokens that expired long ago
 
 prune-pulls: ## Remove pull audit events older than 90 days
 	docker compose run --rm jobs prune-pulls
+
+prune-activity: ## Remove workspace activity older than a year
+	docker compose run --rm jobs prune-activity
 
 up: secrets ## Start the Docker Compose stack
 	docker compose up -d --build

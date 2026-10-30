@@ -5,7 +5,12 @@ from typing import TYPE_CHECKING
 from src.app.application.common.policies.access_policy import Permission, assert_can
 from src.app.application.playbooks.dto.playbook_dto import PlaybookInsightDTO, PullsDTO
 from src.app.application.playbooks.mappers.playbook_dto_mapper import playbook_detail
-from src.app.application.playbooks.services.step_assembly import assemble_steps, parse_os_target
+from src.app.application.playbooks.services.step_assembly import (
+    assemble_steps,
+    indexed_documents,
+    parse_os_target,
+)
+from src.app.application.playbooks.services.version_holds import refuse_violations
 from src.app.domain.playbooks.entities.playbook import Playbook
 from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
 from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
@@ -23,6 +28,7 @@ if TYPE_CHECKING:
     )
     from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRepository
     from src.app.domain.steps.repositories.step_repository import StepRepository
+    from src.app.domain.workspaces.policy import WorkspacePolicyRepository
 
 
 class CreatePlaybook:
@@ -39,12 +45,14 @@ class CreatePlaybook:
         compiled: CompiledScriptRepository,
         gate: PublishGate,
         unit_of_work: UnitOfWork,
+        policies: WorkspacePolicyRepository,
     ) -> None:
         self._playbooks = playbooks
         self._steps = steps
         self._compiled = compiled
         self._gate = gate
         self._unit_of_work = unit_of_work
+        self._policies = policies
 
     async def execute(self, actor: Principal, command: NewPlaybookCommand) -> PlaybookDetailDTO:
         workspace_id = command.workspace_id or actor.personal_workspace_id
@@ -53,6 +61,9 @@ class CreatePlaybook:
         os_target = parse_os_target(command.os_target)
         context = command.context or StepContext()
         canonical, version_steps = assemble_steps(command.steps)
+        refuse_violations(
+            await self._policies.get(workspace_id), indexed_documents(canonical, version_steps)
+        )
 
         # Both ids are generated here and nowhere else - not in the entity factories, not in
         # the repository, not by the database. The playbook row is written first pointing at

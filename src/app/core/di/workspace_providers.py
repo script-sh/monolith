@@ -16,6 +16,14 @@ from src.app.application.workspaces.machine_tokens import (
     RevokeMachineToken,
 )
 from src.app.application.workspaces.mailer import InvitationMailer
+from src.app.application.workspaces.policies import (
+    AddWorkspaceIpRule,
+    GetPolicy,
+    ListActivity,
+    ListWorkspaceIpRules,
+    RemoveWorkspaceIpRule,
+    UpdatePolicy,
+)
 from src.app.application.workspaces.use_cases import (
     AcceptInvitation,
     ChangeRole,
@@ -38,10 +46,13 @@ from src.app.domain.playbooks.repositories.compiled_script_repository import (
     CompiledScriptRepository,
 )
 from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRepository
+from src.app.domain.playbooks.repositories.version_policy_repository import VersionPolicyRepository
 from src.app.domain.playbooks.repositories.version_repository import VersionRepository
 from src.app.domain.users.repositories.api_token_repository import ApiTokenRepository
 from src.app.domain.users.repositories.user_repository import UserRepository
+from src.app.domain.workspaces.activity import ActivityLog
 from src.app.domain.workspaces.machine_tokens import MachineTokenRepository
+from src.app.domain.workspaces.policy import WorkspacePolicyRepository
 from src.app.domain.workspaces.repositories import InvitationRepository, WorkspaceRepository
 from src.app.infrastructure.persistence.sqlalchemy.repositories.machine_token_repository import (
     SqlAlchemyMachineTokenRepository,
@@ -86,8 +97,9 @@ class WorkspaceProvider(Provider):
         tokens: MachineTokenRepository,
         playbooks: PlaybookRepository,
         unit_of_work: UnitOfWork,
+        activity: ActivityLog,
     ) -> CreateMachineToken:
-        return CreateMachineToken(tokens, playbooks, unit_of_work)
+        return CreateMachineToken(tokens, playbooks, unit_of_work, activity)
 
     @provide
     def list_machine_tokens(self, tokens: MachineTokenRepository) -> ListMachineTokens:
@@ -95,9 +107,9 @@ class WorkspaceProvider(Provider):
 
     @provide
     def revoke_machine_token(
-        self, tokens: MachineTokenRepository, unit_of_work: UnitOfWork
+        self, tokens: MachineTokenRepository, unit_of_work: UnitOfWork, activity: ActivityLog
     ) -> RevokeMachineToken:
-        return RevokeMachineToken(tokens, unit_of_work)
+        return RevokeMachineToken(tokens, unit_of_work, activity)
 
     @provide
     def load_principal(self, workspaces: WorkspaceRepository) -> LoadPrincipal:
@@ -119,35 +131,37 @@ class WorkspaceProvider(Provider):
 
     @provide
     def rename_workspace(
-        self, workspaces: WorkspaceRepository, unit_of_work: UnitOfWork
+        self, workspaces: WorkspaceRepository, unit_of_work: UnitOfWork, activity: ActivityLog
     ) -> RenameWorkspace:
-        return RenameWorkspace(workspaces, unit_of_work)
+        return RenameWorkspace(workspaces, unit_of_work, activity)
 
     @provide
     def delete_workspace(
-        self, workspaces: WorkspaceRepository, unit_of_work: UnitOfWork
+        self, workspaces: WorkspaceRepository, unit_of_work: UnitOfWork, activity: ActivityLog
     ) -> DeleteWorkspace:
-        return DeleteWorkspace(workspaces, unit_of_work)
+        return DeleteWorkspace(workspaces, unit_of_work, activity)
 
     @provide
     def restore_workspace(
-        self, workspaces: WorkspaceRepository, unit_of_work: UnitOfWork
+        self, workspaces: WorkspaceRepository, unit_of_work: UnitOfWork, activity: ActivityLog
     ) -> RestoreWorkspace:
-        return RestoreWorkspace(workspaces, unit_of_work)
+        return RestoreWorkspace(workspaces, unit_of_work, activity)
 
     @provide
     def list_members(self, workspaces: WorkspaceRepository) -> ListMembers:
         return ListMembers(workspaces)
 
     @provide
-    def change_role(self, workspaces: WorkspaceRepository, unit_of_work: UnitOfWork) -> ChangeRole:
-        return ChangeRole(workspaces, unit_of_work)
+    def change_role(
+        self, workspaces: WorkspaceRepository, unit_of_work: UnitOfWork, activity: ActivityLog
+    ) -> ChangeRole:
+        return ChangeRole(workspaces, unit_of_work, activity)
 
     @provide
     def remove_member(
-        self, workspaces: WorkspaceRepository, unit_of_work: UnitOfWork
+        self, workspaces: WorkspaceRepository, unit_of_work: UnitOfWork, activity: ActivityLog
     ) -> RemoveMember:
-        return RemoveMember(workspaces, unit_of_work)
+        return RemoveMember(workspaces, unit_of_work, activity)
 
     @provide
     def list_invitations(self, invitations: InvitationRepository) -> ListInvitations:
@@ -162,14 +176,15 @@ class WorkspaceProvider(Provider):
         limiter: RateLimiter,
         mailer: InvitationMailer,
         unit_of_work: UnitOfWork,
+        activity: ActivityLog,
     ) -> InviteMember:
-        return InviteMember(workspaces, invitations, users, limiter, mailer, unit_of_work)
+        return InviteMember(workspaces, invitations, users, limiter, mailer, unit_of_work, activity)
 
     @provide
     def revoke_invitation(
-        self, invitations: InvitationRepository, unit_of_work: UnitOfWork
+        self, invitations: InvitationRepository, unit_of_work: UnitOfWork, activity: ActivityLog
     ) -> RevokeInvitation:
-        return RevokeInvitation(invitations, unit_of_work)
+        return RevokeInvitation(invitations, unit_of_work, activity)
 
     @provide
     def inspect_invitation(self, invitations: InvitationRepository) -> InspectInvitation:
@@ -182,8 +197,9 @@ class WorkspaceProvider(Provider):
         invitations: InvitationRepository,
         users: UserRepository,
         unit_of_work: UnitOfWork,
+        activity: ActivityLog,
     ) -> AcceptInvitation:
-        return AcceptInvitation(workspaces, invitations, users, unit_of_work)
+        return AcceptInvitation(workspaces, invitations, users, unit_of_work, activity)
 
     @provide
     def move_playbook(
@@ -194,5 +210,48 @@ class WorkspaceProvider(Provider):
         insights: PlaybookInsights,
         machine_tokens: MachineTokenRepository,
         unit_of_work: UnitOfWork,
+        policies: WorkspacePolicyRepository,
+        version_policy: VersionPolicyRepository,
+        activity: ActivityLog,
     ) -> MovePlaybook:
-        return MovePlaybook(playbooks, versions, compiled, insights, machine_tokens, unit_of_work)
+        return MovePlaybook(
+            playbooks,
+            versions,
+            compiled,
+            insights,
+            machine_tokens,
+            unit_of_work,
+            policies,
+            version_policy,
+            activity,
+        )
+
+    @provide
+    def get_policy(self, policies: WorkspacePolicyRepository) -> GetPolicy:
+        return GetPolicy(policies)
+
+    @provide
+    def update_policy(
+        self, policies: WorkspacePolicyRepository, unit_of_work: UnitOfWork, activity: ActivityLog
+    ) -> UpdatePolicy:
+        return UpdatePolicy(policies, unit_of_work, activity)
+
+    @provide
+    def list_workspace_ip_rules(self, policies: WorkspacePolicyRepository) -> ListWorkspaceIpRules:
+        return ListWorkspaceIpRules(policies)
+
+    @provide
+    def add_workspace_ip_rule(
+        self, policies: WorkspacePolicyRepository, unit_of_work: UnitOfWork, activity: ActivityLog
+    ) -> AddWorkspaceIpRule:
+        return AddWorkspaceIpRule(policies, unit_of_work, activity)
+
+    @provide
+    def remove_workspace_ip_rule(
+        self, policies: WorkspacePolicyRepository, unit_of_work: UnitOfWork, activity: ActivityLog
+    ) -> RemoveWorkspaceIpRule:
+        return RemoveWorkspaceIpRule(policies, unit_of_work, activity)
+
+    @provide
+    def list_activity(self, activity: ActivityLog) -> ListActivity:
+        return ListActivity(activity)

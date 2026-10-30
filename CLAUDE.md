@@ -234,7 +234,7 @@ schedule it as a **background task after the response**; `python -m src.app.jobs
 sweeps what a restart dropped. One `version_analyses` row per version, claimed with `FOR UPDATE SKIP
 LOCKED`; identical content (`content_key`) shares one judgement per analyzer; the verdict is never
 below the worst finding; its own allowance (50/day) **fails closed** to `skipped`. Nothing in publish
-or pull reads it.
+reads it; `/pull` reads it only when a workspace turns on its analysis gate (`POLICIES_SPEC.md`).
 
 Deploy (`docs/DEPLOY_SPEC.md`): `deploy/compose.prod.yml` overlays the base file with Traefik
 (the only published ports, Let's Encrypt, `app.`/`api.` hosts); images come from the `Release`
@@ -251,5 +251,13 @@ playbooks or a chosen list, optional expiry; they open `/pull` and run reports o
 pull writes a `pull_events` row (90 days, `prune-pulls` job) keyed by the identity that granted it;
 an anonymous pull or report of a **public** playbook stores only its /24 or /48.
 `GET /playbooks/{id}/machines` groups pulls and reports per identity.
+
+Policies (`docs/POLICIES_SPEC.md`): a workspace has **IP rules** evaluated with every playbook's
+own (any deny wins), a **denylist** of modules, installed packages and `command` programs (refused at
+publish and on a move with `422 policy_violation`, held at pull with `403`), and an **analysis gate**
+that holds a version whose completed review is at or above `high`/`critical` until an admin releases
+it. A version's link can **expire** or be **counted** (`max_pulls`, spent atomically, fails closed);
+both only tighten and answer `410`. Every admin change lands in `workspace_events` in the same
+transaction (a year, `prune-activity`).
 
 The MVP build-out follows `DESIGN.md` §5–§8.

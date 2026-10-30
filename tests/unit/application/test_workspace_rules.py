@@ -39,6 +39,7 @@ from tests.unit.application.fakes import FakeRateLimiter, FakeUnitOfWork, FakeUs
 from tests.unit.application.workspace_fakes import (
     FakeInvitationRepository,
     FakeWorkspaceRepository,
+    RecordingActivityLog,
 )
 
 if TYPE_CHECKING:
@@ -56,6 +57,7 @@ class _World:
         self.limiter = FakeRateLimiter()
         self.sender = RecordingEmailSender()
         self.unit_of_work = FakeUnitOfWork()
+        self.activity = RecordingActivityLog()
 
     async def user(self, handle: str, *, verified: bool = True) -> UserId:
         user = await self.users.add(
@@ -94,10 +96,13 @@ class _World:
             self.limiter,
             InvitationMailer(self.sender, EmailSettings(_env_file=None)),  # type: ignore[arg-type]
             self.unit_of_work,
+            self.activity,
         )
 
     def accept(self) -> AcceptInvitation:
-        return AcceptInvitation(self.workspaces, self.invitations, self.users, self.unit_of_work)
+        return AcceptInvitation(
+            self.workspaces, self.invitations, self.users, self.unit_of_work, self.activity
+        )
 
     def last_token(self) -> str:
         found = re.search(r"invite\?token=(\S+)", self.sender.sent[-1][1])
@@ -116,9 +121,13 @@ async def test_the_last_owner_can_neither_step_down_nor_leave(world: _World) -> 
     actor = await world.actor(owner)
 
     with pytest.raises(LastOwnerError):
-        await ChangeRole(world.workspaces, world.unit_of_work).execute(actor, team, owner, "admin")
+        await ChangeRole(world.workspaces, world.unit_of_work, world.activity).execute(
+            actor, team, owner, "admin"
+        )
     with pytest.raises(LastOwnerError):
-        await RemoveMember(world.workspaces, world.unit_of_work).execute(actor, team, owner)
+        await RemoveMember(world.workspaces, world.unit_of_work, world.activity).execute(
+            actor, team, owner
+        )
 
     assert await world.workspaces.role_of(team, owner) is Role.OWNER
 
@@ -127,7 +136,7 @@ async def test_with_a_second_owner_the_first_may_step_down(world: _World) -> Non
     owner, heir = await world.user("owner"), await world.user("heir")
     team = await world.organization(owner)
     await world.join(team, heir, Role.ADMIN)
-    change = ChangeRole(world.workspaces, world.unit_of_work)
+    change = ChangeRole(world.workspaces, world.unit_of_work, world.activity)
 
     await change.execute(await world.actor(owner), team, heir, "owner")
     await change.execute(await world.actor(owner), team, owner, "viewer")
@@ -159,7 +168,7 @@ async def test_an_admin_acts_only_below_their_own_rank(
     target = owner if target_role is Role.OWNER else other
 
     with pytest.raises(ForbiddenError):
-        await ChangeRole(world.workspaces, world.unit_of_work).execute(
+        await ChangeRole(world.workspaces, world.unit_of_work, world.activity).execute(
             await world.actor(admin), team, target, new_role.value
         )
     assert await world.workspaces.role_of(team, target) is target_role
@@ -175,10 +184,10 @@ async def test_an_admin_manages_editors_and_viewers(world: _World) -> None:
     await world.join(team, admin, Role.ADMIN)
     await world.join(team, editor, Role.EDITOR)
 
-    await ChangeRole(world.workspaces, world.unit_of_work).execute(
+    await ChangeRole(world.workspaces, world.unit_of_work, world.activity).execute(
         await world.actor(admin), team, editor, "viewer"
     )
-    await RemoveMember(world.workspaces, world.unit_of_work).execute(
+    await RemoveMember(world.workspaces, world.unit_of_work, world.activity).execute(
         await world.actor(admin), team, editor
     )
 
@@ -191,7 +200,7 @@ async def test_nobody_raises_their_own_role(world: _World) -> None:
     await world.join(team, admin, Role.ADMIN)
 
     with pytest.raises(ForbiddenError):
-        await ChangeRole(world.workspaces, world.unit_of_work).execute(
+        await ChangeRole(world.workspaces, world.unit_of_work, world.activity).execute(
             await world.actor(admin), team, admin, "owner"
         )
 
@@ -264,7 +273,7 @@ async def test_a_revoked_link_is_dead(world: _World) -> None:
     sent = await world.invite().execute(
         await world.actor(owner), team, "guest@example.com", "viewer"
     )
-    await RevokeInvitation(world.invitations, world.unit_of_work).execute(
+    await RevokeInvitation(world.invitations, world.unit_of_work, world.activity).execute(
         await world.actor(owner), team, sent.id
     )
 
@@ -321,6 +330,6 @@ async def test_a_personal_workspace_cannot_be_shared_or_renamed(world: _World) -
             actor, actor.personal_workspace_id, "guest@example.com", "viewer"
         )
     with pytest.raises(PersonalWorkspaceError):
-        await RenameWorkspace(world.workspaces, world.unit_of_work).execute(
+        await RenameWorkspace(world.workspaces, world.unit_of_work, world.activity).execute(
             actor, actor.personal_workspace_id, "Mine"
         )

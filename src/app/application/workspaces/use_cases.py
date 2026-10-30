@@ -26,6 +26,7 @@ from src.app.application.workspaces.dto import (
 from src.app.core.errors.base import ForbiddenError, TooManyRequestsError
 from src.app.core.logging.logger import get_logger
 from src.app.domain.users.value_objects.email import Email
+from src.app.domain.workspaces.activity import Action
 from src.app.domain.workspaces.entities import (
     INVITATIONS_PER_HOUR,
     MAX_MEMBERS,
@@ -57,6 +58,7 @@ if TYPE_CHECKING:
     from src.app.application.workspaces.mailer import InvitationMailer
     from src.app.domain.users.repositories.user_repository import UserRepository
     from src.app.domain.users.value_objects.user_id import UserId
+    from src.app.domain.workspaces.activity import ActivityLog
     from src.app.domain.workspaces.repositories import (
         InvitationRepository,
         WorkspaceRepository,
@@ -110,6 +112,17 @@ async def _organization(
     if found.is_personal:
         raise PersonalWorkspaceError
     return found
+
+
+async def _log(
+    activity: ActivityLog,
+    workspace_id: WorkspaceId,
+    actor: Principal,
+    action: Action,
+    **details: object,
+) -> None:
+    """Into the action's own transaction (POLICIES_SPEC P11)."""
+    await activity.record(workspace_id, actor.user_id, action, dict(details), datetime.now(UTC))
 
 
 class LoadPrincipal:
@@ -176,15 +189,22 @@ class CreateOrganization:
 
 
 class RenameWorkspace:
-    def __init__(self, workspaces: WorkspaceRepository, unit_of_work: UnitOfWork) -> None:
+    def __init__(
+        self,
+        workspaces: WorkspaceRepository,
+        unit_of_work: UnitOfWork,
+        activity: ActivityLog,
+    ) -> None:
         self._workspaces = workspaces
         self._unit_of_work = unit_of_work
+        self._activity = activity
 
     async def execute(self, actor: Principal, workspace_id: WorkspaceId, name: str) -> WorkspaceDTO:
         assert_can(actor, workspace_id, Permission.MANAGE)
         workspace = await _organization(self._workspaces, workspace_id, lock=False)
         parsed = WorkspaceName.parse(name)
         await self._workspaces.set_name(workspace_id, parsed.value)
+        await _log(self._activity, workspace_id, actor, Action.WORKSPACE_RENAMED, name=parsed.value)
         await self._unit_of_work.commit()
         role = actor.role_in(workspace_id)
         assert role is not None
@@ -205,23 +225,36 @@ class DeleteWorkspace:
     """Soft: every pull from it answers 410 at once, and an owner may restore it within the
     window before the purge takes it for good (K14)."""
 
-    def __init__(self, workspaces: WorkspaceRepository, unit_of_work: UnitOfWork) -> None:
+    def __init__(
+        self,
+        workspaces: WorkspaceRepository,
+        unit_of_work: UnitOfWork,
+        activity: ActivityLog,
+    ) -> None:
         self._workspaces = workspaces
         self._unit_of_work = unit_of_work
+        self._activity = activity
 
     async def execute(self, actor: Principal, workspace_id: WorkspaceId) -> None:
         assert_can(actor, workspace_id, Permission.OWN)
         await _organization(self._workspaces, workspace_id, lock=True)
         await self._workspaces.set_deleted(workspace_id, datetime.now(UTC))
+        await _log(self._activity, workspace_id, actor, Action.WORKSPACE_DELETED)
         await self._unit_of_work.commit()
 
 
 class RestoreWorkspace:
     """The principal knows live workspaces only, so ownership of a deleted one is read here."""
 
-    def __init__(self, workspaces: WorkspaceRepository, unit_of_work: UnitOfWork) -> None:
+    def __init__(
+        self,
+        workspaces: WorkspaceRepository,
+        unit_of_work: UnitOfWork,
+        activity: ActivityLog,
+    ) -> None:
         self._workspaces = workspaces
         self._unit_of_work = unit_of_work
+        self._activity = activity
 
     async def execute(self, actor: Principal, workspace_id: WorkspaceId) -> WorkspaceDTO:
         workspace = await self._workspaces.get_deleted(workspace_id)
@@ -231,6 +264,7 @@ class RestoreWorkspace:
         if not allows(role, Permission.OWN):
             raise ForbiddenError("You do not have access to this resource.")
         await self._workspaces.set_deleted(workspace_id, None)
+        await _log(self._activity, workspace_id, actor, Action.WORKSPACE_RESTORED)
         await self._unit_of_work.commit()
         return _dto(workspace, Role.OWNER, await self._workspaces.count_members(workspace_id))
 
@@ -255,9 +289,15 @@ class ListMembers:
 
 
 class ChangeRole:
-    def __init__(self, workspaces: WorkspaceRepository, unit_of_work: UnitOfWork) -> None:
+    def __init__(
+        self,
+        workspaces: WorkspaceRepository,
+        unit_of_work: UnitOfWork,
+        activity: ActivityLog,
+    ) -> None:
         self._workspaces = workspaces
         self._unit_of_work = unit_of_work
+        self._activity = activity
 
     async def execute(
         self, actor: Principal, workspace_id: WorkspaceId, member: UserId, raw_role: str
@@ -283,6 +323,15 @@ class ChangeRole:
         ):
             raise LastOwnerError
         await self._workspaces.set_role(workspace_id, member, role)
+        await _log(
+            self._activity,
+            workspace_id,
+            actor,
+            Action.MEMBER_ROLE_CHANGED,
+            user_id=member.value,
+            old=current.value,
+            new=role.value,
+        )
         await self._unit_of_work.commit()
         for listing in await self._workspaces.members(workspace_id):
             if listing.user_id == member:
@@ -300,9 +349,15 @@ class RemoveMember:
     """Removing someone needs to outrank them; leaving needs nothing but not being the last
     owner."""
 
-    def __init__(self, workspaces: WorkspaceRepository, unit_of_work: UnitOfWork) -> None:
+    def __init__(
+        self,
+        workspaces: WorkspaceRepository,
+        unit_of_work: UnitOfWork,
+        activity: ActivityLog,
+    ) -> None:
         self._workspaces = workspaces
         self._unit_of_work = unit_of_work
+        self._activity = activity
 
     async def execute(self, actor: Principal, workspace_id: WorkspaceId, member: UserId) -> None:
         assert_can(actor, workspace_id, Permission.VIEW)
@@ -317,6 +372,14 @@ class RemoveMember:
         if current is Role.OWNER and await self._workspaces.count_owners(workspace_id) <= 1:
             raise LastOwnerError
         await self._workspaces.remove_member(workspace_id, member)
+        await _log(
+            self._activity,
+            workspace_id,
+            actor,
+            Action.MEMBER_LEFT if member == actor.user_id else Action.MEMBER_REMOVED,
+            user_id=member.value,
+            role=current.value,
+        )
         await self._unit_of_work.commit()
 
 
@@ -341,6 +404,7 @@ class InviteMember:
         limiter: RateLimiter,
         mailer: InvitationMailer,
         unit_of_work: UnitOfWork,
+        activity: ActivityLog,
     ) -> None:
         self._workspaces = workspaces
         self._invitations = invitations
@@ -348,6 +412,7 @@ class InviteMember:
         self._limiter = limiter
         self._mailer = mailer
         self._unit_of_work = unit_of_work
+        self._activity = activity
 
     async def execute(
         self, actor: Principal, workspace_id: WorkspaceId, raw_email: str, raw_role: str
@@ -382,6 +447,14 @@ class InviteMember:
                 at=now,
             )
         )
+        await _log(
+            self._activity,
+            workspace_id,
+            actor,
+            Action.INVITATION_SENT,
+            email=email,
+            role=role.value,
+        )
         await self._unit_of_work.commit()
 
         inviter = await self._users.get_by_id(actor.user_id)
@@ -410,9 +483,15 @@ class InviteMember:
 
 
 class RevokeInvitation:
-    def __init__(self, invitations: InvitationRepository, unit_of_work: UnitOfWork) -> None:
+    def __init__(
+        self,
+        invitations: InvitationRepository,
+        unit_of_work: UnitOfWork,
+        activity: ActivityLog,
+    ) -> None:
         self._invitations = invitations
         self._unit_of_work = unit_of_work
+        self._activity = activity
 
     async def execute(
         self, actor: Principal, workspace_id: WorkspaceId, invitation_id: int
@@ -420,6 +499,13 @@ class RevokeInvitation:
         assert_can(actor, workspace_id, Permission.MANAGE)
         if not await self._invitations.revoke(workspace_id, invitation_id, datetime.now(UTC)):
             raise InvitationNotFoundError
+        await _log(
+            self._activity,
+            workspace_id,
+            actor,
+            Action.INVITATION_REVOKED,
+            invitation_id=invitation_id,
+        )
         await self._unit_of_work.commit()
 
 
@@ -449,11 +535,13 @@ class AcceptInvitation:
         invitations: InvitationRepository,
         users: UserRepository,
         unit_of_work: UnitOfWork,
+        activity: ActivityLog,
     ) -> None:
         self._workspaces = workspaces
         self._invitations = invitations
         self._users = users
         self._unit_of_work = unit_of_work
+        self._activity = activity
 
     async def execute(self, actor: Principal, token: str) -> WorkspaceDTO:
         now = datetime.now(UTC)
@@ -477,6 +565,13 @@ class AcceptInvitation:
                 raise InvitationLimitError(f"{MAX_MEMBERS} members")
             await self._workspaces.add_member(
                 Membership(workspace.id, actor.user_id, invitation.role, now)
+            )
+            await _log(
+                self._activity,
+                workspace.id,
+                actor,
+                Action.MEMBER_JOINED,
+                role=invitation.role.value,
             )
             role = invitation.role
         await self._unit_of_work.commit()

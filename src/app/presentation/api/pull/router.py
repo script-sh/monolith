@@ -25,8 +25,13 @@ from fastapi import APIRouter, Request, Response
 from fastapi.responses import PlainTextResponse
 from fastapi.routing import APIRoute
 
+from src.app.application.playbooks.services.version_holds import Hold
 from src.app.application.playbooks.use_cases.pull_script import (
+    LinkCounterUnavailableError,
+    LinkExpiredError,
+    LinkUsedUpError,
     PullScript,
+    ScriptHeldError,
     ScriptNotCompiledError,
     ScriptRevokedError,
 )
@@ -91,6 +96,18 @@ def _comment(status_code: int, message: str) -> PlainTextResponse:
     )
 
 
+def _held_message(hold: Hold) -> str:
+    """Names the rule, never more: whoever reads it could already pull the script (P7)."""
+    if hold.reason == "policy":
+        broken = "; ".join(
+            f"{violation.rule.kind.value} {violation.rule.value} (step {violation.step_index + 1})"
+            for violation in hold.violations[:5]
+        )
+        return f"this organisation's policy does not allow this version: {broken}."
+    verdict = "" if hold.verdict is None else f" rated it {hold.verdict.value}"
+    return f"this version is held: its safety review{verdict}. An admin can release it."
+
+
 def _held_hash(request: Request) -> str | None:
     """The content hash inside the client's `If-None-Match`, for the audit to mark a 304."""
     held = request.headers.get("if-none-match", "")
@@ -135,6 +152,14 @@ async def pull(
         return _comment(404, "no script at this address.")
     except ScriptRevokedError:
         return _comment(410, "this version was revoked and is no longer served.")
+    except LinkExpiredError:
+        return _comment(410, "this link has expired.")
+    except LinkUsedUpError:
+        return _comment(410, "this link has been used up.")
+    except LinkCounterUnavailableError:
+        return _comment(503, "this link's uses could not be counted; try again shortly.")
+    except ScriptHeldError as held:
+        return _comment(403, _held_message(held.hold))
     except ScriptNotCompiledError:
         return _comment(
             409, "this version predates the safety checks; republish it to make it available."

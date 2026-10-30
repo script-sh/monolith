@@ -1,0 +1,57 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Final
+
+from src.app.core.logging.logger import get_logger
+from src.app.domain.workspaces.activity import ACTIVITY_RETENTION
+
+if TYPE_CHECKING:
+    from src.app.application.common.ports.advisory_lock import AdvisoryLock
+    from src.app.application.common.ports.unit_of_work import UnitOfWork
+    from src.app.domain.workspaces.activity import ActivityLog
+
+logger = get_logger(__name__)
+
+LOCK_NAME: Final = "job:prune-activity"
+
+
+@dataclass(frozen=True, slots=True)
+class PruneActivityReport:
+    pruned: int
+    skipped_locked: bool = False
+
+
+class PruneActivity:
+    """The activity log is kept a year (`POLICIES_SPEC.md` P11)."""
+
+    def __init__(
+        self,
+        activity: ActivityLog,
+        lock: AdvisoryLock,
+        unit_of_work: UnitOfWork,
+        batch_size: int = 5000,
+    ) -> None:
+        self._activity = activity
+        self._lock = lock
+        self._unit_of_work = unit_of_work
+        self._batch_size = batch_size
+
+    async def execute(self, now: datetime | None = None) -> PruneActivityReport:
+        if not await self._lock.try_acquire(LOCK_NAME):
+            logger.info("Activity prune already running elsewhere; skipping this run")
+            return PruneActivityReport(pruned=0, skipped_locked=True)
+
+        cutoff = (now or datetime.now(UTC)) - ACTIVITY_RETENTION
+        pruned = 0
+        while True:
+            deleted = await self._activity.delete_before(cutoff, self._batch_size)
+            await self._unit_of_work.commit()
+            pruned += deleted
+            if deleted < self._batch_size:
+                break
+
+        if pruned:
+            logger.info("Pruned %d activity entr(ies)", pruned)
+        return PruneActivityReport(pruned=pruned)

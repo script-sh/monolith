@@ -27,7 +27,7 @@ from src.app.infrastructure.persistence.sqlalchemy.repositories.step_repository 
     SqlAlchemyStepRepository,
 )
 from src.app.infrastructure.persistence.sqlalchemy.unit_of_work import SqlAlchemyUnitOfWork
-from tests._doubles import principal, stub_gate
+from tests._doubles import NoPolicy, principal, stub_gate
 from tests.integration._playbook_factory import insert_user
 
 if TYPE_CHECKING:
@@ -51,6 +51,7 @@ async def _playbook_for(session: AsyncSession, owner: UserId, title: str) -> str
         SqlAlchemyCompiledScriptRepository(session),
         stub_gate(),
         SqlAlchemyUnitOfWork(session),
+        NoPolicy(),
     ).execute(
         principal(owner),
         NewPlaybookCommand(title=title, os_target="ubuntu", steps=[_step("nginx")]),

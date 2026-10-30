@@ -5,8 +5,14 @@ so."""
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
+from src.app.domain.playbooks.repositories.version_policy_repository import (
+    Release,
+    VersionPolicyRepository,
+)
+from src.app.domain.playbooks.value_objects.link_limits import LinkLimits
+from src.app.domain.workspaces.activity import Action, ActivityEntry, ActivityLog
 from src.app.domain.workspaces.machine_tokens import (
     MachineToken,
     MachineTokenListing,
@@ -24,7 +30,7 @@ from src.app.domain.workspaces.value_objects import Role, WorkspaceKind, Workspa
 if TYPE_CHECKING:
     from datetime import datetime
 
-    from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
+    from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
     from src.app.domain.users.value_objects.user_id import UserId
     from src.app.domain.workspaces.entities import Invitation, Membership, Workspace
     from src.app.domain.workspaces.value_objects import WorkspaceId
@@ -277,3 +283,46 @@ class FakeMachineTokenRepository(MachineTokenRepository):
 
     async def unscope(self, playbook_id: PlaybookId) -> None:
         self.rows = [replace(t, playbook_ids=t.playbook_ids - {playbook_id}) for t in self.rows]
+
+
+class RecordingActivityLog(ActivityLog):
+    def __init__(self) -> None:
+        self.entries: list[tuple[WorkspaceId, Action, dict[str, Any]]] = []
+
+    async def record(
+        self,
+        workspace_id: WorkspaceId,
+        actor: UserId | None,
+        action: Action,
+        details: dict[str, Any],
+        at: datetime,
+    ) -> None:
+        self.entries.append((workspace_id, action, details))
+
+    async def page(
+        self, workspace_id: WorkspaceId, limit: int, offset: int
+    ) -> tuple[list[ActivityEntry], int]:
+        return [], 0
+
+    async def delete_before(self, cutoff: datetime, limit: int) -> int:
+        return 0
+
+
+class NoVersionPolicy(VersionPolicyRepository):
+    async def limits(self, version_id: VersionId) -> LinkLimits:
+        return LinkLimits()
+
+    async def save_limits(self, version_id: VersionId, limits: LinkLimits) -> None:
+        raise AssertionError("read-only")
+
+    async def release(self, version_id: VersionId) -> Release | None:
+        return None
+
+    async def add_release(self, version_id: VersionId, by: UserId, at: datetime) -> None:
+        raise AssertionError("read-only")
+
+    async def remove_release(self, version_id: VersionId) -> bool:
+        return False
+
+    async def payloads(self, version_id: VersionId) -> list[tuple[int, dict[str, Any]]]:
+        return []

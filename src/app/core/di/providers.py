@@ -23,6 +23,7 @@ from src.app.application.common.ports.email_sender import EmailSender
 from src.app.application.common.ports.login_code import LoginCodes
 from src.app.application.common.ports.one_time_token import OneTimeTokens
 from src.app.application.common.ports.password_hasher import PasswordHasher
+from src.app.application.common.ports.pull_allowance import PullAllowance
 from src.app.application.common.ports.pull_audit import PullAudit
 from src.app.application.common.ports.pull_counter import PullCounter
 from src.app.application.common.ports.rate_limiter import RateLimiter
@@ -34,6 +35,7 @@ from src.app.application.common.ports.token_service import TokenService
 from src.app.application.common.ports.token_usage import TokenUsage
 from src.app.application.common.ports.unit_of_work import UnitOfWork
 from src.app.application.common.ports.version_analyzer import VersionAnalyzer
+from src.app.application.jobs.prune_activity import PruneActivity
 from src.app.application.jobs.prune_pulls import PrunePullEvents
 from src.app.application.jobs.prune_tokens import PruneRefreshTokens
 from src.app.application.jobs.purge_accounts import PurgeAccounts
@@ -43,6 +45,7 @@ from src.app.application.playbooks.services.insights import PlaybookInsights
 from src.app.application.playbooks.services.pull_identity import PullIdentity
 from src.app.application.playbooks.services.pull_throttle import PullThrottle
 from src.app.application.playbooks.services.validate_throttle import ValidateThrottle
+from src.app.application.playbooks.services.version_holds import VersionHolds
 from src.app.application.playbooks.use_cases.analyze_version import (
     AnalyzePending,
     AnalyzeVersion,
@@ -64,6 +67,13 @@ from src.app.application.playbooks.use_cases.generate_steps import (
 )
 from src.app.application.playbooks.use_cases.get_overview import GetOverview
 from src.app.application.playbooks.use_cases.ip_rules import AddIpRule, ListIpRules, RemoveIpRule
+from src.app.application.playbooks.use_cases.link_policy import (
+    GetHold,
+    GetLimits,
+    ReleaseVersion,
+    SetLimits,
+    WithdrawRelease,
+)
 from src.app.application.playbooks.use_cases.machines import ListMachines, MachineTimeline
 from src.app.application.playbooks.use_cases.mint_version import MintVersion
 from src.app.application.playbooks.use_cases.pull_script import PullScript
@@ -126,11 +136,14 @@ from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRe
 from src.app.domain.playbooks.repositories.pull_stats_repository import PullStatsRepository
 from src.app.domain.playbooks.repositories.run_repository import RunRepository
 from src.app.domain.playbooks.repositories.tag_repository import TagRepository
+from src.app.domain.playbooks.repositories.version_policy_repository import VersionPolicyRepository
 from src.app.domain.playbooks.repositories.version_repository import VersionRepository
 from src.app.domain.steps.repositories.step_repository import StepRepository
 from src.app.domain.users.repositories.api_token_repository import ApiTokenRepository
 from src.app.domain.users.repositories.refresh_token_repository import RefreshTokenRepository
 from src.app.domain.users.repositories.user_repository import UserRepository
+from src.app.domain.workspaces.activity import ActivityLog
+from src.app.domain.workspaces.policy import WorkspacePolicyRepository
 from src.app.domain.workspaces.repositories import WorkspaceRepository
 from src.app.infrastructure.cache.redis_cache import RedisCache
 from src.app.infrastructure.cache.redis_login_codes import RedisLoginCodes
@@ -173,6 +186,12 @@ from src.app.infrastructure.persistence.sqlalchemy.repositories.overview_reposit
 )
 from src.app.infrastructure.persistence.sqlalchemy.repositories.playbook_repository import (
     SqlAlchemyPlaybookRepository,
+)
+from src.app.infrastructure.persistence.sqlalchemy.repositories.policy_repository import (
+    SqlAlchemyActivityLog,
+    SqlAlchemyPullAllowance,
+    SqlAlchemyVersionPolicyRepository,
+    SqlAlchemyWorkspacePolicyRepository,
 )
 from src.app.infrastructure.persistence.sqlalchemy.repositories.pull_stats_repository import (
     SqlAlchemyPullCounter,
@@ -250,6 +269,10 @@ class AppProvider(Provider):
     @provide
     def pull_audit(self, session_factory: async_sessionmaker[AsyncSession]) -> PullAudit:
         return SqlAlchemyPullAudit(session_factory)
+
+    @provide
+    def pull_allowance(self, session_factory: async_sessionmaker[AsyncSession]) -> PullAllowance:
+        return SqlAlchemyPullAllowance(session_factory)
 
     @provide
     def script_checker(self) -> ScriptChecker:
@@ -435,10 +458,88 @@ class RequestProvider(Provider):
         workspaces: WorkspaceRepository,
         token_usage: TokenUsage,
         audit: PullAudit,
+        policies: WorkspacePolicyRepository,
+        version_policy: VersionPolicyRepository,
+        holds: VersionHolds,
+        allowance: PullAllowance,
     ) -> PullScript:
         return PullScript(
-            versions, compiled, rules, throttle, counter, identity, workspaces, token_usage, audit
+            versions,
+            compiled,
+            rules,
+            throttle,
+            counter,
+            identity,
+            workspaces,
+            token_usage,
+            audit,
+            policies,
+            version_policy,
+            holds,
+            allowance,
         )
+
+    @provide
+    def workspace_policies(self, session: AsyncSession) -> WorkspacePolicyRepository:
+        return SqlAlchemyWorkspacePolicyRepository(session)
+
+    @provide
+    def version_policy(self, session: AsyncSession) -> VersionPolicyRepository:
+        return SqlAlchemyVersionPolicyRepository(session)
+
+    @provide
+    def activity_log(self, session: AsyncSession) -> ActivityLog:
+        return SqlAlchemyActivityLog(session)
+
+    @provide
+    def version_holds(
+        self,
+        policies: WorkspacePolicyRepository,
+        version_policy: VersionPolicyRepository,
+        analyses: AnalysisRepository,
+    ) -> VersionHolds:
+        return VersionHolds(policies, version_policy, analyses)
+
+    @provide
+    def get_limits(
+        self, versions: VersionRepository, version_policy: VersionPolicyRepository
+    ) -> GetLimits:
+        return GetLimits(versions, version_policy)
+
+    @provide
+    def set_limits(
+        self,
+        versions: VersionRepository,
+        version_policy: VersionPolicyRepository,
+        unit_of_work: UnitOfWork,
+        activity: ActivityLog,
+    ) -> SetLimits:
+        return SetLimits(versions, version_policy, unit_of_work, activity)
+
+    @provide
+    def get_hold(self, versions: VersionRepository, holds: VersionHolds) -> GetHold:
+        return GetHold(versions, holds)
+
+    @provide
+    def release_version(
+        self,
+        versions: VersionRepository,
+        version_policy: VersionPolicyRepository,
+        holds: VersionHolds,
+        unit_of_work: UnitOfWork,
+        activity: ActivityLog,
+    ) -> ReleaseVersion:
+        return ReleaseVersion(versions, version_policy, holds, unit_of_work, activity)
+
+    @provide
+    def withdraw_release(
+        self,
+        versions: VersionRepository,
+        version_policy: VersionPolicyRepository,
+        unit_of_work: UnitOfWork,
+        activity: ActivityLog,
+    ) -> WithdrawRelease:
+        return WithdrawRelease(versions, version_policy, unit_of_work, activity)
 
     @provide
     def api_tokens(self, session: AsyncSession) -> ApiTokenRepository:
@@ -524,8 +625,9 @@ class RequestProvider(Provider):
         runs: RunRepository,
         limiter: RateLimiter,
         unit_of_work: UnitOfWork,
+        policies: WorkspacePolicyRepository,
     ) -> RecordRun:
-        return RecordRun(versions, rules, identity, runs, limiter, unit_of_work)
+        return RecordRun(versions, rules, identity, runs, limiter, unit_of_work, policies)
 
     @provide
     def list_runs(self, playbooks: PlaybookRepository, runs: RunRepository) -> ListRuns:
@@ -603,6 +705,12 @@ class RequestProvider(Provider):
         unit_of_work: UnitOfWork,
     ) -> PruneRefreshTokens:
         return PruneRefreshTokens(refresh_tokens, lock, unit_of_work)
+
+    @provide
+    def prune_activity(
+        self, activity: ActivityLog, lock: AdvisoryLock, unit_of_work: UnitOfWork
+    ) -> PruneActivity:
+        return PruneActivity(activity, lock, unit_of_work)
 
     @provide
     def prune_pulls(
@@ -824,8 +932,9 @@ class RequestProvider(Provider):
         compiled: CompiledScriptRepository,
         gate: PublishGate,
         unit_of_work: UnitOfWork,
+        policies: WorkspacePolicyRepository,
     ) -> CreatePlaybook:
-        return CreatePlaybook(playbooks, steps, compiled, gate, unit_of_work)
+        return CreatePlaybook(playbooks, steps, compiled, gate, unit_of_work, policies)
 
     @provide
     def mint_version(
@@ -836,8 +945,9 @@ class RequestProvider(Provider):
         compiled: CompiledScriptRepository,
         gate: PublishGate,
         unit_of_work: UnitOfWork,
+        policies: WorkspacePolicyRepository,
     ) -> MintVersion:
-        return MintVersion(playbooks, versions, steps, compiled, gate, unit_of_work)
+        return MintVersion(playbooks, versions, steps, compiled, gate, unit_of_work, policies)
 
     @provide
     def tags(self, session: AsyncSession) -> TagRepository:

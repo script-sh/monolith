@@ -574,6 +574,45 @@ the caller's personal one, or an organisation. Every playbook shape carries `wor
 - **Leaving the service.** Deactivating is `409 sole_owner` while the caller is the only owner of
   an organisation with other members.
 
+### Workspace policies, link limits and the activity log `A`
+
+Specified in [`POLICIES_SPEC.md`](./POLICIES_SPEC.md). Everything here applies to a personal
+workspace as well as an organisation.
+
+- **Policy.** `GET /api/v1/workspaces/{id}/policy` (any member) → `{denylist: [{kind, value}],
+  analysis_gate}`; `PUT` the same shape replaces it (admin+, `422 invalid_policy`). `kind` is
+  `module` (a step module name), `package` (a package being **installed**) or `command` (the
+  program a `command` step runs, by basename); at most 100 entries. `analysis_gate` is `off`,
+  `high` or `critical`.
+- **What the denylist does.** Publishing (create, new version) and moving a playbook in answer
+  `422 policy_violation` with `fields` in the gate's shape (`steps.<i>`, `steps.<i>.name`,
+  `steps.<i>.argv.0`), so the existing gate-findings code lands them on the step. A version
+  published before a ban is **held**: `/pull` answers `403` naming the rule.
+- **Analysis gate.** With it on, a version whose **completed** review is at or above the
+  threshold is held on `/pull` (`403`) until an admin releases it. Pending, failed or skipped
+  reviews hold nothing.
+- **Hold.** `GET /api/v1/versions/{id}/hold` (viewer+) → `{held, reason: "policy" | "analysis" |
+  null, rules: [{step_index, kind, value}], verdict, releasable, released_by, released_at}`.
+  `POST /api/v1/versions/{id}/release` (admin+) lifts an analysis hold (`409 not_held`
+  otherwise); `DELETE` withdraws it. A denylist hold has no override - change the policy.
+- **Workspace IP rules.** `GET|POST /api/v1/workspaces/{id}/ip-rules {mode, cidr}` and
+  `DELETE .../ip-rules/{rule_id}`, the same shapes and errors as a playbook's (view to list,
+  admin+ to change, at most 50). They apply to every playbook of the workspace: any deny,
+  workspace or playbook, beats every allow and every token; any allow opens a private playbook.
+- **Link limits.** `GET /api/v1/versions/{id}/limits` → `{expires_at, max_pulls, pulls_used}`;
+  `PUT` with `{expires_at?, max_pulls?}` (editor+). Values only tighten - an earlier expiry, a
+  lower count - else `422 limits_loosened`; an expiry must be in the future. `max_pulls: 1` is
+  a one-time link. A GET of the script spends one use (a 304 too), HEAD spends none. Expired or
+  used up, `/pull` answers `410`.
+- **Activity.** `GET /api/v1/workspaces/{id}/activity?limit=&offset=` (admin+) →
+  `{items: [{id, action, actor, details, created_at}], total}`, newest first, kept a year.
+  Actions: `invitation.sent`, `invitation.revoked`, `member.joined`, `member.role_changed`,
+  `member.removed`, `member.left`, `workspace.renamed`, `workspace.deleted`,
+  `workspace.restored`, `machine_token.created`, `machine_token.revoked`, `ip_rule.added`,
+  `ip_rule.removed`, `policy.changed`, `version.released`, `version.release_withdrawn`,
+  `link_limits.set`, `playbook.moved_in`, `playbook.moved_out`. `details` is per action and
+  descriptive only.
+
 ### Machine tokens and the Machines tab `A`
 
 Specified in [`MACHINES_SPEC.md`](./MACHINES_SPEC.md).

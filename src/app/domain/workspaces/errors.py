@@ -112,3 +112,7 @@ class MachineTokenNotFoundError(NotFoundError):
 
     def __init__(self) -> None:
         super().__init__("No such active token.")
+
+
+class InvalidPolicyError(ValidationError):
+    code = "invalid_policy"

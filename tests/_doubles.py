@@ -18,6 +18,11 @@ from src.app.application.playbooks.services.gate import PublishGate
 from src.app.domain.playbooks.repositories.compiled_script_repository import (
     CompiledScriptRepository,
 )
+from src.app.domain.workspaces.policy import (
+    WorkspaceIpRule,
+    WorkspacePolicy,
+    WorkspacePolicyRepository,
+)
 from src.app.domain.workspaces.value_objects import Role, WorkspaceId
 
 if TYPE_CHECKING:
@@ -66,3 +71,25 @@ def principal(user: UserId, **elsewhere: Role) -> Principal:
     roles = {personal_workspace(user): Role.OWNER}
     roles.update({WorkspaceId(uuid.UUID(key)): role for key, role in elsewhere.items()})
     return Principal(user_id=user, personal_workspace_id=personal_workspace(user), roles=roles)
+
+
+class NoPolicy(WorkspacePolicyRepository):
+    """A workspace that has never set a policy: what every test that is not about policies
+    runs under."""
+
+    async def get(self, workspace_id: WorkspaceId) -> WorkspacePolicy:
+        return WorkspacePolicy()
+
+    async def save(self, workspace_id: WorkspaceId, policy: WorkspacePolicy) -> None:
+        raise AssertionError("NoPolicy is read-only")
+
+    async def ip_rules(self, workspace_id: WorkspaceId) -> list[WorkspaceIpRule]:
+        return []
+
+    async def add_ip_rule(self, rule: WorkspaceIpRule) -> WorkspaceIpRule:
+        raise AssertionError("NoPolicy is read-only")
+
+    async def remove_ip_rule(
+        self, workspace_id: WorkspaceId, rule_id: int
+    ) -> WorkspaceIpRule | None:
+        return None

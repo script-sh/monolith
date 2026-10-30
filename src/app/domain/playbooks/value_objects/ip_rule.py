@@ -9,7 +9,7 @@ from __future__ import annotations
 import ipaddress
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, Protocol
 
 from src.app.domain.playbooks.errors.playbook_errors import InvalidCidrError
 
@@ -63,6 +63,16 @@ def parse_client_address(raw: str | None) -> IpAddress | None:
     return address
 
 
+class NetworkRule(Protocol):
+    """What the decision needs from a rule, whether it hangs off a playbook or a whole workspace
+    (`POLICIES_SPEC.md` P1): both are evaluated as one list."""
+
+    @property
+    def mode(self) -> IpRuleMode: ...
+
+    def matches(self, address: IpAddress) -> bool: ...
+
+
 @dataclass(frozen=True, slots=True)
 class IpRule:
     playbook_id: PlaybookId
@@ -75,7 +85,7 @@ class IpRule:
         return address.version == self.network.version and address in self.network
 
 
-def ip_rules_allow(*, is_public: bool, rules: Iterable[IpRule], client_ip: str | None) -> bool:
+def ip_rules_allow(*, is_public: bool, rules: Iterable[NetworkRule], client_ip: str | None) -> bool:
     """Deny applies in both visibilities and wins over allow. Allow only opens a private
     playbook - on a public one the door is already open, so an allow rule there is inert.
 
@@ -95,7 +105,7 @@ def ip_rules_allow(*, is_public: bool, rules: Iterable[IpRule], client_ip: str |
     return any(rule.mode is IpRuleMode.ALLOW and rule.matches(address) for rule in rule_list)
 
 
-def ip_denied(*, rules: Iterable[IpRule], client_ip: str | None) -> bool:
+def ip_denied(*, rules: Iterable[NetworkRule], client_ip: str | None) -> bool:
     """Whether a deny rule matches. An address that cannot be established matches nothing."""
     address = parse_client_address(client_ip)
     if address is None:

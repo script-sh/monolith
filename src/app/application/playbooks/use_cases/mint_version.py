@@ -5,7 +5,12 @@ from typing import TYPE_CHECKING
 from src.app.application.common.policies.access_policy import Permission, assert_can
 from src.app.application.playbooks.dto.playbook_dto import PullsDTO
 from src.app.application.playbooks.mappers.playbook_dto_mapper import version_to_dto
-from src.app.application.playbooks.services.step_assembly import assemble_steps, parse_os_target
+from src.app.application.playbooks.services.step_assembly import (
+    assemble_steps,
+    indexed_documents,
+    parse_os_target,
+)
+from src.app.application.playbooks.services.version_holds import refuse_violations
 from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
 from src.app.domain.playbooks.errors.playbook_errors import (
     PlaybookNotFoundError,
@@ -27,6 +32,7 @@ if TYPE_CHECKING:
     from src.app.domain.playbooks.repositories.version_repository import VersionRepository
     from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
     from src.app.domain.steps.repositories.step_repository import StepRepository
+    from src.app.domain.workspaces.policy import WorkspacePolicyRepository
 
 
 class MintVersion:
@@ -38,7 +44,9 @@ class MintVersion:
         compiled: CompiledScriptRepository,
         gate: PublishGate,
         unit_of_work: UnitOfWork,
+        policies: WorkspacePolicyRepository,
     ) -> None:
+        self._policies = policies
         self._playbooks = playbooks
         self._versions = versions
         self._steps = steps
@@ -59,6 +67,10 @@ class MintVersion:
         if playbook is None:
             raise PlaybookNotFoundError
         assert_can(actor, playbook.workspace_id, Permission.EDIT)
+        refuse_violations(
+            await self._policies.get(playbook.workspace_id),
+            indexed_documents(canonical, version_steps),
+        )
 
         # None means inherit the current default; a value is used here AND becomes the new
         # default. An explicitly empty context is not None, so it clears rather than inherits.

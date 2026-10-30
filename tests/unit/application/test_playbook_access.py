@@ -40,7 +40,13 @@ from src.app.domain.playbooks.value_objects.os_target import Visibility
 from src.app.domain.steps.payloads.modules import PackagePayload
 from src.app.domain.users.value_objects.user_id import UserId
 from src.app.domain.workspaces.value_objects import Role, WorkspaceId
-from tests._doubles import InMemoryCompiledScripts, personal_workspace, principal, stub_gate
+from tests._doubles import (
+    InMemoryCompiledScripts,
+    NoPolicy,
+    personal_workspace,
+    principal,
+    stub_gate,
+)
 from tests.unit.application.playbook_fakes import (
     FakePlaybookRepository,
     FakeStepRepository,
@@ -49,7 +55,11 @@ from tests.unit.application.playbook_fakes import (
     FakeVersionRepository,
     no_insights,
 )
-from tests.unit.application.workspace_fakes import FakeMachineTokenRepository
+from tests.unit.application.workspace_fakes import (
+    FakeMachineTokenRepository,
+    NoVersionPolicy,
+    RecordingActivityLog,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -87,7 +97,12 @@ class _World:
 async def _seeded() -> tuple[_World, PlaybookId, VersionId]:
     world = _World()
     created = await CreatePlaybook(
-        world.playbooks, world.steps, InMemoryCompiledScripts(), stub_gate(), world.unit_of_work
+        world.playbooks,
+        world.steps,
+        InMemoryCompiledScripts(),
+        stub_gate(),
+        world.unit_of_work,
+        NoPolicy(),
     ).execute(
         _in_team(OWNER, Role.OWNER),
         NewPlaybookCommand(
@@ -146,6 +161,7 @@ def _calls(
             InMemoryCompiledScripts(),
             stub_gate(),
             world.unit_of_work,
+            NoPolicy(),
         ).execute(
             actor,
             playbook_id,
@@ -163,6 +179,9 @@ def _calls(
             no_insights(),
             FakeMachineTokenRepository(),
             world.unit_of_work,
+            NoPolicy(),
+            NoVersionPolicy(),
+            RecordingActivityLog(),
         ).execute(actor, playbook_id, actor.personal_workspace_id),
         "list_versions": lambda actor: ListVersions(
             world.playbooks, world.versions, no_insights()
@@ -232,6 +251,9 @@ async def test_moving_in_needs_edit_in_the_target() -> None:
             no_insights(),
             FakeMachineTokenRepository(),
             world.unit_of_work,
+            NoPolicy(),
+            NoVersionPolicy(),
+            RecordingActivityLog(),
         ).execute(actor, playbook_id, elsewhere)
 
     assert world.playbooks.rows[str(playbook_id)].workspace_id == TEAM
@@ -277,7 +299,12 @@ async def test_a_listing_is_one_workspace() -> None:
 async def test_creating_without_a_workspace_lands_in_the_personal_one() -> None:
     world = _World()
     created = await CreatePlaybook(
-        world.playbooks, world.steps, InMemoryCompiledScripts(), stub_gate(), world.unit_of_work
+        world.playbooks,
+        world.steps,
+        InMemoryCompiledScripts(),
+        stub_gate(),
+        world.unit_of_work,
+        NoPolicy(),
     ).execute(
         principal(OWNER),
         NewPlaybookCommand(
