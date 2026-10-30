@@ -503,6 +503,22 @@ body → `200 {summary, steps: [{index, text}], cautions: [string], cached, rema
   `generation_unavailable`; `422 explanation_refused`. Offer it only when `GET /generation` says
   `available`.
 
+### One version, three targets `A`
+
+Specified in [`COMPILE_TARGETS_SPEC.md`](./COMPILE_TARGETS_SPEC.md).
+**`GET /api/v1/versions/{id}/targets/{target}`**, `target` one of `bash`, `dockerfile`,
+`cloud-init` (anything else is 422) → `{target, ok, content, filename, media_type, findings}`.
+
+- `bash` is the stored script, the same bytes `/pull` serves and the Script tab shows.
+- `dockerfile` is one `RUN` per step built from the same fragments, re-checked by the whole gate —
+  throttled like the dry run. Steps an image build cannot hold (`service`, `sysctl`, a `command`
+  running `systemctl`/`service`/`sysctl`/`hostname`) make it `ok: false`, `content: null`, with a
+  finding per step (`steps.N`, `not_in_an_image`). Required variables become `ARG` lines.
+- `cloud-init` embeds the stored script byte for byte and runs it at first boot; the header carries
+  its sha256. A version with required variables is `ok: false` (`needs_variables`, field `steps`).
+- Offer `content` for copy and download under `filename`. No partial document is ever returned.
+- 403/404 as for the version; `409 version_not_compiled` for a version minted before the gate.
+
 ## 4. Errors — one shape
 
 Every failure, whatever produced it, arrives in the same envelope:

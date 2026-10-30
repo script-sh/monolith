@@ -39,6 +39,7 @@ from src.app.application.playbooks.services.generation_quota import GenerationQu
 from src.app.application.playbooks.services.insights import PlaybookInsights
 from src.app.application.playbooks.services.pull_throttle import PullThrottle
 from src.app.application.playbooks.services.validate_throttle import ValidateThrottle
+from src.app.application.playbooks.use_cases.compile_target import CompileTarget
 from src.app.application.playbooks.use_cases.create_playbook import CreatePlaybook
 from src.app.application.playbooks.use_cases.edit_playbook import (
     DeletePlaybook,
@@ -356,6 +357,16 @@ class RequestProvider(Provider):
         self, generator: StepGenerator, quota: GenerationQuota, validate: ValidateSteps
     ) -> GenerateSteps:
         return GenerateSteps(generator, quota, validate)
+
+    @provide
+    def compile_target(
+        self,
+        version: GetVersion,
+        compiled: CompiledScriptRepository,
+        validate: ValidateSteps,
+        throttle: ValidateThrottle,
+    ) -> CompileTarget:
+        return CompileTarget(version, compiled, validate, throttle)
 
     @provide
     def explain_version(

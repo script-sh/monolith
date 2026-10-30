@@ -2172,6 +2172,64 @@
         "title": "TagListResponse",
         "type": "object"
       },
+      "Target": {
+        "enum": [
+          "bash",
+          "dockerfile",
+          "cloud-init"
+        ],
+        "title": "Target",
+        "type": "string"
+      },
+      "TargetResponse": {
+        "description": "`ok: false` means this version cannot be expressed as this target; `findings` say which\nstep and why, and `content` is null - no partial document is ever offered.",
+        "properties": {
+          "content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/FindingResponse"
+            },
+            "title": "Findings",
+            "type": "array"
+          },
+          "media_type": {
+            "title": "Media Type",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target",
+          "ok",
+          "content",
+          "filename",
+          "media_type",
+          "findings"
+        ],
+        "title": "TargetResponse",
+        "type": "object"
+      },
       "TemplatePayload": {
         "additionalProperties": false,
         "description": "Like `file`, except that every `${NAME}` is expanded on the target from its environment,\nand nothing else is (N8). An unset one stops the run (N9).",
@@ -6166,6 +6224,133 @@
           }
         ],
         "summary": "The compiled script /pull serves for this version",
+        "tags": [
+          "playbooks"
+        ]
+      }
+    },
+    "/api/v1/versions/{version_id}/targets/{target}": {
+      "get": {
+        "description": "Owner-only, derived on demand and never stored (`COMPILE_TARGETS_SPEC.md`). `bash` is the\nstored script. `dockerfile` is rebuilt from the same step fragments and re-checked by the whole\ngate, so it is throttled like the dry run. `cloud-init` carries the stored script byte for byte\nand refuses a version that needs variables. A step a target cannot express makes it `ok: false`\nwith findings naming the step. 409 `version_not_compiled` as for the script.",
+        "operationId": "compile_target_api_v1_versions__version_id__targets__target__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Target"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TargetResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired access token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such resource."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "A field is already taken."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Rate limited; retry after the Retry-After header."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "A dependency the throttle needs is unavailable."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "This version as Bash, a Dockerfile or cloud-init",
         "tags": [
           "playbooks"
         ]
