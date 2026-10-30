@@ -1,0 +1,270 @@
+"""The advisory review of a published version (`ANALYSIS_SPEC.md`).
+
+Run after the response, by the background task a publish schedules and by the sweep that repairs
+what a restart dropped. Nothing here is on the path of a publish or a pull.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Final
+
+from src.app.application.common.policies.access_policy import assert_can_access
+from src.app.application.common.ports.rate_limiter import RateLimiterUnavailableError
+from src.app.application.common.ports.step_generator import GeneratorUnavailableError
+from src.app.application.common.ports.version_analyzer import AnalysisRequest
+from src.app.core.logging.logger import get_logger
+from src.app.domain.playbooks.errors.generation_errors import AnalysisNotRetryableError
+from src.app.domain.playbooks.errors.playbook_errors import VersionNotFoundError
+from src.app.domain.playbooks.value_objects.analysis import (
+    AnalysisFinding,
+    AnalysisStatus,
+    Category,
+    Severity,
+    VersionAnalysis,
+    content_key,
+)
+
+if TYPE_CHECKING:
+    from src.app.application.common.ports.rate_limiter import RateLimiter
+    from src.app.application.common.ports.unit_of_work import UnitOfWork
+    from src.app.application.common.ports.version_analyzer import (
+        AnalysisAnswer,
+        AnalyzerFinding,
+        VersionAnalyzer,
+    )
+    from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
+    from src.app.domain.playbooks.repositories.analysis_repository import AnalysisRepository
+    from src.app.domain.playbooks.repositories.version_repository import VersionRepository
+    from src.app.domain.playbooks.value_objects.identifiers import VersionId
+    from src.app.domain.steps.repositories.step_repository import StepRepository
+    from src.app.domain.users.value_objects.user_id import UserId
+
+logger = get_logger(__name__)
+
+_KEY: Final = "analysis:user"
+WINDOW_SECONDS: Final = 86_400
+SWEEP_AGE: Final = timedelta(days=7)
+SWEEP_BATCH: Final = 100
+MAX_FINDINGS: Final = 30
+MAX_MESSAGE: Final = 400
+MAX_SUMMARY: Final = 1000
+
+
+def key_of(version: PlaybookVersion) -> str:
+    return content_key(
+        version.os_target.value,
+        version.context.model_dump(mode="json", exclude_none=True),
+        [
+            (step.step_hash.value, step.context.model_dump(mode="json", exclude_none=True))
+            for step in version.steps
+        ],
+    )
+
+
+def _findings(raw: tuple[AnalyzerFinding, ...], step_count: int) -> tuple[AnalysisFinding, ...]:
+    """Unknown severities and categories are coerced rather than dropped - a finding the model
+    mislabelled is still a finding - and a step index outside the version becomes null."""
+    kept: list[AnalysisFinding] = []
+    for finding in raw[:MAX_FINDINGS]:
+        message = finding.message.strip()[:MAX_MESSAGE]
+        if not message:
+            continue
+        try:
+            severity = Severity(finding.severity)
+        except ValueError:
+            severity = Severity.MEDIUM
+        try:
+            category = Category(finding.category)
+        except ValueError:
+            category = Category.OTHER
+        index = finding.step_index
+        if index is not None and not 0 <= index < step_count:
+            index = None
+        kept.append(AnalysisFinding(index, severity, category, message))
+    return tuple(kept)
+
+
+class AnalyzeVersion:
+    def __init__(
+        self,
+        versions: VersionRepository,
+        steps: StepRepository,
+        analyses: AnalysisRepository,
+        analyzer: VersionAnalyzer,
+        limiter: RateLimiter,
+        unit_of_work: UnitOfWork,
+        *,
+        daily_limit: int,
+    ) -> None:
+        self._versions = versions
+        self._steps = steps
+        self._analyses = analyses
+        self._analyzer = analyzer
+        self._limiter = limiter
+        self._unit_of_work = unit_of_work
+        self._daily_limit = daily_limit
+
+    async def execute(self, version_id: VersionId) -> None:
+        if not self._analyzer.available:
+            return
+        found = await self._versions.get_with_playbook(version_id)
+        if found is None:
+            return
+        version, playbook = found
+
+        analysis = await self._analyses.claim(version_id, key_of(version))
+        if analysis is None or analysis.status is not AnalysisStatus.PENDING:
+            await self._unit_of_work.commit()
+            return
+
+        shared = await self._analyses.completed_with(analysis.content_key, self._analyzer.identity)
+        if shared is not None:
+            analysis.complete(
+                analyzer=self._analyzer.identity,
+                verdict=shared.verdict or Severity.INFO,
+                risk_score=shared.risk_score or 0,
+                summary=shared.summary or "",
+                findings=shared.findings,
+            )
+        elif not await self._allowed(playbook.user_id):
+            analysis.skip()
+        else:
+            await self._ask(analysis, version)
+
+        await self._analyses.save(analysis)
+        await self._unit_of_work.commit()
+
+    async def _allowed(self, owner: UserId) -> bool:
+        """Fails closed (V7): an outage of the limiter must not make the provider unmetered."""
+        try:
+            decision = await self._limiter.consume(
+                f"{_KEY}:{owner.value}", limit=self._daily_limit, window_seconds=WINDOW_SECONDS
+            )
+        except RateLimiterUnavailableError:
+            return False
+        return decision.allowed
+
+    async def _ask(self, analysis: VersionAnalysis, version: PlaybookVersion) -> None:
+        stored = await self._steps.get_many([step.step_hash for step in version.steps])
+        request = AnalysisRequest(
+            os_target=version.os_target.value,
+            context=version.context.model_dump(mode="json", exclude_none=True),
+            steps=tuple(dict(stored[step.step_hash].payload) for step in version.steps),
+        )
+        try:
+            answer = await self._analyzer.analyze(request)
+        except GeneratorUnavailableError as failure:
+            logger.warning("Version analyzer failed: %s", failure)
+            analysis.attempt_failed()
+            return
+        self._record(analysis, answer, len(version.steps))
+
+    def _record(self, analysis: VersionAnalysis, answer: AnalysisAnswer, step_count: int) -> None:
+        try:
+            proposed = Severity(answer.verdict)
+        except ValueError:
+            proposed = Severity.INFO
+        analysis.complete(
+            analyzer=self._analyzer.identity,
+            verdict=proposed,
+            risk_score=answer.risk_score,
+            summary=answer.summary.strip()[:MAX_SUMMARY],
+            findings=_findings(answer.findings, step_count),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class AnalysisDTO:
+    status: str
+    verdict: str | None
+    risk_score: int | None
+    summary: str | None
+    findings: tuple[AnalysisFinding, ...]
+    analyzer: str | None
+
+
+def _dto(analysis: VersionAnalysis) -> AnalysisDTO:
+    return AnalysisDTO(
+        status=analysis.status.value,
+        verdict=None if analysis.verdict is None else analysis.verdict.value,
+        risk_score=analysis.risk_score,
+        summary=analysis.summary,
+        findings=analysis.findings,
+        analyzer=analysis.analyzer,
+    )
+
+
+class GetAnalysis:
+    def __init__(
+        self,
+        versions: VersionRepository,
+        analyses: AnalysisRepository,
+        analyzer: VersionAnalyzer,
+    ) -> None:
+        self._versions = versions
+        self._analyses = analyses
+        self._analyzer = analyzer
+
+    async def execute(self, actor: UserId, version_id: VersionId) -> AnalysisDTO:
+        found = await self._versions.get_with_playbook(version_id)
+        if found is None:
+            raise VersionNotFoundError
+        assert_can_access(actor, found[1])
+        analysis = await self._analyses.get(version_id)
+        if analysis is not None:
+            return _dto(analysis)
+        status = "none" if self._analyzer.available else "unavailable"
+        return AnalysisDTO(status, None, None, None, (), None)
+
+
+class RetryAnalysis:
+    """Reopens a failed or skipped analysis - or starts one for a version that has none, published
+    while no provider was configured. The caller schedules the run after responding."""
+
+    def __init__(
+        self,
+        versions: VersionRepository,
+        analyses: AnalysisRepository,
+        analyzer: VersionAnalyzer,
+        unit_of_work: UnitOfWork,
+    ) -> None:
+        self._versions = versions
+        self._analyses = analyses
+        self._analyzer = analyzer
+        self._unit_of_work = unit_of_work
+
+    async def execute(self, actor: UserId, version_id: VersionId) -> AnalysisDTO:
+        found = await self._versions.get_with_playbook(version_id)
+        if found is None:
+            raise VersionNotFoundError
+        version, playbook = found
+        assert_can_access(actor, playbook)
+        if not self._analyzer.available:
+            return AnalysisDTO("unavailable", None, None, None, (), None)
+
+        analysis = await self._analyses.get(version_id)
+        if analysis is None:
+            analysis = VersionAnalysis(version_id, AnalysisStatus.PENDING, key_of(version))
+        elif analysis.status in {AnalysisStatus.FAILED, AnalysisStatus.SKIPPED}:
+            analysis.reopen()
+        else:
+            raise AnalysisNotRetryableError
+        await self._analyses.save(analysis)
+        await self._unit_of_work.commit()
+        return _dto(analysis)
+
+
+class AnalyzePending:
+    """The sweep (V3): `python -m src.app.jobs analyze-pending`."""
+
+    def __init__(self, analyses: AnalysisRepository, analyze: AnalyzeVersion) -> None:
+        self._analyses = analyses
+        self._analyze = analyze
+
+    async def execute(self) -> int:
+        due = await self._analyses.due(since=datetime.now(UTC) - SWEEP_AGE, limit=SWEEP_BATCH)
+        for version_id in due:
+            await self._analyze.execute(version_id)
+        return len(due)

@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install run test test-shell lint format typecheck openapi openapi-check check migrate revision up down secrets purge prune
+.PHONY: help install run test test-shell lint format typecheck openapi openapi-check check migrate revision up down secrets analyze purge prune
 
 SECRETS_DIR := secrets
 SECRET_FILES := postgres_password postgres_app_password redis_password jwt_secret_key smtp_password
@@ -60,6 +60,9 @@ secrets: ## Generate any missing Compose secret files under ./secrets (never ove
 	done
 	@echo "  files are 0644 so non-root containers can read the bind mount;"
 	@echo "  the 0700 directory is what keeps other host users out."
+
+analyze: ## Review recently published versions whose analysis was dropped or is pending
+	docker compose run --rm jobs analyze-pending
 
 purge: ## Delete accounts whose grace period has expired
 	docker compose run --rm jobs purge-accounts

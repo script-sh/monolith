@@ -519,6 +519,24 @@ Specified in [`COMPILE_TARGETS_SPEC.md`](./COMPILE_TARGETS_SPEC.md).
 - Offer `content` for copy and download under `filename`. No partial document is ever returned.
 - 403/404 as for the version; `409 version_not_compiled` for a version minted before the gate.
 
+### Safety review (advisory analysis) `A`
+
+Specified in [`ANALYSIS_SPEC.md`](./ANALYSIS_SPEC.md). Every published version is reviewed **after**
+the publish responds, by a model or the offline rules. It never blocks anything.
+
+**`GET /api/v1/versions/{id}/analysis`** → `{status, verdict, risk_score, summary, findings,
+analyzer}`.
+- `status`: `pending` (poll — it is usually seconds), `completed`, `failed` (3 provider attempts
+  spent), `skipped` (the owner's 50-per-day analysis allowance), `none` (never analysed — published
+  before reviews existed), `unavailable` (no analyzer configured: show nothing, offer nothing).
+- When `completed`: `verdict` `info` < `low` < `medium` < `high` < `critical`, `risk_score` 0-100, a
+  two-sentence `summary`, and `findings: [{step_index|null, severity, category, message}]` with
+  `category` one of `destructive`, `exfiltration`, `obfuscation`, `privilege`, `persistence`,
+  `network`, `other`. Label it as advisory and as written by `analyzer`.
+
+**`POST /api/v1/versions/{id}/analysis`** re-runs a `failed`, `skipped` or `none` review and answers
+`pending`; anything else is `409 analysis_not_retryable`.
+
 ## 4. Errors — one shape
 
 Every failure, whatever produced it, arrives in the same envelope:

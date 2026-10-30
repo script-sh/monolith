@@ -1,14 +1,20 @@
 from uuid import UUID
 
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
-from fastapi import APIRouter
+from fastapi import APIRouter, BackgroundTasks, Request
 
+from src.app.application.playbooks.use_cases.analyze_version import (
+    AnalysisDTO,
+    GetAnalysis,
+    RetryAnalysis,
+)
 from src.app.application.playbooks.use_cases.compile_target import CompileTarget
 from src.app.application.playbooks.use_cases.explain_version import ExplainVersion
 from src.app.application.playbooks.use_cases.read_playbooks import GetVersion, GetVersionScript
 from src.app.domain.compiler.targets import Target
 from src.app.domain.playbooks.value_objects.identifiers import VersionId
 from src.app.domain.users.value_objects.user_id import UserId
+from src.app.presentation.api.v1.background import analyze_later
 from src.app.presentation.api.v1.dependencies.auth import CurrentUser
 from src.app.presentation.api.v1.responses import (
     COMMON_ERRORS,
@@ -20,6 +26,8 @@ from src.app.presentation.api.v1.responses import (
 )
 from src.app.presentation.api.v1.routers.playbooks import version_response
 from src.app.presentation.api.v1.schemas.playbook_schemas import (
+    AnalysisFindingResponse,
+    AnalysisResponse,
     ExplanationResponse,
     FindingResponse,
     ScriptResponse,
@@ -127,3 +135,57 @@ async def compile_target(
             for finding in result.findings
         ],
     )
+
+
+def _analysis(result: AnalysisDTO) -> AnalysisResponse:
+    return AnalysisResponse(
+        status=result.status,
+        verdict=result.verdict,
+        risk_score=result.risk_score,
+        summary=result.summary,
+        findings=[
+            AnalysisFindingResponse(
+                step_index=finding.step_index,
+                severity=finding.severity.value,
+                category=finding.category.value,
+                message=finding.message,
+            )
+            for finding in result.findings
+        ],
+        analyzer=result.analyzer,
+    )
+
+
+@router.get(
+    "/{version_id}/analysis",
+    responses=REQUIRES_TOKEN | FORBIDDEN | MAY_BE_MISSING,
+    summary="The advisory safety review of this version",
+)
+async def read_analysis(
+    version_id: UUID,
+    current_user: CurrentUser,
+    analysis: FromDishka[GetAnalysis],
+) -> AnalysisResponse:
+    """Written after the version was published, by a model or the offline rules
+    (`ANALYSIS_SPEC.md`). `pending` until then; advisory, never a gate."""
+    return _analysis(await analysis.execute(UserId(current_user.id), VersionId(version_id)))
+
+
+@router.post(
+    "/{version_id}/analysis",
+    responses=REQUIRES_TOKEN | FORBIDDEN | MAY_BE_MISSING | CONFLICTS,
+    summary="Run the safety review again",
+)
+async def retry_analysis(
+    request: Request,
+    background: BackgroundTasks,
+    version_id: UUID,
+    current_user: CurrentUser,
+    retry: FromDishka[RetryAnalysis],
+) -> AnalysisResponse:
+    """Only a `failed` or `skipped` review, or a version that has none; 409
+    `analysis_not_retryable` otherwise. Answers `pending` and runs after the response."""
+    result = await retry.execute(UserId(current_user.id), VersionId(version_id))
+    if result.status == "pending":
+        background.add_task(analyze_later, request.app, version_id)
+    return _analysis(result)

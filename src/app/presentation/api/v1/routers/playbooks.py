@@ -2,7 +2,7 @@ from typing import Annotated
 from uuid import UUID
 
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, BackgroundTasks, Query, Request, status
 
 from src.app.application.playbooks.dto.commands import (
     NewPlaybookCommand,
@@ -43,6 +43,7 @@ from src.app.domain.playbooks.value_objects.ip_rule import IpRuleMode
 from src.app.domain.playbooks.value_objects.os_target import Visibility
 from src.app.domain.playbooks.value_objects.tag import MAX_TAG_LENGTH
 from src.app.domain.users.value_objects.user_id import UserId
+from src.app.presentation.api.v1.background import analyze_later
 from src.app.presentation.api.v1.dependencies.auth import CurrentUser
 from src.app.presentation.api.v1.responses import (
     COMMON_ERRORS,
@@ -176,11 +177,14 @@ def detail_response(detail: PlaybookDetailDTO) -> PlaybookResponse:
     summary="Create a playbook and its first version",
 )
 async def create_playbook(
+    request: Request,
+    background: BackgroundTasks,
     current_user: CurrentUser,
     payload: NewPlaybookRequest,
     create: FromDishka[CreatePlaybook],
 ) -> PlaybookResponse:
-    """One transaction: a playbook with no versions never exists."""
+    """One transaction: a playbook with no versions never exists. The new version's advisory
+    analysis is scheduled after the response (`ANALYSIS_SPEC.md`)."""
     detail = await create.execute(
         UserId(current_user.id),
         NewPlaybookCommand(
@@ -190,6 +194,7 @@ async def create_playbook(
             steps=to_commands(payload.steps),
         ),
     )
+    background.add_task(analyze_later, request.app, detail.current_version.id)
     return detail_response(detail)
 
 
@@ -437,21 +442,23 @@ async def list_versions(
     summary="Mint a new version",
 )
 async def mint_version(
+    request: Request,
+    background: BackgroundTasks,
     playbook_id: UUID,
     current_user: CurrentUser,
     payload: NewVersionRequest,
     mint: FromDishka[MintVersion],
 ) -> VersionResponse:
     """Send the whole step array, never a delta. An array identical to the current version
-    answers 409 and mints nothing."""
-    return version_response(
-        await mint.execute(
-            UserId(current_user.id),
-            PlaybookId(playbook_id),
-            NewVersionCommand(
-                os_target=payload.os_target,
-                context=payload.context,
-                steps=to_commands(payload.steps),
-            ),
-        )
+    answers 409 and mints nothing. The new version is analysed after the response."""
+    minted = await mint.execute(
+        UserId(current_user.id),
+        PlaybookId(playbook_id),
+        NewVersionCommand(
+            os_target=payload.os_target,
+            context=payload.context,
+            steps=to_commands(payload.steps),
+        ),
     )
+    background.add_task(analyze_later, request.app, minted.id)
+    return version_response(minted)
