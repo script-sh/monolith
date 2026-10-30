@@ -15,3 +15,7 @@ class ModuleName(StrEnum):
     USER = "user"
     DOWNLOAD = "download"
     SYSCTL = "sysctl"
+    GROUP = "group"
+    ASSERT = "assert"
+    CRON = "cron"
+    TEMPLATE = "template"

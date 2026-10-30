@@ -164,8 +164,9 @@ The product's reason to exist. This is the critical path.
   `ufw`/firewall, `sysctl`. Each = schema + compiler cases + BATS. Runs alongside
   Phases 2–5. _Depends on: compiler backends._
   _**First six done** (`MODULES_SPEC.md`, 2026-10-30): `file`, `line_in_file`, `service`,
-  `user`, `download`, `sysctl`, each executed twice on Ubuntu, Debian and Alpine. Still to come:
-  `template`, `cron` (BusyBox `crond` reads `/etc/crontabs`, a per-OS design), groups, firewall._
+  `user`, `download`, `sysctl`, each executed twice on Ubuntu, Debian and Alpine. **Part 2 done**
+  the same day: `group`, `assert` (the roadmap's "preflight" step), `cron` (per OS) and
+  `template`. Still to come: firewall rules, `git` checkouts._
 - 💡 **Preflight / assertion step** — checks preconditions (OS version, arch, disk
   space, port free) and aborts early with a clear message; hardens `curl | bash`.
   _Depends on: step modules._

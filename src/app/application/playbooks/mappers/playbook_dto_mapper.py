@@ -39,12 +39,10 @@ def variables_of(version: PlaybookVersion, payloads: Payloads) -> tuple[str, ...
     """Computed on read rather than stored: it is derived from the frozen steps, so it cannot
     drift, and the heuristic behind it can improve without a backfill."""
     envs = [version.context.env or {}, *(step.context.env or {} for step in version.steps)]
-    scripts = [
-        str(document["script"])
-        for document in (payloads[step.step_hash] for step in version.steps)
-        if document.get("module") == "raw_shell"
-    ]
-    return tuple(required_variables(envs, scripts))
+    documents = [payloads[step.step_hash] for step in version.steps]
+    scripts = [str(doc["script"]) for doc in documents if doc.get("module") == "raw_shell"]
+    templates = [str(doc["content"]) for doc in documents if doc.get("module") == "template"]
+    return tuple(required_variables(envs, scripts, templates))
 
 
 def version_to_dto(

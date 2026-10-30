@@ -186,8 +186,10 @@ stay unexecutable without a backfill.
 `#`-commented text and the router answers each status itself rather than letting an
 exception reach the app-global handlers.
 
-Ten step modules exist: the original four and the library in `docs/MODULES_SPEC.md` (`file`,
-`line_in_file`, `service`, `user`, `download`, `sysctl`). Author text in a compiled body goes
+Fourteen step modules exist: the original four and the library in `docs/MODULES_SPEC.md`
+(`file`, `line_in_file`, `service`, `user`, `download`, `sysctl`, `group`, `assert`, `cron`,
+`template`). A new module also needs a `catalog.py` entry, a migration seeding `modules`, and a
+place in `test_module_library_gate.py`. Author text in a compiled body goes
 through `literal()` (double-quoted), never `shlex.quote`: shellcheck's SC2016 would refuse any
 single-quoted `$X`. bashlex cannot parse a heredoc inside a subshell, so the gate parses
 `bashlex_view(script)` - heredocs turned into `</dev/null` - while shellcheck sees the real text.

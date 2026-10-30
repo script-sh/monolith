@@ -11,7 +11,12 @@ from typing import TYPE_CHECKING, Final
 
 from src.app.domain.compiler._backends import APT_UPDATE, body_of, needs_index_refresh
 from src.app.domain.compiler._context import merge, prologue_lines
-from src.app.domain.steps.payloads.modules import FilePayload, RawShellPayload
+from src.app.domain.steps.payloads.modules import (
+    CronPayload,
+    FilePayload,
+    RawShellPayload,
+    TemplatePayload,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -65,9 +70,9 @@ def subshell(payload: StepPayload, context: StepContext, os_target: OsTarget) ->
     """
     body = body_of(payload, os_target)
     indented = [f"{_INDENT}{line}" if line else "" for line in prologue_lines(context)]
-    # A file's content is a multi-line string literal, so indenting its continuation lines would
-    # write the indentation into the file. Its body is emitted at column zero, like a script.
-    if isinstance(payload, RawShellPayload | FilePayload):
+    # A file's, template's or cron entry's content is a multi-line string literal, so indenting
+    # its continuation lines would write the indentation into the file. Emitted at column zero.
+    if isinstance(payload, RawShellPayload | FilePayload | TemplatePayload | CronPayload):
         lines = [*indented, *body.split("\n")]
     else:
         lines = [*indented, *(f"{_INDENT}{line}" if line else "" for line in body.split("\n"))]

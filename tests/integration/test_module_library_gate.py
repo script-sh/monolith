@@ -55,6 +55,36 @@ PAYLOADS: dict[str, dict[str, object]] = {
         "owner": "root",
     },
     "sysctl": {"module": "sysctl", "key": "net.ipv4.ip_forward", "value": "1"},
+    "group": {"module": "group", "name": "ops", "system": True},
+    "group_absent": {"module": "group", "name": "old", "state": "absent"},
+    "assert": {
+        "module": "assert",
+        "arch": ["x86_64", "aarch64"],
+        "commands": ["curl", "tar"],
+        "min_free_mb": 512,
+        "path": "/var",
+        "min_memory_mb": 256,
+    },
+    "cron": {
+        "module": "cron",
+        "name": "backup",
+        "schedule": "15 3 * * 1-5",
+        "command": f"tar czf /backup/$(date +%F).tgz /srv {HOSTILE}",
+        "user": "deploy",
+    },
+    "cron_absent": {
+        "module": "cron",
+        "name": "backup",
+        "schedule": "@daily",
+        "command": "true",
+        "state": "absent",
+    },
+    "template": {
+        "module": "template",
+        "path": "/etc/app.env",
+        "content": f"DB=${{DB_PASSWORD}}\n{HOSTILE}\n",
+        "owner": "app",
+    },
 }
 
 _PAYLOAD = TypeAdapter[StepPayload](StepPayload)

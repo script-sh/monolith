@@ -365,6 +365,14 @@ Structured Outputs on generation *and* Pydantic on ingest). `payload` is the
   "sha256": "…64 hex…" }
 // sysctl  (persisted to /etc/sysctl.d, applied when the live value differs)
 { "module": "sysctl", "key": "net.ipv4.ip_forward", "value": "1" }
+// group
+{ "module": "group", "name": "deploy", "system": false }
+// assert  (stops the run with a named reason; put it first)
+{ "module": "assert", "arch": ["x86_64"], "commands": ["curl"], "min_free_mb": 1024 }
+// cron  (/etc/cron.d on Ubuntu/Debian, /etc/crontabs on Alpine; % escaped, @reboot refused)
+{ "module": "cron", "name": "backup", "schedule": "@daily", "command": "/usr/local/bin/backup" }
+// template  (like file, but ${NAME} expands on the target; nothing else does)
+{ "module": "template", "path": "/etc/app/.env", "content": "DB_PASSWORD=${DB_PASSWORD}\n" }
 ```
 
 All payload schemas are `extra="forbid"`: an unknown key is a 422, never silently

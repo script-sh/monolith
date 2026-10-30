@@ -12,20 +12,25 @@ only has to be absolute with no empty, `.` or `..` segment, so `/tmp/x;id`, `/et
 read as an option - is what makes them inert.
 """
 
+import re
 from shlex import quote
 
 from src.app.domain.playbooks.value_objects.os_target import OsTarget
 from src.app.domain.steps.payloads.modules import (
+    AssertPayload,
     CommandPayload,
+    CronPayload,
     DirectoryPayload,
     DownloadPayload,
     FilePayload,
+    GroupPayload,
     LineInFilePayload,
     PackagePayload,
     RawShellPayload,
     ServicePayload,
     StepPayload,
     SysctlPayload,
+    TemplatePayload,
     UserPayload,
 )
 
@@ -102,6 +107,39 @@ def literal(text: str) -> str:
     """
     escaped = text.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$").replace("`", "\\`")
     return f'"{escaped}"'
+
+
+_PLACEHOLDER = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}")
+
+
+def template_literal(text: str) -> str:
+    """Like `literal`, except that a complete `${NAME}` is left to expand on the target (N8).
+    Every other `$` - `$host`, `$(…)` - is escaped, so a template has exactly one expansion form,
+    the documented secrets placeholder."""
+    pieces: list[str] = []
+    cursor = 0
+    for match in _PLACEHOLDER.finditer(text):
+        pieces.append(literal(text[cursor : match.start()])[1:-1])
+        pieces.append(match.group(0))
+        cursor = match.end()
+    pieces.append(literal(text[cursor:])[1:-1])
+    return f'"{"".join(pieces)}"'
+
+
+def _write_if_different(path: str, raw_path: str, value: str, mode: str, owner: str | None) -> str:
+    """`_content` assigned once, compared byte for byte with `cmp`, written through a temp file
+    and `mv`, then mode and owner re-applied - the `file` module's shape, shared."""
+    return "\n".join(
+        [
+            f"_content={value}",
+            f"if ! printf '%s' \"$_content\" | cmp -s - {path}; then",
+            f"  _tmp=$(mktemp {quote(raw_path + '.XXXXXX')})",
+            '  printf \'%s\' "$_content" > "$_tmp"',
+            f'  mv -f "$_tmp" {path}',
+            "fi",
+            *_ownership(path, mode, owner),
+        ]
+    )
 
 
 def _ownership(path: str, mode: str, owner: str | None) -> list[str]:
@@ -304,6 +342,140 @@ def _sysctl(payload: SysctlPayload) -> str:
     )
 
 
+def _group(payload: GroupPayload, os_target: OsTarget) -> str:
+    name = quote(payload.name)
+    exists = f"awk -F: -v g={name} '$1 == g {{ found = 1 }} END {{ exit !found }}' /etc/group"
+    if payload.state == "absent":
+        remove = f"groupdel {name}" if uses_apt(os_target) else f"delgroup {name}"
+        return f"if {exists}; then {remove}; fi"
+    if uses_apt(os_target):
+        create = " ".join(["groupadd", *(["--system"] if payload.system else []), name])
+    else:
+        create = " ".join(["addgroup", *(["-S"] if payload.system else []), name])
+    return f"if ! {exists}; then {create}; fi"
+
+
+def _fail(message: str) -> str:
+    return f"echo {literal('script.sh: ' + message)} >&2; exit 1"
+
+
+def _assert(payload: AssertPayload) -> str:
+    """Each check names what it found and what it wanted (N1). `exit 1` leaves the subshell, and
+    `set -e` in the parent then stops the whole run."""
+    lines: list[str] = []
+    if payload.arch is not None:
+        wanted = " ".join(payload.arch)
+        lines.append(
+            f"if ! uname -m | awk -v a={quote(wanted)} "
+            '\'BEGIN { n = split(a, ok, " ") } '
+            "{ for (i = 1; i <= n; i++) if ($0 == ok[i]) found = 1 } "
+            "END { exit !found }'; then"
+        )
+        lines.append(
+            f'  echo "script.sh: this machine is $(uname -m), the playbook expects: {wanted}" >&2'
+        )
+        lines.append("  exit 1")
+        lines.append("fi")
+    for command in payload.commands or []:
+        lines.append(
+            f"if ! command -v {quote(command)} >/dev/null 2>&1; then "
+            f"{_fail('required command not found: ' + command)}; fi"
+        )
+    if payload.min_free_mb is not None:
+        path = quote(payload.path)
+        lines.append(f"_free=$(df -Pm {path} | awk 'NR == 2 {{ print $4 }}')")
+        lines.append(f'if [ "$_free" -lt {payload.min_free_mb} ]; then')
+        lines.append(
+            f'  echo "script.sh: {payload.path} has ${{_free}} MB free, the playbook needs '
+            f'{payload.min_free_mb} MB" >&2'
+        )
+        lines.append("  exit 1")
+        lines.append("fi")
+    if payload.min_memory_mb is not None:
+        lines.append("_memory=$(awk '/^MemTotal:/ { print int($2 / 1024) }' /proc/meminfo)")
+        lines.append(f'if [ "$_memory" -lt {payload.min_memory_mb} ]; then')
+        lines.append(
+            f'  echo "script.sh: this machine has ${{_memory}} MB of memory, the playbook needs '
+            f'{payload.min_memory_mb} MB" >&2'
+        )
+        lines.append("  exit 1")
+        lines.append("fi")
+    return "\n".join(lines)
+
+
+_CRON_SHORTCUTS = {
+    "@hourly": "0 * * * *",
+    "@daily": "0 0 * * *",
+    "@weekly": "0 0 * * 0",
+    "@monthly": "0 0 1 * *",
+    "@yearly": "0 0 1 1 *",
+    "@annually": "0 0 1 1 *",
+}
+
+
+def _cron(payload: CronPayload, os_target: OsTarget) -> str:
+    schedule = _CRON_SHORTCUTS.get(payload.schedule, payload.schedule)
+    # cron turns an unescaped % into a newline and feeds the rest to stdin (N5).
+    command = payload.command.replace("%", "\\%")
+    if uses_apt(os_target):
+        raw_path = f"/etc/cron.d/script-sh-{payload.name}"
+        path = quote(raw_path)
+        if payload.state == "absent":
+            return f"if [ -e {path} ]; then rm -f {path}; fi"
+        content = (
+            "# managed by script.sh\n"
+            "SHELL=/bin/sh\n"
+            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n"
+            f"{schedule} {payload.user} {command}\n"
+        )
+        return _write_if_different(path, raw_path, literal(content), "0644", "root")
+
+    # BusyBox crond reads one file per user. The entry carries its marker at the end of the
+    # line, where crond hands it to sh as a comment; it is matched as the exact end, in awk (N6).
+    crontab = quote(f"/etc/crontabs/{payload.user}")
+    marker = f" # script.sh:{payload.name}"
+    entry = literal(f"{schedule} {command}{marker}")
+    drop = (
+        f"awk -v m={quote(marker)} "
+        "'length($0) < length(m) || substr($0, length($0) - length(m) + 1) != m' "
+        f'{crontab} > "$_tmp"'
+    )
+    if payload.state == "absent":
+        return "\n".join(
+            [
+                f"if [ -f {crontab} ]; then",
+                "  _tmp=$(mktemp)",
+                f"  {drop}",
+                f'  cat "$_tmp" > {crontab}',
+                '  rm -f "$_tmp"',
+                "fi",
+            ]
+        )
+    return "\n".join(
+        [
+            f"touch {crontab}",
+            f"chmod 0600 {crontab}",
+            f"if ! grep -qxF -- {entry} {crontab}; then",
+            "  _tmp=$(mktemp)",
+            f"  {drop}",
+            f"  printf '%s\\n' {entry} >> \"$_tmp\"",
+            f'  cat "$_tmp" > {crontab}',
+            '  rm -f "$_tmp"',
+            "fi",
+        ]
+    )
+
+
+def _template(payload: TemplatePayload) -> str:
+    return _write_if_different(
+        quote(payload.path),
+        payload.path,
+        template_literal(payload.content),
+        payload.mode,
+        payload.owner,
+    )
+
+
 def body_of(payload: StepPayload, os_target: OsTarget) -> str:
     match payload:
         case PackagePayload():
@@ -326,3 +498,11 @@ def body_of(payload: StepPayload, os_target: OsTarget) -> str:
             return _download(payload)
         case SysctlPayload():
             return _sysctl(payload)
+        case GroupPayload():
+            return _group(payload, os_target)
+        case AssertPayload():
+            return _assert(payload)
+        case CronPayload():
+            return _cron(payload, os_target)
+        case TemplatePayload():
+            return _template(payload)

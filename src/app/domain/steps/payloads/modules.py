@@ -35,6 +35,14 @@ MAX_GROUPS = 32
 _SERVICE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9@._:-]{0,127}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _SYSCTL_KEY = re.compile(r"^[a-z0-9_]+(\.[a-z0-9_-]+)+$")
+_ARCH = re.compile(r"^[a-z0-9_]{1,16}$")
+_COMMAND_NAME = re.compile(r"^[A-Za-z0-9._+-]{1,64}$")
+_CRON_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+_CRON_FIELD = r"[0-9A-Za-z*/,-]+"
+_CRON_SCHEDULE = re.compile(
+    rf"^(?:{_CRON_FIELD}(?: {_CRON_FIELD}){{4}}|@(?:hourly|daily|weekly|monthly|yearly|annually))$"
+)
+MAX_CRON_COMMAND_LENGTH = 1024
 _URL_FORBIDDEN = re.compile(r"[\s'\"\\`<>$]")
 
 
@@ -294,6 +302,120 @@ class SysctlPayload(_Payload):
         return value
 
 
+class GroupPayload(_Payload):
+    module: Literal["group"]
+    name: Annotated[str, Field(max_length=32, pattern=_UNIX_NAME.pattern)]
+    state: Literal["present", "absent"] = "present"
+    system: bool = False
+
+    @field_validator("name")
+    @classmethod
+    def _check_name(cls, value: str) -> str:
+        if value.endswith("\n"):
+            raise ValueError("A group name may not end with a newline.")
+        return value
+
+
+class AssertPayload(_Payload):
+    """Preconditions that stop the run with a named reason (`MODULES_SPEC.md` N1). The lists are
+    sets, stored sorted, for the same one-spelling reason as `user.groups`."""
+
+    module: Literal["assert"]
+    arch: Annotated[list[str] | None, Field(max_length=8)] = None
+    commands: Annotated[list[str] | None, Field(max_length=32)] = None
+    min_free_mb: Annotated[int | None, Field(gt=0, le=10_000_000)] = None
+    path: str = "/"
+    min_memory_mb: Annotated[int | None, Field(gt=0, le=10_000_000)] = None
+
+    @field_validator("arch")
+    @classmethod
+    def _check_arch(cls, value: list[str] | None) -> list[str] | None:
+        return _name_set(value, _ARCH, what="an architecture")
+
+    @field_validator("commands")
+    @classmethod
+    def _check_commands(cls, value: list[str] | None) -> list[str] | None:
+        return _name_set(value, _COMMAND_NAME, what="a command name")
+
+    @field_validator("path")
+    @classmethod
+    def _check_path(cls, value: str) -> str:
+        return absolute_path(value, what="A path")
+
+    @model_validator(mode="after")
+    def _checks_something(self) -> Self:
+        if (
+            self.arch is None
+            and self.commands is None
+            and self.min_free_mb is None
+            and self.min_memory_mb is None
+        ):
+            raise ValueError("An assert step needs at least one check.")
+        return self
+
+
+class CronPayload(_Payload):
+    module: Literal["cron"]
+    name: Annotated[str, Field(pattern=_CRON_NAME.pattern)]
+    schedule: str
+    command: Annotated[str, Field(min_length=1, max_length=MAX_CRON_COMMAND_LENGTH)]
+    user: Annotated[str, Field(max_length=32, pattern=_UNIX_NAME.pattern)] = "root"
+    state: Literal["present", "absent"] = "present"
+
+    @field_validator("name")
+    @classmethod
+    def _check_name(cls, value: str) -> str:
+        if value.endswith("\n"):
+            raise ValueError("A cron name may not end with a newline.")
+        return value
+
+    @field_validator("schedule")
+    @classmethod
+    def _check_schedule(cls, value: str) -> str:
+        """Five fields or one of the @-shortcuts the compiler can expand (N4). `@reboot` is not
+        among them: BusyBox crond has no equivalent."""
+        if not _CRON_SCHEDULE.match(value) or value.endswith("\n"):
+            raise ValueError(
+                "A schedule is five cron fields, or @hourly/@daily/@weekly/@monthly/@yearly."
+            )
+        return value
+
+    @field_validator("command")
+    @classmethod
+    def _check_command(cls, value: str) -> str:
+        return clean_text(value, what="A cron command")
+
+
+class TemplatePayload(_Payload):
+    """Like `file`, except that every `${NAME}` is expanded on the target from its environment,
+    and nothing else is (N8). An unset one stops the run (N9)."""
+
+    module: Literal["template"]
+    path: str
+    content: Annotated[str, Field(max_length=MAX_CONTENT_LENGTH)] = ""
+    mode: Annotated[str, Field(pattern=_MODE.pattern)] = "0644"
+    owner: Annotated[str | None, Field(max_length=32, pattern=_UNIX_NAME.pattern)] = None
+
+    @field_validator("path")
+    @classmethod
+    def _check_path(cls, value: str) -> str:
+        return absolute_path(value, what="A file path")
+
+    @field_validator("content")
+    @classmethod
+    def _check_content(cls, value: str) -> str:
+        return _normalised_text(value, what="Template content")
+
+
+def _name_set(value: list[str] | None, rule: re.Pattern[str], *, what: str) -> list[str] | None:
+    if not value:
+        return None
+    for item in value:
+        if not rule.match(item) or item.endswith("\n"):
+            raise ValueError(f"{item!r} is not {what}.")
+    return sorted(set(value))
+
+
 type StepPayload = Annotated[
     PackagePayload
     | DirectoryPayload
@@ -304,6 +426,10 @@ type StepPayload = Annotated[
     | ServicePayload
     | UserPayload
     | DownloadPayload
-    | SysctlPayload,
+    | SysctlPayload
+    | GroupPayload
+    | AssertPayload
+    | CronPayload
+    | TemplatePayload,
     Field(discriminator="module"),
 ]
