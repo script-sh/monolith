@@ -388,6 +388,18 @@ deleted — the filter chips.
 together must both hold, and `total` counts what matched, so pagination keeps working under a
 filter. An empty `q` is a `422`: omit the parameter instead.
 
+### Personal access tokens `A`
+
+Specified in [`ACCESS_TOKENS_SPEC.md`](./ACCESS_TOKENS_SPEC.md). `GET/POST /api/v1/users/me/tokens`,
+`DELETE /api/v1/users/me/tokens/{id}`. `POST {name}` answers `201` with **`token` — shown once,
+never again** (only its hash is stored); say so and offer a copy button. `409 token_limit` past 20
+active tokens. The list carries `prefix`, `last_used_at` and `revoked_at`, never the secret.
+
+On `/pull`, `Authorization: Bearer sspat_…` opens the **token owner's own** private playbooks,
+whatever their allow list — but **a deny rule still wins**. For a private playbook, offer the
+command `curl -fsSL -H "Authorization: Bearer $SCRIPTSH_TOKEN" <url> | bash`. A bad, revoked or
+foreign token is simply ignored: the answer is the same 404 anybody gets.
+
 ### Module catalog, dry run, required variables
 
 Specified in [`GROUNDWORK_SPEC.md`](./GROUNDWORK_SPEC.md).

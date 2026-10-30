@@ -93,3 +93,11 @@ def ip_rules_allow(*, is_public: bool, rules: Iterable[IpRule], client_ip: str |
     if is_public:
         return True
     return any(rule.mode is IpRuleMode.ALLOW and rule.matches(address) for rule in rule_list)
+
+
+def ip_denied(*, rules: Iterable[IpRule], client_ip: str | None) -> bool:
+    """Whether a deny rule matches. An address that cannot be established matches nothing."""
+    address = parse_client_address(client_ip)
+    if address is None:
+        return False
+    return any(rule.mode is IpRuleMode.DENY and rule.matches(address) for rule in rules)

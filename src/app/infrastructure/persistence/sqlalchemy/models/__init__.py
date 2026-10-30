@@ -1,5 +1,6 @@
 """Importing every model here is what lets Alembic autogenerate see the full metadata."""
 
+from src.app.infrastructure.persistence.sqlalchemy.models.api_token_model import ApiTokenModel
 from src.app.infrastructure.persistence.sqlalchemy.models.compiled_script_model import (
     CompiledScriptModel,
 )
@@ -23,6 +24,7 @@ from src.app.infrastructure.persistence.sqlalchemy.models.step_model import Modu
 from src.app.infrastructure.persistence.sqlalchemy.models.user_model import UserModel
 
 __all__ = [
+    "ApiTokenModel",
     "CompiledScriptModel",
     "IpRuleModel",
     "ModuleModel",

@@ -28,6 +28,7 @@ from src.app.application.common.ports.rate_limiter import RateLimiter
 from src.app.application.common.ports.script_checker import ScriptChecker
 from src.app.application.common.ports.token_denylist import TokenDenylist
 from src.app.application.common.ports.token_service import TokenService
+from src.app.application.common.ports.token_usage import TokenUsage
 from src.app.application.common.ports.unit_of_work import UnitOfWork
 from src.app.application.jobs.prune_tokens import PruneRefreshTokens
 from src.app.application.jobs.purge_accounts import PurgeAccounts
@@ -64,6 +65,11 @@ from src.app.application.users.use_cases.account_lifecycle import (
     ConfirmReactivation,
     DeactivateAccount,
 )
+from src.app.application.users.use_cases.api_tokens import (
+    CreateApiToken,
+    ListApiTokens,
+    RevokeApiToken,
+)
 from src.app.application.users.use_cases.authenticate_user import AuthenticateUser
 from src.app.application.users.use_cases.change_password import ChangePassword
 from src.app.application.users.use_cases.check_email import CheckEmail
@@ -94,6 +100,7 @@ from src.app.domain.playbooks.repositories.pull_stats_repository import PullStat
 from src.app.domain.playbooks.repositories.tag_repository import TagRepository
 from src.app.domain.playbooks.repositories.version_repository import VersionRepository
 from src.app.domain.steps.repositories.step_repository import StepRepository
+from src.app.domain.users.repositories.api_token_repository import ApiTokenRepository
 from src.app.domain.users.repositories.refresh_token_repository import RefreshTokenRepository
 from src.app.domain.users.repositories.user_repository import UserRepository
 from src.app.infrastructure.cache.redis_cache import RedisCache
@@ -104,6 +111,10 @@ from src.app.infrastructure.cache.redis_token_denylist import RedisTokenDenylist
 from src.app.infrastructure.email.console_email_sender import ConsoleEmailSender
 from src.app.infrastructure.email.smtp_email_sender import SmtpEmailSender
 from src.app.infrastructure.persistence.sqlalchemy.advisory_lock import PostgresAdvisoryLock
+from src.app.infrastructure.persistence.sqlalchemy.repositories.api_token_repository import (
+    SqlAlchemyApiTokenRepository,
+    SqlAlchemyTokenUsage,
+)
 from src.app.infrastructure.persistence.sqlalchemy.repositories.compiled_script_repository import (
     SqlAlchemyCompiledScriptRepository,
 )
@@ -162,6 +173,10 @@ class AppProvider(Provider):
     @provide
     def token_service(self, settings: Settings) -> TokenService:
         return JwtTokenService(settings.security)
+
+    @provide
+    def token_usage(self, session_factory: async_sessionmaker[AsyncSession]) -> TokenUsage:
+        return SqlAlchemyTokenUsage(session_factory)
 
     @provide
     def pull_counter(self, session_factory: async_sessionmaker[AsyncSession]) -> PullCounter:
@@ -284,8 +299,30 @@ class RequestProvider(Provider):
         rules: IpRuleRepository,
         throttle: PullThrottle,
         counter: PullCounter,
+        tokens: ApiTokenRepository,
+        token_usage: TokenUsage,
     ) -> PullScript:
-        return PullScript(versions, compiled, rules, throttle, counter)
+        return PullScript(versions, compiled, rules, throttle, counter, tokens, token_usage)
+
+    @provide
+    def api_tokens(self, session: AsyncSession) -> ApiTokenRepository:
+        return SqlAlchemyApiTokenRepository(session)
+
+    @provide
+    def create_api_token(
+        self, tokens: ApiTokenRepository, unit_of_work: UnitOfWork
+    ) -> CreateApiToken:
+        return CreateApiToken(tokens, unit_of_work)
+
+    @provide
+    def list_api_tokens(self, tokens: ApiTokenRepository) -> ListApiTokens:
+        return ListApiTokens(tokens)
+
+    @provide
+    def revoke_api_token(
+        self, tokens: ApiTokenRepository, unit_of_work: UnitOfWork
+    ) -> RevokeApiToken:
+        return RevokeApiToken(tokens, unit_of_work)
 
     @provide
     def ip_rules(self, session: AsyncSession) -> IpRuleRepository:
