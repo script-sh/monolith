@@ -939,6 +939,54 @@
         "title": "NewVersionRequest",
         "type": "object"
       },
+      "OverviewResponse": {
+        "properties": {
+          "most_pulled": {
+            "items": {
+              "$ref": "#/components/schemas/PlaybookPullsResponse"
+            },
+            "title": "Most Pulled",
+            "type": "array"
+          },
+          "playbooks": {
+            "title": "Playbooks",
+            "type": "integer"
+          },
+          "private": {
+            "title": "Private",
+            "type": "integer"
+          },
+          "pulls": {
+            "$ref": "#/components/schemas/PullsResponse"
+          },
+          "recently_updated": {
+            "items": {
+              "$ref": "#/components/schemas/RecentPlaybookResponse"
+            },
+            "title": "Recently Updated",
+            "type": "array"
+          },
+          "tags": {
+            "title": "Tags",
+            "type": "integer"
+          },
+          "versions": {
+            "title": "Versions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "playbooks",
+          "private",
+          "versions",
+          "tags",
+          "pulls",
+          "most_pulled",
+          "recently_updated"
+        ],
+        "title": "OverviewResponse",
+        "type": "object"
+      },
       "PackagePayload": {
         "additionalProperties": false,
         "properties": {
@@ -1075,6 +1123,30 @@
           "offset"
         ],
         "title": "PlaybookPageResponse",
+        "type": "object"
+      },
+      "PlaybookPullsResponse": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "count"
+        ],
+        "title": "PlaybookPullsResponse",
         "type": "object"
       },
       "PlaybookResponse": {
@@ -1292,6 +1364,31 @@
           "script"
         ],
         "title": "RawShellPayload",
+        "type": "object"
+      },
+      "RecentPlaybookResponse": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "updated_at"
+        ],
+        "title": "RecentPlaybookResponse",
         "type": "object"
       },
       "RefreshRequest": {
@@ -3439,6 +3536,63 @@
           }
         },
         "summary": "The step modules, with a schema and an example for each",
+        "tags": [
+          "playbooks"
+        ]
+      }
+    },
+    "/api/v1/overview": {
+      "get": {
+        "description": "Counts over playbooks that are not deleted. Pull counts include revoked versions, as on\nevery playbook shape.",
+        "operationId": "read_overview_api_v1_overview_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OverviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired access token."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "The caller's account at a glance",
         "tags": [
           "playbooks"
         ]

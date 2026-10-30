@@ -5,6 +5,7 @@ from src.app.presentation.api.v1.routers.api_tokens import router as api_tokens_
 from src.app.presentation.api.v1.routers.auth import router as auth_router
 from src.app.presentation.api.v1.routers.health import router as health_router
 from src.app.presentation.api.v1.routers.modules import router as modules_router
+from src.app.presentation.api.v1.routers.overview import router as overview_router
 from src.app.presentation.api.v1.routers.playbooks import router as playbooks_router
 from src.app.presentation.api.v1.routers.tags import router as tags_router
 from src.app.presentation.api.v1.routers.users import router as users_router
@@ -25,4 +26,5 @@ v1_router.include_router(playbooks_router)
 v1_router.include_router(versions_router)
 v1_router.include_router(tags_router)
 v1_router.include_router(modules_router)
+v1_router.include_router(overview_router)
 router.include_router(v1_router)
