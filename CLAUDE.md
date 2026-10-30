@@ -246,4 +246,10 @@ workspace, organisations are workspaces with owners, admins, editors and viewers
 emailed invitation (7 days, verified matching address only). Listings, tags and the overview take
 `?workspace=`; a deleted organisation answers 410 on every link and is purged after 30 days.
 
+Machines (`docs/MACHINES_SPEC.md`): a workspace mints **machine tokens** (`ssmt_…`, admin+), all
+playbooks or a chosen list, optional expiry; they open `/pull` and run reports only. Every counted
+pull writes a `pull_events` row (90 days, `prune-pulls` job) keyed by the identity that granted it;
+an anonymous pull or report of a **public** playbook stores only its /24 or /48.
+`GET /playbooks/{id}/machines` groups pulls and reports per identity.
+
 The MVP build-out follows `DESIGN.md` §5–§8.

@@ -26,7 +26,11 @@ class VersionRunModel(Base):
     __table_args__ = (
         CheckConstraint("status IN ('ok', 'failed')", name="status_known"),
         CheckConstraint("step >= 0 AND step <= total", name="step_within_total"),
+        CheckConstraint(
+            "identity_kind IN ('member', 'machine', 'anonymous')", name="identity_kind_known"
+        ),
         Index("ix_version_runs_version_id_reported_at", "version_id", "reported_at"),
+        Index("ix_version_runs_identity_key_reported_at", "identity_key", "reported_at"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
@@ -44,4 +48,16 @@ class VersionRunModel(Base):
     client_ip: Mapped[str | None] = mapped_column(INET, nullable=True)
     reported_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    # `MACHINES_SPEC.md` M14: the same identity a pull records, so one timeline joins both.
+    identity_kind: Mapped[str] = mapped_column(String(10), nullable=False)
+    identity_key: Mapped[str] = mapped_column(String(80), nullable=False)
+    user_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="SET NULL")
+    )
+    api_token_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("api_tokens.id", ondelete="SET NULL")
+    )
+    machine_token_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("machine_tokens.id", ondelete="SET NULL")
     )

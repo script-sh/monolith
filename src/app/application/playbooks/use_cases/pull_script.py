@@ -16,18 +16,23 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 from uuid import UUID
 
 from src.app.application.common.policies.access_policy import PullContext, assert_can_pull
 from src.app.core.logging.logger import get_logger
 from src.app.domain.playbooks.errors.playbook_errors import VersionNotFoundError
+from src.app.domain.playbooks.repositories.machine_activity_repository import PullEvent
 from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
 
 if TYPE_CHECKING:
+    from src.app.application.common.ports.pull_audit import PullAudit
     from src.app.application.common.ports.pull_counter import PullCounter
     from src.app.application.common.ports.token_usage import TokenUsage
-    from src.app.application.playbooks.services.pull_identity import PullIdentity
+    from src.app.application.playbooks.services.pull_identity import (
+        PresentedToken,
+        PullIdentity,
+    )
     from src.app.application.playbooks.services.pull_throttle import PullThrottle
     from src.app.domain.playbooks.entities.playbook import Playbook
     from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
@@ -39,6 +44,8 @@ if TYPE_CHECKING:
     from src.app.domain.workspaces.repositories import WorkspaceRepository
 
 logger = get_logger(__name__)
+
+MAX_USER_AGENT: Final = 200
 
 
 class ScriptRevokedError(Exception):
@@ -69,6 +76,7 @@ class PullScript:
         identity: PullIdentity,
         workspaces: WorkspaceRepository,
         token_usage: TokenUsage,
+        audit: PullAudit,
     ) -> None:
         self._versions = versions
         self._compiled = compiled
@@ -78,13 +86,23 @@ class PullScript:
         self._identity = identity
         self._workspaces = workspaces
         self._token_usage = token_usage
+        self._audit = audit
 
     async def execute(
-        self, raw_id: str, *, client_ip: str | None, count: bool, bearer: str | None = None
+        self,
+        raw_id: str,
+        *,
+        client_ip: str | None,
+        count: bool,
+        bearer: str | None = None,
+        user_agent: str | None = None,
+        cached_hash: str | None = None,
     ) -> PulledScript:
         """`count` is the caller's to decide because only it knows the method: a GET is a run,
         a HEAD is somebody checking a link. A 304 still counts - it is a run from a cached copy -
-        which is why this happens here and not after the router's ETag comparison."""
+        which is why this happens here and not after the router's ETag comparison.
+        `cached_hash` is the content hash the client says it holds: matching the script's, the
+        router answers 304 and the audit marks the pull cached."""
         await self._throttle.check(client_ip=client_ip)
 
         found, pinned = await self._resolve(raw_id)
@@ -101,9 +119,13 @@ class PullScript:
             raise ScriptRevokedError
         # Read on every pull and never cached: a rule takes effect on the next request.
         rules = await self._rules.for_playbook(playbook.id)
-        presented = await self._identity.resolve(bearer, playbook.workspace_id)
+        presented = await self._identity.resolve(bearer, playbook, client_ip)
         assert_can_pull(
-            PullContext(client_ip=client_ip, token_role=presented.role), playbook, rules
+            PullContext(
+                client_ip=client_ip, token_role=presented.role, machine_token=presented.machine
+            ),
+            playbook,
+            rules,
         )
 
         compiled = await self._compiled.get(version.id)
@@ -112,8 +134,14 @@ class PullScript:
 
         if count:
             await self._record(version)
+            await self._audit_pull(
+                version,
+                presented,
+                user_agent=user_agent,
+                cached=cached_hash == compiled.content_hash,
+            )
         if presented.token_hash is not None:
-            await self._touch(presented.token_hash)
+            await self._touch(presented.token_hash, machine=presented.machine)
         return PulledScript(
             script=compiled.script, content_hash=compiled.content_hash, pinned=pinned
         )
@@ -126,10 +154,33 @@ class PullScript:
         except Exception:
             logger.warning("Could not record a pull of %s", version.id.value, exc_info=True)
 
-    async def _touch(self, token_hash: str) -> None:
+    async def _audit_pull(
+        self,
+        version: PlaybookVersion,
+        presented: PresentedToken,
+        *,
+        user_agent: str | None,
+        cached: bool,
+    ) -> None:
+        """Fails open, like the counter (M11)."""
+        try:
+            await self._audit.record(
+                PullEvent(
+                    playbook_id=version.playbook_id,
+                    version_id=version.id,
+                    origin=presented.origin,
+                    user_agent=None if not user_agent else user_agent[:MAX_USER_AGENT],
+                    cached=cached,
+                    at=datetime.now(UTC),
+                )
+            )
+        except Exception:
+            logger.warning("Could not audit a pull of %s", version.id.value, exc_info=True)
+
+    async def _touch(self, token_hash: str, *, machine: bool) -> None:
         """Fails open, like the counter (T8)."""
         try:
-            await self._token_usage.touch(token_hash, datetime.now(UTC))
+            await self._token_usage.touch(token_hash, datetime.now(UTC), machine=machine)
         except Exception:
             logger.warning("Could not stamp a token's last use", exc_info=True)
 

@@ -574,6 +574,34 @@ the caller's personal one, or an organisation. Every playbook shape carries `wor
 - **Leaving the service.** Deactivating is `409 sole_owner` while the caller is the only owner of
   an organisation with other members.
 
+### Machine tokens and the Machines tab `A`
+
+Specified in [`MACHINES_SPEC.md`](./MACHINES_SPEC.md).
+
+- **Machine tokens** belong to a workspace, not a person - for servers and CI. Admin+ only
+  (`403` otherwise; hide the section using `role`). `GET /api/v1/workspaces/{id}/machine-tokens`
+  → `{items: [{id, name, prefix, all_playbooks, playbooks: [{id, title}], created_by, created_at,
+  expires_at, last_used_at, revoked_at}]}`, newest first, revoked and expired included. `POST`
+  the same path with `{name, playbook_ids?, expires_in_days?}` → `201` with `token`, **shown
+  once** (`ssmt_…`); `playbook_ids` left out means every playbook of the workspace, a list names
+  1-100 of them (`422 invalid_token_scope` for one outside the workspace or an empty list),
+  `expires_in_days` is 1-365 or left out; `409 token_limit` past 50 active. `DELETE
+  .../machine-tokens/{token_id}` revokes (`404 token_not_found` if already revoked).
+- **Using one** is the same as a personal token: `curl -H "Authorization: Bearer ssmt_…"
+  <api>/pull/<id> | SCRIPTSH_REPORT=<api> SCRIPTSH_TOKEN=ssmt_… bash` - the same token signs the
+  run report. A deny rule still wins; a revoked, expired or out-of-scope token is ignored.
+- **Machines.** `GET /api/v1/playbooks/{id}/machines` (viewer+) →
+  `{items: [{identity, kind, address, username, token_name, pulls, last_pull: {at, version_id,
+  version_number} | null, last_run: {at, version_number, status, step, total, exit_code, os} |
+  null, last_seen_at}]}`: one row per identity over 90 days, most recent first, at most 200.
+  `kind` is `machine` (`token_name` is the token's name), `member` (`username` and `token_name`
+  of their personal token; both null once the account or token is gone) or `anonymous`. An
+  anonymous pull of a **public** playbook shows a network (`203.0.113.0/24`), never an address.
+- **Timeline.** `GET /api/v1/playbooks/{id}/machines/timeline?identity=<identity>` →
+  `{items: [{type: "pull" | "run", at, version_id, version_number, address, cached, user_agent,
+  status, step, total, exit_code, seconds, os}]}`, newest first, at most 200; pull fields are
+  null on a run and the other way round. `cached` is true for a 304.
+
 ## 4. Errors — one shape
 
 Every failure, whatever produced it, arrives in the same envelope:

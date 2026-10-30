@@ -91,6 +91,12 @@ def _comment(status_code: int, message: str) -> PlainTextResponse:
     )
 
 
+def _held_hash(request: Request) -> str | None:
+    """The content hash inside the client's `If-None-Match`, for the audit to mark a 304."""
+    held = request.headers.get("if-none-match", "")
+    return held[1:-1] if len(held) > 2 and held[0] == held[-1] == '"' else None
+
+
 def _bearer(request: Request) -> str | None:
     """The access token, from the header only - never a query string, which ends up in logs,
     shell history and proxies (ACCESS_TOKENS_SPEC T3)."""
@@ -122,6 +128,8 @@ async def pull(
             client_ip=client_ip,
             count=request.method == "GET",
             bearer=_bearer(request),
+            user_agent=request.headers.get("user-agent"),
+            cached_hash=_held_hash(request),
         )
     except VersionNotFoundError, NotFoundError:
         return _comment(404, "no script at this address.")

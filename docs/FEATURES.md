@@ -305,7 +305,8 @@ Larger investments; several gate on tenancy.
 - 🔮 **Multi-tenancy (orgs/teams)** — shared-schema + `tenant_id`; backfill
   personal tenants; CAS stays global. _Depends on: the single-authz-policy seam._
   _**Done** (`WORKSPACES_SPEC.md`): `workspace_id` on playbooks, four fixed roles, email
-  invitations; the rest of the organisations wave is planned in `ORGS_WAVE.md`._
+  invitations; machine tokens and the pull audit (`MACHINES_SPEC.md`); the rest of the
+  organisations wave is planned in `ORGS_WAVE.md`._
 - 🔮 **SSO / SAML** — enterprise login. _Depends on: tenancy._
 - 🔮 **CLI client + private endpoints** — log in via CLI; lock endpoints behind
   it (successor to public pull). _Depends on: PAT._

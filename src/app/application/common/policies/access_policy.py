@@ -81,16 +81,19 @@ class PullContext:
     # unknown, revoked or malformed token, or one whose owner is not a member, arrives here as
     # None: ignored, never an error (ACCESS_TOKENS_SPEC T5, WORKSPACES_SPEC K8).
     token_role: Role | None = None
+    # A live machine token of the playbook's workspace whose scope covers it (MACHINES_SPEC M4).
+    machine_token: bool = False
 
 
 def can_pull(
     context: PullContext, playbook: PullableResource, rules: Sequence[IpRule] = ()
 ) -> bool:
-    """A deny rule wins over everything, a token included. Otherwise a member's token opens
-    the playbook whatever its visibility, and without one the IP rules decide."""
+    """A deny rule wins over everything, a token included. Otherwise a member's token, or a
+    machine token that covers the playbook, opens it whatever its visibility, and without one
+    the IP rules decide."""
     if ip_denied(rules=rules, client_ip=context.client_ip):
         return False
-    if allows(context.token_role, Permission.VIEW):
+    if context.machine_token or allows(context.token_role, Permission.VIEW):
         return True
     return ip_rules_allow(is_public=playbook.is_public, rules=rules, client_ip=context.client_ip)
 

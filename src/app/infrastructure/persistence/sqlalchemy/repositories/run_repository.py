@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
+    from src.app.domain.playbooks.value_objects.origin import Origin
     from src.app.domain.playbooks.value_objects.run_report import RunReport
 
 
@@ -26,7 +27,7 @@ class SqlAlchemyRunRepository(RunRepository):
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def add(self, report: RunReport) -> None:
+    async def add(self, report: RunReport, origin: Origin) -> None:
         self._session.add(
             VersionRunModel(
                 version_id=report.version_id.value,
@@ -36,7 +37,12 @@ class SqlAlchemyRunRepository(RunRepository):
                 exit_code=report.exit_code,
                 seconds=report.seconds,
                 os=report.os,
-                client_ip=report.client_ip,
+                client_ip=origin.address,
+                identity_kind=origin.kind.value,
+                identity_key=origin.key,
+                user_id=None if origin.user_id is None else origin.user_id.value,
+                api_token_id=origin.api_token_id,
+                machine_token_id=origin.machine_token_id,
             )
         )
         await self._session.flush()

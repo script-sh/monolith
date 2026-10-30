@@ -1,6 +1,6 @@
 # Organisations, RBAC and pull security — decision log
 
-**Started:** 2026-10-30 (grilling session). **Status:** being decided; nothing built.
+**Started:** 2026-10-30 (grilling session). **Status:** decided. PR 1 built (`WORKSPACES_SPEC.md`), PR 2 built (`MACHINES_SPEC.md`).
 
 ## Round 1 — settled
 

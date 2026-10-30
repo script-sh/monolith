@@ -87,3 +87,28 @@ class InvitationLimitError(ConflictError):
 
     def __init__(self, limit: str) -> None:
         super().__init__(f"This organisation has reached its limit of {limit}.")
+
+
+class InvalidMachineTokenNameError(ValidationError):
+    code = "invalid_token_name"
+    field = "name"
+
+
+class InvalidTokenScopeError(ValidationError):
+    """A chosen playbook that is not in the workspace, or an expiry outside the allowed range."""
+
+    code = "invalid_token_scope"
+
+
+class MachineTokenLimitError(ConflictError):
+    code = "token_limit"
+
+    def __init__(self, limit: int) -> None:
+        super().__init__(f"A workspace may have at most {limit} active machine tokens.")
+
+
+class MachineTokenNotFoundError(NotFoundError):
+    code = "token_not_found"
+
+    def __init__(self) -> None:
+        super().__init__("No such active token.")
