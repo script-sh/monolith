@@ -332,6 +332,29 @@
         "title": "FilePayload",
         "type": "object"
       },
+      "FindingResponse": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "code",
+          "message"
+        ],
+        "title": "FindingResponse",
+        "type": "object"
+      },
       "IpRuleListResponse": {
         "properties": {
           "items": {
@@ -480,6 +503,52 @@
           "password"
         ],
         "title": "LoginRequest",
+        "type": "object"
+      },
+      "ModuleListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ModuleResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ModuleListResponse",
+        "type": "object"
+      },
+      "ModuleResponse": {
+        "properties": {
+          "example": {
+            "additionalProperties": true,
+            "title": "Example",
+            "type": "object"
+          },
+          "json_schema": {
+            "additionalProperties": true,
+            "title": "Json Schema",
+            "type": "object"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "summary",
+          "example",
+          "json_schema"
+        ],
+        "title": "ModuleResponse",
         "type": "object"
       },
       "NewPlaybookRequest": {
@@ -1518,6 +1587,82 @@
         "title": "UserResponse",
         "type": "object"
       },
+      "ValidateRequest": {
+        "description": "The create shape without a title: a dry run checks steps, and a title checks nothing.",
+        "properties": {
+          "context": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StepContext"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "os_target": {
+            "title": "Os Target",
+            "type": "string"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/StepRequest"
+            },
+            "maxItems": 256,
+            "minItems": 1,
+            "title": "Steps",
+            "type": "array"
+          }
+        },
+        "required": [
+          "os_target",
+          "steps"
+        ],
+        "title": "ValidateRequest",
+        "type": "object"
+      },
+      "ValidateResponse": {
+        "description": "`ok: false` is an answer, not an error: the findings are what a publish would refuse with.\n`script` is the text the gate checked; its header carries the nil id and version 0.",
+        "properties": {
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/FindingResponse"
+            },
+            "title": "Findings",
+            "type": "array"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "required_variables": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Required Variables",
+            "type": "array"
+          },
+          "script": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Script"
+          }
+        },
+        "required": [
+          "ok",
+          "findings",
+          "script",
+          "required_variables"
+        ],
+        "title": "ValidateResponse",
+        "type": "object"
+      },
       "VersionPageResponse": {
         "properties": {
           "items": {
@@ -1582,6 +1727,13 @@
           "pulls": {
             "$ref": "#/components/schemas/PullsResponse"
           },
+          "required_variables": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Required Variables",
+            "type": "array"
+          },
           "revoked_at": {
             "anyOf": [
               {
@@ -1616,6 +1768,7 @@
           "created_at",
           "pullable",
           "pulls",
+          "required_variables",
           "steps"
         ],
         "title": "VersionResponse",
@@ -2879,6 +3032,48 @@
         ]
       }
     },
+    "/api/v1/modules": {
+      "get": {
+        "description": "No credentials: this describes the API, not anybody's data. In the order a menu should\noffer them, typed modules first and `raw_shell` last.",
+        "operationId": "list_modules_api_v1_modules_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModuleListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "summary": "The step modules, with a schema and an example for each",
+        "tags": [
+          "playbooks"
+        ]
+      }
+    },
     "/api/v1/playbooks": {
       "get": {
         "description": "Without steps: a page of them would carry up to 256 payloads per row.\n\n`q` matches a case-insensitive substring of the title, literally - `%` and `_` are not\nwildcards. `tag` matches one tag exactly. Both together must both hold, and `total` counts\nwhat matched.",
@@ -3067,6 +3262,103 @@
           }
         ],
         "summary": "Create a playbook and its first version",
+        "tags": [
+          "playbooks"
+        ]
+      }
+    },
+    "/api/v1/playbooks/validate": {
+      "post": {
+        "description": "Runs the whole publish gate and stores nothing. A shape error is the usual 422; a gate\nrefusal is a 200 with `ok: false` and the same findings a publish would answer with. Throttled\nper account, because every call runs shellcheck.",
+        "operationId": "validate_steps_api_v1_playbooks_validate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ValidateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired access token."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request body exceeds the size limit; no field is named."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Rate limited; retry after the Retry-After header."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "A dependency the throttle needs is unavailable."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Check steps without publishing anything",
         "tags": [
           "playbooks"
         ]

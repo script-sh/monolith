@@ -35,6 +35,7 @@ from src.app.application.playbooks.use_cases.read_playbooks import (
     ListPlaybooks,
     ListVersions,
 )
+from src.app.application.playbooks.use_cases.validate_steps import ValidateSteps
 from src.app.domain.playbooks.repositories.playbook_repository import PlaybookFilter
 from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
 from src.app.domain.playbooks.value_objects.ip_rule import IpRuleMode
@@ -48,12 +49,14 @@ from src.app.presentation.api.v1.responses import (
     FORBIDDEN,
     MAY_BE_MISSING,
     REQUIRES_TOKEN,
+    THROTTLED,
     TOO_LARGE,
 )
 from src.app.presentation.api.v1.schemas.playbook_schemas import (
     MAX_PAGE_SIZE,
     MAX_SEARCH_LENGTH,
     DeletePlaybookRequest,
+    FindingResponse,
     IpRuleListResponse,
     IpRuleRequest,
     IpRuleResponse,
@@ -68,6 +71,8 @@ from src.app.presentation.api.v1.schemas.playbook_schemas import (
     RenamePlaybookRequest,
     StepRequest,
     StepResponse,
+    ValidateRequest,
+    ValidateResponse,
     VersionPageResponse,
     VersionResponse,
     VersionSummaryResponse,
@@ -100,6 +105,7 @@ def version_response(version: VersionDTO) -> VersionResponse:
         created_at=version.created_at,
         pullable=version.pullable,
         pulls=pulls_response(version.pulls),
+        required_variables=list(version.required_variables),
         steps=[
             StepResponse(
                 index=step.index,
@@ -182,6 +188,36 @@ async def create_playbook(
         ),
     )
     return detail_response(detail)
+
+
+@router.post(
+    "/validate",
+    responses=REQUIRES_TOKEN | TOO_LARGE | THROTTLED,
+    summary="Check steps without publishing anything",
+)
+async def validate_steps(
+    current_user: CurrentUser,
+    payload: ValidateRequest,
+    validate: FromDishka[ValidateSteps],
+) -> ValidateResponse:
+    """Runs the whole publish gate and stores nothing. A shape error is the usual 422; a gate
+    refusal is a 200 with `ok: false` and the same findings a publish would answer with. Throttled
+    per account, because every call runs shellcheck."""
+    result = await validate.execute(
+        UserId(current_user.id),
+        os_target=payload.os_target,
+        context=payload.context,
+        steps=to_commands(payload.steps),
+    )
+    return ValidateResponse(
+        ok=result.ok,
+        findings=[
+            FindingResponse(field=finding.field, code=finding.code, message=finding.message)
+            for finding in result.findings
+        ],
+        script=result.script,
+        required_variables=list(result.required_variables),
+    )
 
 
 @router.get("", responses=REQUIRES_TOKEN, summary="The caller's playbooks")

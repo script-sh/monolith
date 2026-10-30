@@ -139,3 +139,27 @@ async def test_a_subshell_that_loses_an_assignment_inside_one_step_is_still_refu
         )
 
     assert {f.message.split(":")[0] for f in refused.value.fields} == {"SC2030", "SC2031"}
+
+
+async def test_a_quoted_heredoc_publishes_through_the_real_gate() -> None:
+    """The idiomatic way to write a config file from a script. bashlex alone refuses it; the gate
+    shows bashlex a heredoc-free copy and shellcheck the real text (`GROUNDWORK_SPEC.md` H)."""
+    script = await publish(
+        RawShellPayload(
+            module="raw_shell",
+            script="cat > /etc/app.conf <<'EOF'\nhome=$HOME\nquote=\"'\"\nEOF\n",
+        ),
+        StepContext(),
+    )
+
+    assert "home=$HOME" in script
+
+
+async def test_a_script_broken_after_its_heredoc_is_still_refused() -> None:
+    with pytest.raises(GateFailedError):
+        await publish(
+            RawShellPayload(
+                module="raw_shell", script="cat > /a <<'EOF'\nok\nEOF\nif true; then\n  echo x\n"
+            ),
+            StepContext(),
+        )

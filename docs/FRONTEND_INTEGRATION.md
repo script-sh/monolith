@@ -382,6 +382,34 @@ deleted — the filter chips.
 together must both hold, and `total` counts what matched, so pagination keeps working under a
 filter. An empty `q` is a `422`: omit the parameter instead.
 
+### Module catalog, dry run, required variables
+
+Specified in [`GROUNDWORK_SPEC.md`](./GROUNDWORK_SPEC.md).
+
+**`GET /api/v1/modules`** — no credentials, cacheable for an hour. `{items: [{name, summary,
+example, json_schema}]}` in menu order, typed modules first and `raw_shell` last. `json_schema`
+is exactly what a step is validated against, so a form or a generator can be built from it.
+
+**`POST /api/v1/playbooks/validate`** `A` — `{os_target, context?, steps}`, the create shape
+without a title. Runs the whole publish gate and **stores nothing**.
+
+- A malformed step is the usual `422`.
+- A gate refusal is **`200 {ok: false, findings: [{field, code, message}]}`** — the same
+  findings a publish would answer with, so they map onto the editor's fields the same way.
+- `ok: true` carries `script` (what the gate checked; its header shows the nil id and version 0,
+  because no version exists) and `required_variables`.
+- Throttled per account (60 per 10 minutes) → `429` with `Retry-After`; `503 gate_unavailable`
+  when the checker is down.
+
+**`required_variables: string[]`** on every version shape. Variables the target must provide or
+the run stops under `set -u`: every `${NAME}` placeholder in an `env` value (exact), plus what an
+author's `raw_shell` reads and never sets (a best effort — lowercase names, defaults like
+`${X:-y}` and shell-provided names such as `HOME` are left out). Show them next to the run
+command; the variables have to reach **bash**, not curl: `curl -fsSL … | API_TOKEN=… bash`.
+
+**Heredocs pass the gate.** `cat > /etc/x <<'EOF'` in a `raw_shell` used to be refused with
+`compiled_script_invalid`; it publishes now.
+
 ## 4. Errors — one shape
 
 Every failure, whatever produced it, arrives in the same envelope:

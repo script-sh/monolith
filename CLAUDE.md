@@ -189,6 +189,11 @@ exception reach the app-global handlers.
 Ten step modules exist: the original four and the library in `docs/MODULES_SPEC.md` (`file`,
 `line_in_file`, `service`, `user`, `download`, `sysctl`). Author text in a compiled body goes
 through `literal()` (double-quoted), never `shlex.quote`: shellcheck's SC2016 would refuse any
-single-quoted `$X`, and bashlex cannot parse a quoted heredoc.
+single-quoted `$X`. bashlex cannot parse a heredoc inside a subshell, so the gate parses
+`bashlex_view(script)` - heredocs turned into `</dev/null` - while shellcheck sees the real text.
+
+Generation groundwork (`docs/GROUNDWORK_SPEC.md`): `GET /modules` describes the vocabulary from
+`domain/steps/catalog.py`, `POST /playbooks/validate` runs the gate and stores nothing, and every
+version carries `required_variables`.
 
 **Not built:** AI generation. The MVP build-out follows `DESIGN.md` §5–§8.

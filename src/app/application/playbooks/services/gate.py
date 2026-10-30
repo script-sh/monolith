@@ -12,6 +12,7 @@ a table of immutable facts and make `version_number` count failures.
 from __future__ import annotations
 
 import re
+import uuid
 from typing import TYPE_CHECKING, Final
 
 import bashlex
@@ -26,6 +27,7 @@ from src.app.core.errors.base import FieldError
 from src.app.domain.compiler import COMPILER_VERSION, compile_version, step_fragment
 from src.app.domain.playbooks.entities.compiled_script import CompiledScript
 from src.app.domain.playbooks.errors.gate_errors import GateFailedError, GateUnavailableError
+from src.app.domain.playbooks.value_objects.identifiers import VersionId
 from src.app.domain.playbooks.value_objects.os_target import OsTarget
 from src.app.domain.steps.allowlist import ALLOWED_BINARIES, ALLOWLIST_VERSION
 from src.app.domain.steps.payloads.modules import (
@@ -39,7 +41,6 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
 
     from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
-    from src.app.domain.playbooks.value_objects.identifiers import VersionId
     from src.app.domain.playbooks.value_objects.version_step import VersionStep
     from src.app.domain.steps.payloads.context import StepContext
     from src.app.domain.steps.services.step_factory import CanonicalStep
@@ -104,6 +105,38 @@ _ASSEMBLY: Final = "assembly"
 # at the shellcheck invocation, the way `SUPPRESSED_CHECKS` is, would lose that. The filter is
 # applied to findings rather than to the command line for the same reason.
 _ASSEMBLY_SUPPRESSED: Final = ("SC2030", "SC2031")
+
+
+# A heredoc operator: `<<` not followed by a third `<` (a here-string), an optional `-`, and a
+# delimiter that may be quoted with single or double quotes or escaped with a backslash.
+_HEREDOC: Final = re.compile(
+    r"(?<!<)<<(?!<)(-?)[ \t]*(?:'([^'\n]+)'|\"([^\"\n]+)\"|\\?([A-Za-z_][A-Za-z0-9_]*))"
+)
+
+
+def bashlex_view(script: str) -> str:
+    """The script as bashlex is shown it: every heredoc replaced by a redirect from `/dev/null`,
+    its body and terminator removed (`GROUNDWORK_SPEC.md` H1-H3).
+
+    bashlex cannot parse a heredoc inside a subshell at all - quoted delimiter or not - and every
+    step is compiled inside `( … )`, so until this view no heredoc of any kind got through the
+    gate while shellcheck accepted it and bash ran it. To the parser a redirect is a redirect, so
+    the command around it is still checked. Only this copy changes: shellcheck and storage see the
+    real script, which is what keeps a misread here from ever letting unchecked text through.
+    """
+    out: list[str] = []
+    pending: list[tuple[str, bool]] = []
+    for line in script.split("\n"):
+        if pending:
+            delimiter, strip_tabs = pending[0]
+            if (line.lstrip("\t") if strip_tabs else line) == delimiter:
+                pending.pop(0)
+            continue
+        for match in _HEREDOC.finditer(line):
+            delimiter = match.group(2) or match.group(3) or match.group(4)
+            pending.append((delimiter, match.group(1) == "-"))
+        out.append(_HEREDOC.sub("</dev/null", line))
+    return "\n".join(out)
 
 
 def gate_version(checker_version: str) -> str:
@@ -189,6 +222,26 @@ _PAYLOADS: Final = TypeAdapter[StepPayload](StepPayload)
 class PublishGate:
     def __init__(self, checker: ScriptChecker) -> None:
         self._checker = checker
+
+    async def preview(
+        self,
+        *,
+        os_target: OsTarget,
+        version_context: StepContext,
+        version_steps: Sequence[VersionStep],
+        canonical: Sequence[CanonicalStep],
+    ) -> tuple[str, list[StepPayload]]:
+        """The same checks as `verify`, on the same canonical documents, for a version that does
+        not exist (`GROUNDWORK_SPEC.md` V3-V4). The header carries the nil id and number 0."""
+        payloads = [_PAYLOADS.validate_python(dict(step.document)) for step in canonical]
+        script, _ = await self.compile_and_check(
+            version_id=VersionId(uuid.UUID(int=0)),
+            version_number=0,
+            os_target=os_target,
+            version_context=version_context,
+            steps=list(zip(version_steps, payloads, strict=True)),
+        )
+        return script, payloads
 
     async def verify(
         self, version: PlaybookVersion, canonical: Sequence[CanonicalStep]
@@ -291,7 +344,7 @@ class PublishGate:
         ordered: Sequence[tuple[VersionStep, StepPayload]],
     ) -> list[FieldError]:
         try:
-            bashlex.parse(script)
+            bashlex.parse(bashlex_view(script))
         except Exception as cause:
             return [
                 FieldError(

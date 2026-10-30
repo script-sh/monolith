@@ -17,6 +17,7 @@ from src.app.application.playbooks.dto.playbook_dto import (
     VersionDTO,
     VersionSummaryDTO,
 )
+from src.app.domain.compiler.variables import required_variables
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -34,6 +35,18 @@ if TYPE_CHECKING:
 type Payloads = Mapping[StepHash, Mapping[str, JsonValue]]
 
 
+def variables_of(version: PlaybookVersion, payloads: Payloads) -> tuple[str, ...]:
+    """Computed on read rather than stored: it is derived from the frozen steps, so it cannot
+    drift, and the heuristic behind it can improve without a backfill."""
+    envs = [version.context.env or {}, *(step.context.env or {} for step in version.steps)]
+    scripts = [
+        str(document["script"])
+        for document in (payloads[step.step_hash] for step in version.steps)
+        if document.get("module") == "raw_shell"
+    ]
+    return tuple(required_variables(envs, scripts))
+
+
 def version_to_dto(
     version: PlaybookVersion, payloads: Payloads, *, pullable: bool, pulls: PullsDTO
 ) -> VersionDTO:
@@ -47,6 +60,7 @@ def version_to_dto(
         created_at=version.created_at,
         pullable=pullable,
         pulls=pulls,
+        required_variables=variables_of(version, payloads),
         steps=tuple(
             StepDTO(
                 index=step.index,
