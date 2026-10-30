@@ -83,6 +83,14 @@ def _comment(status_code: int, message: str) -> PlainTextResponse:
     )
 
 
+def _bearer(request: Request) -> str | None:
+    """The access token, from the header only - never a query string, which ends up in logs,
+    shell history and proxies (ACCESS_TOKENS_SPEC T3)."""
+    header = request.headers.get("authorization", "")
+    scheme, _, value = header.partition(" ")
+    return value.strip() or None if scheme.lower() == "bearer" else None
+
+
 @router.api_route("/pull/{raw_id}", methods=_METHODS, include_in_schema=False)
 @inject
 async def pull(
@@ -102,7 +110,10 @@ async def pull(
 
     try:
         pulled = await pull_script.execute(
-            raw_id, client_ip=client_ip, count=request.method == "GET"
+            raw_id,
+            client_ip=client_ip,
+            count=request.method == "GET",
+            bearer=_bearer(request),
         )
     except VersionNotFoundError, NotFoundError:
         return _comment(404, "no script at this address.")

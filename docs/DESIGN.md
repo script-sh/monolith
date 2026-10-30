@@ -255,6 +255,19 @@ CREATE TABLE playbook_ip_rules (
     UNIQUE (playbook_id, mode, cidr)         -- leading column also serves the per-pull lookup
 );
 
+-- Personal access tokens (ACCESS_TOKENS_SPEC.md). Only the sha256 is stored: 32 random bytes
+-- cannot be recovered from it, unlike a six-digit code. Cascades with the user.
+CREATE TABLE api_tokens (
+    id           bigserial PRIMARY KEY,
+    user_id      bigint      NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name         varchar(60) NOT NULL,
+    prefix       varchar(12) NOT NULL,                 -- for display only
+    token_hash   varchar(64) NOT NULL UNIQUE CHECK (length(token_hash) = 64),
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    last_used_at timestamptz,
+    revoked_at   timestamptz
+);
+
 -- Owner-facing metadata (INSIGHTS_SPEC.md). Neither is frozen into a version or hashed, and
 -- neither is read to make an access decision. Both cascade for the same purge reason as above.
 CREATE TABLE playbook_tags (

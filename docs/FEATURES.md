@@ -241,6 +241,9 @@ Right after MVP; small, high-value, mostly independent of each other.
 - ⏩ **Personal Access Tokens (PAT)** — `api_tokens`; identity-based private
   pulls via `Authorization: Bearer`; composes with IP policy as AND.
   _Depends on: users, visibility/IP policy._
+  _**Done** (`ACCESS_TOKENS_SPEC.md`) — with one deliberate change: the owner's token **or** the
+  allow list opens a private playbook, and a deny rule beats both. "AND" would have made a token
+  useless without an allow list, which is the case it exists for._
 - ⏩ 💡 **Explain-this-script** — plain-English AI summary of a version (trust
   builder; pairs with the advisory validator). _Depends on: generation, versions._
 - ⏩ 💡 **Version diff** — show step/context changes between two versions.

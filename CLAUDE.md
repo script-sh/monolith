@@ -101,7 +101,10 @@ AI analysis).
   `visibility` and `latest_link_enabled` are set by `PATCH /playbooks/{id}/access`, and
   `playbook_ip_rules` by `/playbooks/{id}/ip-rules` (`docs/IP_RULES_SPEC.md`). **Deny
   applies in both visibilities and wins; allow only opens a private playbook.** Rules are
-  read on every pull and evaluated before the ETag comparison.
+  read on every pull and evaluated before the ETag comparison. **Personal access tokens**
+  (`docs/ACCESS_TOKENS_SPEC.md`): the owner's `Authorization: Bearer sspat_…` opens their private
+  playbook on `/pull` without an allow rule; a deny rule still wins; any other token is ignored
+  and the answer stays the plain 404.
 - **Ghost account:** the purge moves a departing user's **non-private** playbooks
   to a seeded `ghost` user so existing pull URLs survive, and hard-deletes the
   private ones. The reassignment predicate is the **complement** of private, never
