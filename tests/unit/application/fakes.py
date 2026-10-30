@@ -259,6 +259,11 @@ class FakeRateLimiter(RateLimiter):
         self.hits[key] = used + 1
         return RateLimitDecision(allowed=True, retry_after_seconds=0)
 
+    async def usage(self, key: str, *, window_seconds: int) -> int:
+        if self.unavailable:
+            raise RateLimiterUnavailableError("fake limiter is unavailable")
+        return self.hits.get(key, 0)
+
 
 class FakeTokenDenylist(TokenDenylist):
     def __init__(self) -> None:

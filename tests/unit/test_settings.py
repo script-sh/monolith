@@ -9,6 +9,7 @@ from src.app.core.config.settings import (
     DEFAULT_KID,
     CookieSettings,
     DatabaseSettings,
+    GenerationSettings,
     PlatformSettings,
     RedisSettings,
     SecuritySettings,
@@ -296,3 +297,19 @@ class TestCorsOrigins:
         monkeypatch.setenv("CORS_ALLOWED_ORIGINS", origin)
 
         assert PlatformSettings(_env_file=None).allowed_origins == (origin,)
+
+
+def test_generation_is_off_unless_a_provider_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GENERATION_PROVIDER", raising=False)
+
+    assert GenerationSettings(_env_file=None).provider == "disabled"
+
+
+@pytest.mark.parametrize("key", [None, "   "])
+def test_the_openai_provider_without_a_key_refuses_to_start(key: str | None) -> None:
+    with pytest.raises(ValidationError, match="GENERATION_API_KEY"):
+        GenerationSettings(
+            _env_file=None,
+            GENERATION_PROVIDER="openai",
+            GENERATION_API_KEY=None if key is None else SecretStr(key),
+        )

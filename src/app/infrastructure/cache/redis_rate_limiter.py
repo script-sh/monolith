@@ -47,6 +47,7 @@ return {1, 0}
 
 class RedisRateLimiter(RateLimiter):
     def __init__(self, client: Redis) -> None:
+        self._client = client
         self._consume: AsyncScript = client.register_script(_SLIDING_WINDOW)
 
     async def consume(self, key: str, *, limit: int, window_seconds: int) -> RateLimitDecision:
@@ -68,3 +69,11 @@ class RedisRateLimiter(RateLimiter):
         return RateLimitDecision(
             allowed=False, retry_after_seconds=max(1, math.ceil(retry_after_ms / 1000))
         )
+
+    async def usage(self, key: str, *, window_seconds: int) -> int:
+        cutoff_ms = int(time.time() * 1000) - window_seconds * 1000
+        try:
+            await self._client.zremrangebyscore(key, 0, cutoff_ms)
+            return int(await self._client.zcard(key))
+        except RedisError as exc:
+            raise RateLimiterUnavailableError(str(exc)) from exc

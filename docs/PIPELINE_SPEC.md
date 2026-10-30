@@ -1064,6 +1064,8 @@ decided instead, as D24 and D25.
 
 ## 12. AI generation — mentioned, not specified
 
+**Answered by [`GENERATION_SPEC.md`](./GENERATION_SPEC.md).**
+
 The generation endpoint turns `prompt + os_target` into an array of typed steps via Structured Outputs
 and hands them to the pipeline this document specifies. It is deliberately last: the gate, the
 compiler and `/pull` are what make a step array worth producing, and all three are testable with

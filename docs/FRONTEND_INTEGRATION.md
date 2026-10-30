@@ -440,6 +440,34 @@ will see these.
 **Heredocs pass the gate.** `cat > /etc/x <<'EOF'` in a `raw_shell` used to be refused with
 `compiled_script_invalid`; it publishes now.
 
+### Generation `A`
+
+Specified in [`GENERATION_SPEC.md`](./GENERATION_SPEC.md). Generation fills the editor; it never
+publishes. Everything it returns went through the same step models and the same gate as typing.
+
+**`GET /api/v1/generation`** — `{available, daily_limit, used}`. Hide or disable the "describe it"
+box when `available` is false (the server has no provider). `used` is a read, never a hit.
+
+**`POST /api/v1/playbooks/generate`** — `{description (1-2000 chars), os_target, steps?}`. `steps`
+is the current draft in the create shape; send it to revise ("also open 443"), omit it to start
+from nothing. The answer:
+
+- `200 {ok, title, steps: [{payload, context: null}], notes, findings, required_variables,
+  attempts, remaining}` — `steps` is the create shape, so load it into the draft and publish it
+  unchanged. `ok: false` means the best of three attempts still has gate findings; load it anyway
+  and show `findings` exactly as a dry run's. `notes` are the model's sentences for the person
+  who asked (assumptions, what was left out) — show them, they are not errors.
+- `422 generation_refused` — the model refused; `message` is its own sentence. `field` is
+  `description`.
+- `422 generation_failed` — no attempt produced valid steps; ask for a more concrete description.
+- `429` — the daily allowance (default 30 per rolling 24 h) is spent; `Retry-After` says when one
+  frees up.
+- `503 generation_disabled` / `generation_unavailable` / `gate_unavailable` — try again later.
+  Losing Redis refuses generation (it costs money per call), unlike the dry run.
+
+A call takes seconds, up to about a minute and a half in the worst case (three attempts). Not
+idempotent: the same description may give different steps, and every call is counted.
+
 ## 4. Errors — one shape
 
 Every failure, whatever produced it, arrives in the same envelope:
@@ -650,8 +678,7 @@ No endpoint exists for any of this; do not build UI against it:
   timestamps are not user-writable either, so the request body would be empty. Changing
   a password, listing and revoking sessions, and deactivating all exist and cover the
   Settings surface. Renaming needs D12 overturned first — flagged in §16 there.
-- **AI generation** — turning a prompt into typed steps. Steps are authored by hand today;
-  generation will be a second source of the same array, not a different pipeline.
+- ~~**AI generation**~~ — **shipped.** See §3's generation section.
 - ~~**The compiler and `/pull/<version_id>`**~~ — **shipped.** See §3's pull section.
 
 Planned shapes for the first two are specified in

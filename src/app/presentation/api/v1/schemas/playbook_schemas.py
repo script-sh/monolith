@@ -235,3 +235,42 @@ class ValidateResponse(BaseModel):
     findings: list[FindingResponse]
     script: str | None
     required_variables: list[str]
+
+
+MAX_DESCRIPTION_LENGTH = 2000
+
+
+class GenerateRequest(BaseModel):
+    """`steps` is the current draft to revise; omitted or empty means start from nothing."""
+
+    description: Annotated[str, Field(min_length=1, max_length=MAX_DESCRIPTION_LENGTH)]
+    os_target: str
+    steps: Annotated[list[StepRequest], Field(max_length=MAX_STEPS_PER_VERSION)] = []
+
+
+class GeneratedStepResponse(BaseModel):
+    # The create shape, so the client can send the draft back unchanged. Context is never
+    # generated, so it is always null.
+    payload: dict[str, Any]
+    context: dict[str, Any] | None
+
+
+class GenerateResponse(BaseModel):
+    """A draft, never a version: nothing is stored. `ok: false` means the best attempt still has
+    findings, which are the same a publish would refuse with."""
+
+    ok: bool
+    title: str
+    steps: list[GeneratedStepResponse]
+    notes: list[str]
+    findings: list[FindingResponse]
+    required_variables: list[str]
+    attempts: int
+    # Generations left in the caller's rolling 24 hours, this one already counted.
+    remaining: int
+
+
+class GenerationStatusResponse(BaseModel):
+    available: bool
+    daily_limit: int
+    used: int

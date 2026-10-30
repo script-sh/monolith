@@ -47,6 +47,17 @@ class ValidateSteps:
         steps: Sequence[NewStepCommand],
     ) -> ValidationDTO:
         await self._throttle.check(actor)
+        return await self.run(os_target=os_target, context=context, steps=steps)
+
+    async def run(
+        self,
+        *,
+        os_target: str,
+        context: StepContext | None,
+        steps: Sequence[NewStepCommand],
+    ) -> ValidationDTO:
+        """Unthrottled, for a caller that meters itself - generation runs this once per attempt
+        under its own quota."""
         target = parse_os_target(os_target)
         version_context = context or StepContext()
         canonical, version_steps = assemble_steps(steps)

@@ -19,3 +19,7 @@ class RateLimiter(ABC):
         """Records one hit and reports whether it was within the limit. Checking and
         recording are one atomic step, or two concurrent callers both read a count below
         the limit and both proceed."""
+
+    @abstractmethod
+    async def usage(self, key: str, *, window_seconds: int) -> int:
+        """How many hits the window currently holds, without recording one."""
