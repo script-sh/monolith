@@ -27,6 +27,7 @@ from fastapi.routing import APIRoute
 
 from src.app.application.playbooks.services.version_holds import Hold
 from src.app.application.playbooks.use_cases.pull_script import (
+    AwaitingApprovalError,
     LinkCounterUnavailableError,
     LinkExpiredError,
     LinkUsedUpError,
@@ -34,6 +35,7 @@ from src.app.application.playbooks.use_cases.pull_script import (
     ScriptHeldError,
     ScriptNotCompiledError,
     ScriptRevokedError,
+    VersionRejectedError,
 )
 from src.app.application.playbooks.use_cases.run_history import RecordRun
 from src.app.core.config.settings import Settings
@@ -152,6 +154,10 @@ async def pull(
         return _comment(404, "no script at this address.")
     except ScriptRevokedError:
         return _comment(410, "this version was revoked and is no longer served.")
+    except AwaitingApprovalError:
+        return _comment(404, "this version is awaiting approval by an admin.")
+    except VersionRejectedError:
+        return _comment(410, "this version was rejected and is never served.")
     except LinkExpiredError:
         return _comment(410, "this link has expired.")
     except LinkUsedUpError:

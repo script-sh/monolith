@@ -116,3 +116,12 @@ class MachineTokenNotFoundError(NotFoundError):
 
 class InvalidPolicyError(ValidationError):
     code = "invalid_policy"
+
+
+class FourEyesQuorumError(ConflictError):
+    """FOUR_EYES_SPEC F1, F2: four-eyes needs two people who may approve."""
+
+    code = "four_eyes_quorum"
+
+    def __init__(self) -> None:
+        super().__init__("Four-eyes approval needs at least two admins or owners.")

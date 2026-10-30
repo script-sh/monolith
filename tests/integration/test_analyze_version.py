@@ -43,7 +43,7 @@ from src.app.infrastructure.persistence.sqlalchemy.repositories.version_reposito
     SqlAlchemyVersionRepository,
 )
 from src.app.infrastructure.persistence.sqlalchemy.unit_of_work import SqlAlchemyUnitOfWork
-from tests._doubles import NoPolicy, principal, stub_gate
+from tests._doubles import NoApprovals, NoPolicy, principal, stub_gate
 from tests.integration._playbook_factory import insert_user
 from tests.unit.application.fakes import FakeRateLimiter
 
@@ -122,6 +122,7 @@ async def publish(session: AsyncSession, owner: UserId, title: str) -> VersionId
         stub_gate(),
         SqlAlchemyUnitOfWork(session),
         NoPolicy(),
+        NoApprovals(),
     ).execute(
         principal(owner),
         NewPlaybookCommand(

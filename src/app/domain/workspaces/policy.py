@@ -78,9 +78,13 @@ class Violation:
 class WorkspacePolicy:
     denylist: tuple[DenyRule, ...] = ()
     analysis_gate: AnalysisGate = AnalysisGate.OFF
+    # FOUR_EYES_SPEC F1: every new version waits for a second admin.
+    four_eyes: bool = False
 
     @classmethod
-    def build(cls, denylist: Iterable[DenyRule], analysis_gate: str) -> WorkspacePolicy:
+    def build(
+        cls, denylist: Iterable[DenyRule], analysis_gate: str, *, four_eyes: bool = False
+    ) -> WorkspacePolicy:
         rules = tuple(dict.fromkeys(denylist))
         if len(rules) > MAX_DENY_RULES:
             raise InvalidPolicyError(f"A denylist holds at most {MAX_DENY_RULES} entries.")
@@ -88,7 +92,7 @@ class WorkspacePolicy:
             gate = AnalysisGate(analysis_gate)
         except ValueError as exc:
             raise InvalidPolicyError(f"{analysis_gate!r} is not an analysis gate.") from exc
-        return cls(rules, gate)
+        return cls(rules, gate, four_eyes)
 
     def violations(self, steps: Iterable[tuple[int, Mapping[str, Any]]]) -> list[Violation]:
         """`steps` are (index, payload document). Documents rather than models, so a pull can

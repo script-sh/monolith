@@ -14,12 +14,14 @@ from src.app.application.common.policies.access_policy import Permission, assert
 from src.app.domain.playbooks.errors.playbook_errors import IpRuleLimitError, IpRuleNotFoundError
 from src.app.domain.playbooks.value_objects.ip_rule import parse_cidr
 from src.app.domain.workspaces.activity import MAX_ACTIVITY_PAGE, Action
+from src.app.domain.workspaces.errors import FourEyesQuorumError
 from src.app.domain.workspaces.policy import (
     MAX_WORKSPACE_IP_RULES,
     DenyRule,
     WorkspaceIpRule,
     WorkspacePolicy,
 )
+from src.app.domain.workspaces.value_objects import Role
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -29,6 +31,7 @@ if TYPE_CHECKING:
     from src.app.domain.playbooks.value_objects.ip_rule import IpRuleMode
     from src.app.domain.workspaces.activity import ActivityEntry, ActivityLog
     from src.app.domain.workspaces.policy import WorkspacePolicyRepository
+    from src.app.domain.workspaces.repositories import WorkspaceRepository
     from src.app.domain.workspaces.value_objects import WorkspaceId
 
 
@@ -36,6 +39,14 @@ if TYPE_CHECKING:
 class PolicyDTO:
     denylist: list[tuple[str, str]]
     analysis_gate: str
+    four_eyes: bool
+
+
+async def approvers_in(workspaces: WorkspaceRepository, workspace_id: WorkspaceId) -> int:
+    """Members who may approve a version (FOUR_EYES_SPEC F1)."""
+    return sum(
+        1 for member in await workspaces.members(workspace_id) if member.role.at_least(Role.ADMIN)
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +61,7 @@ def _policy_dto(policy: WorkspacePolicy) -> PolicyDTO:
     return PolicyDTO(
         denylist=[(rule.kind.value, rule.value) for rule in policy.denylist],
         analysis_gate=policy.analysis_gate.value,
+        four_eyes=policy.four_eyes,
     )
 
 
@@ -76,10 +88,12 @@ class UpdatePolicy:
     def __init__(
         self,
         policies: WorkspacePolicyRepository,
+        workspaces: WorkspaceRepository,
         unit_of_work: UnitOfWork,
         activity: ActivityLog,
     ) -> None:
         self._policies = policies
+        self._workspaces = workspaces
         self._unit_of_work = unit_of_work
         self._activity = activity
 
@@ -89,11 +103,17 @@ class UpdatePolicy:
         workspace_id: WorkspaceId,
         denylist: Sequence[tuple[str, str]],
         analysis_gate: str,
+        *,
+        four_eyes: bool = False,
     ) -> PolicyDTO:
         assert_can(actor, workspace_id, Permission.MANAGE)
         policy = WorkspacePolicy.build(
-            (DenyRule.parse(kind, value) for kind, value in denylist), analysis_gate
+            (DenyRule.parse(kind, value) for kind, value in denylist),
+            analysis_gate,
+            four_eyes=four_eyes,
         )
+        if four_eyes and await approvers_in(self._workspaces, workspace_id) < 2:
+            raise FourEyesQuorumError
         before = await self._policies.get(workspace_id)
         await self._policies.save(workspace_id, policy)
         await self._activity.record(
@@ -104,6 +124,7 @@ class UpdatePolicy:
                 "added": _rules(set(policy.denylist) - set(before.denylist)),
                 "removed": _rules(set(before.denylist) - set(policy.denylist)),
                 "analysis_gate": policy.analysis_gate.value,
+                "four_eyes": policy.four_eyes,
             },
             datetime.now(UTC),
         )

@@ -34,6 +34,7 @@ from src.app.domain.workspaces.errors import (
     PersonalWorkspaceError,
 )
 from src.app.domain.workspaces.value_objects import Role, WorkspaceId
+from tests._doubles import NoPolicy
 from tests.unit.application.conftest import RecordingEmailSender
 from tests.unit.application.fakes import FakeRateLimiter, FakeUnitOfWork, FakeUserRepository
 from tests.unit.application.workspace_fakes import (
@@ -121,13 +122,13 @@ async def test_the_last_owner_can_neither_step_down_nor_leave(world: _World) -> 
     actor = await world.actor(owner)
 
     with pytest.raises(LastOwnerError):
-        await ChangeRole(world.workspaces, world.unit_of_work, world.activity).execute(
+        await ChangeRole(world.workspaces, world.unit_of_work, world.activity, NoPolicy()).execute(
             actor, team, owner, "admin"
         )
     with pytest.raises(LastOwnerError):
-        await RemoveMember(world.workspaces, world.unit_of_work, world.activity).execute(
-            actor, team, owner
-        )
+        await RemoveMember(
+            world.workspaces, world.unit_of_work, world.activity, NoPolicy()
+        ).execute(actor, team, owner)
 
     assert await world.workspaces.role_of(team, owner) is Role.OWNER
 
@@ -136,7 +137,7 @@ async def test_with_a_second_owner_the_first_may_step_down(world: _World) -> Non
     owner, heir = await world.user("owner"), await world.user("heir")
     team = await world.organization(owner)
     await world.join(team, heir, Role.ADMIN)
-    change = ChangeRole(world.workspaces, world.unit_of_work, world.activity)
+    change = ChangeRole(world.workspaces, world.unit_of_work, world.activity, NoPolicy())
 
     await change.execute(await world.actor(owner), team, heir, "owner")
     await change.execute(await world.actor(owner), team, owner, "viewer")
@@ -168,7 +169,7 @@ async def test_an_admin_acts_only_below_their_own_rank(
     target = owner if target_role is Role.OWNER else other
 
     with pytest.raises(ForbiddenError):
-        await ChangeRole(world.workspaces, world.unit_of_work, world.activity).execute(
+        await ChangeRole(world.workspaces, world.unit_of_work, world.activity, NoPolicy()).execute(
             await world.actor(admin), team, target, new_role.value
         )
     assert await world.workspaces.role_of(team, target) is target_role
@@ -184,10 +185,10 @@ async def test_an_admin_manages_editors_and_viewers(world: _World) -> None:
     await world.join(team, admin, Role.ADMIN)
     await world.join(team, editor, Role.EDITOR)
 
-    await ChangeRole(world.workspaces, world.unit_of_work, world.activity).execute(
+    await ChangeRole(world.workspaces, world.unit_of_work, world.activity, NoPolicy()).execute(
         await world.actor(admin), team, editor, "viewer"
     )
-    await RemoveMember(world.workspaces, world.unit_of_work, world.activity).execute(
+    await RemoveMember(world.workspaces, world.unit_of_work, world.activity, NoPolicy()).execute(
         await world.actor(admin), team, editor
     )
 
@@ -200,7 +201,7 @@ async def test_nobody_raises_their_own_role(world: _World) -> None:
     await world.join(team, admin, Role.ADMIN)
 
     with pytest.raises(ForbiddenError):
-        await ChangeRole(world.workspaces, world.unit_of_work, world.activity).execute(
+        await ChangeRole(world.workspaces, world.unit_of_work, world.activity, NoPolicy()).execute(
             await world.actor(admin), team, admin, "owner"
         )
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from src.app.application.common.policies.access_policy import Permission, assert_can
@@ -25,6 +26,7 @@ if TYPE_CHECKING:
     from src.app.application.playbooks.dto.commands import NewVersionCommand
     from src.app.application.playbooks.dto.playbook_dto import VersionDTO
     from src.app.application.playbooks.services.gate import PublishGate
+    from src.app.domain.playbooks.repositories.approval_repository import ApprovalRepository
     from src.app.domain.playbooks.repositories.compiled_script_repository import (
         CompiledScriptRepository,
     )
@@ -45,7 +47,9 @@ class MintVersion:
         gate: PublishGate,
         unit_of_work: UnitOfWork,
         policies: WorkspacePolicyRepository,
+        approvals: ApprovalRepository,
     ) -> None:
+        self._approvals = approvals
         self._policies = policies
         self._playbooks = playbooks
         self._versions = versions
@@ -67,10 +71,8 @@ class MintVersion:
         if playbook is None:
             raise PlaybookNotFoundError
         assert_can(actor, playbook.workspace_id, Permission.EDIT)
-        refuse_violations(
-            await self._policies.get(playbook.workspace_id),
-            indexed_documents(canonical, version_steps),
-        )
+        policy = await self._policies.get(playbook.workspace_id)
+        refuse_violations(policy, indexed_documents(canonical, version_steps))
 
         # None means inherit the current default; a value is used here AND becomes the new
         # default. An explicitly empty context is not None, so it clears rather than inherits.
@@ -110,6 +112,9 @@ class MintVersion:
         await self._compiled.add(compiled)
         playbook.point_at(candidate)
         await self._playbooks.update(playbook)
+        if policy.four_eyes:
+            # FOUR_EYES_SPEC F3: published, and waiting for somebody else.
+            await self._approvals.request(candidate.id, actor.user_id, datetime.now(UTC))
         await self._unit_of_work.commit()
 
         # Never pulled by construction: its id was generated in this transaction.

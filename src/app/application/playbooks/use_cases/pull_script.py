@@ -22,6 +22,7 @@ from uuid import UUID
 from src.app.application.common.policies.access_policy import PullContext, assert_can_pull
 from src.app.core.logging.logger import get_logger
 from src.app.domain.playbooks.errors.playbook_errors import VersionNotFoundError
+from src.app.domain.playbooks.repositories.approval_repository import ApprovalState
 from src.app.domain.playbooks.repositories.machine_activity_repository import PullEvent
 from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
 
@@ -38,6 +39,7 @@ if TYPE_CHECKING:
     from src.app.application.playbooks.services.version_holds import Hold, VersionHolds
     from src.app.domain.playbooks.entities.playbook import Playbook
     from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
+    from src.app.domain.playbooks.repositories.approval_repository import ApprovalRepository
     from src.app.domain.playbooks.repositories.compiled_script_repository import (
         CompiledScriptRepository,
     )
@@ -67,6 +69,14 @@ class ScriptHeldError(Exception):
     def __init__(self, hold: Hold) -> None:
         super().__init__(hold.reason)
         self.hold = hold
+
+
+class AwaitingApprovalError(Exception):
+    """FOUR_EYES_SPEC F5: a 404 with a reason, after the access check."""
+
+
+class VersionRejectedError(Exception):
+    """FOUR_EYES_SPEC F5: never served, whatever the policy says now."""
 
 
 class LinkExpiredError(Exception):
@@ -110,7 +120,9 @@ class PullScript:
         version_policy: VersionPolicyRepository,
         holds: VersionHolds,
         allowance: PullAllowance,
+        approvals: ApprovalRepository,
     ) -> None:
+        self._approvals = approvals
         self._versions = versions
         self._compiled = compiled
         self._rules = rules
@@ -146,6 +158,12 @@ class PullScript:
         if found is None:
             raise VersionNotFoundError
         version, playbook = found
+        four_eyes = (await self._policies.get(playbook.workspace_id)).four_eyes
+        awaiting = False
+        if not pinned:
+            # The latest link stays on the newest version no approval blocks (F6).
+            found, awaiting = await self._latest_servable(found, four_eyes=four_eyes)
+            version, playbook = found
 
         # A deleted organisation is a revocation of everything in it (WORKSPACES_SPEC K14), and
         # answers the same 410 for the same reason a deleted playbook does.
@@ -169,6 +187,7 @@ class PullScript:
             rules,
         )
 
+        await self._check_approval(version, four_eyes=four_eyes, awaiting=awaiting)
         compiled = await self._compiled.get(version.id)
         if compiled is None:
             raise ScriptNotCompiledError
@@ -199,6 +218,34 @@ class PullScript:
         return PulledScript(
             script=compiled.script, content_hash=compiled.content_hash, pinned=pinned
         )
+
+    async def _latest_servable(
+        self, found: tuple[PlaybookVersion, Playbook], *, four_eyes: bool
+    ) -> tuple[tuple[PlaybookVersion, Playbook], bool]:
+        """The pair to serve, and whether nothing servable exists yet. The playbook's current
+        version is kept when nothing is, so the access check still runs against it."""
+        version, playbook = found
+        approval = await self._approvals.get(version.id)
+        if approval is None or not approval.blocks(four_eyes=four_eyes):
+            return found, False
+        servable = await self._approvals.latest_servable(playbook.id, four_eyes=four_eyes)
+        if servable is None:
+            return found, True
+        older = await self._versions.for_pull(servable)
+        return (found, True) if older is None else (older, False)
+
+    async def _check_approval(
+        self, version: PlaybookVersion, *, four_eyes: bool, awaiting: bool
+    ) -> None:
+        if awaiting:
+            raise AwaitingApprovalError
+        approval = await self._approvals.get(version.id)
+        if approval is None:
+            return
+        if approval.state is ApprovalState.REJECTED:
+            raise VersionRejectedError
+        if approval.blocks(four_eyes=four_eyes):
+            raise AwaitingApprovalError
 
     async def _spend(self, version: PlaybookVersion, *, count: bool, used_up: bool) -> None:
         """A HEAD spends nothing and only reports what a GET would meet."""

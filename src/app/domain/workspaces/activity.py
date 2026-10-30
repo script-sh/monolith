@@ -36,6 +36,8 @@ class Action(StrEnum):
     VERSION_RELEASED = "version.released"
     VERSION_RELEASE_WITHDRAWN = "version.release_withdrawn"
     LINK_LIMITS_SET = "link_limits.set"
+    VERSION_APPROVED = "version.approved"
+    VERSION_REJECTED = "version.rejected"
     PLAYBOOK_MOVED_IN = "playbook.moved_in"
     PLAYBOOK_MOVED_OUT = "playbook.moved_out"
 

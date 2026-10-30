@@ -23,6 +23,7 @@ from src.app.infrastructure.persistence.sqlalchemy.models.playbook_model import 
     PlaybookVersionStepModel,
 )
 from src.app.infrastructure.persistence.sqlalchemy.models.policy_model import (
+    VersionApprovalModel,
     VersionLimitsModel,
     VersionReleaseModel,
     WorkspaceEventModel,
@@ -61,6 +62,7 @@ __all__ = [
     "StepModel",
     "UserModel",
     "VersionAnalysisModel",
+    "VersionApprovalModel",
     "VersionLimitsModel",
     "VersionPullStatsModel",
     "VersionReleaseModel",

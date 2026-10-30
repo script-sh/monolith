@@ -613,6 +613,24 @@ workspace as well as an organisation.
   `link_limits.set`, `playbook.moved_in`, `playbook.moved_out`. `details` is per action and
   descriptive only.
 
+### Four-eyes approval `A`
+
+Specified in [`FOUR_EYES_SPEC.md`](./FOUR_EYES_SPEC.md).
+
+- **Switch.** `four_eyes: bool` on `GET|PUT /api/v1/workspaces/{id}/policy`. Turning it on needs
+  two or more admins/owners (`409 four_eyes_quorum`); while on, demoting, removing or leaving that
+  would leave fewer than two answers the same `409`.
+- **State.** `GET /api/v1/versions/{id}/approval` (viewer+) → `{state: "pending" | "approved" |
+  "rejected", requested_by, requested_at, decided_by, decided_at, reason, can_decide}`. A version
+  minted without four-eyes is `approved` with nobody named.
+- **Deciding.** `POST /api/v1/versions/{id}/approval {decision: "approve" | "reject", reason?}`
+  (admin+, not the one who published it: `403 own_version`; `409 not_pending` once decided).
+  `GET /api/v1/workspaces/{id}/approvals` (admin+) → `{items: [{version_id, playbook_id,
+  playbook_title, version_number, requested_by, requested_at}]}`, oldest first.
+- **Effect.** While four-eyes is on, a pending version is not served (`/pull` 404 with a
+  reason); a rejected one never is (410). The latest link stays on the newest servable version.
+  Turning four-eyes off serves pending versions at once.
+
 ### Machine tokens and the Machines tab `A`
 
 Specified in [`MACHINES_SPEC.md`](./MACHINES_SPEC.md).

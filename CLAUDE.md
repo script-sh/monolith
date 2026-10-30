@@ -260,4 +260,9 @@ it. A version's link can **expire** or be **counted** (`max_pulls`, spent atomic
 both only tighten and answer `410`. Every admin change lands in `workspace_events` in the same
 transaction (a year, `prune-activity`).
 
+Four-eyes (`docs/FOUR_EYES_SPEC.md`): a policy switch that needs two admins and keeps them. Every
+version minted while it is on gets a `pending` row in `version_approvals`; another admin approves or
+rejects it. `/pull` answers `404 # awaiting approval` while it waits and four-eyes is on, `410` once
+rejected (always); the latest link stays on the newest servable version.
+
 The MVP build-out follows `DESIGN.md` §5–§8.

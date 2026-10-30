@@ -15,6 +15,12 @@ from typing import TYPE_CHECKING
 from src.app.application.common.policies.access_policy import Principal
 from src.app.application.common.ports.script_checker import ScriptChecker, ScriptFinding
 from src.app.application.playbooks.services.gate import PublishGate
+from src.app.domain.playbooks.repositories.approval_repository import (
+    Approval,
+    ApprovalRepository,
+    ApprovalState,
+    PendingVersion,
+)
 from src.app.domain.playbooks.repositories.compiled_script_repository import (
     CompiledScriptRepository,
 )
@@ -27,9 +33,10 @@ from src.app.domain.workspaces.value_objects import Role, WorkspaceId
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
+    from datetime import datetime
 
     from src.app.domain.playbooks.entities.compiled_script import CompiledScript
-    from src.app.domain.playbooks.value_objects.identifiers import VersionId
+    from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
     from src.app.domain.users.value_objects.user_id import UserId
 
 
@@ -93,3 +100,31 @@ class NoPolicy(WorkspacePolicyRepository):
         self, workspace_id: WorkspaceId, rule_id: int
     ) -> WorkspaceIpRule | None:
         return None
+
+
+class NoApprovals(ApprovalRepository):
+    """Nothing is ever asked to wait: what every test not about four-eyes runs under."""
+
+    async def get(self, version_id: VersionId) -> Approval | None:
+        return None
+
+    async def request(self, version_id: VersionId, by: UserId, at: datetime) -> None:
+        raise AssertionError("four-eyes is off under NoPolicy")
+
+    async def decide(
+        self,
+        version_id: VersionId,
+        state: ApprovalState,
+        by: UserId,
+        at: datetime,
+        reason: str | None,
+    ) -> bool:
+        return False
+
+    async def latest_servable(
+        self, playbook_id: PlaybookId, *, four_eyes: bool
+    ) -> VersionId | None:
+        return None
+
+    async def pending_in(self, workspace_id: WorkspaceId) -> list[PendingVersion]:
+        return []
