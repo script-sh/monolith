@@ -205,7 +205,7 @@ hold. A published version is never edited and never disappears except by revocat
 | Method | Path | Purpose |
 |---|---|---|
 | `POST` | `/api/v1/playbooks` | Creates the playbook **and its version 1** in one transaction |
-| `GET` | `/api/v1/playbooks?limit=&offset=&q=&tag=` | The caller's playbooks, most recently updated first. **No steps**. Optional title search and tag filter |
+| `GET` | `/api/v1/playbooks?limit=&offset=&q=&tag=&workspace=` | One workspace's playbooks (personal by default), most recently updated first. **No steps**. Optional title search and tag filter |
 | `GET` | `/api/v1/playbooks/{id}` | One playbook **with its current version's steps** — the editor's single cold-load request |
 | `PATCH` | `/api/v1/playbooks/{id}` | Renames it. `title` is the only editable field |
 | `POST` | `/api/v1/playbooks/{id}/delete` | Soft-deletes it **and revokes every version** |
@@ -536,6 +536,43 @@ analyzer}`.
 
 **`POST /api/v1/versions/{id}/analysis`** re-runs a `failed`, `skipped` or `none` review and answers
 `pending`; anything else is `409 analysis_not_retryable`.
+
+### Workspaces, roles and invitations `A`
+
+Specified in [`WORKSPACES_SPEC.md`](./WORKSPACES_SPEC.md). Every playbook lives in a **workspace**:
+the caller's personal one, or an organisation. Every playbook shape carries `workspace_id`.
+
+- **Scoping.** `GET /playbooks`, `GET /tags` and `GET /overview` take `?workspace=<id>`; omitted
+  means the personal workspace, so nothing changes for a client that ignores workspaces. A
+  workspace the caller is not in is `403`. `POST /playbooks` takes an optional `workspace_id`.
+- **Roles.** `owner` > `admin` > `editor` > `viewer`. Viewer reads everything (and may explain);
+  editor creates, renames, tags, publishes and retries analysis; admin changes access and IP
+  rules, deletes and moves playbooks, manages members and invitations; owner deletes or
+  restores the organisation. A refusal is `403` - hide what the role cannot do, using `role`
+  from the workspace list.
+- **`GET /api/v1/workspaces`** → `{items: [{id, kind, name, role, member_count, created_at}]}`,
+  personal first. **`POST /api/v1/workspaces {name}`** creates an organisation (`409
+  workspace_limit` past ten owned). `GET/PATCH/DELETE /api/v1/workspaces/{id}`, `POST
+  /api/v1/workspaces/{id}/restore` (30 days). A personal workspace refuses rename, delete and
+  invitations with `409 personal_workspace`.
+- **Members.** `GET /workspaces/{id}/members` (email only for admin+), `PATCH
+  /workspaces/{id}/members/{user_id} {role}`, `DELETE /workspaces/{id}/members/{user_id}` (your
+  own id leaves). A member acts only on members below their own role and grants only roles below
+  it; owners may do anything. `409 last_owner` when the organisation would have none.
+- **Invitations.** `GET|POST /workspaces/{id}/invitations {email, role}` (role `admin` only by an
+  owner; `409 already_member`, `409 invitation_limit`, `429` past 20 per hour), `DELETE
+  /workspaces/{id}/invitations/{invitation_id}`. The email links to `<frontend>/invite?token=…`:
+  that page, signed in, calls `POST /api/v1/invitations/inspect {token}` → `{workspace_name,
+  role, invited_by, email, expires_at}` and then `POST /api/v1/invitations/accept {token}` →
+  the workspace. Only the account whose **verified** address was invited may accept (`403
+  invitation_mismatch` - tell them which address to use); a used, revoked or expired link is
+  `404 invitation_not_found`.
+- **Moving.** `POST /api/v1/playbooks/{id}/move {workspace_id}` - admin where it is, editor where
+  it goes. Links do not change.
+- **Pulling.** A member's personal access token opens the organisation's private playbooks.
+  Removing the member closes them on the next pull. A deleted organisation's links answer 410.
+- **Leaving the service.** Deactivating is `409 sole_owner` while the caller is the only owner of
+  an organisation with other members.
 
 ## 4. Errors — one shape
 

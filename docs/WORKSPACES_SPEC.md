@@ -1,0 +1,98 @@
+# Workspaces, roles and invitations
+
+**Written:** 2026-10-30. **Status: built** 2026-10-30 (migration `d2f8b6a4c1e9`). **Governs:** `ORGS_WAVE.md` W1–W3, W8–W11 (PR 1 of the wave);
+`FEATURES.md` Phase 6 "Multi-tenancy". **Supersedes:** the `CLAUDE.md` rule "do not build tenant
+tables now". The customer asked for organisations, and the single-policy seam was kept for exactly
+this change.
+
+A playbook stops belonging to a person and starts belonging to a **workspace**. Every user has a
+personal one; an organisation is a workspace with several members. Who may do what is a **role**
+in that workspace, decided in one place.
+
+## Decisions
+
+| # | Decision | Reason |
+|---|---|---|
+| **K1** | `workspaces(id uuid, kind, name, personal_owner_id, created_at, deleted_at)`. `kind` is `personal` or `organization`; `personal_owner_id` is set exactly when the kind is personal (CHECK) and is **unique**, so a user has at most one personal workspace by construction | W1, W8. The uniqueness is the database's, not a hope of the registration code |
+| **K2** | `workspace_members(workspace_id, user_id, role, created_at)`, PK `(workspace_id, user_id)`, both foreign keys cascade. Roles: `owner`, `admin`, `editor`, `viewer` (CHECK) | W2 |
+| **K3** | `playbooks.workspace_id` NOT NULL. `playbooks.user_id` stays and now means **author**: who created it. It decides nothing about access | The author is still shown and is still what the purge settles; access moved to the workspace |
+| **K4** | The migration creates a personal workspace for **every** existing user (active, deactivated, the ghost), makes them its owner and moves their playbooks into it. Registration creates the workspace in the same transaction as the user | Every playbook has a workspace from the first second; there is no "legacy owner" branch anywhere |
+| **K5** | One pure policy: `can(actor, workspace_id, permission)`. The actor is a `Principal` - the user id plus its role in each workspace - loaded **once per request** from the database, never from the token | W11: a removed member loses access on the next request. The policy stays a pure function, so it is tested as a table |
+| **K6** | Permissions: **view** (playbook, versions, script, runs, analysis, targets, explain - which spends the caller's own allowance) - viewer+; **edit** (create, rename, tags, mint, retry analysis) - editor+; **manage** (access settings, IP rules, delete a playbook, move a playbook out, members, invitations, rename the workspace) - admin+; **own** (delete/restore the workspace, grant or remove `owner`) - owner | Access settings decide who may run the script on a server, which is a policy, not authoring |
+| **K7** | A non-member asking the owner API about a playbook gets **403**, as a non-owner does today. `/pull` keeps answering **404** | `CLAUDE.md` access rules, unchanged |
+| **K8** | A personal access token opens a private playbook when its owner is **a member with any role** of the playbook's workspace. A deny rule still wins. Membership is read on every pull | W4 (first half), W11. Machine tokens are PR 2 |
+| **K9** | Listing, tags and the overview are **per workspace**: `?workspace=<id>`, defaulting to the caller's personal workspace. Asking for a workspace you are not in is 403 | The UI switches workspace; an omitted parameter keeps every existing client working |
+| **K10** | `POST /playbooks` takes an optional `workspace_id` (default: personal) and needs **edit** there. Generation and explain quotas stay **per user** | The cost is the person's, wherever they work |
+| **K11** | A personal workspace has one member forever: no invitations, no role changes, cannot be deleted or renamed | W8 |
+| **K12** | An organisation may have several owners. A member acts only on members ranked strictly below them and grants only roles strictly below their own; an owner may do anything. Anyone may lower their own role or leave; nobody raises their own role. The **last** owner cannot be demoted, removed or leave (`409 last_owner`). Ownership transfer is "make them owner, then step down" | W10 without a separate transfer endpoint |
+| **K13** | Deactivating an account is refused (`409 sole_owner`) while the user is the only owner of a live organisation that has other members. An organisation where they are the only member is soft-deleted with the account | A one-person organisation is just a folder; blocking on it would trap people |
+| **K14** | Deleting an organisation is soft (`deleted_at`): its playbooks stop resolving at once, so `/pull` answers **410** for their versions. `POST /workspaces/{id}/restore` within 30 days. The purge job hard-deletes after 30 days, cascading its playbooks | W10 |
+| **K15** | Invitations live in Postgres: `workspace_invitations(id, workspace_id, email, role, token_hash, invited_by, created_at, expires_at, accepted_at, revoked_at)`. The token is 32 random bytes, stored as sha256 (as for PATs: 256 bits cannot be reversed), valid **7 days**, mailed as `<frontend>/invite?token=…` | W3. Postgres, not Redis: admins list and revoke pending invitations |
+| **K16** | An invitation names a role among admin/editor/viewer - never owner. Inviting needs **manage** and follows K12: an admin invites editors and viewers, an owner may also invite admins | Nobody can hand out more than they hold, except owners |
+| **K17** | Accepting needs a signed-in user whose **verified** email equals the invited address. Otherwise `403 invitation_mismatch`; an unknown, expired, used or revoked token is `404 invitation_not_found` | A forwarded or leaked link must not let a different account in |
+| **K18** | Re-inviting a pending address revokes the old invitation. At most 50 pending invitations and 100 members per organisation; at most 20 invitations per inviter per hour; at most 10 organisations owned per user | Email is sent on our domain: bounded spam, bounded rows |
+| **K19** | Moving a playbook (`POST /playbooks/{id}/move {workspace_id}`) needs **manage** in the source and **edit** in the target. Version ids, links, IP rules, tags, pulls and runs move with it | W9. The module-policy check of W9 arrives with the policy in PR 3 |
+| **K20** | The purge: the departing user's playbooks in **organisations** keep their workspace and get the ghost as author. In the personal workspace the old rule holds - non-private ones move to the **ghost's personal workspace**, private ones are destroyed. The personal workspace then cascades with the user | The ghost rule keeps its meaning; organisation content was never the person's to take |
+
+## Endpoints `A` (all authenticated)
+
+| Method | Path | Needs | Answers |
+|---|---|---|---|
+| `GET` | `/api/v1/workspaces` | - | `{items: [{id, kind, name, role, member_count, created_at}]}`; personal first, then by name |
+| `POST` | `/api/v1/workspaces` `{name}` | - | `201` the organisation, caller is owner; `409 workspace_limit` |
+| `GET` | `/api/v1/workspaces/{id}` | view | the workspace |
+| `PATCH` | `/api/v1/workspaces/{id}` `{name}` | manage | the workspace; `409 personal_workspace` |
+| `DELETE` | `/api/v1/workspaces/{id}` | own | `204`; `409 personal_workspace` |
+| `POST` | `/api/v1/workspaces/{id}/restore` | own (of the deleted one) | the workspace; `404` once purged or never deleted |
+| `GET` | `/api/v1/workspaces/{id}/members` | view | `{items: [{user_id, username, email, role, joined_at}]}`; email only for manage |
+| `PATCH` | `/api/v1/workspaces/{id}/members/{user_id}` `{role}` | manage (own for owner changes) | the member; `409 last_owner` |
+| `DELETE` | `/api/v1/workspaces/{id}/members/{user_id}` | manage, or yourself | `204`; `409 last_owner` |
+| `GET` | `/api/v1/workspaces/{id}/invitations` | manage | pending ones |
+| `POST` | `/api/v1/workspaces/{id}/invitations` `{email, role}` | manage | `201`; `409 already_member`, `409 invitation_limit`, `429` |
+| `DELETE` | `/api/v1/workspaces/{id}/invitations/{invitation_id}` | manage | `204` |
+| `POST` | `/api/v1/invitations/inspect` `{token}` | signed in | `{workspace_name, role, invited_by, expires_at, email}` |
+| `POST` | `/api/v1/invitations/accept` `{token}` | signed in | the workspace with the new role |
+| `POST` | `/api/v1/playbooks/{id}/move` `{workspace_id}` | manage → edit | the playbook summary |
+
+Every playbook shape gains `workspace_id`. `GET /playbooks`, `GET /tags`, `GET /overview` take
+`?workspace=`.
+
+## Out of scope (later PRs of the wave)
+
+Machine tokens and the pull audit (PR 2), workspace IP rules, module denylist and the activity log
+(PR 3), four-eyes (PR 4), notifications (PR 5). SSO, domain auto-join, custom roles: never in this
+wave.
+
+## Tests that must exist
+
+- The policy as a table: every role × every permission, plus "not a member" and a deleted
+  workspace.
+- A viewer cannot mint, rename or change access (403); an editor cannot change access or delete.
+- A removed member's token stops opening a private playbook on the very next pull; a member's
+  token opens a private playbook of the organisation; a deny rule still wins.
+- Last owner: cannot demote, remove or leave; can once a second owner exists. An admin cannot
+  grant owner or touch an owner.
+- Invitation: wrong account (different verified email) → 403; unverified email → 403; reuse after
+  accept → 404; expired → 404; revoked → 404; re-invite revokes the first.
+- Migration: every user has exactly one personal workspace and every playbook lands in its
+  author's; downgrade restores the column-free shape.
+- Purge: organisation playbooks survive with the ghost as author; personal non-private ones land
+  in the ghost's workspace; private ones are gone.
+- Deleting an organisation answers 410 on its pulls; restore brings them back.
+- Moving: links still pull after a move; a viewer of the target cannot move into it.
+
+## As built
+
+- `Principal` is loaded by the `CurrentPrincipal` dependency (`LoadPrincipal`): one query for the
+  personal workspace, one for every live role. Use cases take it instead of a `UserId`; the
+  quotas that are per person read `actor.user_id`.
+- `/pull` and run reports resolve a bearer through `PullIdentity`, which answers the token
+  owner's role **in the playbook's workspace** - so a removed member, or a deleted organisation,
+  is a stranger on the next request. A deleted organisation answers 410 before the policy runs.
+- The purge order per user: retire the handle, move the personal workspace's non-private
+  playbooks to the ghost's, delete its private ones, hand every remaining authored row to the
+  ghost, delete the personal workspace, delete the user. Organisations past the restore window
+  are hard-deleted in the same sweep (`PurgeReport.organizations`).
+- Invitation mail goes through `InvitationMailer`; the per-inviter limit fails **closed**.
+- Mutation-checked: role lookup on pull, the deleted-organisation 410, the verified-email check,
+  re-invite revocation, the lone-organisation soft delete, the live-only role read, the rank rule.

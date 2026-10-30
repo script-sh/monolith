@@ -8,6 +8,8 @@ from src.app.domain.users.errors.user_errors import EmailAlreadyTakenError
 from src.app.domain.users.value_objects.email import Email
 from src.app.domain.users.value_objects.password import RawPassword
 from src.app.domain.users.value_objects.username import Username
+from src.app.domain.workspaces.entities import Membership, Workspace
+from src.app.domain.workspaces.value_objects import Role
 
 if TYPE_CHECKING:
     from src.app.application.common.ports.password_hasher import PasswordHasher
@@ -18,6 +20,7 @@ if TYPE_CHECKING:
     from src.app.application.users.services.session_issuer import SessionIssuer
     from src.app.application.users.services.username_policy import UsernamePolicy
     from src.app.domain.users.repositories.user_repository import UserRepository
+    from src.app.domain.workspaces.repositories import WorkspaceRepository
 
 
 class RegisterUser:
@@ -29,9 +32,11 @@ class RegisterUser:
         throttle: AuthThrottle,
         mailer: AccountMailer,
         usernames: UsernamePolicy,
+        workspaces: WorkspaceRepository,
         unit_of_work: UnitOfWork,
     ) -> None:
         self._users = users
+        self._workspaces = workspaces
         self._hasher = hasher
         self._sessions = sessions
         self._throttle = throttle
@@ -83,6 +88,12 @@ class RegisterUser:
             )
         )
         assert user.id is not None
+        # In the same transaction as the user: there is no moment at which an account exists
+        # without somewhere to keep its playbooks (WORKSPACES_SPEC K4).
+        personal = Workspace.personal(user.id, user.created_at)
+        await self._workspaces.add(
+            personal, Membership(personal.id, user.id, Role.OWNER, personal.created_at)
+        )
         session = await self._sessions.issue(user.id, user_agent=user_agent, client_ip=client_ip)
         await self._unit_of_work.commit()
         # After the commit: the account exists whether or not the mail goes out, and the

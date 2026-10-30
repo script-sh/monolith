@@ -34,7 +34,7 @@ from src.app.domain.steps.payloads.modules import PackagePayload
 if TYPE_CHECKING:
     from src.app.domain.playbooks.entities.playbook import Playbook
 from src.app.domain.users.value_objects.user_id import UserId
-from tests._doubles import InMemoryCompiledScripts, stub_gate
+from tests._doubles import InMemoryCompiledScripts, principal, stub_gate
 from tests.unit.application.playbook_fakes import (
     FakePlaybookRepository,
     FakeStepRepository,
@@ -44,7 +44,7 @@ from tests.unit.application.playbook_fakes import (
     no_insights,
 )
 
-OWNER = UserId(1)
+OWNER = principal(UserId(1))
 
 
 class _RecordingPlaybooks(FakePlaybookRepository):

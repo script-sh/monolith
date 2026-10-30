@@ -17,6 +17,7 @@ from src.app.domain.steps.payloads.context import StepContext
 from src.app.domain.steps.payloads.modules import PackagePayload
 from src.app.domain.steps.services.step_factory import CanonicalStep, canonical_step
 from src.app.domain.users.value_objects.user_id import UserId
+from tests._doubles import personal_workspace
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -33,6 +34,22 @@ async def insert_user(session: AsyncSession, email: str, username: str) -> UserI
         {"email": email, "username": username},
     )
     assert user_id is not None
+    # What registration does in the same transaction (WORKSPACES_SPEC K4).
+    workspace_id = personal_workspace(UserId(user_id)).value
+    await session.execute(
+        text(
+            "INSERT INTO workspaces (id, kind, name, personal_owner_id) "
+            "VALUES (:id, 'personal', 'Personal', :user_id)"
+        ),
+        {"id": workspace_id, "user_id": user_id},
+    )
+    await session.execute(
+        text(
+            "INSERT INTO workspace_members (workspace_id, user_id, role) "
+            "VALUES (:id, :user_id, 'owner')"
+        ),
+        {"id": workspace_id, "user_id": user_id},
+    )
     return UserId(user_id)
 
 
@@ -68,6 +85,7 @@ def build(
     )
     playbook = Playbook.create(
         id=playbook_id,
+        workspace_id=personal_workspace(user_id),
         user_id=user_id,
         title=PlaybookTitle(title),
         os_target=OsTarget.UBUNTU,

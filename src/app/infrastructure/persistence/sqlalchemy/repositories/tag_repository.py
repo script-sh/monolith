@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
     from sqlalchemy.ext.asyncio import AsyncSession
 
-    from src.app.domain.users.value_objects.user_id import UserId
+    from src.app.domain.workspaces.value_objects import WorkspaceId
 
 
 class SqlAlchemyTagRepository(TagRepository):
@@ -43,11 +43,13 @@ class SqlAlchemyTagRepository(TagRepository):
                 [{"playbook_id": playbook_id.value, "tag": tag} for tag in tags],
             )
 
-    async def counts_for_owner(self, user_id: UserId) -> list[TagCount]:
+    async def counts_in(self, workspace_id: WorkspaceId) -> list[TagCount]:
         rows = await self._session.execute(
             select(PlaybookTagModel.tag, func.count())
             .join(PlaybookModel, PlaybookModel.id == PlaybookTagModel.playbook_id)
-            .where(PlaybookModel.user_id == user_id.value, PlaybookModel.deleted_at.is_(None))
+            .where(
+                PlaybookModel.workspace_id == workspace_id.value, PlaybookModel.deleted_at.is_(None)
+            )
             .group_by(PlaybookTagModel.tag)
             .order_by(PlaybookTagModel.tag)
         )

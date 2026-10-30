@@ -107,6 +107,7 @@ def playbook_listing_to_summary(
 ) -> PlaybookSummaryDTO:
     return PlaybookSummaryDTO(
         id=listing.id,
+        workspace_id=listing.workspace_id,
         title=listing.title,
         default_os_target=listing.default_os_target,
         visibility=listing.visibility,
@@ -129,6 +130,7 @@ def playbook_summary(
 ) -> PlaybookSummaryDTO:
     return PlaybookSummaryDTO(
         id=playbook.id.value,
+        workspace_id=playbook.workspace_id.value,
         title=playbook.title.value,
         default_os_target=playbook.os_target.value,
         visibility=playbook.visibility.value,

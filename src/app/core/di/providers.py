@@ -38,6 +38,7 @@ from src.app.application.jobs.purge_accounts import PurgeAccounts
 from src.app.application.playbooks.services.gate import PublishGate
 from src.app.application.playbooks.services.generation_quota import GenerationQuota
 from src.app.application.playbooks.services.insights import PlaybookInsights
+from src.app.application.playbooks.services.pull_identity import PullIdentity
 from src.app.application.playbooks.services.pull_throttle import PullThrottle
 from src.app.application.playbooks.services.validate_throttle import ValidateThrottle
 from src.app.application.playbooks.use_cases.analyze_version import (
@@ -124,6 +125,7 @@ from src.app.domain.steps.repositories.step_repository import StepRepository
 from src.app.domain.users.repositories.api_token_repository import ApiTokenRepository
 from src.app.domain.users.repositories.refresh_token_repository import RefreshTokenRepository
 from src.app.domain.users.repositories.user_repository import UserRepository
+from src.app.domain.workspaces.repositories import WorkspaceRepository
 from src.app.infrastructure.cache.redis_cache import RedisCache
 from src.app.infrastructure.cache.redis_login_codes import RedisLoginCodes
 from src.app.infrastructure.cache.redis_one_time_token import RedisOneTimeTokens
@@ -415,10 +417,13 @@ class RequestProvider(Provider):
         rules: IpRuleRepository,
         throttle: PullThrottle,
         counter: PullCounter,
-        tokens: ApiTokenRepository,
+        identity: PullIdentity,
+        workspaces: WorkspaceRepository,
         token_usage: TokenUsage,
     ) -> PullScript:
-        return PullScript(versions, compiled, rules, throttle, counter, tokens, token_usage)
+        return PullScript(
+            versions, compiled, rules, throttle, counter, identity, workspaces, token_usage
+        )
 
     @provide
     def api_tokens(self, session: AsyncSession) -> ApiTokenRepository:
@@ -500,12 +505,12 @@ class RequestProvider(Provider):
         self,
         versions: VersionRepository,
         rules: IpRuleRepository,
-        tokens: ApiTokenRepository,
+        identity: PullIdentity,
         runs: RunRepository,
         limiter: RateLimiter,
         unit_of_work: UnitOfWork,
     ) -> RecordRun:
-        return RecordRun(versions, rules, tokens, runs, limiter, unit_of_work)
+        return RecordRun(versions, rules, identity, runs, limiter, unit_of_work)
 
     @provide
     def list_runs(self, playbooks: PlaybookRepository, runs: RunRepository) -> ListRuns:
@@ -544,6 +549,7 @@ class RequestProvider(Provider):
         self,
         users: UserRepository,
         playbooks: PlaybookRepository,
+        workspaces: WorkspaceRepository,
         lock: AdvisoryLock,
         settings: Settings,
         unit_of_work: UnitOfWork,
@@ -551,6 +557,7 @@ class RequestProvider(Provider):
         return PurgeAccounts(
             users,
             playbooks,
+            workspaces,
             lock,
             unit_of_work,
             settings.token_ttls.grace_period_days,
@@ -605,9 +612,12 @@ class RequestProvider(Provider):
         throttle: AuthThrottle,
         mailer: AccountMailer,
         usernames: UsernamePolicy,
+        workspaces: WorkspaceRepository,
         unit_of_work: UnitOfWork,
     ) -> RegisterUser:
-        return RegisterUser(users, hasher, sessions, throttle, mailer, usernames, unit_of_work)
+        return RegisterUser(
+            users, hasher, sessions, throttle, mailer, usernames, workspaces, unit_of_work
+        )
 
     @provide
     def authenticate_user(
@@ -712,9 +722,12 @@ class RequestProvider(Provider):
         refresh_tokens: RefreshTokenRepository,
         hasher: PasswordHasher,
         access_revoker: AccessRevoker,
+        workspaces: WorkspaceRepository,
         unit_of_work: UnitOfWork,
     ) -> DeactivateAccount:
-        return DeactivateAccount(users, refresh_tokens, hasher, access_revoker, unit_of_work)
+        return DeactivateAccount(
+            users, refresh_tokens, hasher, access_revoker, workspaces, unit_of_work
+        )
 
     @provide
     def confirm_reactivation(

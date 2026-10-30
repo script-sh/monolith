@@ -6,9 +6,9 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 
 from src.app.application.playbooks.use_cases.get_overview import GetOverview
-from src.app.domain.users.value_objects.user_id import UserId
-from src.app.presentation.api.v1.dependencies.auth import CurrentUser
-from src.app.presentation.api.v1.responses import COMMON_ERRORS, REQUIRES_TOKEN
+from src.app.presentation.api.v1.dependencies.auth import CurrentPrincipal
+from src.app.presentation.api.v1.dependencies.scope import WorkspaceFilter, workspace_scope
+from src.app.presentation.api.v1.responses import COMMON_ERRORS, FORBIDDEN, REQUIRES_TOKEN
 from src.app.presentation.api.v1.schemas.playbook_schemas import PullsResponse
 
 router = APIRouter(
@@ -39,13 +39,13 @@ class OverviewResponse(BaseModel):
     recently_updated: list[RecentPlaybookResponse]
 
 
-@router.get("", responses=REQUIRES_TOKEN, summary="The caller's account at a glance")
+@router.get("", responses=REQUIRES_TOKEN | FORBIDDEN, summary="A workspace at a glance")
 async def read_overview(
-    current_user: CurrentUser, overview: FromDishka[GetOverview]
+    actor: CurrentPrincipal, overview: FromDishka[GetOverview], workspace: WorkspaceFilter = None
 ) -> OverviewResponse:
     """Counts over playbooks that are not deleted. Pull counts include revoked versions, as on
     every playbook shape."""
-    found = await overview.execute(UserId(current_user.id))
+    found = await overview.execute(actor, workspace_scope(workspace))
     return OverviewResponse(
         playbooks=found.playbooks,
         private=found.private,

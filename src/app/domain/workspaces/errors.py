@@ -1,0 +1,89 @@
+from src.app.core.errors.base import ConflictError, ForbiddenError, NotFoundError, ValidationError
+
+
+class InvalidWorkspaceNameError(ValidationError):
+    code = "invalid_workspace_name"
+    field = "name"
+
+
+class InvalidRoleError(ValidationError):
+    code = "invalid_role"
+    field = "role"
+
+
+class WorkspaceNotFoundError(NotFoundError):
+    code = "workspace_not_found"
+
+    def __init__(self) -> None:
+        super().__init__("No such workspace.")
+
+
+class MemberNotFoundError(NotFoundError):
+    code = "member_not_found"
+
+    def __init__(self) -> None:
+        super().__init__("No such member.")
+
+
+class InvitationNotFoundError(NotFoundError):
+    """One answer for unknown, expired, used and revoked: a token is either good or it is not."""
+
+    code = "invitation_not_found"
+
+    def __init__(self) -> None:
+        super().__init__("This invitation is not valid.")
+
+
+class InvitationMismatchError(ForbiddenError):
+    code = "invitation_mismatch"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "This invitation was sent to a different address. Sign in with that address, "
+            "verified, to accept it."
+        )
+
+
+class PersonalWorkspaceError(ConflictError):
+    code = "personal_workspace"
+
+    def __init__(self) -> None:
+        super().__init__("A personal workspace cannot be shared, renamed or deleted.")
+
+
+class LastOwnerError(ConflictError):
+    code = "last_owner"
+
+    def __init__(self) -> None:
+        super().__init__("An organisation must keep at least one owner.")
+
+
+class SoleOwnerError(ConflictError):
+    code = "sole_owner"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "You are the only owner of an organisation with other members. Make someone else "
+            "an owner or delete the organisation first."
+        )
+
+
+class AlreadyMemberError(ConflictError):
+    code = "already_member"
+
+    def __init__(self) -> None:
+        super().__init__("This address already belongs to a member.")
+
+
+class WorkspaceLimitError(ConflictError):
+    code = "workspace_limit"
+
+    def __init__(self, limit: int) -> None:
+        super().__init__(f"You may own at most {limit} organisations.")
+
+
+class InvitationLimitError(ConflictError):
+    code = "invitation_limit"
+
+    def __init__(self, limit: str) -> None:
+        super().__init__(f"This organisation has reached its limit of {limit}.")

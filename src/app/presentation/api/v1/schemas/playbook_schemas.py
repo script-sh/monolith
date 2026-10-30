@@ -41,6 +41,8 @@ class NewPlaybookRequest(BaseModel):
     # Checked here for a clean field path, and again in the domain so that a caller which is
     # not an HTTP request - Phase 2 generation - cannot bypass the same limit.
     steps: Annotated[list[StepRequest], Field(min_length=1, max_length=MAX_STEPS_PER_VERSION)]
+    # Omitted means the caller's personal workspace.
+    workspace_id: UUID | None = None
 
 
 class NewVersionRequest(BaseModel):
@@ -132,6 +134,7 @@ class VersionSummaryResponse(BaseModel):
 
 class PlaybookSummaryResponse(BaseModel):
     id: UUID
+    workspace_id: UUID
     title: str
     default_os_target: str
     visibility: str
@@ -148,6 +151,7 @@ class PlaybookSummaryResponse(BaseModel):
 
 class PlaybookResponse(BaseModel):
     id: UUID
+    workspace_id: UUID
     title: str
     default_os_target: str
     visibility: str
@@ -158,6 +162,10 @@ class PlaybookResponse(BaseModel):
     current_version: VersionResponse
     created_at: datetime
     updated_at: datetime
+
+
+class MovePlaybookRequest(BaseModel):
+    workspace_id: UUID
 
 
 class PlaybookPageResponse(BaseModel):

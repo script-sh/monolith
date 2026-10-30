@@ -3,6 +3,7 @@ are the last chance to refuse something that would otherwise be frozen into a pu
 
 from __future__ import annotations
 
+import uuid
 from datetime import UTC, datetime
 
 import pytest
@@ -20,6 +21,7 @@ from src.app.domain.playbooks.value_objects.version_step import VersionStep
 from src.app.domain.steps.payloads.context import StepContext
 from src.app.domain.steps.value_objects.step_hash import StepHash
 from src.app.domain.users.value_objects.user_id import UserId
+from src.app.domain.workspaces.value_objects import WorkspaceId
 
 PLAYBOOK = PlaybookId.generate()
 AT = datetime(2026, 9, 12, tzinfo=UTC)
@@ -92,6 +94,7 @@ def test_a_playbook_is_created_public_and_has_no_way_to_be_created_otherwise() -
     be true by construction rather than by convention."""
     playbook = Playbook.create(
         id=PLAYBOOK,
+        workspace_id=WorkspaceId(uuid.uuid4()),
         user_id=UserId(1),
         title=PlaybookTitle("Nginx"),
         os_target=OsTarget.UBUNTU,
@@ -109,6 +112,7 @@ def test_pointing_at_a_version_carries_its_defaults_forward_but_not_its_visibili
     of the playbook - which is why a version freezes its own copy."""
     playbook = Playbook.create(
         id=PLAYBOOK,
+        workspace_id=WorkspaceId(uuid.uuid4()),
         user_id=UserId(1),
         title=PlaybookTitle("Nginx"),
         os_target=OsTarget.UBUNTU,

@@ -16,7 +16,7 @@ from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
 from src.app.domain.steps.payloads.context import StepContext
 from src.app.domain.steps.payloads.modules import PackagePayload
 from src.app.domain.users.value_objects.user_id import UserId
-from tests._doubles import InMemoryCompiledScripts, stub_gate
+from tests._doubles import InMemoryCompiledScripts, principal, stub_gate
 from tests.unit.application.playbook_fakes import (
     FakePlaybookRepository,
     FakeStepRepository,
@@ -24,7 +24,7 @@ from tests.unit.application.playbook_fakes import (
     FakeVersionRepository,
 )
 
-OWNER = UserId(1)
+OWNER = principal(UserId(1))
 
 
 def _step(name: str) -> NewStepCommand:

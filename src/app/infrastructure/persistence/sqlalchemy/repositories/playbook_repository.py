@@ -35,15 +35,19 @@ if TYPE_CHECKING:
     from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
     from src.app.domain.playbooks.value_objects.playbook_title import PlaybookTitle
     from src.app.domain.users.value_objects.user_id import UserId
+    from src.app.domain.workspaces.value_objects import WorkspaceId
 
 
 def _escape_like(literal: str) -> str:
     return literal.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def _owned_matching(user_id: UserId, matching: PlaybookFilter) -> list[ColumnElement[bool]]:
+def _matching_in(workspace_id: WorkspaceId, matching: PlaybookFilter) -> list[ColumnElement[bool]]:
     """Shared by the page and its total, so the two cannot disagree about what matched."""
-    scope = [PlaybookModel.user_id == user_id.value, PlaybookModel.deleted_at.is_(None)]
+    scope = [
+        PlaybookModel.workspace_id == workspace_id.value,
+        PlaybookModel.deleted_at.is_(None),
+    ]
     if matching.title_contains is not None:
         scope.append(
             PlaybookModel.title.ilike(f"%{_escape_like(matching.title_contains)}%", escape="\\")
@@ -103,12 +107,12 @@ class SqlAlchemyPlaybookRepository(PlaybookRepository):
         )
         return playbook_to_domain(model) if model else None
 
-    async def list_for_owner(
-        self, user_id: UserId, limit: int, offset: int, matching: PlaybookFilter
+    async def list_in(
+        self, workspace_id: WorkspaceId, limit: int, offset: int, matching: PlaybookFilter
     ) -> tuple[list[PlaybookListing], int]:
         """One query for the page, joining the current version and counting its steps in a
         grouped subquery - never a query per row."""
-        scope = _owned_matching(user_id, matching)
+        scope = _matching_in(workspace_id, matching)
         step_counts = (
             select(
                 PlaybookVersionStepModel.version_id.label("version_id"),
@@ -144,6 +148,7 @@ class SqlAlchemyPlaybookRepository(PlaybookRepository):
         listings = [
             PlaybookListing(
                 id=playbook.id,
+                workspace_id=playbook.workspace_id,
                 title=playbook.title,
                 default_os_target=playbook.os_target,
                 visibility=playbook.visibility,
@@ -179,6 +184,13 @@ class SqlAlchemyPlaybookRepository(PlaybookRepository):
             values["latest_link_enabled"] = latest_link_enabled
         await self._session.execute(
             update(PlaybookModel).where(PlaybookModel.id == playbook_id.value).values(**values)
+        )
+
+    async def move(self, playbook_id: PlaybookId, workspace_id: WorkspaceId, at: datetime) -> None:
+        await self._session.execute(
+            update(PlaybookModel)
+            .where(PlaybookModel.id == playbook_id.value)
+            .values(workspace_id=workspace_id.value, updated_at=at)
         )
 
     async def rename(self, playbook_id: PlaybookId, title: PlaybookTitle, at: datetime) -> None:
@@ -218,39 +230,48 @@ class SqlAlchemyPlaybookRepository(PlaybookRepository):
         )
         return len(revoked.scalars().all())
 
-    async def reassign_non_private_to(self, from_user: UserId, to_user: UserId) -> int:
+    async def move_non_private(self, from_workspace: WorkspaceId, to_workspace: WorkspaceId) -> int:
         """The COMPLEMENT of private, never an equality on public.
 
-        Stated this way, this method and the one below partition every row the user owns for
-        any value the column can hold - not only the two the CHECK constraint admits. The
+        Stated this way, this method and the one below partition every row in the workspace
+        for any value the column can hold - not only the two the CHECK constraint admits. The
         complement sits here rather than on the deletion side because an unrecognised value
         is not evidence that a row is private, so if the constraint were ever dropped a stray
         value would be preserved on the ghost rather than destroyed.
 
-        Soft-deleted playbooks are included on purpose: the account is going, so every row
-        has to be settled one way or the other or the hard delete fails on the foreign key.
+        Soft-deleted playbooks are included on purpose: the workspace is going, so every row
+        has to be settled one way or the other or deleting it fails on the foreign key.
         """
-        reassigned = await self._session.execute(
+        moved = await self._session.execute(
             update(PlaybookModel)
             .where(
-                PlaybookModel.user_id == from_user.value,
+                PlaybookModel.workspace_id == from_workspace.value,
                 PlaybookModel.visibility != Visibility.PRIVATE.value,
             )
-            .values(user_id=to_user.value)
+            .values(workspace_id=to_workspace.value)
             .returning(PlaybookModel.id)
         )
-        return len(reassigned.scalars().all())
+        return len(moved.scalars().all())
 
-    async def delete_private_for_owner(self, user_id: UserId) -> int:
+    async def delete_private_in(self, workspace_id: WorkspaceId) -> int:
         """An exact match, because this one destroys data and destruction must require a
         positive determination. Versions and assembly rows cascade; CAS steps do not, since
         they are global and hold no personal data."""
         deleted = await self._session.execute(
             delete(PlaybookModel)
             .where(
-                PlaybookModel.user_id == user_id.value,
+                PlaybookModel.workspace_id == workspace_id.value,
                 PlaybookModel.visibility == Visibility.PRIVATE.value,
             )
             .returning(PlaybookModel.id)
         )
         return len(deleted.scalars().all())
+
+    async def reassign_author(self, from_user: UserId, to_user: UserId) -> int:
+        reassigned = await self._session.execute(
+            update(PlaybookModel)
+            .where(PlaybookModel.user_id == from_user.value)
+            .values(user_id=to_user.value)
+            .returning(PlaybookModel.id)
+        )
+        return len(reassigned.scalars().all())

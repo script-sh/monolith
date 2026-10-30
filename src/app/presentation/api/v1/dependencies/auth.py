@@ -4,6 +4,7 @@ from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import Depends, Request, Security
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from src.app.application.common.policies.access_policy import Principal
 from src.app.application.common.ports.token_denylist import (
     TokenDenylist,
     TokenDenylistUnavailableError,
@@ -11,8 +12,10 @@ from src.app.application.common.ports.token_denylist import (
 from src.app.application.common.ports.token_service import TokenService
 from src.app.application.users.dto.user_dto import UserDTO
 from src.app.application.users.use_cases.get_user import GetUser
+from src.app.application.workspaces.use_cases import LoadPrincipal
 from src.app.core.logging.logger import get_logger
 from src.app.domain.users.errors.user_errors import InvalidCredentialsError, UserNotFoundError
+from src.app.domain.users.value_objects.user_id import UserId
 
 logger = get_logger(__name__)
 
@@ -50,6 +53,16 @@ async def get_current_user(
 
 
 CurrentUser = Annotated[UserDTO, Depends(get_current_user)]
+
+
+@inject
+async def get_current_principal(user: CurrentUser, load: FromDishka[LoadPrincipal]) -> Principal:
+    """The caller with its role in every workspace, read fresh for this request
+    (WORKSPACES_SPEC K5)."""
+    return await load.execute(UserId(user.id))
+
+
+CurrentPrincipal = Annotated[Principal, Depends(get_current_principal)]
 
 
 def presented_access_token(request: Request) -> str | None:

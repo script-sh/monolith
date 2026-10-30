@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from src.app.application.common.policies.access_policy import assert_can_access
+from src.app.application.common.policies.access_policy import Permission, assert_can
 from src.app.application.playbooks.mappers.playbook_dto_mapper import playbook_summary
 from src.app.domain.playbooks.errors.playbook_errors import (
     ConfirmationMismatchError,
@@ -15,6 +15,7 @@ from src.app.domain.playbooks.value_objects.tag import normalize_tags
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from src.app.application.common.policies.access_policy import Principal
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.application.playbooks.dto.playbook_dto import PlaybookSummaryDTO
     from src.app.application.playbooks.services.insights import PlaybookInsights
@@ -27,7 +28,7 @@ if TYPE_CHECKING:
     from src.app.domain.playbooks.repositories.version_repository import VersionRepository
     from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
     from src.app.domain.playbooks.value_objects.os_target import Visibility
-    from src.app.domain.users.value_objects.user_id import UserId
+    from src.app.domain.workspaces.value_objects import WorkspaceId
 
 
 async def _summary(
@@ -70,12 +71,12 @@ class RenamePlaybook:
         self._unit_of_work = unit_of_work
 
     async def execute(
-        self, actor: UserId, playbook_id: PlaybookId, title: str
+        self, actor: Principal, playbook_id: PlaybookId, title: str
     ) -> PlaybookSummaryDTO:
         playbook = await self._playbooks.get(playbook_id)
         if playbook is None:
             raise PlaybookNotFoundError
-        assert_can_access(actor, playbook)
+        assert_can(actor, playbook.workspace_id, Permission.EDIT)
 
         renamed = PlaybookTitle(title)
         playbook.rename(renamed)
@@ -110,7 +111,7 @@ class SetPlaybookAccess:
 
     async def execute(
         self,
-        actor: UserId,
+        actor: Principal,
         playbook_id: PlaybookId,
         *,
         visibility: Visibility | None,
@@ -119,7 +120,7 @@ class SetPlaybookAccess:
         playbook = await self._playbooks.get(playbook_id)
         if playbook is None:
             raise PlaybookNotFoundError
-        assert_can_access(actor, playbook)
+        assert_can(actor, playbook.workspace_id, Permission.MANAGE)
 
         now = datetime.now(UTC)
         await self._playbooks.set_access(
@@ -160,13 +161,13 @@ class SetPlaybookTags:
         self._unit_of_work = unit_of_work
 
     async def execute(
-        self, actor: UserId, playbook_id: PlaybookId, tags: Sequence[str]
+        self, actor: Principal, playbook_id: PlaybookId, tags: Sequence[str]
     ) -> PlaybookSummaryDTO:
         normalized = normalize_tags(tags)
         playbook = await self._playbooks.lock(playbook_id)
         if playbook is None:
             raise PlaybookNotFoundError
-        assert_can_access(actor, playbook)
+        assert_can(actor, playbook.workspace_id, Permission.EDIT)
 
         await self._tags.replace(playbook_id, normalized)
         await self._unit_of_work.commit()
@@ -186,13 +187,13 @@ class DeletePlaybook:
         self._playbooks = playbooks
         self._unit_of_work = unit_of_work
 
-    async def execute(self, actor: UserId, playbook_id: PlaybookId, confirm_title: str) -> None:
+    async def execute(self, actor: Principal, playbook_id: PlaybookId, confirm_title: str) -> None:
         # The same lock MintVersion takes, which is what stops a version minted concurrently
         # from escaping the revocation sweep and leaving a live pull URL behind.
         playbook = await self._playbooks.lock(playbook_id)
         if playbook is None:
             raise PlaybookNotFoundError
-        assert_can_access(actor, playbook)
+        assert_can(actor, playbook.workspace_id, Permission.MANAGE)
 
         if confirm_title.strip() != playbook.title.value:
             raise ConfirmationMismatchError
@@ -202,3 +203,42 @@ class DeletePlaybook:
         await self._playbooks.update(playbook)
         await self._playbooks.revoke_all_versions(playbook_id, now)
         await self._unit_of_work.commit()
+
+
+class MovePlaybook:
+    """Into another workspace, with everything that hangs off it: versions, links, IP rules,
+    tags, pulls and runs are keyed by the playbook, so only one column changes (K19).
+
+    Manage in the source, because moving out is how a playbook stops being the source's to
+    govern; edit in the target, because moving in is authoring there.
+    """
+
+    def __init__(
+        self,
+        playbooks: PlaybookRepository,
+        versions: VersionRepository,
+        compiled: CompiledScriptRepository,
+        insights: PlaybookInsights,
+        unit_of_work: UnitOfWork,
+    ) -> None:
+        self._playbooks = playbooks
+        self._versions = versions
+        self._compiled = compiled
+        self._insights = insights
+        self._unit_of_work = unit_of_work
+
+    async def execute(
+        self, actor: Principal, playbook_id: PlaybookId, target: WorkspaceId
+    ) -> PlaybookSummaryDTO:
+        playbook = await self._playbooks.lock(playbook_id)
+        if playbook is None:
+            raise PlaybookNotFoundError
+        assert_can(actor, playbook.workspace_id, Permission.MANAGE)
+        assert_can(actor, target, Permission.EDIT)
+
+        if target != playbook.workspace_id:
+            now = datetime.now(UTC)
+            await self._playbooks.move(playbook_id, target, now)
+            await self._unit_of_work.commit()
+            playbook.move_to(target, now)
+        return await _summary(self._versions, self._compiled, self._insights, playbook)

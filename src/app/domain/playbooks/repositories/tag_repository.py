@@ -8,7 +8,7 @@ if TYPE_CHECKING:
 
     from src.app.domain.playbooks.projections import TagCount
     from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
-    from src.app.domain.users.value_objects.user_id import UserId
+    from src.app.domain.workspaces.value_objects import WorkspaceId
 
 
 class TagRepository(ABC):
@@ -22,5 +22,5 @@ class TagRepository(ABC):
         replacements interleaving their delete and insert would collide on the primary key."""
 
     @abstractmethod
-    async def counts_for_owner(self, user_id: UserId) -> list[TagCount]:
+    async def counts_in(self, workspace_id: WorkspaceId) -> list[TagCount]:
         """Alphabetical, counting only playbooks that are not deleted."""

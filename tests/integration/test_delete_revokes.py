@@ -38,7 +38,7 @@ from src.app.infrastructure.persistence.sqlalchemy.repositories.version_reposito
     SqlAlchemyVersionRepository,
 )
 from src.app.infrastructure.persistence.sqlalchemy.unit_of_work import SqlAlchemyUnitOfWork
-from tests._doubles import stub_gate
+from tests._doubles import principal, stub_gate
 from tests.integration._playbook_factory import insert_user
 
 if TYPE_CHECKING:
@@ -75,7 +75,10 @@ async def owned(migrated_url: str, session: AsyncSession) -> tuple[AsyncEngine, 
         SqlAlchemyCompiledScriptRepository(session),
         stub_gate(),
         SqlAlchemyUnitOfWork(session),
-    ).execute(owner, NewPlaybookCommand(title="Nginx", os_target="ubuntu", steps=[_step("nginx")]))
+    ).execute(
+        principal(owner),
+        NewPlaybookCommand(title="Nginx", os_target="ubuntu", steps=[_step("nginx")]),
+    )
     await session.commit()
     return create_async_engine(migrated_url), owner, PlaybookId(created.summary.id)
 
@@ -94,12 +97,12 @@ async def test_deleting_revokes_every_version(
                 SqlAlchemyCompiledScriptRepository(opened),
                 stub_gate(),
                 SqlAlchemyUnitOfWork(opened),
-            ).execute(owner, playbook_id, NewVersionCommand(steps=[_step("curl")]))
+            ).execute(principal(owner), playbook_id, NewVersionCommand(steps=[_step("curl")]))
 
         async with factory() as opened:
             await DeletePlaybook(
                 SqlAlchemyPlaybookRepository(opened), SqlAlchemyUnitOfWork(opened)
-            ).execute(owner, playbook_id, "Nginx")
+            ).execute(principal(owner), playbook_id, "Nginx")
 
         assert await _live_versions(engine, playbook_id) == 0
     finally:
@@ -120,7 +123,7 @@ async def test_minting_on_a_deleted_playbook_is_refused(
         async with factory() as opened:
             await DeletePlaybook(
                 SqlAlchemyPlaybookRepository(opened), SqlAlchemyUnitOfWork(opened)
-            ).execute(owner, playbook_id, "Nginx")
+            ).execute(principal(owner), playbook_id, "Nginx")
 
         async with factory() as opened:
             with pytest.raises(PlaybookNotFoundError):
@@ -131,7 +134,7 @@ async def test_minting_on_a_deleted_playbook_is_refused(
                     SqlAlchemyCompiledScriptRepository(opened),
                     stub_gate(),
                     SqlAlchemyUnitOfWork(opened),
-                ).execute(owner, playbook_id, NewVersionCommand(steps=[_step("curl")]))
+                ).execute(principal(owner), playbook_id, NewVersionCommand(steps=[_step("curl")]))
 
         assert await _live_versions(engine, playbook_id) == 0
     finally:
@@ -161,7 +164,7 @@ async def test_concurrent_mint_and_delete_leave_nothing_live(
                     SqlAlchemyCompiledScriptRepository(opened),
                     stub_gate(),
                     SqlAlchemyUnitOfWork(opened),
-                ).execute(owner, playbook_id, NewVersionCommand(steps=[_step("curl")]))
+                ).execute(principal(owner), playbook_id, NewVersionCommand(steps=[_step("curl")]))
             except PlaybookNotFoundError as gone:
                 return gone
 
@@ -169,7 +172,7 @@ async def test_concurrent_mint_and_delete_leave_nothing_live(
         async with factory() as opened:
             await DeletePlaybook(
                 SqlAlchemyPlaybookRepository(opened), SqlAlchemyUnitOfWork(opened)
-            ).execute(owner, playbook_id, "Nginx")
+            ).execute(principal(owner), playbook_id, "Nginx")
 
     try:
         await asyncio.gather(mint(), delete())

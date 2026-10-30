@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from src.app.application.common.policies.access_policy import assert_can_access
+from src.app.application.common.policies.access_policy import Permission, assert_can
 from src.app.application.playbooks.dto.playbook_dto import PullsDTO
 from src.app.application.playbooks.mappers.playbook_dto_mapper import version_to_dto
 from src.app.application.playbooks.services.step_assembly import assemble_steps, parse_os_target
@@ -15,6 +15,7 @@ from src.app.domain.playbooks.value_objects.identifiers import VersionId
 from src.app.domain.playbooks.value_objects.version_fingerprint import fingerprint_of
 
 if TYPE_CHECKING:
+    from src.app.application.common.policies.access_policy import Principal
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.application.playbooks.dto.commands import NewVersionCommand
     from src.app.application.playbooks.dto.playbook_dto import VersionDTO
@@ -26,7 +27,6 @@ if TYPE_CHECKING:
     from src.app.domain.playbooks.repositories.version_repository import VersionRepository
     from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
     from src.app.domain.steps.repositories.step_repository import StepRepository
-    from src.app.domain.users.value_objects.user_id import UserId
 
 
 class MintVersion:
@@ -47,7 +47,7 @@ class MintVersion:
         self._unit_of_work = unit_of_work
 
     async def execute(
-        self, actor: UserId, playbook_id: PlaybookId, command: NewVersionCommand
+        self, actor: Principal, playbook_id: PlaybookId, command: NewVersionCommand
     ) -> VersionDTO:
         # Canonicalised before the lock is taken: it is pure computation and touches no
         # database, so doing it under the lock would hold up every other writer for nothing.
@@ -58,7 +58,7 @@ class MintVersion:
         playbook = await self._playbooks.lock(playbook_id)
         if playbook is None:
             raise PlaybookNotFoundError
-        assert_can_access(actor, playbook)
+        assert_can(actor, playbook.workspace_id, Permission.EDIT)
 
         # None means inherit the current default; a value is used here AND becomes the new
         # default. An explicitly empty context is not None, so it clears rather than inherits.

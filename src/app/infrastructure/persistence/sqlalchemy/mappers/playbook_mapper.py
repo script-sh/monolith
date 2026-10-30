@@ -11,6 +11,7 @@ from src.app.domain.playbooks.value_objects.version_step import VersionStep
 from src.app.domain.steps.payloads.context import StepContext
 from src.app.domain.steps.value_objects.step_hash import StepHash
 from src.app.domain.users.value_objects.user_id import UserId
+from src.app.domain.workspaces.value_objects import WorkspaceId
 from src.app.infrastructure.persistence.sqlalchemy.models.playbook_model import (
     PlaybookModel,
     PlaybookVersionModel,
@@ -24,6 +25,7 @@ if TYPE_CHECKING:
 def playbook_to_domain(model: PlaybookModel) -> Playbook:
     return Playbook(
         id=PlaybookId(model.id),
+        workspace_id=WorkspaceId(model.workspace_id),
         user_id=UserId(model.user_id),
         title=PlaybookTitle(model.title),
         os_target=OsTarget(model.os_target),
@@ -40,6 +42,7 @@ def playbook_to_domain(model: PlaybookModel) -> Playbook:
 def playbook_to_model(playbook: Playbook) -> PlaybookModel:
     return PlaybookModel(
         id=playbook.id.value,
+        workspace_id=playbook.workspace_id.value,
         user_id=playbook.user_id.value,
         title=playbook.title.value,
         os_target=playbook.os_target.value,

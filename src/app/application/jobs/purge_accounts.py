@@ -7,12 +7,15 @@ from typing import TYPE_CHECKING, Final
 from src.app.core.logging.logger import get_logger
 from src.app.domain.users.errors.user_errors import GhostAccountMissingError
 from src.app.domain.users.value_objects.username import Username
+from src.app.domain.workspaces.entities import RESTORE_WINDOW
+from src.app.domain.workspaces.errors import WorkspaceNotFoundError
 
 if TYPE_CHECKING:
     from src.app.application.common.ports.advisory_lock import AdvisoryLock
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRepository
     from src.app.domain.users.repositories.user_repository import UserRepository
+    from src.app.domain.workspaces.repositories import WorkspaceRepository
 
 logger = get_logger(__name__)
 
@@ -25,6 +28,7 @@ class PurgeReport:
     skipped_locked: bool = False
     reassigned: int = 0
     destroyed: int = 0
+    organizations: int = 0
 
 
 class PurgeAccounts:
@@ -35,16 +39,20 @@ class PurgeAccounts:
     gone - the reservation has to outlive the account, which is why it lives in its own
     table.
 
-    Authored content is settled before the row goes. What is not private moves to the ghost
-    account, so that a stranger's `curl ... | bash` in CI does not break because an author
-    left; what is private is destroyed with the account, because its title and context are
-    the departing user's own words and nobody else can pull a private link.
+    Authored content is settled before the row goes (WORKSPACES_SPEC K20). In the personal
+    workspace, what is not private moves to the ghost's, so that a stranger's `curl ... | bash`
+    in CI does not break because an author left; what is private is destroyed with the account,
+    because its title and context are the departing user's own words and nobody else can pull
+    a private link. What they wrote in an organisation stays there, with the ghost as author.
+
+    Organisations deleted longer ago than the restore window go in the same sweep.
     """
 
     def __init__(
         self,
         users: UserRepository,
         playbooks: PlaybookRepository,
+        workspaces: WorkspaceRepository,
         lock: AdvisoryLock,
         unit_of_work: UnitOfWork,
         grace_period_days: int,
@@ -53,6 +61,7 @@ class PurgeAccounts:
     ) -> None:
         self._users = users
         self._playbooks = playbooks
+        self._workspaces = workspaces
         self._lock = lock
         self._unit_of_work = unit_of_work
         self._grace_period_days = grace_period_days
@@ -72,8 +81,12 @@ class PurgeAccounts:
         ghost = await self._users.get_by_username(Username(self._ghost_username))
         if ghost is None or ghost.id is None:
             raise GhostAccountMissingError(self._ghost_username)
+        ghost_workspace = await self._workspaces.personal_of(ghost.id)
+        if ghost_workspace is None:
+            raise GhostAccountMissingError(self._ghost_username)
 
-        cutoff = (now or datetime.now(UTC)) - timedelta(days=self._grace_period_days)
+        moment = now or datetime.now(UTC)
+        cutoff = moment - timedelta(days=self._grace_period_days)
         purged = 0
         reassigned = 0
         destroyed = 0
@@ -90,14 +103,22 @@ class PurgeAccounts:
                 # deliberately does not cascade.
                 if user.username is not None:
                     await self._users.retire_username(user.username)
-                reassigned += await self._playbooks.reassign_non_private_to(user.id, ghost.id)
-                destroyed += await self._playbooks.delete_private_for_owner(user.id)
+                personal = await self._workspaces.personal_of(user.id)
+                if personal is None:
+                    raise WorkspaceNotFoundError
+                reassigned += await self._playbooks.move_non_private(
+                    personal.id, ghost_workspace.id
+                )
+                destroyed += await self._playbooks.delete_private_in(personal.id)
+                await self._playbooks.reassign_author(user.id, ghost.id)
+                await self._workspaces.hard_delete(personal.id)
                 await self._users.hard_delete(user.id)
                 purged += 1
             # Committed per batch, so an interrupted sweep keeps the work it has done and a
             # re-run simply carries on.
             await self._unit_of_work.commit()
 
+        organizations = await self._purge_organizations(moment - RESTORE_WINDOW)
         if purged:
             logger.info(
                 "Purged %d account(s) past the grace period; "
@@ -107,4 +128,22 @@ class PurgeAccounts:
                 self._ghost_username,
                 destroyed,
             )
-        return PurgeReport(purged=purged, reassigned=reassigned, destroyed=destroyed)
+        return PurgeReport(
+            purged=purged,
+            reassigned=reassigned,
+            destroyed=destroyed,
+            organizations=organizations,
+        )
+
+    async def _purge_organizations(self, cutoff: datetime) -> int:
+        """Everything in them cascades: the owners chose to delete it and had the restore window
+        to change their minds (K14)."""
+        purged = 0
+        while batch := await self._workspaces.purgeable(cutoff, self._batch_size):
+            for workspace_id in batch:
+                await self._workspaces.hard_delete(workspace_id)
+            await self._unit_of_work.commit()
+            purged += len(batch)
+        if purged:
+            logger.info("Purged %d organisation(s) past the restore window", purged)
+        return purged
