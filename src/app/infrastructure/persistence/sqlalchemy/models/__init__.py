@@ -3,6 +3,10 @@
 from src.app.infrastructure.persistence.sqlalchemy.models.compiled_script_model import (
     CompiledScriptModel,
 )
+from src.app.infrastructure.persistence.sqlalchemy.models.insight_models import (
+    PlaybookTagModel,
+    VersionPullStatsModel,
+)
 from src.app.infrastructure.persistence.sqlalchemy.models.ip_rule_model import IpRuleModel
 from src.app.infrastructure.persistence.sqlalchemy.models.playbook_model import (
     PlaybookModel,
@@ -23,10 +27,12 @@ __all__ = [
     "IpRuleModel",
     "ModuleModel",
     "PlaybookModel",
+    "PlaybookTagModel",
     "PlaybookVersionModel",
     "PlaybookVersionStepModel",
     "RefreshTokenModel",
     "RetiredUsernameModel",
     "StepModel",
     "UserModel",
+    "VersionPullStatsModel",
 ]

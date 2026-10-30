@@ -213,6 +213,12 @@ Completes the MVP: the trust story and who-can-pull.
   before the ETag comparison, so a rule refuses even a client revalidating a copy it holds.
   `DESIGN.md` §3 had declared the table without `ON DELETE CASCADE`, which would have failed the
   purge for any departing user with a rule on a private playbook; corrected before shipping._
+- ✔ **Script view, pull counts, tags and search** — the owner reads the exact compiled Bash
+  a version serves; `pulls` on every version and playbook; tags with a per-owner list; title
+  search and tag filter on the playbook list. _Depends on: pull endpoint._
+  _**Done** (`INSIGHTS_SPEC.md`). Pulls are counted for a GET that passed every check, 304
+  included, in a transaction of their own that fails open. Counts only — the audit log stays a
+  Phase 4 decision. Tags do not move `updated_at`, so tagging never reorders the list._
 - 💡 **Structured run result** — the emitted script prints a machine-readable
   per-step summary (JSON trailer); cheap now, and the seed for the run beacon →
   telemetry → self-healing chain. _Depends on: compiler, pull endpoint._

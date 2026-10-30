@@ -161,6 +161,39 @@ async def test_ip_rules_go_with_a_destroyed_playbook_and_stay_with_a_kept_one(
     assert [(str(pid), mode) for pid, mode in remaining] == [(public_id, "deny")]
 
 
+async def test_tags_and_pull_counts_go_with_a_destroyed_playbook(session: AsyncSession) -> None:
+    """Both tables hang off the rows the purge deletes with a plain DELETE, the same trap the IP
+    rules were: without the cascade one tag or one counted pull fails the purge for the owner."""
+    owner = await insert_user(session, "counted@example.com", "counteduser")
+    private_id = await _playbook_for(session, owner, "Erased")
+    await session.execute(
+        text("UPDATE playbooks SET visibility = 'private' WHERE id = :id"), {"id": private_id}
+    )
+    await session.execute(
+        text("INSERT INTO playbook_tags (playbook_id, tag) VALUES (:id, 'web')"), {"id": private_id}
+    )
+    await session.execute(
+        text(
+            "INSERT INTO version_pull_stats (version_id, pull_count, last_pulled_at) "
+            "SELECT current_version_id, 3, now() FROM playbooks WHERE id = :id"
+        ),
+        {"id": private_id},
+    )
+    await _deactivate(session, owner, days_ago=31)
+    await session.commit()
+
+    report = await _purge(session).execute(NOW)
+
+    assert (report.purged, report.destroyed) == (1, 1)
+    left = await session.scalar(
+        text(
+            "SELECT (SELECT count(*) FROM playbook_tags) "
+            "+ (SELECT count(*) FROM version_pull_stats)"
+        )
+    )
+    assert left == 0
+
+
 async def test_the_sweep_refuses_to_run_without_the_ghost(session: AsyncSession) -> None:
     """Deleting accounts with nowhere to put their content is the one outcome this job must
     never produce, so a missing ghost stops it before it touches anything."""

@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from src.app.application.common.policies.access_policy import assert_can_access
-from src.app.application.playbooks.dto.playbook_dto import PageDTO
+from src.app.application.playbooks.dto.playbook_dto import PageDTO, ScriptDTO, TagCountDTO
 from src.app.application.playbooks.mappers.playbook_dto_mapper import (
     listing_to_summary,
     playbook_detail,
@@ -15,8 +15,10 @@ from src.app.application.playbooks.mappers.playbook_dto_mapper import (
 )
 from src.app.domain.playbooks.errors.playbook_errors import (
     PlaybookNotFoundError,
+    VersionNotCompiledError,
     VersionNotFoundError,
 )
+from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
 
 if TYPE_CHECKING:
     from src.app.application.playbooks.dto.playbook_dto import (
@@ -25,13 +27,17 @@ if TYPE_CHECKING:
         VersionDTO,
         VersionSummaryDTO,
     )
+    from src.app.application.playbooks.services.insights import PlaybookInsights
     from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
     from src.app.domain.playbooks.repositories.compiled_script_repository import (
         CompiledScriptRepository,
     )
-    from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRepository
+    from src.app.domain.playbooks.repositories.playbook_repository import (
+        PlaybookFilter,
+        PlaybookRepository,
+    )
+    from src.app.domain.playbooks.repositories.tag_repository import TagRepository
     from src.app.domain.playbooks.repositories.version_repository import VersionRepository
-    from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
     from src.app.domain.steps.repositories.step_repository import StepRepository
     from src.app.domain.steps.services.canonical_json import JsonValue
     from src.app.domain.steps.value_objects.step_hash import StepHash
@@ -51,13 +57,29 @@ class ListPlaybooks:
     there is no deny branch to route through the policy, and turning it into one would mean
     loading everybody's playbooks and discarding most of them in Python."""
 
-    def __init__(self, playbooks: PlaybookRepository) -> None:
+    def __init__(self, playbooks: PlaybookRepository, insights: PlaybookInsights) -> None:
         self._playbooks = playbooks
+        self._insights = insights
 
-    async def execute(self, actor: UserId, limit: int, offset: int) -> PageDTO[PlaybookSummaryDTO]:
-        listings, total = await self._playbooks.list_for_owner(actor, limit, offset)
+    async def execute(
+        self, actor: UserId, limit: int, offset: int, matching: PlaybookFilter
+    ) -> PageDTO[PlaybookSummaryDTO]:
+        listings, total = await self._playbooks.list_for_owner(actor, limit, offset, matching)
+        insights = await self._insights.for_playbooks(
+            [PlaybookId(listing.id) for listing in listings]
+        )
+        current_pulls = await self._insights.for_versions(
+            [VersionId(listing.current_version.id) for listing in listings]
+        )
         return PageDTO(
-            items=tuple(playbook_listing_to_summary(listing) for listing in listings),
+            items=tuple(
+                playbook_listing_to_summary(
+                    listing,
+                    insight=insights[PlaybookId(listing.id)],
+                    current_pulls=current_pulls[VersionId(listing.current_version.id)],
+                )
+                for listing in listings
+            ),
             total=total,
             limit=limit,
             offset=offset,
@@ -74,11 +96,13 @@ class GetPlaybook:
         versions: VersionRepository,
         steps: StepRepository,
         compiled: CompiledScriptRepository,
+        insights: PlaybookInsights,
     ) -> None:
         self._playbooks = playbooks
         self._versions = versions
         self._steps = steps
         self._compiled = compiled
+        self._insights = insights
 
     async def execute(self, actor: UserId, playbook_id: PlaybookId) -> PlaybookDetailDTO:
         playbook = await self._playbooks.get(playbook_id)
@@ -96,13 +120,21 @@ class GetPlaybook:
             await _payloads(self._steps, version),
             # One row by primary key, not a query per row: there is exactly one.
             pullable=await self._compiled.get(version.id) is not None,
+            insight=await self._insights.for_playbook(playbook_id),
+            current_pulls=await self._insights.for_version(version.id),
         )
 
 
 class ListVersions:
-    def __init__(self, playbooks: PlaybookRepository, versions: VersionRepository) -> None:
+    def __init__(
+        self,
+        playbooks: PlaybookRepository,
+        versions: VersionRepository,
+        insights: PlaybookInsights,
+    ) -> None:
         self._playbooks = playbooks
         self._versions = versions
+        self._insights = insights
 
     async def execute(
         self, actor: UserId, playbook_id: PlaybookId, limit: int, offset: int
@@ -113,8 +145,12 @@ class ListVersions:
         assert_can_access(actor, playbook)
 
         listings, total = await self._versions.list_for_playbook(playbook_id, limit, offset)
+        pulls = await self._insights.for_versions([VersionId(listing.id) for listing in listings])
         return PageDTO(
-            items=tuple(listing_to_summary(listing) for listing in listings),
+            items=tuple(
+                listing_to_summary(listing, pulls=pulls[VersionId(listing.id)])
+                for listing in listings
+            ),
             total=total,
             limit=limit,
             offset=offset,
@@ -130,10 +166,12 @@ class GetVersion:
         versions: VersionRepository,
         steps: StepRepository,
         compiled: CompiledScriptRepository,
+        insights: PlaybookInsights,
     ) -> None:
         self._versions = versions
         self._steps = steps
         self._compiled = compiled
+        self._insights = insights
 
     async def execute(self, actor: UserId, version_id: VersionId) -> VersionDTO:
         found = await self._versions.get_with_playbook(version_id)
@@ -147,4 +185,51 @@ class GetVersion:
             version,
             await _payloads(self._steps, version),
             pullable=await self._compiled.get(version.id) is not None,
+            pulls=await self._insights.for_version(version.id),
         )
+
+
+class GetVersionScript:
+    """The exact bytes /pull serves, shown to their owner before anybody pipes them into a
+    shell. Owner-only: it is the same content a public link serves, but a private playbook's
+    script is not, and one policy for both is simpler than two.
+
+    A revoked version stays readable, as its history does - the owner may need to see what a
+    link that died used to run.
+    """
+
+    def __init__(self, versions: VersionRepository, compiled: CompiledScriptRepository) -> None:
+        self._versions = versions
+        self._compiled = compiled
+
+    async def execute(self, actor: UserId, version_id: VersionId) -> ScriptDTO:
+        found = await self._versions.get_with_playbook(version_id)
+        if found is None:
+            raise VersionNotFoundError
+        _, playbook = found
+        assert_can_access(actor, playbook)
+
+        compiled = await self._compiled.get(version_id)
+        if compiled is None:
+            raise VersionNotCompiledError
+        return ScriptDTO(
+            script=compiled.script,
+            content_hash=compiled.content_hash,
+            byte_size=compiled.byte_size,
+            compiler_version=compiled.compiler_version,
+            gate_version=compiled.gate_version,
+            created_at=compiled.created_at,
+        )
+
+
+class ListTags:
+    """Scoped by owner in the query, like `ListPlaybooks`, and for the same reason."""
+
+    def __init__(self, tags: TagRepository) -> None:
+        self._tags = tags
+
+    async def execute(self, actor: UserId) -> list[TagCountDTO]:
+        return [
+            TagCountDTO(tag=row.tag, count=row.count)
+            for row in await self._tags.counts_for_owner(actor)
+        ]

@@ -255,6 +255,24 @@ CREATE TABLE playbook_ip_rules (
     UNIQUE (playbook_id, mode, cidr)         -- leading column also serves the per-pull lookup
 );
 
+-- Owner-facing metadata (INSIGHTS_SPEC.md). Neither is frozen into a version or hashed, and
+-- neither is read to make an access decision. Both cascade for the same purge reason as above.
+CREATE TABLE playbook_tags (
+    playbook_id uuid        NOT NULL REFERENCES playbooks(id) ON DELETE CASCADE,
+    tag         varchar(32) NOT NULL CHECK (tag ~ '^[a-z0-9][a-z0-9-]{0,31}$'),
+    PRIMARY KEY (playbook_id, tag)
+);
+
+-- One row per version ever pulled, upserted in place (pull_count + 1 in one statement, so
+-- concurrent pulls cannot lose an increment). Counts only: no IP, no user agent - an audit
+-- log is a separate decision with its own retention. Written in its own transaction and
+-- fails open: a stats error never changes what /pull answers.
+CREATE TABLE version_pull_stats (
+    version_id     uuid PRIMARY KEY REFERENCES playbook_versions(id) ON DELETE CASCADE,
+    pull_count     bigint      NOT NULL CHECK (pull_count > 0),
+    last_pulled_at timestamptz NOT NULL
+);
+
 CREATE INDEX ix_refresh_tokens_expires_at ON refresh_tokens(expires_at);       -- prune sweep
 CREATE INDEX ix_users_deleted_at      ON users(deleted_at) WHERE deleted_at IS NOT NULL; -- purge sweep
 -- Not partial: the purge job must find a departing user's playbooks whether or not they

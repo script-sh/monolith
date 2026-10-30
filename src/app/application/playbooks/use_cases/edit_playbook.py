@@ -10,18 +10,44 @@ from src.app.domain.playbooks.errors.playbook_errors import (
     PlaybookNotFoundError,
 )
 from src.app.domain.playbooks.value_objects.playbook_title import PlaybookTitle
+from src.app.domain.playbooks.value_objects.tag import normalize_tags
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.application.playbooks.dto.playbook_dto import PlaybookSummaryDTO
+    from src.app.application.playbooks.services.insights import PlaybookInsights
+    from src.app.domain.playbooks.entities.playbook import Playbook
     from src.app.domain.playbooks.repositories.compiled_script_repository import (
         CompiledScriptRepository,
     )
     from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRepository
+    from src.app.domain.playbooks.repositories.tag_repository import TagRepository
     from src.app.domain.playbooks.repositories.version_repository import VersionRepository
     from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
     from src.app.domain.playbooks.value_objects.os_target import Visibility
     from src.app.domain.users.value_objects.user_id import UserId
+
+
+async def _summary(
+    versions: VersionRepository,
+    compiled: CompiledScriptRepository,
+    insights: PlaybookInsights,
+    playbook: Playbook,
+) -> PlaybookSummaryDTO:
+    """Read after the commit, so the summary shows what was stored rather than what this
+    request believes it stored."""
+    version = await versions.get_current(playbook.id)
+    if version is None:
+        raise PlaybookNotFoundError
+    return playbook_summary(
+        playbook,
+        version,
+        pullable=await compiled.get(version.id) is not None,
+        insight=await insights.for_playbook(playbook.id),
+        current_pulls=await insights.for_version(version.id),
+    )
 
 
 class RenamePlaybook:
@@ -34,11 +60,13 @@ class RenamePlaybook:
         playbooks: PlaybookRepository,
         versions: VersionRepository,
         compiled: CompiledScriptRepository,
+        insights: PlaybookInsights,
         unit_of_work: UnitOfWork,
     ) -> None:
         self._playbooks = playbooks
         self._versions = versions
         self._compiled = compiled
+        self._insights = insights
         self._unit_of_work = unit_of_work
 
     async def execute(
@@ -54,12 +82,7 @@ class RenamePlaybook:
         await self._playbooks.rename(playbook.id, renamed, playbook.updated_at)
         await self._unit_of_work.commit()
 
-        version = await self._versions.get_current(playbook_id)
-        if version is None:
-            raise PlaybookNotFoundError
-        return playbook_summary(
-            playbook, version, pullable=await self._compiled.get(version.id) is not None
-        )
+        return await _summary(self._versions, self._compiled, self._insights, playbook)
 
 
 class SetPlaybookAccess:
@@ -76,11 +99,13 @@ class SetPlaybookAccess:
         playbooks: PlaybookRepository,
         versions: VersionRepository,
         compiled: CompiledScriptRepository,
+        insights: PlaybookInsights,
         unit_of_work: UnitOfWork,
     ) -> None:
         self._playbooks = playbooks
         self._versions = versions
         self._compiled = compiled
+        self._insights = insights
         self._unit_of_work = unit_of_work
 
     async def execute(
@@ -106,12 +131,46 @@ class SetPlaybookAccess:
         await self._unit_of_work.commit()
 
         playbook.set_access(visibility=visibility, latest_link_enabled=latest_link_enabled, at=now)
-        version = await self._versions.get_current(playbook_id)
-        if version is None:
+        return await _summary(self._versions, self._compiled, self._insights, playbook)
+
+
+class SetPlaybookTags:
+    """Replaces the whole set; an empty list clears it.
+
+    Tags are live metadata, like access: not frozen into a version, not hashed, and they do not
+    move `updated_at` - tagging a pile of old playbooks must not reshuffle the list, which is
+    ordered by it. The row lock is what serialises two replacements of the same set, whose
+    delete-then-insert would otherwise interleave into a primary-key collision.
+    """
+
+    def __init__(
+        self,
+        playbooks: PlaybookRepository,
+        versions: VersionRepository,
+        compiled: CompiledScriptRepository,
+        tags: TagRepository,
+        insights: PlaybookInsights,
+        unit_of_work: UnitOfWork,
+    ) -> None:
+        self._playbooks = playbooks
+        self._versions = versions
+        self._compiled = compiled
+        self._tags = tags
+        self._insights = insights
+        self._unit_of_work = unit_of_work
+
+    async def execute(
+        self, actor: UserId, playbook_id: PlaybookId, tags: Sequence[str]
+    ) -> PlaybookSummaryDTO:
+        normalized = normalize_tags(tags)
+        playbook = await self._playbooks.lock(playbook_id)
+        if playbook is None:
             raise PlaybookNotFoundError
-        return playbook_summary(
-            playbook, version, pullable=await self._compiled.get(version.id) is not None
-        )
+        assert_can_access(actor, playbook)
+
+        await self._tags.replace(playbook_id, normalized)
+        await self._unit_of_work.commit()
+        return await _summary(self._versions, self._compiled, self._insights, playbook)
 
 
 class DeletePlaybook:

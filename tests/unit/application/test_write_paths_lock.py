@@ -22,7 +22,11 @@ from src.app.application.playbooks.dto.commands import (
     NewVersionCommand,
 )
 from src.app.application.playbooks.use_cases.create_playbook import CreatePlaybook
-from src.app.application.playbooks.use_cases.edit_playbook import DeletePlaybook, RenamePlaybook
+from src.app.application.playbooks.use_cases.edit_playbook import (
+    DeletePlaybook,
+    RenamePlaybook,
+    SetPlaybookTags,
+)
 from src.app.application.playbooks.use_cases.mint_version import MintVersion
 from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
 from src.app.domain.steps.payloads.modules import PackagePayload
@@ -34,8 +38,10 @@ from tests._doubles import InMemoryCompiledScripts, stub_gate
 from tests.unit.application.playbook_fakes import (
     FakePlaybookRepository,
     FakeStepRepository,
+    FakeTagRepository,
     FakeUnitOfWork,
     FakeVersionRepository,
+    no_insights,
 )
 
 OWNER = UserId(1)
@@ -109,6 +115,25 @@ async def test_deleting_takes_the_same_row_lock(
     assert playbooks.read_unlocked == []
 
 
+async def test_tagging_takes_the_same_row_lock(
+    world: tuple[
+        _RecordingPlaybooks, FakeVersionRepository, FakeStepRepository, FakeUnitOfWork, PlaybookId
+    ],
+) -> None:
+    """A tag set is replaced by a delete and an insert. Two replacements of the same set that
+    interleave collide on the primary key and one answers 500; the row lock is what orders them."""
+    playbooks, versions, _, unit_of_work, playbook_id = world
+    tags = FakeTagRepository()
+
+    await SetPlaybookTags(
+        playbooks, versions, InMemoryCompiledScripts(), tags, no_insights(tags), unit_of_work
+    ).execute(OWNER, playbook_id, ["Web", "web", " db "])
+
+    assert playbooks.locked == [str(playbook_id)]
+    assert playbooks.read_unlocked == []
+    assert tags.tags == {playbook_id: ("db", "web")}
+
+
 async def test_renaming_does_not_need_the_lock(
     world: tuple[
         _RecordingPlaybooks, FakeVersionRepository, FakeStepRepository, FakeUnitOfWork, PlaybookId
@@ -125,9 +150,9 @@ async def test_renaming_does_not_need_the_lock(
     """
     playbooks, versions, _, unit_of_work, playbook_id = world
 
-    await RenamePlaybook(playbooks, versions, InMemoryCompiledScripts(), unit_of_work).execute(
-        OWNER, playbook_id, "Other"
-    )
+    await RenamePlaybook(
+        playbooks, versions, InMemoryCompiledScripts(), no_insights(), unit_of_work
+    ).execute(OWNER, playbook_id, "Other")
 
     assert playbooks.locked == []
     assert playbooks.blanket_updates == [], (

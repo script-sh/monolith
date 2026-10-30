@@ -17,15 +17,21 @@ from src.app.application.playbooks.dto.commands import (
     NewVersionCommand,
 )
 from src.app.application.playbooks.use_cases.create_playbook import CreatePlaybook
-from src.app.application.playbooks.use_cases.edit_playbook import DeletePlaybook, RenamePlaybook
+from src.app.application.playbooks.use_cases.edit_playbook import (
+    DeletePlaybook,
+    RenamePlaybook,
+    SetPlaybookTags,
+)
 from src.app.application.playbooks.use_cases.mint_version import MintVersion
 from src.app.application.playbooks.use_cases.read_playbooks import (
     GetPlaybook,
     GetVersion,
+    GetVersionScript,
     ListPlaybooks,
     ListVersions,
 )
 from src.app.core.errors.base import ForbiddenError
+from src.app.domain.playbooks.repositories.playbook_repository import PlaybookFilter
 from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
 from src.app.domain.steps.payloads.modules import PackagePayload
 from src.app.domain.users.value_objects.user_id import UserId
@@ -33,8 +39,10 @@ from tests._doubles import InMemoryCompiledScripts, stub_gate
 from tests.unit.application.playbook_fakes import (
     FakePlaybookRepository,
     FakeStepRepository,
+    FakeTagRepository,
     FakeUnitOfWork,
     FakeVersionRepository,
+    no_insights,
 )
 
 if TYPE_CHECKING:
@@ -50,6 +58,7 @@ class _World:
         self.versions = FakeVersionRepository(self.playbooks)
         self.steps = FakeStepRepository()
         self.unit_of_work = FakeUnitOfWork()
+        self.tags = FakeTagRepository()
 
 
 async def _seeded() -> tuple[_World, PlaybookId, VersionId]:
@@ -72,11 +81,23 @@ def _calls(
 ) -> dict[str, Callable[[UserId], Awaitable[Any]]]:
     return {
         "get": lambda actor: GetPlaybook(
-            world.playbooks, world.versions, world.steps, InMemoryCompiledScripts()
+            world.playbooks, world.versions, world.steps, InMemoryCompiledScripts(), no_insights()
         ).execute(actor, playbook_id),
         "rename": lambda actor: RenamePlaybook(
-            world.playbooks, world.versions, InMemoryCompiledScripts(), world.unit_of_work
+            world.playbooks,
+            world.versions,
+            InMemoryCompiledScripts(),
+            no_insights(),
+            world.unit_of_work,
         ).execute(actor, playbook_id, "Renamed"),
+        "set_tags": lambda actor: SetPlaybookTags(
+            world.playbooks,
+            world.versions,
+            InMemoryCompiledScripts(),
+            world.tags,
+            no_insights(world.tags),
+            world.unit_of_work,
+        ).execute(actor, playbook_id, ["web"]),
         "mint": lambda actor: MintVersion(
             world.playbooks,
             world.versions,
@@ -94,18 +115,30 @@ def _calls(
         "delete": lambda actor: DeletePlaybook(world.playbooks, world.unit_of_work).execute(
             actor, playbook_id, "Nginx"
         ),
-        "list_versions": lambda actor: ListVersions(world.playbooks, world.versions).execute(
-            actor, playbook_id, 20, 0
-        ),
+        "list_versions": lambda actor: ListVersions(
+            world.playbooks, world.versions, no_insights()
+        ).execute(actor, playbook_id, 20, 0),
         "get_version": lambda actor: GetVersion(
-            world.versions, world.steps, InMemoryCompiledScripts()
+            world.versions, world.steps, InMemoryCompiledScripts(), no_insights()
+        ).execute(actor, version_id),
+        "get_script": lambda actor: GetVersionScript(
+            world.versions, InMemoryCompiledScripts()
         ).execute(actor, version_id),
     }
 
 
 @pytest.mark.parametrize(
     "use_case",
-    ["get", "rename", "mint", "delete", "list_versions", "get_version"],
+    [
+        "get",
+        "rename",
+        "set_tags",
+        "mint",
+        "delete",
+        "list_versions",
+        "get_version",
+        "get_script",
+    ],
 )
 async def test_a_stranger_is_refused(use_case: str) -> None:
     world, playbook_id, version_id = await _seeded()
@@ -126,12 +159,23 @@ async def test_a_refusal_writes_nothing() -> None:
     assert world.playbooks.rows[str(playbook_id)].is_active
 
 
+async def test_a_refused_tagging_writes_no_tags() -> None:
+    world, playbook_id, version_id = await _seeded()
+
+    with pytest.raises(ForbiddenError):
+        await _calls(world, playbook_id, version_id)["set_tags"](STRANGER)
+
+    assert world.tags.tags == {}
+
+
 async def test_a_listing_shows_only_the_actor_s_own() -> None:
     """Scoped by query rather than by policy, deliberately: there is no deny branch here, and
     routing it through the policy would mean loading everyone's rows to discard most."""
     world, _, _ = await _seeded()
 
-    page = await ListPlaybooks(world.playbooks).execute(STRANGER, 20, 0)
+    page = await ListPlaybooks(world.playbooks, no_insights()).execute(
+        STRANGER, 20, 0, PlaybookFilter()
+    )
 
     assert page.items == ()
     assert page.total == 0

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -13,6 +14,15 @@ if TYPE_CHECKING:
     from src.app.domain.playbooks.value_objects.os_target import Visibility
     from src.app.domain.playbooks.value_objects.playbook_title import PlaybookTitle
     from src.app.domain.users.value_objects.user_id import UserId
+
+
+@dataclass(frozen=True, slots=True)
+class PlaybookFilter:
+    """Both optional and AND-combined. `title_contains` is a literal substring, case-folded:
+    `%` and `_` in it match themselves, not anything."""
+
+    title_contains: str | None = None
+    tag: str | None = None
 
 
 class PlaybookRepository(ABC):
@@ -40,10 +50,11 @@ class PlaybookRepository(ABC):
 
     @abstractmethod
     async def list_for_owner(
-        self, user_id: UserId, limit: int, offset: int
+        self, user_id: UserId, limit: int, offset: int, matching: PlaybookFilter
     ) -> tuple[list[PlaybookListing], int]:
-        """The page and the total in one call. Scoping by owner here is a filter on a
-        listing, not an access decision - those go through the policy function."""
+        """The page and the total in one call, the total counting what the filter matched.
+        Scoping by owner here is a filter on a listing, not an access decision - those go
+        through the policy function."""
 
     @abstractmethod
     async def rename(self, playbook_id: PlaybookId, title: PlaybookTitle, at: datetime) -> None:

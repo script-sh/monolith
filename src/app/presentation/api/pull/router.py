@@ -101,7 +101,9 @@ async def pull(
     client_ip = resolve_client_ip(request, settings.platform.trusted_proxy_hops)
 
     try:
-        pulled = await pull_script.execute(raw_id, client_ip=client_ip)
+        pulled = await pull_script.execute(
+            raw_id, client_ip=client_ip, count=request.method == "GET"
+        )
     except VersionNotFoundError, NotFoundError:
         return _comment(404, "no script at this address.")
     except ScriptRevokedError:

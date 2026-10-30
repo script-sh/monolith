@@ -21,6 +21,7 @@ from src.app.application.playbooks.dto.playbook_dto import (
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from src.app.application.playbooks.dto.playbook_dto import PlaybookInsightDTO, PullsDTO
     from src.app.domain.playbooks.entities.playbook import Playbook
     from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
     from src.app.domain.playbooks.projections import PlaybookListing, VersionListing
@@ -33,7 +34,9 @@ if TYPE_CHECKING:
 type Payloads = Mapping[StepHash, Mapping[str, JsonValue]]
 
 
-def version_to_dto(version: PlaybookVersion, payloads: Payloads, *, pullable: bool) -> VersionDTO:
+def version_to_dto(
+    version: PlaybookVersion, payloads: Payloads, *, pullable: bool, pulls: PullsDTO
+) -> VersionDTO:
     return VersionDTO(
         id=version.id.value,
         playbook_id=version.playbook_id.value,
@@ -43,6 +46,7 @@ def version_to_dto(version: PlaybookVersion, payloads: Payloads, *, pullable: bo
         revoked_at=version.revoked_at,
         created_at=version.created_at,
         pullable=pullable,
+        pulls=pulls,
         steps=tuple(
             StepDTO(
                 index=step.index,
@@ -58,7 +62,9 @@ def version_to_dto(version: PlaybookVersion, payloads: Payloads, *, pullable: bo
     )
 
 
-def version_summary(version: PlaybookVersion, *, pullable: bool) -> VersionSummaryDTO:
+def version_summary(
+    version: PlaybookVersion, *, pullable: bool, pulls: PullsDTO
+) -> VersionSummaryDTO:
     return VersionSummaryDTO(
         id=version.id.value,
         version_number=version.version_number,
@@ -67,10 +73,11 @@ def version_summary(version: PlaybookVersion, *, pullable: bool) -> VersionSumma
         revoked_at=version.revoked_at,
         created_at=version.created_at,
         pullable=pullable,
+        pulls=pulls,
     )
 
 
-def listing_to_summary(listing: VersionListing) -> VersionSummaryDTO:
+def listing_to_summary(listing: VersionListing, *, pulls: PullsDTO) -> VersionSummaryDTO:
     return VersionSummaryDTO(
         id=listing.id,
         version_number=listing.version_number,
@@ -79,24 +86,34 @@ def listing_to_summary(listing: VersionListing) -> VersionSummaryDTO:
         revoked_at=listing.revoked_at,
         created_at=listing.created_at,
         pullable=listing.pullable,
+        pulls=pulls,
     )
 
 
-def playbook_listing_to_summary(listing: PlaybookListing) -> PlaybookSummaryDTO:
+def playbook_listing_to_summary(
+    listing: PlaybookListing, *, insight: PlaybookInsightDTO, current_pulls: PullsDTO
+) -> PlaybookSummaryDTO:
     return PlaybookSummaryDTO(
         id=listing.id,
         title=listing.title,
         default_os_target=listing.default_os_target,
         visibility=listing.visibility,
         latest_link_enabled=listing.latest_link_enabled,
-        current_version=listing_to_summary(listing.current_version),
+        tags=insight.tags,
+        pulls=insight.pulls,
+        current_version=listing_to_summary(listing.current_version, pulls=current_pulls),
         created_at=listing.created_at,
         updated_at=listing.updated_at,
     )
 
 
 def playbook_summary(
-    playbook: Playbook, version: PlaybookVersion, *, pullable: bool
+    playbook: Playbook,
+    version: PlaybookVersion,
+    *,
+    pullable: bool,
+    insight: PlaybookInsightDTO,
+    current_pulls: PullsDTO,
 ) -> PlaybookSummaryDTO:
     return PlaybookSummaryDTO(
         id=playbook.id.value,
@@ -104,17 +121,27 @@ def playbook_summary(
         default_os_target=playbook.os_target.value,
         visibility=playbook.visibility.value,
         latest_link_enabled=playbook.latest_link_enabled,
-        current_version=version_summary(version, pullable=pullable),
+        tags=insight.tags,
+        pulls=insight.pulls,
+        current_version=version_summary(version, pullable=pullable, pulls=current_pulls),
         created_at=playbook.created_at,
         updated_at=playbook.updated_at,
     )
 
 
 def playbook_detail(
-    playbook: Playbook, version: PlaybookVersion, payloads: Payloads, *, pullable: bool
+    playbook: Playbook,
+    version: PlaybookVersion,
+    payloads: Payloads,
+    *,
+    pullable: bool,
+    insight: PlaybookInsightDTO,
+    current_pulls: PullsDTO,
 ) -> PlaybookDetailDTO:
     return PlaybookDetailDTO(
-        summary=playbook_summary(playbook, version, pullable=pullable),
+        summary=playbook_summary(
+            playbook, version, pullable=pullable, insight=insight, current_pulls=current_pulls
+        ),
         default_context=playbook.context.to_json(),
-        current_version=version_to_dto(version, payloads, pullable=pullable),
+        current_version=version_to_dto(version, payloads, pullable=pullable, pulls=current_pulls),
     )

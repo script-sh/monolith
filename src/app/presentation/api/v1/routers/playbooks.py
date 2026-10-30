@@ -12,13 +12,16 @@ from src.app.application.playbooks.dto.commands import (
 from src.app.application.playbooks.dto.playbook_dto import (
     PlaybookDetailDTO,
     PlaybookSummaryDTO,
+    PullsDTO,
     VersionDTO,
+    VersionSummaryDTO,
 )
 from src.app.application.playbooks.use_cases.create_playbook import CreatePlaybook
 from src.app.application.playbooks.use_cases.edit_playbook import (
     DeletePlaybook,
     RenamePlaybook,
     SetPlaybookAccess,
+    SetPlaybookTags,
 )
 from src.app.application.playbooks.use_cases.ip_rules import (
     AddIpRule,
@@ -32,9 +35,11 @@ from src.app.application.playbooks.use_cases.read_playbooks import (
     ListPlaybooks,
     ListVersions,
 )
+from src.app.domain.playbooks.repositories.playbook_repository import PlaybookFilter
 from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
 from src.app.domain.playbooks.value_objects.ip_rule import IpRuleMode
 from src.app.domain.playbooks.value_objects.os_target import Visibility
+from src.app.domain.playbooks.value_objects.tag import MAX_TAG_LENGTH
 from src.app.domain.users.value_objects.user_id import UserId
 from src.app.presentation.api.v1.dependencies.auth import CurrentUser
 from src.app.presentation.api.v1.responses import (
@@ -47,6 +52,7 @@ from src.app.presentation.api.v1.responses import (
 )
 from src.app.presentation.api.v1.schemas.playbook_schemas import (
     MAX_PAGE_SIZE,
+    MAX_SEARCH_LENGTH,
     DeletePlaybookRequest,
     IpRuleListResponse,
     IpRuleRequest,
@@ -57,6 +63,8 @@ from src.app.presentation.api.v1.schemas.playbook_schemas import (
     PlaybookPageResponse,
     PlaybookResponse,
     PlaybookSummaryResponse,
+    PlaybookTagsRequest,
+    PullsResponse,
     RenamePlaybookRequest,
     StepRequest,
     StepResponse,
@@ -73,6 +81,8 @@ OWNED = REQUIRES_TOKEN | FORBIDDEN | MAY_BE_MISSING
 
 Limit = Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)]
 Offset = Annotated[int, Query(ge=0)]
+Search = Annotated[str | None, Query(min_length=1, max_length=MAX_SEARCH_LENGTH)]
+TagFilter = Annotated[str | None, Query(min_length=1, max_length=MAX_TAG_LENGTH)]
 
 
 def to_commands(steps: list[StepRequest]) -> list[NewStepCommand]:
@@ -89,6 +99,7 @@ def version_response(version: VersionDTO) -> VersionResponse:
         revoked_at=version.revoked_at,
         created_at=version.created_at,
         pullable=version.pullable,
+        pulls=pulls_response(version.pulls),
         steps=[
             StepResponse(
                 index=step.index,
@@ -101,6 +112,23 @@ def version_response(version: VersionDTO) -> VersionResponse:
     )
 
 
+def pulls_response(pulls: PullsDTO) -> PullsResponse:
+    return PullsResponse(count=pulls.count, last_pulled_at=pulls.last_pulled_at)
+
+
+def version_summary_response(version: VersionSummaryDTO) -> VersionSummaryResponse:
+    return VersionSummaryResponse(
+        id=version.id,
+        version_number=version.version_number,
+        os_target=version.os_target,
+        step_count=version.step_count,
+        revoked_at=version.revoked_at,
+        created_at=version.created_at,
+        pullable=version.pullable,
+        pulls=pulls_response(version.pulls),
+    )
+
+
 def summary_response(summary: PlaybookSummaryDTO) -> PlaybookSummaryResponse:
     return PlaybookSummaryResponse(
         id=summary.id,
@@ -108,15 +136,9 @@ def summary_response(summary: PlaybookSummaryDTO) -> PlaybookSummaryResponse:
         default_os_target=summary.default_os_target,
         visibility=summary.visibility,
         latest_link_enabled=summary.latest_link_enabled,
-        current_version=VersionSummaryResponse(
-            id=summary.current_version.id,
-            version_number=summary.current_version.version_number,
-            os_target=summary.current_version.os_target,
-            step_count=summary.current_version.step_count,
-            revoked_at=summary.current_version.revoked_at,
-            created_at=summary.current_version.created_at,
-            pullable=summary.current_version.pullable,
-        ),
+        tags=list(summary.tags),
+        pulls=pulls_response(summary.pulls),
+        current_version=version_summary_response(summary.current_version),
         created_at=summary.created_at,
         updated_at=summary.updated_at,
     )
@@ -129,6 +151,8 @@ def detail_response(detail: PlaybookDetailDTO) -> PlaybookResponse:
         default_os_target=detail.summary.default_os_target,
         visibility=detail.summary.visibility,
         latest_link_enabled=detail.summary.latest_link_enabled,
+        tags=list(detail.summary.tags),
+        pulls=pulls_response(detail.summary.pulls),
         default_context=dict(detail.default_context),
         current_version=version_response(detail.current_version),
         created_at=detail.summary.created_at,
@@ -166,9 +190,18 @@ async def list_playbooks(
     playbooks: FromDishka[ListPlaybooks],
     limit: Limit = 20,
     offset: Offset = 0,
+    q: Search = None,
+    tag: TagFilter = None,
 ) -> PlaybookPageResponse:
-    """Without steps: a page of them would carry up to 256 payloads per row."""
-    page = await playbooks.execute(UserId(current_user.id), limit, offset)
+    """Without steps: a page of them would carry up to 256 payloads per row.
+
+    `q` matches a case-insensitive substring of the title, literally - `%` and `_` are not
+    wildcards. `tag` matches one tag exactly. Both together must both hold, and `total` counts
+    what matched.
+    """
+    page = await playbooks.execute(
+        UserId(current_user.id), limit, offset, PlaybookFilter(title_contains=q, tag=tag)
+    )
     return PlaybookPageResponse(
         items=[summary_response(item) for item in page.items],
         total=page.total,
@@ -279,6 +312,20 @@ async def remove_ip_rule(
     await remove_rule.execute(UserId(current_user.id), PlaybookId(playbook_id), rule_id)
 
 
+@router.put("/{playbook_id}/tags", responses=OWNED, summary="Replace a playbook's tags")
+async def set_playbook_tags(
+    playbook_id: UUID,
+    current_user: CurrentUser,
+    payload: PlaybookTagsRequest,
+    set_tags: FromDishka[SetPlaybookTags],
+) -> PlaybookSummaryResponse:
+    """The whole set; `[]` clears it. Each tag is trimmed and lowercased, duplicates collapse,
+    and at most ten remain. Tagging does not change `updated_at`, so it never reorders the list."""
+    return summary_response(
+        await set_tags.execute(UserId(current_user.id), PlaybookId(playbook_id), payload.tags)
+    )
+
+
 @router.post(
     "/{playbook_id}/delete",
     responses=OWNED,
@@ -306,18 +353,7 @@ async def list_versions(
 ) -> VersionPageResponse:
     page = await versions.execute(UserId(current_user.id), PlaybookId(playbook_id), limit, offset)
     return VersionPageResponse(
-        items=[
-            VersionSummaryResponse(
-                id=item.id,
-                version_number=item.version_number,
-                os_target=item.os_target,
-                step_count=item.step_count,
-                revoked_at=item.revoked_at,
-                created_at=item.created_at,
-                pullable=item.pullable,
-            )
-            for item in page.items
-        ],
+        items=[version_summary_response(item) for item in page.items],
         total=page.total,
         limit=page.limit,
         offset=page.offset,

@@ -205,13 +205,16 @@ hold. A published version is never edited and never disappears except by revocat
 | Method | Path | Purpose |
 |---|---|---|
 | `POST` | `/api/v1/playbooks` | Creates the playbook **and its version 1** in one transaction |
-| `GET` | `/api/v1/playbooks?limit=&offset=` | The caller's playbooks, newest first. **No steps** |
+| `GET` | `/api/v1/playbooks?limit=&offset=&q=&tag=` | The caller's playbooks, most recently updated first. **No steps**. Optional title search and tag filter |
 | `GET` | `/api/v1/playbooks/{id}` | One playbook **with its current version's steps** — the editor's single cold-load request |
 | `PATCH` | `/api/v1/playbooks/{id}` | Renames it. `title` is the only editable field |
 | `POST` | `/api/v1/playbooks/{id}/delete` | Soft-deletes it **and revokes every version** |
 | `GET` | `/api/v1/playbooks/{id}/versions?limit=&offset=` | That playbook's history, newest first |
 | `POST` | `/api/v1/playbooks/{id}/versions` | Mints a new version from a complete step array |
 | `GET` | `/api/v1/versions/{id}` | One version by its own id |
+| `GET` | `/api/v1/versions/{id}/script` | The compiled Bash `/pull` serves for that version, as JSON |
+| `PUT` | `/api/v1/playbooks/{id}/tags` | Replaces the playbook's tags |
+| `GET` | `/api/v1/tags` | The caller's tags with how many live playbooks use each |
 
 Create and mint take the same `steps` shape — a `payload` (the typed action) plus an optional
 per-step `context`:
@@ -331,6 +334,38 @@ Two fields appear on existing shapes: `visibility` and `latest_link_enabled` on 
 response, and **`pullable`** on every version object — false for a version minted before the
 gate existed, which is how an owner learns it is not servable without waiting for somebody's
 `curl` to answer 409.
+
+### Script view, pull counts, tags and search `A`
+
+Specified in [`INSIGHTS_SPEC.md`](./INSIGHTS_SPEC.md).
+
+**`GET /api/v1/versions/{id}/script`** → `{script, content_hash, byte_size, compiler_version,
+gate_version, created_at}`. Exactly the bytes `/pull` serves; `content_hash` is the ETag there.
+Owner-only (`403` for someone else's), and still readable for a revoked version.
+**`409 version_not_compiled`** for a version minted before the gate — the same versions whose
+`pullable` is false, so a client that checks `pullable` first never sees it. Render it as code;
+it is for reading, not a second pull URL.
+
+**`pulls: {count, last_pulled_at}`** appears on every version shape, and on every playbook shape
+as the total over all its versions (revoked ones included, they were real runs). A pull is
+counted for a **GET that passed every check**, answering 200 **or 304** — a 304 is a run from a
+cached copy. `HEAD`, refusals (404/409/410) and throttled requests are not counted. No address or
+user agent is stored. Counting fails open, so under a database hiccup a number can be slightly
+low; it is never used to decide anything. A freshly minted version shows `count: 0`.
+
+**`tags: string[]`** appears on every playbook shape, alphabetical. `PUT /playbooks/{id}/tags`
+with `{tags: [...]}` replaces the whole set (`[]` clears) and answers the playbook summary. Each
+tag is trimmed and lowercased and duplicates collapse, so send what the user typed; what is left
+must match `[a-z0-9][a-z0-9-]{0,31}`, otherwise **`422 invalid_tag`** naming the value, and at
+most ten distinct tags fit (**`422 too_many_tags`**). A refused PUT changes nothing. **Tagging
+does not change `updated_at`**, so it never reorders the list. `GET /api/v1/tags` →
+`{items: [{tag, count}]}`, alphabetical, counting only the caller's playbooks that are not
+deleted — the filter chips.
+
+**Search:** `GET /playbooks?q=` matches a case-insensitive substring of the title, literally —
+`%` and `_` are not wildcards — 1 to 100 characters. `tag=` matches one tag exactly. Both
+together must both hold, and `total` counts what matched, so pagination keeps working under a
+filter. An empty `q` is a `422`: omit the parameter instead.
 
 ## 4. Errors — one shape
 

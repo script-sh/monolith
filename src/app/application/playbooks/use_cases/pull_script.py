@@ -15,14 +15,17 @@ about a *live* one.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from uuid import UUID
 
 from src.app.application.common.policies.access_policy import PullContext, assert_can_pull
+from src.app.core.logging.logger import get_logger
 from src.app.domain.playbooks.errors.playbook_errors import VersionNotFoundError
 from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
 
 if TYPE_CHECKING:
+    from src.app.application.common.ports.pull_counter import PullCounter
     from src.app.application.playbooks.services.pull_throttle import PullThrottle
     from src.app.domain.playbooks.entities.playbook import Playbook
     from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
@@ -31,6 +34,8 @@ if TYPE_CHECKING:
     )
     from src.app.domain.playbooks.repositories.ip_rule_repository import IpRuleRepository
     from src.app.domain.playbooks.repositories.version_repository import VersionRepository
+
+logger = get_logger(__name__)
 
 
 class ScriptRevokedError(Exception):
@@ -57,13 +62,18 @@ class PullScript:
         compiled: CompiledScriptRepository,
         rules: IpRuleRepository,
         throttle: PullThrottle,
+        counter: PullCounter,
     ) -> None:
         self._versions = versions
         self._compiled = compiled
         self._rules = rules
         self._throttle = throttle
+        self._counter = counter
 
-    async def execute(self, raw_id: str, *, client_ip: str | None) -> PulledScript:
+    async def execute(self, raw_id: str, *, client_ip: str | None, count: bool) -> PulledScript:
+        """`count` is the caller's to decide because only it knows the method: a GET is a run,
+        a HEAD is somebody checking a link. A 304 still counts - it is a run from a cached copy -
+        which is why this happens here and not after the router's ETag comparison."""
         await self._throttle.check(client_ip=client_ip)
 
         found, pinned = await self._resolve(raw_id)
@@ -81,9 +91,19 @@ class PullScript:
         if compiled is None:
             raise ScriptNotCompiledError
 
+        if count:
+            await self._record(version)
         return PulledScript(
             script=compiled.script, content_hash=compiled.content_hash, pinned=pinned
         )
+
+    async def _record(self, version: PlaybookVersion) -> None:
+        """Fails open. A counter is a convenience for the owner and the script is what somebody
+        is waiting on, so an outage of the one must never cost the other a response."""
+        try:
+            await self._counter.record(version.id, datetime.now(UTC))
+        except Exception:
+            logger.warning("Could not record a pull of %s", version.id.value, exc_info=True)
 
     async def _resolve(self, raw_id: str) -> tuple[tuple[PlaybookVersion, Playbook] | None, bool]:
         """A version id first, then a playbook id. Both are uuids from different tables, so a
