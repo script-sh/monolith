@@ -10,6 +10,11 @@ from src.app.application.common.ports.unit_of_work import UnitOfWork
 from src.app.application.playbooks.services.insights import PlaybookInsights
 from src.app.application.playbooks.services.pull_identity import PullIdentity
 from src.app.application.playbooks.use_cases.edit_playbook import MovePlaybook
+from src.app.application.workspaces.machine_tokens import (
+    CreateMachineToken,
+    ListMachineTokens,
+    RevokeMachineToken,
+)
 from src.app.application.workspaces.mailer import InvitationMailer
 from src.app.application.workspaces.use_cases import (
     AcceptInvitation,
@@ -36,7 +41,11 @@ from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRe
 from src.app.domain.playbooks.repositories.version_repository import VersionRepository
 from src.app.domain.users.repositories.api_token_repository import ApiTokenRepository
 from src.app.domain.users.repositories.user_repository import UserRepository
+from src.app.domain.workspaces.machine_tokens import MachineTokenRepository
 from src.app.domain.workspaces.repositories import InvitationRepository, WorkspaceRepository
+from src.app.infrastructure.persistence.sqlalchemy.repositories.machine_token_repository import (
+    SqlAlchemyMachineTokenRepository,
+)
 from src.app.infrastructure.persistence.sqlalchemy.repositories.workspace_repository import (
     SqlAlchemyInvitationRepository,
     SqlAlchemyWorkspaceRepository,
@@ -59,10 +68,36 @@ class WorkspaceProvider(Provider):
         return InvitationMailer(sender, settings.email)
 
     @provide
+    def machine_tokens(self, session: AsyncSession) -> MachineTokenRepository:
+        return SqlAlchemyMachineTokenRepository(session)
+
+    @provide
     def pull_identity(
-        self, tokens: ApiTokenRepository, workspaces: WorkspaceRepository
+        self,
+        tokens: ApiTokenRepository,
+        machine_tokens: MachineTokenRepository,
+        workspaces: WorkspaceRepository,
     ) -> PullIdentity:
-        return PullIdentity(tokens, workspaces)
+        return PullIdentity(tokens, machine_tokens, workspaces)
+
+    @provide
+    def create_machine_token(
+        self,
+        tokens: MachineTokenRepository,
+        playbooks: PlaybookRepository,
+        unit_of_work: UnitOfWork,
+    ) -> CreateMachineToken:
+        return CreateMachineToken(tokens, playbooks, unit_of_work)
+
+    @provide
+    def list_machine_tokens(self, tokens: MachineTokenRepository) -> ListMachineTokens:
+        return ListMachineTokens(tokens)
+
+    @provide
+    def revoke_machine_token(
+        self, tokens: MachineTokenRepository, unit_of_work: UnitOfWork
+    ) -> RevokeMachineToken:
+        return RevokeMachineToken(tokens, unit_of_work)
 
     @provide
     def load_principal(self, workspaces: WorkspaceRepository) -> LoadPrincipal:
@@ -157,6 +192,7 @@ class WorkspaceProvider(Provider):
         versions: VersionRepository,
         compiled: CompiledScriptRepository,
         insights: PlaybookInsights,
+        machine_tokens: MachineTokenRepository,
         unit_of_work: UnitOfWork,
     ) -> MovePlaybook:
-        return MovePlaybook(playbooks, versions, compiled, insights, unit_of_work)
+        return MovePlaybook(playbooks, versions, compiled, insights, machine_tokens, unit_of_work)

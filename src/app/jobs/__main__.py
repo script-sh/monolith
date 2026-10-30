@@ -6,6 +6,7 @@ entrypoint a systemd timer, a compose profile or a Kubernetes CronJob invokes.
     python -m src.app.jobs purge-accounts
     python -m src.app.jobs prune-tokens
     python -m src.app.jobs analyze-pending
+    python -m src.app.jobs prune-pulls
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from typing import Final
 
 from dishka import Scope
 
+from src.app.application.jobs.prune_pulls import PrunePullEvents
 from src.app.application.jobs.prune_tokens import PruneRefreshTokens
 from src.app.application.jobs.purge_accounts import PurgeAccounts
 from src.app.application.playbooks.use_cases.analyze_version import AnalyzePending
@@ -29,6 +31,7 @@ logger = get_logger(__name__)
 PURGE: Final = "purge-accounts"
 PRUNE: Final = "prune-tokens"
 ANALYZE: Final = "analyze-pending"
+PRUNE_PULLS: Final = "prune-pulls"
 
 
 async def _run(command: str) -> int:
@@ -41,6 +44,9 @@ async def _run(command: str) -> int:
             elif command == ANALYZE:
                 analysed = await (await scope.get(AnalyzePending)).execute()
                 logger.info("analysis sweep finished: %s version(s)", analysed)
+            elif command == PRUNE_PULLS:
+                report_pulls = await (await scope.get(PrunePullEvents)).execute()
+                logger.info("pull prune finished: %s", report_pulls)
             else:
                 report_pruned = await (await scope.get(PruneRefreshTokens)).execute()
                 logger.info("prune finished: %s", report_pruned)
@@ -51,7 +57,7 @@ async def _run(command: str) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m src.app.jobs")
-    parser.add_argument("command", choices=[PURGE, PRUNE, ANALYZE])
+    parser.add_argument("command", choices=[PURGE, PRUNE, ANALYZE, PRUNE_PULLS])
     arguments = parser.parse_args(argv)
 
     configure_logging()

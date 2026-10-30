@@ -1,0 +1,292 @@
+"""Machine tokens of a workspace and the machines that pull a playbook (`MACHINES_SPEC.md`)."""
+
+from datetime import datetime
+from typing import Annotated
+from uuid import UUID
+
+from dishka.integrations.fastapi import DishkaRoute, FromDishka
+from fastapi import APIRouter, Query, status
+from pydantic import BaseModel, Field
+
+from src.app.application.playbooks.use_cases.machines import ListMachines, MachineTimeline
+from src.app.application.workspaces.machine_tokens import (
+    CreateMachineToken,
+    ListMachineTokens,
+    MachineTokenDTO,
+    RevokeMachineToken,
+)
+from src.app.domain.playbooks.repositories.machine_activity_repository import (
+    LastPull,
+    LastRun,
+    Machine,
+    TimelineEntry,
+)
+from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
+from src.app.domain.workspaces.machine_tokens import MAX_EXPIRY_DAYS, MAX_MACHINE_TOKEN_NAME
+from src.app.domain.workspaces.value_objects import WorkspaceId
+from src.app.presentation.api.v1.dependencies.auth import CurrentPrincipal
+from src.app.presentation.api.v1.responses import (
+    COMMON_ERRORS,
+    CONFLICTS,
+    FORBIDDEN,
+    MAY_BE_MISSING,
+    REQUIRES_TOKEN,
+)
+
+router = APIRouter(tags=["machines"], route_class=DishkaRoute, responses=COMMON_ERRORS)
+
+SCOPED = REQUIRES_TOKEN | FORBIDDEN | MAY_BE_MISSING
+
+
+class MachineTokenRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=MAX_MACHINE_TOKEN_NAME)
+    # Left out or null: every playbook of the workspace, now and later.
+    playbook_ids: list[UUID] | None = Field(default=None, max_length=100)
+    expires_in_days: int | None = Field(default=None, ge=1, le=MAX_EXPIRY_DAYS)
+
+
+class ScopedPlaybookResponse(BaseModel):
+    id: UUID
+    title: str
+
+
+class MachineTokenResponse(BaseModel):
+    id: int
+    name: str
+    prefix: str
+    all_playbooks: bool
+    playbooks: list[ScopedPlaybookResponse]
+    created_by: str | None
+    created_at: datetime
+    expires_at: datetime | None
+    last_used_at: datetime | None
+    revoked_at: datetime | None
+
+
+class CreatedMachineTokenResponse(MachineTokenResponse):
+    # The only time the secret appears.
+    token: str
+
+
+class MachineTokenListResponse(BaseModel):
+    items: list[MachineTokenResponse]
+
+
+class LastPullResponse(BaseModel):
+    at: datetime
+    version_id: UUID
+    version_number: int
+
+
+class LastRunResponse(BaseModel):
+    at: datetime
+    version_number: int
+    status: str
+    step: int
+    total: int
+    exit_code: int
+    os: str | None
+
+
+class MachineResponse(BaseModel):
+    # Opaque; pass it back as `?identity=` for the timeline.
+    identity: str
+    kind: str
+    # The network rather than the address for an anonymous pull of a public playbook.
+    address: str | None
+    username: str | None
+    token_name: str | None
+    pulls: int
+    last_pull: LastPullResponse | None
+    last_run: LastRunResponse | None
+    last_seen_at: datetime
+
+
+class MachineListResponse(BaseModel):
+    items: list[MachineResponse]
+
+
+class TimelineEntryResponse(BaseModel):
+    type: str
+    at: datetime
+    version_id: UUID
+    version_number: int
+    address: str | None
+    cached: bool | None
+    user_agent: str | None
+    status: str | None
+    step: int | None
+    total: int | None
+    exit_code: int | None
+    seconds: int | None
+    os: str | None
+
+
+class TimelineResponse(BaseModel):
+    items: list[TimelineEntryResponse]
+
+
+def _token(found: MachineTokenDTO) -> MachineTokenResponse:
+    return MachineTokenResponse(
+        id=found.id,
+        name=found.name,
+        prefix=found.prefix,
+        all_playbooks=found.all_playbooks,
+        playbooks=[
+            ScopedPlaybookResponse(id=UUID(playbook.id), title=playbook.title)
+            for playbook in found.playbooks
+        ],
+        created_by=found.created_by,
+        created_at=found.created_at,
+        expires_at=found.expires_at,
+        last_used_at=found.last_used_at,
+        revoked_at=found.revoked_at,
+    )
+
+
+def _last_pull(found: LastPull | None) -> LastPullResponse | None:
+    if found is None:
+        return None
+    return LastPullResponse(
+        at=found.at, version_id=found.version_id.value, version_number=found.version_number
+    )
+
+
+def _last_run(found: LastRun | None) -> LastRunResponse | None:
+    if found is None:
+        return None
+    return LastRunResponse(
+        at=found.at,
+        version_number=found.version_number,
+        status=found.status.value,
+        step=found.step,
+        total=found.total,
+        exit_code=found.exit_code,
+        os=found.os,
+    )
+
+
+def _machine(found: Machine) -> MachineResponse:
+    return MachineResponse(
+        identity=found.key,
+        kind=found.kind.value,
+        address=found.address,
+        username=found.username,
+        token_name=found.token_name,
+        pulls=found.pulls,
+        last_pull=_last_pull(found.last_pull),
+        last_run=_last_run(found.last_run),
+        last_seen_at=found.last_seen_at,
+    )
+
+
+def _entry(found: TimelineEntry) -> TimelineEntryResponse:
+    return TimelineEntryResponse(
+        type=found.type,
+        at=found.at,
+        version_id=found.version_id.value,
+        version_number=found.version_number,
+        address=found.address,
+        cached=found.cached,
+        user_agent=found.user_agent,
+        status=None if found.status is None else found.status.value,
+        step=found.step,
+        total=found.total,
+        exit_code=found.exit_code,
+        seconds=found.seconds,
+        os=found.os,
+    )
+
+
+@router.get(
+    "/workspaces/{workspace_id}/machine-tokens",
+    responses=SCOPED,
+    summary="The workspace's machine tokens",
+)
+async def list_machine_tokens(
+    workspace_id: UUID, actor: CurrentPrincipal, tokens: FromDishka[ListMachineTokens]
+) -> MachineTokenListResponse:
+    """Admin or owner. Newest first, revoked and expired ones included; never the secret."""
+    return MachineTokenListResponse(
+        items=[_token(found) for found in await tokens.execute(actor, WorkspaceId(workspace_id))]
+    )
+
+
+@router.post(
+    "/workspaces/{workspace_id}/machine-tokens",
+    responses=SCOPED | CONFLICTS,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create a machine token",
+)
+async def create_machine_token(
+    workspace_id: UUID,
+    actor: CurrentPrincipal,
+    payload: MachineTokenRequest,
+    create: FromDishka[CreateMachineToken],
+) -> CreatedMachineTokenResponse:
+    """Admin or owner. `token` is returned once. It opens `/pull` and run reports of the
+    chosen playbooks - or all of the workspace's - and nothing else. `409 token_limit` past
+    fifty active tokens; `422 invalid_token_scope` for a playbook outside the workspace."""
+    created = await create.execute(
+        actor,
+        WorkspaceId(workspace_id),
+        payload.name,
+        playbook_ids=(
+            None
+            if payload.playbook_ids is None
+            else [PlaybookId(playbook_id) for playbook_id in payload.playbook_ids]
+        ),
+        expires_in_days=payload.expires_in_days,
+    )
+    return CreatedMachineTokenResponse(**_token(created.token).model_dump(), token=created.secret)
+
+
+@router.delete(
+    "/workspaces/{workspace_id}/machine-tokens/{token_id}",
+    responses=SCOPED,
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Revoke a machine token",
+)
+async def revoke_machine_token(
+    workspace_id: UUID,
+    token_id: int,
+    actor: CurrentPrincipal,
+    revoke: FromDishka[RevokeMachineToken],
+) -> None:
+    """Admin or owner. Takes effect on the next pull."""
+    await revoke.execute(actor, WorkspaceId(workspace_id), token_id)
+
+
+@router.get(
+    "/playbooks/{playbook_id}/machines",
+    responses=SCOPED,
+    summary="Which machines pull it, and how their runs went",
+)
+async def list_machines(
+    playbook_id: UUID, actor: CurrentPrincipal, machines: FromDishka[ListMachines]
+) -> MachineListResponse:
+    """One row per identity seen in the last 90 days - a machine token, a member's token, or
+    an address - most recently seen first, at most 200."""
+    return MachineListResponse(
+        items=[_machine(found) for found in await machines.execute(actor, PlaybookId(playbook_id))]
+    )
+
+
+@router.get(
+    "/playbooks/{playbook_id}/machines/timeline",
+    responses=SCOPED,
+    summary="One machine's pulls and run reports",
+)
+async def machine_timeline(
+    playbook_id: UUID,
+    actor: CurrentPrincipal,
+    timeline: FromDishka[MachineTimeline],
+    identity: Annotated[str, Query(min_length=1, max_length=80)],
+) -> TimelineResponse:
+    """Newest first, at most 200, over the last 90 days."""
+    return TimelineResponse(
+        items=[
+            _entry(found)
+            for found in await timeline.execute(actor, PlaybookId(playbook_id), identity)
+        ]
+    )

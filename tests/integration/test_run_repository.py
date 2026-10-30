@@ -10,6 +10,7 @@ from sqlalchemy import text
 
 from src.app.domain.playbooks.repositories.run_repository import RUNS_KEPT_PER_VERSION
 from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
+from src.app.domain.playbooks.value_objects.origin import Origin
 from src.app.domain.playbooks.value_objects.run_report import RunReport, RunStatus
 from src.app.infrastructure.persistence.sqlalchemy.repositories.run_repository import (
     SqlAlchemyRunRepository,
@@ -48,9 +49,11 @@ async def test_a_version_keeps_only_its_newest_runs_and_others_are_untouched(
     quiet = await current_version(session, await _playbook_for(session, owner, "Quiet"))
     runs = SqlAlchemyRunRepository(session)
 
-    await runs.add(_report(quiet, exit_code=0))
+    await runs.add(_report(quiet, exit_code=0), Origin.anonymous("203.0.113.7", public=False))
     for attempt in range(RUNS_KEPT_PER_VERSION + 5):
-        await runs.add(_report(busy, exit_code=attempt + 1))
+        await runs.add(
+            _report(busy, exit_code=attempt + 1), Origin.anonymous("203.0.113.7", public=False)
+        )
 
     grouped = await session.execute(
         text("SELECT version_id, count(*) FROM version_runs GROUP BY version_id")

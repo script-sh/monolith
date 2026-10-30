@@ -9,6 +9,7 @@ from src.app.domain.users.entities.api_token import ApiToken
 from src.app.domain.users.repositories.api_token_repository import ApiTokenRepository
 from src.app.domain.users.value_objects.user_id import UserId
 from src.app.infrastructure.persistence.sqlalchemy.models.api_token_model import ApiTokenModel
+from src.app.infrastructure.persistence.sqlalchemy.models.machine_model import MachineTokenModel
 from src.app.infrastructure.persistence.sqlalchemy.models.user_model import UserModel
 
 if TYPE_CHECKING:
@@ -75,9 +76,9 @@ class SqlAlchemyApiTokenRepository(ApiTokenRepository):
         )
         return revoked.scalar_one_or_none() is not None
 
-    async def owner_of(self, token_hash: str) -> UserId | None:
-        owner = await self._session.scalar(
-            select(ApiTokenModel.user_id)
+    async def find_active(self, token_hash: str) -> ApiToken | None:
+        found = await self._session.scalar(
+            select(ApiTokenModel)
             .join(UserModel, UserModel.id == ApiTokenModel.user_id)
             .where(
                 ApiTokenModel.token_hash == token_hash,
@@ -85,17 +86,18 @@ class SqlAlchemyApiTokenRepository(ApiTokenRepository):
                 UserModel.deleted_at.is_(None),
             )
         )
-        return None if owner is None else UserId(owner)
+        return None if found is None else _entity(found)
 
 
 class SqlAlchemyTokenUsage(TokenUsage):
     def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
         self._session_factory = session_factory
 
-    async def touch(self, token_hash: str, at: datetime) -> None:
+    async def touch(self, token_hash: str, at: datetime, *, machine: bool = False) -> None:
+        model: type[ApiTokenModel | MachineTokenModel] = (
+            MachineTokenModel if machine else ApiTokenModel
+        )
         async with self._session_factory.begin() as session:
             await session.execute(
-                update(ApiTokenModel)
-                .where(ApiTokenModel.token_hash == token_hash)
-                .values(last_used_at=at)
+                update(model).where(model.token_hash == token_hash).values(last_used_at=at)
             )

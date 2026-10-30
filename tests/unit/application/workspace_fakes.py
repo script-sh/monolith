@@ -7,6 +7,11 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from src.app.domain.workspaces.machine_tokens import (
+    MachineToken,
+    MachineTokenListing,
+    MachineTokenRepository,
+)
 from src.app.domain.workspaces.repositories import (
     InvitationRepository,
     MemberListing,
@@ -19,6 +24,7 @@ from src.app.domain.workspaces.value_objects import Role, WorkspaceKind, Workspa
 if TYPE_CHECKING:
     from datetime import datetime
 
+    from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
     from src.app.domain.users.value_objects.user_id import UserId
     from src.app.domain.workspaces.entities import Invitation, Membership, Workspace
     from src.app.domain.workspaces.value_objects import WorkspaceId
@@ -238,3 +244,36 @@ class FakeInvitationRepository(InvitationRepository):
                 self._update(invitation_id, accepted_at=at)
                 return True
         return False
+
+
+class FakeMachineTokenRepository(MachineTokenRepository):
+    def __init__(self) -> None:
+        self.rows: list[MachineToken] = []
+
+    async def add(self, token: MachineToken) -> MachineToken:
+        stored = replace(token, id=len(self.rows) + 1, created_at=token.created_at)
+        self.rows.append(stored)
+        return stored
+
+    async def list_for(self, workspace_id: WorkspaceId) -> list[MachineTokenListing]:
+        return [
+            MachineTokenListing(token=token, playbooks=[], created_by=None)
+            for token in reversed(self.rows)
+            if token.workspace_id == workspace_id
+        ]
+
+    async def count_active(self, workspace_id: WorkspaceId, now: datetime) -> int:
+        return sum(1 for t in self.rows if t.workspace_id == workspace_id and t.is_live(now))
+
+    async def revoke(self, workspace_id: WorkspaceId, token_id: int, at: datetime) -> bool:
+        for index, token in enumerate(self.rows):
+            if token.id == token_id and token.workspace_id == workspace_id and not token.revoked_at:
+                self.rows[index] = replace(token, revoked_at=at)
+                return True
+        return False
+
+    async def find(self, token_hash: str) -> MachineToken | None:
+        return next((t for t in self.rows if t.token_hash == token_hash), None)
+
+    async def unscope(self, playbook_id: PlaybookId) -> None:
+        self.rows = [replace(t, playbook_ids=t.playbook_ids - {playbook_id}) for t in self.rows]

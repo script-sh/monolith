@@ -23,6 +23,7 @@ from src.app.application.common.ports.email_sender import EmailSender
 from src.app.application.common.ports.login_code import LoginCodes
 from src.app.application.common.ports.one_time_token import OneTimeTokens
 from src.app.application.common.ports.password_hasher import PasswordHasher
+from src.app.application.common.ports.pull_audit import PullAudit
 from src.app.application.common.ports.pull_counter import PullCounter
 from src.app.application.common.ports.rate_limiter import RateLimiter
 from src.app.application.common.ports.script_checker import ScriptChecker
@@ -33,6 +34,7 @@ from src.app.application.common.ports.token_service import TokenService
 from src.app.application.common.ports.token_usage import TokenUsage
 from src.app.application.common.ports.unit_of_work import UnitOfWork
 from src.app.application.common.ports.version_analyzer import VersionAnalyzer
+from src.app.application.jobs.prune_pulls import PrunePullEvents
 from src.app.application.jobs.prune_tokens import PruneRefreshTokens
 from src.app.application.jobs.purge_accounts import PurgeAccounts
 from src.app.application.playbooks.services.gate import PublishGate
@@ -62,6 +64,7 @@ from src.app.application.playbooks.use_cases.generate_steps import (
 )
 from src.app.application.playbooks.use_cases.get_overview import GetOverview
 from src.app.application.playbooks.use_cases.ip_rules import AddIpRule, ListIpRules, RemoveIpRule
+from src.app.application.playbooks.use_cases.machines import ListMachines, MachineTimeline
 from src.app.application.playbooks.use_cases.mint_version import MintVersion
 from src.app.application.playbooks.use_cases.pull_script import PullScript
 from src.app.application.playbooks.use_cases.read_playbooks import (
@@ -115,6 +118,9 @@ from src.app.domain.playbooks.repositories.compiled_script_repository import (
     CompiledScriptRepository,
 )
 from src.app.domain.playbooks.repositories.ip_rule_repository import IpRuleRepository
+from src.app.domain.playbooks.repositories.machine_activity_repository import (
+    MachineActivityRepository,
+)
 from src.app.domain.playbooks.repositories.overview_repository import OverviewRepository
 from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRepository
 from src.app.domain.playbooks.repositories.pull_stats_repository import PullStatsRepository
@@ -157,6 +163,10 @@ from src.app.infrastructure.persistence.sqlalchemy.repositories.compiled_script_
 )
 from src.app.infrastructure.persistence.sqlalchemy.repositories.ip_rule_repository import (
     SqlAlchemyIpRuleRepository,
+)
+from src.app.infrastructure.persistence.sqlalchemy.repositories.machine_activity_repository import (
+    SqlAlchemyMachineActivityRepository,
+    SqlAlchemyPullAudit,
 )
 from src.app.infrastructure.persistence.sqlalchemy.repositories.overview_repository import (
     SqlAlchemyOverviewRepository,
@@ -236,6 +246,10 @@ class AppProvider(Provider):
     @provide
     def pull_counter(self, session_factory: async_sessionmaker[AsyncSession]) -> PullCounter:
         return SqlAlchemyPullCounter(session_factory)
+
+    @provide
+    def pull_audit(self, session_factory: async_sessionmaker[AsyncSession]) -> PullAudit:
+        return SqlAlchemyPullAudit(session_factory)
 
     @provide
     def script_checker(self) -> ScriptChecker:
@@ -420,9 +434,10 @@ class RequestProvider(Provider):
         identity: PullIdentity,
         workspaces: WorkspaceRepository,
         token_usage: TokenUsage,
+        audit: PullAudit,
     ) -> PullScript:
         return PullScript(
-            versions, compiled, rules, throttle, counter, identity, workspaces, token_usage
+            versions, compiled, rules, throttle, counter, identity, workspaces, token_usage, audit
         )
 
     @provide
@@ -517,6 +532,22 @@ class RequestProvider(Provider):
         return ListRuns(playbooks, runs)
 
     @provide
+    def machine_activity(self, session: AsyncSession) -> MachineActivityRepository:
+        return SqlAlchemyMachineActivityRepository(session)
+
+    @provide
+    def list_machines(
+        self, playbooks: PlaybookRepository, activity: MachineActivityRepository
+    ) -> ListMachines:
+        return ListMachines(playbooks, activity)
+
+    @provide
+    def machine_timeline(
+        self, playbooks: PlaybookRepository, activity: MachineActivityRepository
+    ) -> MachineTimeline:
+        return MachineTimeline(playbooks, activity)
+
+    @provide
     def list_ip_rules(self, playbooks: PlaybookRepository, rules: IpRuleRepository) -> ListIpRules:
         return ListIpRules(playbooks, rules)
 
@@ -572,6 +603,15 @@ class RequestProvider(Provider):
         unit_of_work: UnitOfWork,
     ) -> PruneRefreshTokens:
         return PruneRefreshTokens(refresh_tokens, lock, unit_of_work)
+
+    @provide
+    def prune_pulls(
+        self,
+        activity: MachineActivityRepository,
+        lock: AdvisoryLock,
+        unit_of_work: UnitOfWork,
+    ) -> PrunePullEvents:
+        return PrunePullEvents(activity, lock, unit_of_work)
 
     @provide
     def unit_of_work(self, session: AsyncSession) -> UnitOfWork:

@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from src.app.domain.playbooks.repositories.version_repository import VersionRepository
     from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
     from src.app.domain.playbooks.value_objects.os_target import Visibility
+    from src.app.domain.workspaces.machine_tokens import MachineTokenRepository
     from src.app.domain.workspaces.value_objects import WorkspaceId
 
 
@@ -207,7 +208,8 @@ class DeletePlaybook:
 
 class MovePlaybook:
     """Into another workspace, with everything that hangs off it: versions, links, IP rules,
-    tags, pulls and runs are keyed by the playbook, so only one column changes (K19).
+    tags, pulls and runs are keyed by the playbook, so only one column changes (K19) - and the
+    source's machine tokens let go of it.
 
     Manage in the source, because moving out is how a playbook stops being the source's to
     govern; edit in the target, because moving in is authoring there.
@@ -219,12 +221,14 @@ class MovePlaybook:
         versions: VersionRepository,
         compiled: CompiledScriptRepository,
         insights: PlaybookInsights,
+        machine_tokens: MachineTokenRepository,
         unit_of_work: UnitOfWork,
     ) -> None:
         self._playbooks = playbooks
         self._versions = versions
         self._compiled = compiled
         self._insights = insights
+        self._machine_tokens = machine_tokens
         self._unit_of_work = unit_of_work
 
     async def execute(
@@ -239,6 +243,9 @@ class MovePlaybook:
         if target != playbook.workspace_id:
             now = datetime.now(UTC)
             await self._playbooks.move(playbook_id, target, now)
+            # The source's tokens lose it now; moving it back must not quietly hand it to
+            # them again (MACHINES_SPEC M5).
+            await self._machine_tokens.unscope(playbook_id)
             await self._unit_of_work.commit()
             playbook.move_to(target, now)
         return await _summary(self._versions, self._compiled, self._insights, playbook)

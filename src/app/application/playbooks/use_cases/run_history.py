@@ -66,12 +66,18 @@ class RecordRun:
             raise NotFoundError("No such script.")
         _, playbook = found
         rules = await self._rules.for_playbook(playbook.id)
-        presented = await self._identity.resolve(bearer, playbook.workspace_id)
+        presented = await self._identity.resolve(bearer, playbook, report.client_ip)
         assert_can_pull(
-            PullContext(client_ip=report.client_ip, token_role=presented.role), playbook, rules
+            PullContext(
+                client_ip=report.client_ip,
+                token_role=presented.role,
+                machine_token=presented.machine,
+            ),
+            playbook,
+            rules,
         )
 
-        await self._runs.add(report)
+        await self._runs.add(report, presented.origin)
         await self._unit_of_work.commit()
 
     async def _throttle(self, client_ip: str | None) -> None:

@@ -49,6 +49,7 @@ from tests.unit.application.playbook_fakes import (
     FakeVersionRepository,
     no_insights,
 )
+from tests.unit.application.workspace_fakes import FakeMachineTokenRepository
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -160,6 +161,7 @@ def _calls(
             world.versions,
             InMemoryCompiledScripts(),
             no_insights(),
+            FakeMachineTokenRepository(),
             world.unit_of_work,
         ).execute(actor, playbook_id, actor.personal_workspace_id),
         "list_versions": lambda actor: ListVersions(
@@ -228,6 +230,7 @@ async def test_moving_in_needs_edit_in_the_target() -> None:
             world.versions,
             InMemoryCompiledScripts(),
             no_insights(),
+            FakeMachineTokenRepository(),
             world.unit_of_work,
         ).execute(actor, playbook_id, elsewhere)
 

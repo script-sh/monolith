@@ -12,6 +12,11 @@ from src.app.infrastructure.persistence.sqlalchemy.models.insight_models import 
     VersionPullStatsModel,
 )
 from src.app.infrastructure.persistence.sqlalchemy.models.ip_rule_model import IpRuleModel
+from src.app.infrastructure.persistence.sqlalchemy.models.machine_model import (
+    MachineTokenModel,
+    MachineTokenPlaybookModel,
+    PullEventModel,
+)
 from src.app.infrastructure.persistence.sqlalchemy.models.playbook_model import (
     PlaybookModel,
     PlaybookVersionModel,
@@ -36,11 +41,14 @@ __all__ = [
     "ApiTokenModel",
     "CompiledScriptModel",
     "IpRuleModel",
+    "MachineTokenModel",
+    "MachineTokenPlaybookModel",
     "ModuleModel",
     "PlaybookModel",
     "PlaybookTagModel",
     "PlaybookVersionModel",
     "PlaybookVersionStepModel",
+    "PullEventModel",
     "RefreshTokenModel",
     "RetiredUsernameModel",
     "StepModel",
