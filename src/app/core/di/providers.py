@@ -32,6 +32,7 @@ from src.app.application.common.ports.token_denylist import TokenDenylist
 from src.app.application.common.ports.token_service import TokenService
 from src.app.application.common.ports.token_usage import TokenUsage
 from src.app.application.common.ports.unit_of_work import UnitOfWork
+from src.app.application.common.ports.version_analyzer import VersionAnalyzer
 from src.app.application.jobs.prune_tokens import PruneRefreshTokens
 from src.app.application.jobs.purge_accounts import PurgeAccounts
 from src.app.application.playbooks.services.gate import PublishGate
@@ -39,6 +40,12 @@ from src.app.application.playbooks.services.generation_quota import GenerationQu
 from src.app.application.playbooks.services.insights import PlaybookInsights
 from src.app.application.playbooks.services.pull_throttle import PullThrottle
 from src.app.application.playbooks.services.validate_throttle import ValidateThrottle
+from src.app.application.playbooks.use_cases.analyze_version import (
+    AnalyzePending,
+    AnalyzeVersion,
+    GetAnalysis,
+    RetryAnalysis,
+)
 from src.app.application.playbooks.use_cases.compile_target import CompileTarget
 from src.app.application.playbooks.use_cases.create_playbook import CreatePlaybook
 from src.app.application.playbooks.use_cases.edit_playbook import (
@@ -102,6 +109,7 @@ from src.app.application.users.use_cases.verify_email import (
     RequestEmailVerification,
 )
 from src.app.core.config.settings import Settings
+from src.app.domain.playbooks.repositories.analysis_repository import AnalysisRepository
 from src.app.domain.playbooks.repositories.compiled_script_repository import (
     CompiledScriptRepository,
 )
@@ -126,12 +134,18 @@ from src.app.infrastructure.email.smtp_email_sender import SmtpEmailSender
 from src.app.infrastructure.generation.disabled_generator import (
     DisabledScriptExplainer,
     DisabledStepGenerator,
+    DisabledVersionAnalyzer,
 )
+from src.app.infrastructure.generation.fake_analyzer import FakeVersionAnalyzer
 from src.app.infrastructure.generation.fake_explainer import FakeScriptExplainer
 from src.app.infrastructure.generation.fake_generator import FakeStepGenerator
+from src.app.infrastructure.generation.openai_analyzer import OpenAiVersionAnalyzer
 from src.app.infrastructure.generation.openai_explainer import OpenAiScriptExplainer
 from src.app.infrastructure.generation.openai_generator import OpenAiClient, OpenAiStepGenerator
 from src.app.infrastructure.persistence.sqlalchemy.advisory_lock import PostgresAdvisoryLock
+from src.app.infrastructure.persistence.sqlalchemy.repositories.analysis_repository import (
+    SqlAlchemyAnalysisRepository,
+)
 from src.app.infrastructure.persistence.sqlalchemy.repositories.api_token_repository import (
     SqlAlchemyApiTokenRepository,
     SqlAlchemyTokenUsage,
@@ -252,6 +266,15 @@ class AppProvider(Provider):
         if settings.generation.provider == "fake":
             return FakeScriptExplainer()
         return DisabledScriptExplainer()
+
+    @provide
+    def version_analyzer(self, settings: Settings) -> VersionAnalyzer:
+        client = _openai_client(settings)
+        if client is not None:
+            return OpenAiVersionAnalyzer(client)
+        if settings.generation.provider == "fake":
+            return FakeVersionAnalyzer()
+        return DisabledVersionAnalyzer()
 
     @provide
     def cache(self, client: Redis) -> Cache:
@@ -420,6 +443,53 @@ class RequestProvider(Provider):
     @provide
     def ip_rules(self, session: AsyncSession) -> IpRuleRepository:
         return SqlAlchemyIpRuleRepository(session)
+
+    @provide
+    def analyses(self, session: AsyncSession) -> AnalysisRepository:
+        return SqlAlchemyAnalysisRepository(session)
+
+    @provide
+    def analyze_version(
+        self,
+        versions: VersionRepository,
+        steps: StepRepository,
+        analyses: AnalysisRepository,
+        analyzer: VersionAnalyzer,
+        limiter: RateLimiter,
+        unit_of_work: UnitOfWork,
+        settings: Settings,
+    ) -> AnalyzeVersion:
+        return AnalyzeVersion(
+            versions,
+            steps,
+            analyses,
+            analyzer,
+            limiter,
+            unit_of_work,
+            daily_limit=settings.generation.analysis_daily_limit,
+        )
+
+    @provide
+    def get_analysis(
+        self, versions: VersionRepository, analyses: AnalysisRepository, analyzer: VersionAnalyzer
+    ) -> GetAnalysis:
+        return GetAnalysis(versions, analyses, analyzer)
+
+    @provide
+    def retry_analysis(
+        self,
+        versions: VersionRepository,
+        analyses: AnalysisRepository,
+        analyzer: VersionAnalyzer,
+        unit_of_work: UnitOfWork,
+    ) -> RetryAnalysis:
+        return RetryAnalysis(versions, analyses, analyzer, unit_of_work)
+
+    @provide
+    def analyze_pending(
+        self, analyses: AnalysisRepository, analyze: AnalyzeVersion
+    ) -> AnalyzePending:
+        return AnalyzePending(analyses, analyze)
 
     @provide
     def runs(self, session: AsyncSession) -> RunRepository:

@@ -324,3 +324,23 @@ class TargetResponse(BaseModel):
     filename: str
     media_type: str
     findings: list[FindingResponse]
+
+
+class AnalysisFindingResponse(BaseModel):
+    step_index: int | None
+    severity: str
+    category: str
+    message: str
+
+
+class AnalysisResponse(BaseModel):
+    """Advisory - nothing about publishing or pulling depends on it. `status` is `none` when this
+    version was never analysed and `unavailable` when no analyzer is configured; the result fields
+    are filled only when it is `completed`. The verdict is never below the worst finding."""
+
+    status: str
+    verdict: str | None
+    risk_score: int | None
+    summary: str | None
+    findings: list[AnalysisFindingResponse]
+    analyzer: str | None

@@ -372,6 +372,7 @@ class GenerationSettings(BaseSettings):
     model: str = Field(default="gpt-4o-mini", alias="GENERATION_MODEL", min_length=1)
     timeout_seconds: int = Field(default=30, alias="GENERATION_TIMEOUT_SECONDS", gt=0, le=300)
     daily_limit: int = Field(default=30, alias="GENERATION_DAILY_LIMIT", gt=0)
+    analysis_daily_limit: int = Field(default=50, alias="ANALYSIS_DAILY_LIMIT", gt=0)
 
     @field_validator("base_url", mode="after")
     @classmethod

@@ -226,5 +226,11 @@ The Dockerfile is one BuildKit-heredoc `RUN` per step from the **same** fragment
 whole gate; cloud-init embeds the **stored** script byte for byte. A step a target cannot express
 refuses the whole target with per-step findings - never a partial document.
 
-**Not built:** the advisory AI analysis (`DESIGN.md` §7). The MVP build-out follows `DESIGN.md`
-§5–§8.
+Version analysis (`docs/ANALYSIS_SPEC.md`): the advisory review of `DESIGN.md` §7. Create and mint
+schedule it as a **background task after the response**; `python -m src.app.jobs analyze-pending`
+sweeps what a restart dropped. One `version_analyses` row per version, claimed with `FOR UPDATE SKIP
+LOCKED`; identical content (`content_key`) shares one judgement per analyzer; the verdict is never
+below the worst finding; its own allowance (50/day) **fails closed** to `skipped`. Nothing in publish
+or pull reads it.
+
+The MVP build-out follows `DESIGN.md` §5–§8.

@@ -135,6 +135,7 @@ services:
       GENERATION_MODEL: ${GENERATION_MODEL:-gpt-4o-mini}
       GENERATION_TIMEOUT_SECONDS: ${GENERATION_TIMEOUT_SECONDS:-30}
       GENERATION_DAILY_LIMIT: ${GENERATION_DAILY_LIMIT:-30}
+      ANALYSIS_DAILY_LIMIT: ${ANALYSIS_DAILY_LIMIT:-50}
     secrets:
       - source: postgres_app_password
         target: POSTGRES_PASSWORD
@@ -158,6 +159,7 @@ services:
   # Not started with the stack: an in-process scheduler would run in every replica and
   # duplicate the work. Invoke it from a systemd timer, a CronJob, or by hand:
   #   docker compose run --rm jobs purge-accounts
+  #   docker compose run --rm jobs analyze-pending
   jobs:
     image: monolith-api:latest
     build: .

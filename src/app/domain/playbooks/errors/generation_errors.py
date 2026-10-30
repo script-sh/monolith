@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from src.app.core.errors.base import ServiceUnavailableError, ValidationError
+from src.app.core.errors.base import ConflictError, ServiceUnavailableError, ValidationError
 
 
 class GenerationDisabledError(ServiceUnavailableError):
@@ -39,3 +39,10 @@ class GenerationFailedError(ValidationError):
 
 class ExplanationRefusedError(ValidationError):
     code = "explanation_refused"
+
+
+class AnalysisNotRetryableError(ConflictError):
+    code = "analysis_not_retryable"
+
+    def __init__(self) -> None:
+        super().__init__("Only a failed or skipped analysis can be run again.")
