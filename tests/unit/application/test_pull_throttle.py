@@ -32,9 +32,15 @@ class Limiter(RateLimiter):
         self.windows.append((limit, window_seconds))
         return self.decision
 
+    async def usage(self, key: str, *, window_seconds: int) -> int:
+        return len(self.keys)
+
 
 class BrokenLimiter(RateLimiter):
     async def consume(self, key: str, *, limit: int, window_seconds: int) -> RateLimitDecision:
+        raise RateLimiterUnavailableError("redis is down")
+
+    async def usage(self, key: str, *, window_seconds: int) -> int:
         raise RateLimiterUnavailableError("redis is down")
 
 

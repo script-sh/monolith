@@ -26,6 +26,7 @@ from src.app.application.common.ports.password_hasher import PasswordHasher
 from src.app.application.common.ports.pull_counter import PullCounter
 from src.app.application.common.ports.rate_limiter import RateLimiter
 from src.app.application.common.ports.script_checker import ScriptChecker
+from src.app.application.common.ports.step_generator import StepGenerator
 from src.app.application.common.ports.token_denylist import TokenDenylist
 from src.app.application.common.ports.token_service import TokenService
 from src.app.application.common.ports.token_usage import TokenUsage
@@ -33,6 +34,7 @@ from src.app.application.common.ports.unit_of_work import UnitOfWork
 from src.app.application.jobs.prune_tokens import PruneRefreshTokens
 from src.app.application.jobs.purge_accounts import PurgeAccounts
 from src.app.application.playbooks.services.gate import PublishGate
+from src.app.application.playbooks.services.generation_quota import GenerationQuota
 from src.app.application.playbooks.services.insights import PlaybookInsights
 from src.app.application.playbooks.services.pull_throttle import PullThrottle
 from src.app.application.playbooks.services.validate_throttle import ValidateThrottle
@@ -42,6 +44,10 @@ from src.app.application.playbooks.use_cases.edit_playbook import (
     RenamePlaybook,
     SetPlaybookAccess,
     SetPlaybookTags,
+)
+from src.app.application.playbooks.use_cases.generate_steps import (
+    GenerateSteps,
+    GetGenerationStatus,
 )
 from src.app.application.playbooks.use_cases.ip_rules import AddIpRule, ListIpRules, RemoveIpRule
 from src.app.application.playbooks.use_cases.mint_version import MintVersion
@@ -110,6 +116,9 @@ from src.app.infrastructure.cache.redis_rate_limiter import RedisRateLimiter
 from src.app.infrastructure.cache.redis_token_denylist import RedisTokenDenylist
 from src.app.infrastructure.email.console_email_sender import ConsoleEmailSender
 from src.app.infrastructure.email.smtp_email_sender import SmtpEmailSender
+from src.app.infrastructure.generation.disabled_generator import DisabledStepGenerator
+from src.app.infrastructure.generation.fake_generator import FakeStepGenerator
+from src.app.infrastructure.generation.openai_generator import OpenAiStepGenerator
 from src.app.infrastructure.persistence.sqlalchemy.advisory_lock import PostgresAdvisoryLock
 from src.app.infrastructure.persistence.sqlalchemy.repositories.api_token_repository import (
     SqlAlchemyApiTokenRepository,
@@ -195,6 +204,20 @@ class AppProvider(Provider):
         created: Redis = Redis.from_url(settings.redis.url, decode_responses=True)
         yield created
         await created.aclose()
+
+    @provide
+    def step_generator(self, settings: Settings) -> StepGenerator:
+        generation = settings.generation
+        if generation.provider == "openai" and generation.api_key is not None:
+            return OpenAiStepGenerator(
+                api_key=generation.api_key.get_secret_value(),
+                base_url=generation.base_url,
+                model=generation.model,
+                timeout_seconds=generation.timeout_seconds,
+            )
+        if generation.provider == "fake":
+            return FakeStepGenerator()
+        return DisabledStepGenerator()
 
     @provide
     def cache(self, client: Redis) -> Cache:
@@ -290,6 +313,22 @@ class RequestProvider(Provider):
     @provide
     def validate_steps(self, gate: PublishGate, throttle: ValidateThrottle) -> ValidateSteps:
         return ValidateSteps(gate, throttle)
+
+    @provide
+    def generation_quota(self, limiter: RateLimiter, settings: Settings) -> GenerationQuota:
+        return GenerationQuota(limiter, limit=settings.generation.daily_limit)
+
+    @provide
+    def generate_steps(
+        self, generator: StepGenerator, quota: GenerationQuota, validate: ValidateSteps
+    ) -> GenerateSteps:
+        return GenerateSteps(generator, quota, validate)
+
+    @provide
+    def generation_status(
+        self, generator: StepGenerator, quota: GenerationQuota
+    ) -> GetGenerationStatus:
+        return GetGenerationStatus(generator, quota)
 
     @provide
     def pull_script(

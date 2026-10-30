@@ -172,3 +172,21 @@ class TestOneTimeTokens:
         )
 
         assert [r for r in results if r is not None] == ["7"]
+
+
+async def test_usage_reads_the_window_without_recording_a_hit(
+    limiter: RedisRateLimiter, key: str
+) -> None:
+    await limiter.consume(key, limit=5, window_seconds=60)
+    await limiter.consume(key, limit=5, window_seconds=60)
+
+    assert await limiter.usage(key, window_seconds=60) == 2
+    assert await limiter.usage(key, window_seconds=60) == 2
+    assert await limiter.usage(f"{key}:never", window_seconds=60) == 0
+
+
+async def test_usage_forgets_hits_that_left_the_window(limiter: RedisRateLimiter, key: str) -> None:
+    await limiter.consume(key, limit=5, window_seconds=1)
+    await asyncio.sleep(1.1)
+
+    assert await limiter.usage(key, window_seconds=1) == 0

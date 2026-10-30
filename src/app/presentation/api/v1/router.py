@@ -3,6 +3,7 @@ from fastapi import APIRouter
 from src.app.presentation.api.pull.router import router as pull_router
 from src.app.presentation.api.v1.routers.api_tokens import router as api_tokens_router
 from src.app.presentation.api.v1.routers.auth import router as auth_router
+from src.app.presentation.api.v1.routers.generation import router as generation_router
 from src.app.presentation.api.v1.routers.health import router as health_router
 from src.app.presentation.api.v1.routers.modules import router as modules_router
 from src.app.presentation.api.v1.routers.playbooks import router as playbooks_router
@@ -21,6 +22,7 @@ v1_router = APIRouter(prefix="/api/v1")
 v1_router.include_router(auth_router)
 v1_router.include_router(api_tokens_router)
 v1_router.include_router(users_router)
+v1_router.include_router(generation_router)
 v1_router.include_router(playbooks_router)
 v1_router.include_router(versions_router)
 v1_router.include_router(tags_router)

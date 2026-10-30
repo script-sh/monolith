@@ -627,6 +627,147 @@
         "title": "FindingResponse",
         "type": "object"
       },
+      "GenerateRequest": {
+        "description": "`steps` is the current draft to revise; omitted or empty means start from nothing.",
+        "properties": {
+          "description": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Description",
+            "type": "string"
+          },
+          "os_target": {
+            "title": "Os Target",
+            "type": "string"
+          },
+          "steps": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/StepRequest"
+            },
+            "maxItems": 256,
+            "title": "Steps",
+            "type": "array"
+          }
+        },
+        "required": [
+          "description",
+          "os_target"
+        ],
+        "title": "GenerateRequest",
+        "type": "object"
+      },
+      "GenerateResponse": {
+        "description": "A draft, never a version: nothing is stored. `ok: false` means the best attempt still has\nfindings, which are the same a publish would refuse with.",
+        "properties": {
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/FindingResponse"
+            },
+            "title": "Findings",
+            "type": "array"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "remaining": {
+            "title": "Remaining",
+            "type": "integer"
+          },
+          "required_variables": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Required Variables",
+            "type": "array"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/GeneratedStepResponse"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "title",
+          "steps",
+          "notes",
+          "findings",
+          "required_variables",
+          "attempts",
+          "remaining"
+        ],
+        "title": "GenerateResponse",
+        "type": "object"
+      },
+      "GeneratedStepResponse": {
+        "properties": {
+          "context": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "title": "Payload",
+            "type": "object"
+          }
+        },
+        "required": [
+          "payload",
+          "context"
+        ],
+        "title": "GeneratedStepResponse",
+        "type": "object"
+      },
+      "GenerationStatusResponse": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "daily_limit": {
+            "title": "Daily Limit",
+            "type": "integer"
+          },
+          "used": {
+            "title": "Used",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "available",
+          "daily_limit",
+          "used"
+        ],
+        "title": "GenerationStatusResponse",
+        "type": "object"
+      },
       "GroupPayload": {
         "additionalProperties": false,
         "properties": {
@@ -3402,6 +3543,63 @@
         ]
       }
     },
+    "/api/v1/generation": {
+      "get": {
+        "description": "`used` counts the caller's last 24 hours and is a read, never a hit.",
+        "operationId": "generation_status_api_v1_generation_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenerationStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired access token."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Whether generation can be used",
+        "tags": [
+          "generation"
+        ]
+      }
+    },
     "/api/v1/modules": {
       "get": {
         "description": "No credentials: this describes the API, not anybody's data. In the order a menu should\noffer them, typed modules first and `raw_shell` last.",
@@ -3634,6 +3832,103 @@
         "summary": "Create a playbook and its first version",
         "tags": [
           "playbooks"
+        ]
+      }
+    },
+    "/api/v1/playbooks/generate": {
+      "post": {
+        "description": "Returns a draft and stores nothing; publish it through the usual create or mint. Every\nattempt runs the whole gate, and the best attempt comes back even with findings left\n(`ok: false`). 422 `generation_refused` or `generation_failed`; 503 `generation_disabled`,\n`generation_unavailable` or `gate_unavailable`; 429 once the daily allowance is spent.",
+        "operationId": "generate_steps_api_v1_playbooks_generate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenerateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenerateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired access token."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request body exceeds the size limit; no field is named."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Rate limited; retry after the Retry-After header."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "A dependency the throttle needs is unavailable."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Draft steps from a description",
+        "tags": [
+          "generation"
         ]
       }
     },

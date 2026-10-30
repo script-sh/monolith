@@ -358,6 +358,38 @@ class PlatformSettings(BaseSettings):
         return self
 
 
+class GenerationSettings(BaseSettings):
+    """Disabled unless configured (`GENERATION_SPEC.md` D9): a deployment that forgot its key must
+    say so rather than quietly serve the offline generator's output as if a model wrote it."""
+
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
+
+    provider: Literal["disabled", "fake", "openai"] = Field(
+        default="disabled", alias="GENERATION_PROVIDER"
+    )
+    api_key: SecretStr | None = Field(default=None, alias="GENERATION_API_KEY")
+    base_url: str | None = Field(default=None, alias="GENERATION_BASE_URL")
+    model: str = Field(default="gpt-4o-mini", alias="GENERATION_MODEL", min_length=1)
+    timeout_seconds: int = Field(default=30, alias="GENERATION_TIMEOUT_SECONDS", gt=0, le=300)
+    daily_limit: int = Field(default=30, alias="GENERATION_DAILY_LIMIT", gt=0)
+
+    @field_validator("base_url", mode="after")
+    @classmethod
+    def _blank_base_url_means_unset(cls, value: str | None) -> str | None:
+        return value.strip() or None if value is not None else None
+
+    @model_validator(mode="after")
+    def _a_provider_needs_its_key(self) -> Self:
+        if self.provider == "openai" and (
+            self.api_key is None or not self.api_key.get_secret_value().strip()
+        ):
+            raise ValueError(
+                "GENERATION_PROVIDER=openai requires GENERATION_API_KEY: without it every "
+                "generation would fail at the provider instead of at startup."
+            )
+        return self
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
 
@@ -371,6 +403,7 @@ class Settings(BaseSettings):
     email: EmailSettings = Field(default_factory=EmailSettings)
     token_ttls: TokenTtlSettings = Field(default_factory=TokenTtlSettings)
     login_codes: LoginCodeSettings = Field(default_factory=LoginCodeSettings)
+    generation: GenerationSettings = Field(default_factory=GenerationSettings)
 
 
 @lru_cache(maxsize=1)

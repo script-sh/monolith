@@ -45,9 +45,9 @@ core/ = config, di, errors, logging, types
 - `infrastructure/` — adapters: `persistence/sqlalchemy` (models, mappers, repositories, unit_of_work), `security`, `cache`, `email`, `messaging`.
 - `presentation/api/v1/` — routers, schemas, dependencies, error handlers.
 
-**Identity**, **CAS/Steps**, **Playbooks**, the **compiler**, the **blocking gate** and
-**`/pull`** are built. Only AI generation is not — and the pipeline runs without it,
-since the API has always accepted hand-authored IR.
+**Identity**, **CAS/Steps**, **Playbooks**, the **compiler**, the **blocking gate**,
+**`/pull`** and **AI generation** are built. Generation is one source of steps; the API has always
+accepted hand-authored IR, and generated steps take exactly the same path.
 
 **Keep the DDD ceremony proportional.** Playbooks/Steps have real invariants and
 deserve it; don't gold-plate trivial CRUD. Domain events are optional for MVP —
@@ -203,4 +203,11 @@ Generation groundwork (`docs/GROUNDWORK_SPEC.md`): `GET /modules` describes the 
 `domain/steps/catalog.py`, `POST /playbooks/validate` runs the gate and stores nothing, and every
 version carries `required_variables`.
 
-**Not built:** AI generation. The MVP build-out follows `DESIGN.md` §5–§8.
+AI generation (`docs/GENERATION_SPEC.md`): `POST /playbooks/generate` returns a **draft**, never a
+version - produce, check with the whole gate, repair, at most three attempts. The provider is the
+`StepGenerator` port: `disabled` by default, `fake` (offline, deterministic) for local runs and
+tests, `openai` for any OpenAI-compatible endpoint. The daily quota **fails closed** - the only
+throttle that does, because the endpoint costs money per call.
+
+**Not built:** the advisory AI analysis (`DESIGN.md` §7). The MVP build-out follows `DESIGN.md`
+§5–§8.
