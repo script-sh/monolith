@@ -26,6 +26,7 @@ from src.app.domain.playbooks.repositories.machine_activity_repository import Pu
 from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
 
 if TYPE_CHECKING:
+    from src.app.application.common.ports.pull_allowance import PullAllowance
     from src.app.application.common.ports.pull_audit import PullAudit
     from src.app.application.common.ports.pull_counter import PullCounter
     from src.app.application.common.ports.token_usage import TokenUsage
@@ -34,13 +35,19 @@ if TYPE_CHECKING:
         PullIdentity,
     )
     from src.app.application.playbooks.services.pull_throttle import PullThrottle
+    from src.app.application.playbooks.services.version_holds import Hold, VersionHolds
     from src.app.domain.playbooks.entities.playbook import Playbook
     from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
     from src.app.domain.playbooks.repositories.compiled_script_repository import (
         CompiledScriptRepository,
     )
     from src.app.domain.playbooks.repositories.ip_rule_repository import IpRuleRepository
+    from src.app.domain.playbooks.repositories.version_policy_repository import (
+        VersionPolicyRepository,
+    )
     from src.app.domain.playbooks.repositories.version_repository import VersionRepository
+    from src.app.domain.playbooks.value_objects.ip_rule import NetworkRule
+    from src.app.domain.workspaces.policy import WorkspacePolicyRepository
     from src.app.domain.workspaces.repositories import WorkspaceRepository
 
 logger = get_logger(__name__)
@@ -51,6 +58,28 @@ MAX_USER_AGENT: Final = 200
 class ScriptRevokedError(Exception):
     """Not an `AppError`: `/pull` answers in plain text and never through the JSON envelope, so
     mapping this to a status belongs to its router rather than to the global handlers."""
+
+
+class ScriptHeldError(Exception):
+    """The workspace's policy holds this version (`POLICIES_SPEC.md` P4, P5). Raised only after
+    the access check, so the reason reaches only somebody who could pull it (P7)."""
+
+    def __init__(self, hold: Hold) -> None:
+        super().__init__(hold.reason)
+        self.hold = hold
+
+
+class LinkExpiredError(Exception):
+    pass
+
+
+class LinkUsedUpError(Exception):
+    pass
+
+
+class LinkCounterUnavailableError(Exception):
+    """A counted link whose counter could not be written is not served (P9): a limit that
+    fails open is not a limit."""
 
 
 class ScriptNotCompiledError(Exception):
@@ -77,6 +106,10 @@ class PullScript:
         workspaces: WorkspaceRepository,
         token_usage: TokenUsage,
         audit: PullAudit,
+        policies: WorkspacePolicyRepository,
+        version_policy: VersionPolicyRepository,
+        holds: VersionHolds,
+        allowance: PullAllowance,
     ) -> None:
         self._versions = versions
         self._compiled = compiled
@@ -87,6 +120,10 @@ class PullScript:
         self._workspaces = workspaces
         self._token_usage = token_usage
         self._audit = audit
+        self._policies = policies
+        self._version_policy = version_policy
+        self._holds = holds
+        self._allowance = allowance
 
     async def execute(
         self,
@@ -117,8 +154,12 @@ class PullScript:
             or await self._workspaces.get(playbook.workspace_id) is None
         ):
             raise ScriptRevokedError
-        # Read on every pull and never cached: a rule takes effect on the next request.
-        rules = await self._rules.for_playbook(playbook.id)
+        # Read on every pull and never cached: a rule takes effect on the next request. The
+        # workspace's rules join the playbook's in one list (POLICIES_SPEC P1).
+        rules: list[NetworkRule] = [
+            *await self._rules.for_playbook(playbook.id),
+            *await self._policies.ip_rules(playbook.workspace_id),
+        ]
         presented = await self._identity.resolve(bearer, playbook, client_ip)
         assert_can_pull(
             PullContext(
@@ -131,6 +172,19 @@ class PullScript:
         compiled = await self._compiled.get(version.id)
         if compiled is None:
             raise ScriptNotCompiledError
+
+        # After the access check, never before: only somebody who could pull it learns that
+        # a link expired or that a policy holds it (POLICIES_SPEC P7).
+        limits = await self._version_policy.limits(version.id)
+        if limits.expired(datetime.now(UTC)):
+            raise LinkExpiredError
+        hold = await self._holds.hold_for(version.id, playbook.workspace_id)
+        if hold is not None:
+            raise ScriptHeldError(hold)
+        if limits.counted:
+            await self._spend(
+                version, count=count, used_up=limits.pulls_used >= (limits.max_pulls or 0)
+            )
 
         if count:
             await self._record(version)
@@ -145,6 +199,20 @@ class PullScript:
         return PulledScript(
             script=compiled.script, content_hash=compiled.content_hash, pinned=pinned
         )
+
+    async def _spend(self, version: PlaybookVersion, *, count: bool, used_up: bool) -> None:
+        """A HEAD spends nothing and only reports what a GET would meet."""
+        if not count:
+            if used_up:
+                raise LinkUsedUpError
+            return
+        try:
+            spent = await self._allowance.spend(version.id)
+        except Exception as exc:
+            logger.warning("Could not spend a use of %s", version.id.value, exc_info=True)
+            raise LinkCounterUnavailableError from exc
+        if not spent:
+            raise LinkUsedUpError
 
     async def _record(self, version: PlaybookVersion) -> None:
         """Fails open. A counter is a convenience for the owner and the script is what somebody

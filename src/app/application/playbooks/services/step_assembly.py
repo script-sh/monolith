@@ -19,9 +19,10 @@ from src.app.domain.steps.services.canonical_json import canonical_json_bytes
 from src.app.domain.steps.services.step_factory import canonical_step
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
     from src.app.application.playbooks.dto.commands import NewStepCommand
+    from src.app.domain.steps.services.canonical_json import JsonValue
     from src.app.domain.steps.services.step_factory import CanonicalStep
 
 MAX_PAYLOAD_BYTES = 64 * 1024
@@ -64,3 +65,11 @@ def assemble_steps(
             )
         )
     return canonical, assembled
+
+
+def indexed_documents(
+    canonical: Sequence[CanonicalStep], version_steps: Sequence[VersionStep]
+) -> list[tuple[int, Mapping[str, JsonValue]]]:
+    """Each position with the document it runs, the shape the workspace policy judges."""
+    documents = {step.hash_id: step.document for step in canonical}
+    return [(step.index, documents[step.step_hash]) for step in version_steps]

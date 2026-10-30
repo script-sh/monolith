@@ -34,7 +34,7 @@ from src.app.domain.steps.payloads.modules import PackagePayload
 if TYPE_CHECKING:
     from src.app.domain.playbooks.entities.playbook import Playbook
 from src.app.domain.users.value_objects.user_id import UserId
-from tests._doubles import InMemoryCompiledScripts, principal, stub_gate
+from tests._doubles import InMemoryCompiledScripts, NoPolicy, principal, stub_gate
 from tests.unit.application.playbook_fakes import (
     FakePlaybookRepository,
     FakeStepRepository,
@@ -80,7 +80,7 @@ async def world() -> tuple[
     steps = FakeStepRepository()
     unit_of_work = FakeUnitOfWork()
     created = await CreatePlaybook(
-        playbooks, steps, InMemoryCompiledScripts(), stub_gate(), unit_of_work
+        playbooks, steps, InMemoryCompiledScripts(), stub_gate(), unit_of_work, NoPolicy()
     ).execute(OWNER, NewPlaybookCommand(title="Nginx", os_target="ubuntu", steps=[_step("nginx")]))
     playbooks.locked.clear()
     playbooks.read_unlocked.clear()
@@ -95,7 +95,7 @@ async def test_minting_takes_the_row_lock(
     playbooks, versions, steps, unit_of_work, playbook_id = world
 
     await MintVersion(
-        playbooks, versions, steps, InMemoryCompiledScripts(), stub_gate(), unit_of_work
+        playbooks, versions, steps, InMemoryCompiledScripts(), stub_gate(), unit_of_work, NoPolicy()
     ).execute(OWNER, playbook_id, NewVersionCommand(steps=[_step("curl")]))
 
     assert playbooks.locked == [str(playbook_id)]

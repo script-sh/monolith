@@ -1,0 +1,73 @@
+"""The workspace's record of who changed what (`POLICIES_SPEC.md` P11, P12)."""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from datetime import timedelta
+from enum import StrEnum
+from typing import TYPE_CHECKING, Any, Final
+
+if TYPE_CHECKING:
+    from datetime import datetime
+
+    from src.app.domain.users.value_objects.user_id import UserId
+    from src.app.domain.workspaces.value_objects import WorkspaceId
+
+ACTIVITY_RETENTION: Final = timedelta(days=365)
+MAX_ACTIVITY_PAGE: Final = 100
+
+
+class Action(StrEnum):
+    INVITATION_SENT = "invitation.sent"
+    INVITATION_REVOKED = "invitation.revoked"
+    MEMBER_JOINED = "member.joined"
+    MEMBER_ROLE_CHANGED = "member.role_changed"
+    MEMBER_REMOVED = "member.removed"
+    MEMBER_LEFT = "member.left"
+    WORKSPACE_RENAMED = "workspace.renamed"
+    WORKSPACE_DELETED = "workspace.deleted"
+    WORKSPACE_RESTORED = "workspace.restored"
+    MACHINE_TOKEN_CREATED = "machine_token.created"
+    MACHINE_TOKEN_REVOKED = "machine_token.revoked"
+    IP_RULE_ADDED = "ip_rule.added"
+    IP_RULE_REMOVED = "ip_rule.removed"
+    POLICY_CHANGED = "policy.changed"
+    VERSION_RELEASED = "version.released"
+    VERSION_RELEASE_WITHDRAWN = "version.release_withdrawn"
+    LINK_LIMITS_SET = "link_limits.set"
+    PLAYBOOK_MOVED_IN = "playbook.moved_in"
+    PLAYBOOK_MOVED_OUT = "playbook.moved_out"
+
+
+@dataclass(frozen=True, slots=True)
+class ActivityEntry:
+    id: int
+    action: str
+    actor: str | None
+    details: dict[str, Any]
+    created_at: datetime
+
+
+class ActivityLog(ABC):
+    """Writes into the caller's transaction, never one of its own: an entry exists exactly when
+    the change it records was committed (P11)."""
+
+    @abstractmethod
+    async def record(
+        self,
+        workspace_id: WorkspaceId,
+        actor: UserId | None,
+        action: Action,
+        details: dict[str, Any],
+        at: datetime,
+    ) -> None: ...
+
+    @abstractmethod
+    async def page(
+        self, workspace_id: WorkspaceId, limit: int, offset: int
+    ) -> tuple[list[ActivityEntry], int]:
+        """Newest first, with the total."""
+
+    @abstractmethod
+    async def delete_before(self, cutoff: datetime, limit: int) -> int: ...

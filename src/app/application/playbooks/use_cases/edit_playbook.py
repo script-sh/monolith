@@ -5,12 +5,14 @@ from typing import TYPE_CHECKING
 
 from src.app.application.common.policies.access_policy import Permission, assert_can
 from src.app.application.playbooks.mappers.playbook_dto_mapper import playbook_summary
+from src.app.application.playbooks.services.version_holds import refuse_violations
 from src.app.domain.playbooks.errors.playbook_errors import (
     ConfirmationMismatchError,
     PlaybookNotFoundError,
 )
 from src.app.domain.playbooks.value_objects.playbook_title import PlaybookTitle
 from src.app.domain.playbooks.value_objects.tag import normalize_tags
+from src.app.domain.workspaces.activity import Action
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -25,10 +27,15 @@ if TYPE_CHECKING:
     )
     from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRepository
     from src.app.domain.playbooks.repositories.tag_repository import TagRepository
+    from src.app.domain.playbooks.repositories.version_policy_repository import (
+        VersionPolicyRepository,
+    )
     from src.app.domain.playbooks.repositories.version_repository import VersionRepository
     from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
     from src.app.domain.playbooks.value_objects.os_target import Visibility
+    from src.app.domain.workspaces.activity import ActivityLog
     from src.app.domain.workspaces.machine_tokens import MachineTokenRepository
+    from src.app.domain.workspaces.policy import WorkspacePolicyRepository
     from src.app.domain.workspaces.value_objects import WorkspaceId
 
 
@@ -223,7 +230,13 @@ class MovePlaybook:
         insights: PlaybookInsights,
         machine_tokens: MachineTokenRepository,
         unit_of_work: UnitOfWork,
+        policies: WorkspacePolicyRepository,
+        version_policy: VersionPolicyRepository,
+        activity: ActivityLog,
     ) -> None:
+        self._policies = policies
+        self._version_policy = version_policy
+        self._activity = activity
         self._playbooks = playbooks
         self._versions = versions
         self._compiled = compiled
@@ -241,8 +254,20 @@ class MovePlaybook:
         assert_can(actor, target, Permission.EDIT)
 
         if target != playbook.workspace_id:
+            # The target's denylist judges the version that would be served there (P10);
+            # older versions meet it at pull.
+            refuse_violations(
+                await self._policies.get(target),
+                await self._version_policy.payloads(playbook.current_version_id),
+            )
             now = datetime.now(UTC)
+            source = playbook.workspace_id
             await self._playbooks.move(playbook_id, target, now)
+            moved = {"playbook_id": str(playbook_id.value), "title": playbook.title.value}
+            await self._activity.record(
+                source, actor.user_id, Action.PLAYBOOK_MOVED_OUT, moved, now
+            )
+            await self._activity.record(target, actor.user_id, Action.PLAYBOOK_MOVED_IN, moved, now)
             # The source's tokens lose it now; moving it back must not quietly hand it to
             # them again (MACHINES_SPEC M5).
             await self._machine_tokens.unscope(playbook_id)

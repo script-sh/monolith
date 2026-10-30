@@ -29,7 +29,9 @@ if TYPE_CHECKING:
     from src.app.domain.playbooks.repositories.run_repository import RunRepository
     from src.app.domain.playbooks.repositories.version_repository import VersionRepository
     from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
+    from src.app.domain.playbooks.value_objects.ip_rule import NetworkRule
     from src.app.domain.playbooks.value_objects.run_report import RecordedRun, RunReport
+    from src.app.domain.workspaces.policy import WorkspacePolicyRepository
 
 logger = get_logger(__name__)
 
@@ -48,7 +50,9 @@ class RecordRun:
         runs: RunRepository,
         limiter: RateLimiter,
         unit_of_work: UnitOfWork,
+        policies: WorkspacePolicyRepository,
     ) -> None:
+        self._policies = policies
         self._versions = versions
         self._rules = rules
         self._identity = identity
@@ -65,7 +69,10 @@ class RecordRun:
         if found is None:
             raise NotFoundError("No such script.")
         _, playbook = found
-        rules = await self._rules.for_playbook(playbook.id)
+        rules: list[NetworkRule] = [
+            *await self._rules.for_playbook(playbook.id),
+            *await self._policies.ip_rules(playbook.workspace_id),
+        ]
         presented = await self._identity.resolve(bearer, playbook, report.client_ip)
         assert_can_pull(
             PullContext(

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from dishka.integrations.fastapi import setup_dishka
 from fastapi import FastAPI
@@ -18,6 +18,11 @@ from src.app.presentation.api.v1.router import router as api_router
 
 if TYPE_CHECKING:
     from src.app.core.config.settings import PlatformSettings, Settings
+
+
+# Every method a browser may send cross-origin. A route using one that is missing here works
+# from curl and fails only in the browser, at the preflight - test_cors pins the two together.
+CORS_METHODS: Final = ("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
 
 
 def _add_middleware(app: FastAPI, platform: PlatformSettings) -> None:
@@ -40,7 +45,7 @@ def _add_middleware(app: FastAPI, platform: PlatformSettings) -> None:
         CORSMiddleware,
         allow_origins=list(platform.allowed_origins),
         allow_credentials=True,
-        allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+        allow_methods=list(CORS_METHODS),
         allow_headers=["Authorization", "Content-Type"],
         max_age=600,
     )

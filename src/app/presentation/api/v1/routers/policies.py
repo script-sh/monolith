@@ -1,0 +1,317 @@
+"""Workspace policy, workspace IP rules, the activity log, and a version's link limits and hold
+(`POLICIES_SPEC.md`)."""
+
+from datetime import datetime
+from typing import Annotated, Any
+from uuid import UUID
+
+from dishka.integrations.fastapi import DishkaRoute, FromDishka
+from fastapi import APIRouter, Query, status
+from pydantic import BaseModel, Field
+
+from src.app.application.playbooks.use_cases.link_policy import (
+    GetHold,
+    GetLimits,
+    HoldDTO,
+    LimitsDTO,
+    ReleaseVersion,
+    SetLimits,
+    WithdrawRelease,
+)
+from src.app.application.workspaces.policies import (
+    AddWorkspaceIpRule,
+    GetPolicy,
+    ListActivity,
+    ListWorkspaceIpRules,
+    PolicyDTO,
+    RemoveWorkspaceIpRule,
+    UpdatePolicy,
+    WorkspaceIpRuleDTO,
+)
+from src.app.domain.playbooks.value_objects.identifiers import VersionId
+from src.app.domain.playbooks.value_objects.ip_rule import IpRuleMode
+from src.app.domain.playbooks.value_objects.link_limits import MAX_PULLS_LIMIT
+from src.app.domain.workspaces.activity import MAX_ACTIVITY_PAGE
+from src.app.domain.workspaces.policy import MAX_DENY_RULES, MAX_DENY_VALUE
+from src.app.domain.workspaces.value_objects import WorkspaceId
+from src.app.presentation.api.v1.dependencies.auth import CurrentPrincipal
+from src.app.presentation.api.v1.responses import (
+    COMMON_ERRORS,
+    CONFLICTS,
+    FORBIDDEN,
+    MAY_BE_MISSING,
+    REQUIRES_TOKEN,
+)
+
+router = APIRouter(tags=["policies"], route_class=DishkaRoute, responses=COMMON_ERRORS)
+
+SCOPED = REQUIRES_TOKEN | FORBIDDEN | MAY_BE_MISSING
+
+
+class DenyRuleBody(BaseModel):
+    # `module`, `package` or `command`.
+    kind: str = Field(min_length=1, max_length=16)
+    value: str = Field(min_length=1, max_length=MAX_DENY_VALUE)
+
+
+class PolicyBody(BaseModel):
+    denylist: list[DenyRuleBody] = Field(max_length=MAX_DENY_RULES)
+    # `off`, `high` or `critical`.
+    analysis_gate: str
+
+
+class WorkspaceIpRuleRequest(BaseModel):
+    mode: IpRuleMode
+    cidr: str = Field(min_length=1, max_length=64)
+
+
+class WorkspaceIpRuleResponse(BaseModel):
+    id: int
+    mode: str
+    cidr: str
+    created_at: datetime
+
+
+class WorkspaceIpRuleListResponse(BaseModel):
+    items: list[WorkspaceIpRuleResponse]
+
+
+class ActivityResponse(BaseModel):
+    id: int
+    action: str
+    # The username, or null once the account is gone.
+    actor: str | None
+    details: dict[str, Any]
+    created_at: datetime
+
+
+class ActivityListResponse(BaseModel):
+    items: list[ActivityResponse]
+    total: int
+
+
+class LimitsRequest(BaseModel):
+    expires_at: datetime | None = None
+    max_pulls: int | None = Field(default=None, ge=1, le=MAX_PULLS_LIMIT)
+
+
+class LimitsResponse(BaseModel):
+    expires_at: datetime | None
+    max_pulls: int | None
+    pulls_used: int
+
+
+class HeldRuleResponse(BaseModel):
+    step_index: int
+    kind: str
+    value: str
+
+
+class HoldResponse(BaseModel):
+    held: bool
+    # `policy` or `analysis` while held.
+    reason: str | None
+    rules: list[HeldRuleResponse]
+    verdict: str | None
+    # True while the safety review gate holds it and an admin could release it.
+    releasable: bool
+    released_by: str | None
+    released_at: datetime | None
+
+
+def _policy(found: PolicyDTO) -> PolicyBody:
+    return PolicyBody(
+        denylist=[DenyRuleBody(kind=kind, value=value) for kind, value in found.denylist],
+        analysis_gate=found.analysis_gate,
+    )
+
+
+def _rule(found: WorkspaceIpRuleDTO) -> WorkspaceIpRuleResponse:
+    return WorkspaceIpRuleResponse(
+        id=found.id, mode=found.mode, cidr=found.cidr, created_at=found.created_at
+    )
+
+
+def _limits(found: LimitsDTO) -> LimitsResponse:
+    return LimitsResponse(
+        expires_at=found.expires_at, max_pulls=found.max_pulls, pulls_used=found.pulls_used
+    )
+
+
+def _hold(found: HoldDTO) -> HoldResponse:
+    return HoldResponse(
+        held=found.held,
+        reason=found.reason,
+        rules=[
+            HeldRuleResponse(step_index=index, kind=kind, value=value)
+            for index, kind, value in found.rules
+        ],
+        verdict=found.verdict,
+        releasable=found.releasable,
+        released_by=found.released_by,
+        released_at=found.released_at,
+    )
+
+
+@router.get("/workspaces/{workspace_id}/policy", responses=SCOPED, summary="The workspace policy")
+async def read_policy(
+    workspace_id: UUID, actor: CurrentPrincipal, policy: FromDishka[GetPolicy]
+) -> PolicyBody:
+    """Any member: knowing what will be refused is part of authoring."""
+    return _policy(await policy.execute(actor, WorkspaceId(workspace_id)))
+
+
+@router.put(
+    "/workspaces/{workspace_id}/policy", responses=SCOPED, summary="Replace the workspace policy"
+)
+async def update_policy(
+    workspace_id: UUID,
+    actor: CurrentPrincipal,
+    payload: PolicyBody,
+    update: FromDishka[UpdatePolicy],
+) -> PolicyBody:
+    """Admin or owner. The denylist applies to every new version at publish and to every
+    existing one on its next pull. `422 invalid_policy` for an unknown kind or gate."""
+    return _policy(
+        await update.execute(
+            actor,
+            WorkspaceId(workspace_id),
+            [(rule.kind, rule.value) for rule in payload.denylist],
+            payload.analysis_gate,
+        )
+    )
+
+
+@router.get(
+    "/workspaces/{workspace_id}/ip-rules", responses=SCOPED, summary="Workspace-wide IP rules"
+)
+async def list_workspace_ip_rules(
+    workspace_id: UUID, actor: CurrentPrincipal, rules: FromDishka[ListWorkspaceIpRules]
+) -> WorkspaceIpRuleListResponse:
+    return WorkspaceIpRuleListResponse(
+        items=[_rule(found) for found in await rules.execute(actor, WorkspaceId(workspace_id))]
+    )
+
+
+@router.post(
+    "/workspaces/{workspace_id}/ip-rules",
+    responses=SCOPED | CONFLICTS,
+    status_code=status.HTTP_201_CREATED,
+    summary="Add a workspace-wide IP rule",
+)
+async def add_workspace_ip_rule(
+    workspace_id: UUID,
+    actor: CurrentPrincipal,
+    payload: WorkspaceIpRuleRequest,
+    add: FromDishka[AddWorkspaceIpRule],
+) -> WorkspaceIpRuleResponse:
+    """Admin or owner. Evaluated with every playbook's own rules: any deny wins over every allow
+    and every token; any allow opens a private playbook."""
+    return _rule(
+        await add.execute(actor, WorkspaceId(workspace_id), mode=payload.mode, cidr=payload.cidr)
+    )
+
+
+@router.delete(
+    "/workspaces/{workspace_id}/ip-rules/{rule_id}",
+    responses=SCOPED,
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Remove a workspace-wide IP rule",
+)
+async def remove_workspace_ip_rule(
+    workspace_id: UUID,
+    rule_id: int,
+    actor: CurrentPrincipal,
+    remove: FromDishka[RemoveWorkspaceIpRule],
+) -> None:
+    await remove.execute(actor, WorkspaceId(workspace_id), rule_id)
+
+
+@router.get(
+    "/workspaces/{workspace_id}/activity", responses=SCOPED, summary="Who changed what, and when"
+)
+async def list_activity(
+    workspace_id: UUID,
+    actor: CurrentPrincipal,
+    activity: FromDishka[ListActivity],
+    limit: Annotated[int, Query(ge=1, le=MAX_ACTIVITY_PAGE)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> ActivityListResponse:
+    """Admin or owner. Newest first, kept for a year."""
+    entries, total = await activity.execute(
+        actor, WorkspaceId(workspace_id), limit=limit, offset=offset
+    )
+    return ActivityListResponse(
+        items=[
+            ActivityResponse(
+                id=entry.id,
+                action=entry.action,
+                actor=entry.actor,
+                details=entry.details,
+                created_at=entry.created_at,
+            )
+            for entry in entries
+        ],
+        total=total,
+    )
+
+
+@router.get("/versions/{version_id}/limits", responses=SCOPED, summary="A link's limits")
+async def read_limits(
+    version_id: UUID, actor: CurrentPrincipal, limits: FromDishka[GetLimits]
+) -> LimitsResponse:
+    return _limits(await limits.execute(actor, VersionId(version_id)))
+
+
+@router.put("/versions/{version_id}/limits", responses=SCOPED, summary="Tighten a link's limits")
+async def set_limits(
+    version_id: UUID,
+    actor: CurrentPrincipal,
+    payload: LimitsRequest,
+    limits: FromDishka[SetLimits],
+) -> LimitsResponse:
+    """Editor or above. An omitted field keeps its value; a given one may only be earlier or
+    lower (`422 limits_loosened`). `max_pulls: 1` is a one-time link."""
+    return _limits(
+        await limits.execute(
+            actor,
+            VersionId(version_id),
+            expires_at=payload.expires_at,
+            max_pulls=payload.max_pulls,
+        )
+    )
+
+
+@router.get(
+    "/versions/{version_id}/hold", responses=SCOPED, summary="Whether the policy holds a version"
+)
+async def read_hold(
+    version_id: UUID, actor: CurrentPrincipal, hold: FromDishka[GetHold]
+) -> HoldResponse:
+    """The answer `/pull` would give about the workspace policy, explained."""
+    return _hold(await hold.execute(actor, VersionId(version_id)))
+
+
+@router.post(
+    "/versions/{version_id}/release",
+    responses=SCOPED | CONFLICTS,
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Release a version held by the safety review gate",
+)
+async def release_version(
+    version_id: UUID, actor: CurrentPrincipal, release: FromDishka[ReleaseVersion]
+) -> None:
+    """Admin or owner. `409 not_held` when the gate does not hold it."""
+    await release.execute(actor, VersionId(version_id))
+
+
+@router.delete(
+    "/versions/{version_id}/release",
+    responses=SCOPED,
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Withdraw a release",
+)
+async def withdraw_release(
+    version_id: UUID, actor: CurrentPrincipal, withdraw: FromDishka[WithdrawRelease]
+) -> None:
+    await withdraw.execute(actor, VersionId(version_id))

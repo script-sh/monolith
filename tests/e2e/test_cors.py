@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING
 import httpx
 import pytest
 
+from src.app.bootstrap import CORS_METHODS
+
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
@@ -93,3 +95,13 @@ async def test_the_set_cookie_survives_a_cross_origin_register(
 
     assert response.status_code == 201
     assert "refresh_token" in response.headers.get("set-cookie", "")
+
+
+def test_every_api_method_passes_the_preflight(app: FastAPI) -> None:
+    """A PUT route shipped while the allowlist named only POST, PATCH and DELETE: it worked from
+    every test client and failed in the browser alone. Read from the schema, which lists every
+    route the browser may call."""
+    used = {method.upper() for path in app.openapi()["paths"].values() for method in path}
+
+    assert "PUT" in used
+    assert used <= set(CORS_METHODS)

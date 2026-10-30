@@ -22,6 +22,13 @@ from src.app.infrastructure.persistence.sqlalchemy.models.playbook_model import 
     PlaybookVersionModel,
     PlaybookVersionStepModel,
 )
+from src.app.infrastructure.persistence.sqlalchemy.models.policy_model import (
+    VersionLimitsModel,
+    VersionReleaseModel,
+    WorkspaceEventModel,
+    WorkspaceIpRuleModel,
+    WorkspacePolicyModel,
+)
 from src.app.infrastructure.persistence.sqlalchemy.models.refresh_token_model import (
     RefreshTokenModel,
 )
@@ -54,9 +61,14 @@ __all__ = [
     "StepModel",
     "UserModel",
     "VersionAnalysisModel",
+    "VersionLimitsModel",
     "VersionPullStatsModel",
+    "VersionReleaseModel",
     "VersionRunModel",
+    "WorkspaceEventModel",
     "WorkspaceInvitationModel",
+    "WorkspaceIpRuleModel",
     "WorkspaceMemberModel",
     "WorkspaceModel",
+    "WorkspacePolicyModel",
 ]

@@ -18,7 +18,7 @@ from src.app.domain.workspaces.value_objects import Role
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
-    from src.app.domain.playbooks.value_objects.ip_rule import IpRule
+    from src.app.domain.playbooks.value_objects.ip_rule import NetworkRule
     from src.app.domain.users.value_objects.user_id import UserId
     from src.app.domain.workspaces.value_objects import WorkspaceId
 
@@ -86,7 +86,7 @@ class PullContext:
 
 
 def can_pull(
-    context: PullContext, playbook: PullableResource, rules: Sequence[IpRule] = ()
+    context: PullContext, playbook: PullableResource, rules: Sequence[NetworkRule] = ()
 ) -> bool:
     """A deny rule wins over everything, a token included. Otherwise a member's token, or a
     machine token that covers the playbook, opens it whatever its visibility, and without one
@@ -99,7 +99,7 @@ def can_pull(
 
 
 def assert_can_pull(
-    context: PullContext, playbook: PullableResource, rules: Sequence[IpRule] = ()
+    context: PullContext, playbook: PullableResource, rules: Sequence[NetworkRule] = ()
 ) -> None:
     """Raises `NotFoundError`, never `ForbiddenError`: a private playbook must not be
     confirmed to exist to somebody who was not told about it. The owner API answers 403 for

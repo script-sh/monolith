@@ -38,7 +38,7 @@ from src.app.infrastructure.persistence.sqlalchemy.repositories.version_reposito
     SqlAlchemyVersionRepository,
 )
 from src.app.infrastructure.persistence.sqlalchemy.unit_of_work import SqlAlchemyUnitOfWork
-from tests._doubles import principal, stub_gate
+from tests._doubles import NoPolicy, principal, stub_gate
 from tests.integration._playbook_factory import insert_user
 
 if TYPE_CHECKING:
@@ -75,6 +75,7 @@ async def owned(migrated_url: str, session: AsyncSession) -> tuple[AsyncEngine, 
         SqlAlchemyCompiledScriptRepository(session),
         stub_gate(),
         SqlAlchemyUnitOfWork(session),
+        NoPolicy(),
     ).execute(
         principal(owner),
         NewPlaybookCommand(title="Nginx", os_target="ubuntu", steps=[_step("nginx")]),
@@ -97,6 +98,7 @@ async def test_deleting_revokes_every_version(
                 SqlAlchemyCompiledScriptRepository(opened),
                 stub_gate(),
                 SqlAlchemyUnitOfWork(opened),
+                NoPolicy(),
             ).execute(principal(owner), playbook_id, NewVersionCommand(steps=[_step("curl")]))
 
         async with factory() as opened:
@@ -134,6 +136,7 @@ async def test_minting_on_a_deleted_playbook_is_refused(
                     SqlAlchemyCompiledScriptRepository(opened),
                     stub_gate(),
                     SqlAlchemyUnitOfWork(opened),
+                    NoPolicy(),
                 ).execute(principal(owner), playbook_id, NewVersionCommand(steps=[_step("curl")]))
 
         assert await _live_versions(engine, playbook_id) == 0
@@ -164,6 +167,7 @@ async def test_concurrent_mint_and_delete_leave_nothing_live(
                     SqlAlchemyCompiledScriptRepository(opened),
                     stub_gate(),
                     SqlAlchemyUnitOfWork(opened),
+                    NoPolicy(),
                 ).execute(principal(owner), playbook_id, NewVersionCommand(steps=[_step("curl")]))
             except PlaybookNotFoundError as gone:
                 return gone

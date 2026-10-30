@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Final
 
 from src.app.application.common.policies.access_policy import Permission, assert_can
 from src.app.domain.users.entities.api_token import DISPLAY_LENGTH, hash_secret
+from src.app.domain.workspaces.activity import Action
 from src.app.domain.workspaces.errors import (
     InvalidMachineTokenNameError,
     InvalidTokenScopeError,
@@ -35,6 +36,7 @@ if TYPE_CHECKING:
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRepository
     from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
+    from src.app.domain.workspaces.activity import ActivityLog
     from src.app.domain.workspaces.machine_tokens import MachineTokenRepository
     from src.app.domain.workspaces.value_objects import WorkspaceId
 
@@ -95,10 +97,12 @@ class CreateMachineToken:
         tokens: MachineTokenRepository,
         playbooks: PlaybookRepository,
         unit_of_work: UnitOfWork,
+        activity: ActivityLog,
     ) -> None:
         self._tokens = tokens
         self._playbooks = playbooks
         self._unit_of_work = unit_of_work
+        self._activity = activity
 
     async def execute(
         self,
@@ -134,6 +138,13 @@ class CreateMachineToken:
                 created_by=actor.user_id,
                 expires_at=expiry_after(now, expires_in_days),
             )
+        )
+        await self._activity.record(
+            workspace_id,
+            actor.user_id,
+            Action.MACHINE_TOKEN_CREATED,
+            {"token_id": stored.id, "name": label, "all_playbooks": playbook_ids is None},
+            now,
         )
         await self._unit_of_work.commit()
         listed = next(
@@ -172,12 +183,19 @@ class ListMachineTokens:
 
 
 class RevokeMachineToken:
-    def __init__(self, tokens: MachineTokenRepository, unit_of_work: UnitOfWork) -> None:
+    def __init__(
+        self, tokens: MachineTokenRepository, unit_of_work: UnitOfWork, activity: ActivityLog
+    ) -> None:
         self._tokens = tokens
         self._unit_of_work = unit_of_work
+        self._activity = activity
 
     async def execute(self, actor: Principal, workspace_id: WorkspaceId, token_id: int) -> None:
         assert_can(actor, workspace_id, Permission.MANAGE)
-        if not await self._tokens.revoke(workspace_id, token_id, datetime.now(UTC)):
+        now = datetime.now(UTC)
+        if not await self._tokens.revoke(workspace_id, token_id, now):
             raise MachineTokenNotFoundError
+        await self._activity.record(
+            workspace_id, actor.user_id, Action.MACHINE_TOKEN_REVOKED, {"token_id": token_id}, now
+        )
         await self._unit_of_work.commit()
