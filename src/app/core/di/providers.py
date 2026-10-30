@@ -26,6 +26,7 @@ from src.app.application.common.ports.password_hasher import PasswordHasher
 from src.app.application.common.ports.pull_counter import PullCounter
 from src.app.application.common.ports.rate_limiter import RateLimiter
 from src.app.application.common.ports.script_checker import ScriptChecker
+from src.app.application.common.ports.script_explainer import ScriptExplainer
 from src.app.application.common.ports.step_generator import StepGenerator
 from src.app.application.common.ports.token_denylist import TokenDenylist
 from src.app.application.common.ports.token_service import TokenService
@@ -45,6 +46,7 @@ from src.app.application.playbooks.use_cases.edit_playbook import (
     SetPlaybookAccess,
     SetPlaybookTags,
 )
+from src.app.application.playbooks.use_cases.explain_version import ExplainVersion
 from src.app.application.playbooks.use_cases.generate_steps import (
     GenerateSteps,
     GetGenerationStatus,
@@ -118,9 +120,14 @@ from src.app.infrastructure.cache.redis_rate_limiter import RedisRateLimiter
 from src.app.infrastructure.cache.redis_token_denylist import RedisTokenDenylist
 from src.app.infrastructure.email.console_email_sender import ConsoleEmailSender
 from src.app.infrastructure.email.smtp_email_sender import SmtpEmailSender
-from src.app.infrastructure.generation.disabled_generator import DisabledStepGenerator
+from src.app.infrastructure.generation.disabled_generator import (
+    DisabledScriptExplainer,
+    DisabledStepGenerator,
+)
+from src.app.infrastructure.generation.fake_explainer import FakeScriptExplainer
 from src.app.infrastructure.generation.fake_generator import FakeStepGenerator
-from src.app.infrastructure.generation.openai_generator import OpenAiStepGenerator
+from src.app.infrastructure.generation.openai_explainer import OpenAiScriptExplainer
+from src.app.infrastructure.generation.openai_generator import OpenAiClient, OpenAiStepGenerator
 from src.app.infrastructure.persistence.sqlalchemy.advisory_lock import PostgresAdvisoryLock
 from src.app.infrastructure.persistence.sqlalchemy.repositories.api_token_repository import (
     SqlAlchemyApiTokenRepository,
@@ -161,6 +168,18 @@ from src.app.infrastructure.persistence.sqlalchemy.unit_of_work import SqlAlchem
 from src.app.infrastructure.security.jwt_provider import JwtTokenService
 from src.app.infrastructure.security.password_hasher import BcryptPasswordHasher
 from src.app.infrastructure.validation.shellcheck_adapter import ShellcheckAdapter
+
+
+def _openai_client(settings: Settings) -> OpenAiClient | None:
+    generation = settings.generation
+    if generation.provider != "openai" or generation.api_key is None:
+        return None
+    return OpenAiClient(
+        api_key=generation.api_key.get_secret_value(),
+        base_url=generation.base_url,
+        model=generation.model,
+        timeout_seconds=generation.timeout_seconds,
+    )
 
 
 class AppProvider(Provider):
@@ -212,17 +231,21 @@ class AppProvider(Provider):
 
     @provide
     def step_generator(self, settings: Settings) -> StepGenerator:
-        generation = settings.generation
-        if generation.provider == "openai" and generation.api_key is not None:
-            return OpenAiStepGenerator(
-                api_key=generation.api_key.get_secret_value(),
-                base_url=generation.base_url,
-                model=generation.model,
-                timeout_seconds=generation.timeout_seconds,
-            )
-        if generation.provider == "fake":
+        client = _openai_client(settings)
+        if client is not None:
+            return OpenAiStepGenerator(client)
+        if settings.generation.provider == "fake":
             return FakeStepGenerator()
         return DisabledStepGenerator()
+
+    @provide
+    def script_explainer(self, settings: Settings) -> ScriptExplainer:
+        client = _openai_client(settings)
+        if client is not None:
+            return OpenAiScriptExplainer(client)
+        if settings.generation.provider == "fake":
+            return FakeScriptExplainer()
+        return DisabledScriptExplainer()
 
     @provide
     def cache(self, client: Redis) -> Cache:
@@ -328,6 +351,16 @@ class RequestProvider(Provider):
         self, generator: StepGenerator, quota: GenerationQuota, validate: ValidateSteps
     ) -> GenerateSteps:
         return GenerateSteps(generator, quota, validate)
+
+    @provide
+    def explain_version(
+        self,
+        version: GetVersion,
+        explainer: ScriptExplainer,
+        quota: GenerationQuota,
+        cache: Cache,
+    ) -> ExplainVersion:
+        return ExplainVersion(version, explainer, quota, cache)
 
     @provide
     def generation_status(

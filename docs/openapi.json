@@ -526,6 +526,53 @@
         "title": "ErrorResponse",
         "type": "object"
       },
+      "ExplanationResponse": {
+        "description": "Written by a model and advisory: the steps stay the truth. `steps` holds at most one entry\nper step, ordered by index; a step may have none. `remaining` is null when the answer came\nfrom the cache and cost nothing.",
+        "properties": {
+          "cached": {
+            "title": "Cached",
+            "type": "boolean"
+          },
+          "cautions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Cautions",
+            "type": "array"
+          },
+          "remaining": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remaining"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/StepExplanationResponse"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "summary",
+          "steps",
+          "cautions",
+          "cached",
+          "remaining"
+        ],
+        "title": "ExplanationResponse",
+        "type": "object"
+      },
       "FieldErrorResponse": {
         "properties": {
           "code": {
@@ -1828,6 +1875,24 @@
           }
         },
         "title": "StepContext",
+        "type": "object"
+      },
+      "StepExplanationResponse": {
+        "properties": {
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "index",
+          "text"
+        ],
+        "title": "StepExplanationResponse",
         "type": "object"
       },
       "StepPayload": {
@@ -5696,6 +5761,115 @@
           }
         ],
         "summary": "One version, addressed by its own id",
+        "tags": [
+          "playbooks"
+        ]
+      }
+    },
+    "/api/v1/versions/{version_id}/explain": {
+      "post": {
+        "description": "Owner-only and advisory; nothing is stored in the database. Cached per version for 30 days,\nso a repeat costs nothing. Shares the daily allowance with generation: 429 when it is spent,\n503 `generation_disabled` / `generation_unavailable`, 422 `explanation_refused`.",
+        "operationId": "explain_version_api_v1_versions__version_id__explain_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExplanationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired access token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such resource."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Rate limited; retry after the Retry-After header."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "A dependency the throttle needs is unavailable."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "What this version will do, in words",
         "tags": [
           "playbooks"
         ]

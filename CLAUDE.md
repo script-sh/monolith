@@ -209,5 +209,10 @@ version - produce, check with the whole gate, repair, at most three attempts. Th
 tests, `openai` for any OpenAI-compatible endpoint. The daily quota **fails closed** - the only
 throttle that does, because the endpoint costs money per call.
 
+Explaining a version (`docs/EXPLAIN_SPEC.md`): `POST /versions/{id}/explain`, owner-only and
+advisory, through the `ScriptExplainer` port with the same three providers. Never stored in the
+database; cached per version **and provider** for 30 days, so a repeat costs nothing and a new model
+never serves the old one's text. It spends the generation allowance only on a cache miss.
+
 **Not built:** the advisory AI analysis (`DESIGN.md` §7). The MVP build-out follows `DESIGN.md`
 §5–§8.
