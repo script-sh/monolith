@@ -312,3 +312,15 @@ class ExplanationResponse(BaseModel):
     cautions: list[str]
     cached: bool
     remaining: int | None
+
+
+class TargetResponse(BaseModel):
+    """`ok: false` means this version cannot be expressed as this target; `findings` say which
+    step and why, and `content` is null - no partial document is ever offered."""
+
+    target: str
+    ok: bool
+    content: str | None
+    filename: str
+    media_type: str
+    findings: list[FindingResponse]

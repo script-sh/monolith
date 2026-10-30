@@ -220,5 +220,11 @@ advisory, through the `ScriptExplainer` port with the same three providers. Neve
 database; cached per version **and provider** for 30 days, so a repeat costs nothing and a new model
 never serves the old one's text. It spends the generation allowance only on a cache miss.
 
+Compile targets (`docs/COMPILE_TARGETS_SPEC.md`): `GET /versions/{id}/targets/{bash|dockerfile|cloud-init}`
+derives the other targets on demand from the immutable version (`domain/compiler/targets.py`, pure).
+The Dockerfile is one BuildKit-heredoc `RUN` per step from the **same** fragments, re-checked by the
+whole gate; cloud-init embeds the **stored** script byte for byte. A step a target cannot express
+refuses the whole target with per-step findings - never a partial document.
+
 **Not built:** the advisory AI analysis (`DESIGN.md` §7). The MVP build-out follows `DESIGN.md`
 §5–§8.

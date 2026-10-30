@@ -3,8 +3,10 @@ from uuid import UUID
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter
 
+from src.app.application.playbooks.use_cases.compile_target import CompileTarget
 from src.app.application.playbooks.use_cases.explain_version import ExplainVersion
 from src.app.application.playbooks.use_cases.read_playbooks import GetVersion, GetVersionScript
+from src.app.domain.compiler.targets import Target
 from src.app.domain.playbooks.value_objects.identifiers import VersionId
 from src.app.domain.users.value_objects.user_id import UserId
 from src.app.presentation.api.v1.dependencies.auth import CurrentUser
@@ -19,8 +21,10 @@ from src.app.presentation.api.v1.responses import (
 from src.app.presentation.api.v1.routers.playbooks import version_response
 from src.app.presentation.api.v1.schemas.playbook_schemas import (
     ExplanationResponse,
+    FindingResponse,
     ScriptResponse,
     StepExplanationResponse,
+    TargetResponse,
     VersionResponse,
 )
 
@@ -92,4 +96,34 @@ async def explain_version(
         cautions=list(result.cautions),
         cached=result.cached,
         remaining=result.remaining,
+    )
+
+
+@router.get(
+    "/{version_id}/targets/{target}",
+    responses=REQUIRES_TOKEN | FORBIDDEN | MAY_BE_MISSING | CONFLICTS | THROTTLED,
+    summary="This version as Bash, a Dockerfile or cloud-init",
+)
+async def compile_target(
+    version_id: UUID,
+    target: Target,
+    current_user: CurrentUser,
+    compile_to: FromDishka[CompileTarget],
+) -> TargetResponse:
+    """Owner-only, derived on demand and never stored (`COMPILE_TARGETS_SPEC.md`). `bash` is the
+    stored script. `dockerfile` is rebuilt from the same step fragments and re-checked by the whole
+    gate, so it is throttled like the dry run. `cloud-init` carries the stored script byte for byte
+    and refuses a version that needs variables. A step a target cannot express makes it `ok: false`
+    with findings naming the step. 409 `version_not_compiled` as for the script."""
+    result = await compile_to.execute(UserId(current_user.id), VersionId(version_id), target)
+    return TargetResponse(
+        target=result.target.value,
+        ok=result.ok,
+        content=result.content,
+        filename=result.filename,
+        media_type=result.media_type,
+        findings=[
+            FindingResponse(field=finding.field, code=finding.code, message=finding.message)
+            for finding in result.findings
+        ],
     )
