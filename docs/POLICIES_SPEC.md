@@ -55,7 +55,11 @@ for how long, and keeps a record of who changed the rules.
   judged on canonical documents, before the gate runs.
 - The activity log is written through `ActivityLog`, a repository on the request session: an entry
   commits or rolls back with its change. Removing a member logs `member.left` when it is yourself.
-- Mutation-checked: the counter failing closed, and package removal never being banned.
+- The CORS allowlist now includes `PUT` - the first `PUT` routes of the API. It was found in the
+  browser: every test client skips the preflight. `test_cors` now reads every method from the
+  OpenAPI schema and checks it against `CORS_METHODS`.
+- Mutation-checked: the counter failing closed, package removal never being banned, and the CORS
+  allowlist covering every method.
 
 ## Out of scope
 

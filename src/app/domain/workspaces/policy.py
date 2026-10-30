@@ -13,6 +13,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Final
 
 from src.app.domain.playbooks.value_objects.analysis import Severity
+from src.app.domain.steps.value_objects.module_name import ModuleName
 from src.app.domain.workspaces.errors import InvalidPolicyError
 
 if TYPE_CHECKING:
@@ -57,6 +58,10 @@ class DenyRule:
         text = value.strip()
         if not text or len(text) > MAX_DENY_VALUE or "/" in text or any(c.isspace() for c in text):
             raise InvalidPolicyError(f"{value!r} is not a module, package or program name.")
+        # A misspelt module would ban nothing and look like a ban; packages and programs are
+        # open-ended, so only this kind can be checked.
+        if parsed is DenyKind.MODULE and text not in {module.value for module in ModuleName}:
+            raise InvalidPolicyError(f"{text!r} is not a step module.")
         return cls(parsed, text)
 
 

@@ -369,3 +369,18 @@ async def test_the_activity_log_records_changes_and_only_admins_read_it(
     assert log.json()["items"][1]["details"]["added"] == [{"kind": "module", "value": "raw_shell"}]
     assert log.json()["items"][0]["actor"] == "owner"
     assert hidden.status_code == 403
+
+
+async def test_a_misspelt_module_is_refused_rather_than_banning_nothing(
+    client: httpx.AsyncClient, mailbox: Mailbox
+) -> None:
+    owner, team = await owner_and_team(client, mailbox)
+
+    refused = await client.put(
+        f"{WORKSPACES}/{team}/policy",
+        headers=owner,
+        json={"denylist": [{"kind": "module", "value": "rawshell"}], "analysis_gate": "off"},
+    )
+
+    assert refused.status_code == 422
+    assert refused.json()["error"]["code"] == "invalid_policy"
