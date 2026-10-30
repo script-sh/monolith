@@ -34,6 +34,7 @@ from src.app.application.jobs.purge_accounts import PurgeAccounts
 from src.app.application.playbooks.services.gate import PublishGate
 from src.app.application.playbooks.services.insights import PlaybookInsights
 from src.app.application.playbooks.services.pull_throttle import PullThrottle
+from src.app.application.playbooks.services.validate_throttle import ValidateThrottle
 from src.app.application.playbooks.use_cases.create_playbook import CreatePlaybook
 from src.app.application.playbooks.use_cases.edit_playbook import (
     DeletePlaybook,
@@ -52,6 +53,7 @@ from src.app.application.playbooks.use_cases.read_playbooks import (
     ListTags,
     ListVersions,
 )
+from src.app.application.playbooks.use_cases.validate_steps import ValidateSteps
 from src.app.application.users.services.access_revoker import AccessRevoker
 from src.app.application.users.services.account_mailer import AccountMailer
 from src.app.application.users.services.auth_throttle import AuthThrottle
@@ -261,6 +263,18 @@ class RequestProvider(Provider):
             limit=settings.throttle.pull_per_ip,
             window_seconds=settings.throttle.pull_window_seconds,
         )
+
+    @provide
+    def validate_throttle(self, limiter: RateLimiter, settings: Settings) -> ValidateThrottle:
+        return ValidateThrottle(
+            limiter,
+            limit=settings.throttle.validate_per_user,
+            window_seconds=settings.throttle.validate_window_seconds,
+        )
+
+    @provide
+    def validate_steps(self, gate: PublishGate, throttle: ValidateThrottle) -> ValidateSteps:
+        return ValidateSteps(gate, throttle)
 
     @provide
     def pull_script(

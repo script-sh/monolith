@@ -75,8 +75,8 @@ needs its own per-OS design), group creation, firewall rules, `git` checkouts.
 - **bashlex rejects a quoted heredoc delimiter** (`<<'EOF'`) outright, at any nesting level,
   while accepting an unquoted one. So the heredoc route was closed, and — separately from this
   change — **any `raw_shell` script using `<<'EOF'` is refused by the gate today** with
-  `compiled_script_invalid`. That is a real limitation for authors and for generation; it is
-  logged here rather than fixed in this change, because the fix touches the gate's parser.
+  `compiled_script_invalid`. **Fixed by `GROUNDWORK_SPEC.md` H**, which also found the wider
+  truth: bashlex refuses *any* heredoc inside a subshell, and every step is compiled into one.
 - **bashlex cannot parse a `case` pattern or a `[[ == ]]` glob**, so membership checks are
   pipelines - and **a pipeline must not end in an early-exiting matcher.** The first version
   ended `rc-update show | awk | grep -q`. Under `pipefail`, `grep -q` exits on its first match,

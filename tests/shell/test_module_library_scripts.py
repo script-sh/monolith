@@ -304,3 +304,21 @@ def test_a_persisted_sysctl_already_in_effect_is_written_once_and_not_reapplied(
     )
 
     assert target.sh("cat /etc/sysctl.d/60-script-sh-kernel.ostype.conf") == "kernel.ostype = Linux"
+
+
+def test_a_heredoc_in_a_script_writes_its_body_verbatim(box: Callable[[str], Box]) -> None:
+    """Heredocs pass the gate since `GROUNDWORK_SPEC.md` H. The subshell wrapper must not have
+    broken them: a terminator that is not at column zero never ends the heredoc."""
+    target = box(DEBIAN)
+
+    run_twice(
+        target,
+        compile_steps(
+            step(
+                module="raw_shell",
+                script="cat > /etc/app.conf <<'EOF'\nhome=$HOME\n  kept indent\nEOF\n",
+            )
+        ),
+    )
+
+    assert target.sh("cat /etc/app.conf") == "home=$HOME\n  kept indent"

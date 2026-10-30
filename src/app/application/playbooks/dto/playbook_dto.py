@@ -45,6 +45,7 @@ class VersionDTO:
     created_at: datetime
     pullable: bool
     pulls: PullsDTO
+    required_variables: tuple[str, ...]
     steps: tuple[StepDTO, ...]
 
 

@@ -110,6 +110,9 @@ class VersionResponse(BaseModel):
     created_at: datetime
     pullable: bool
     pulls: PullsResponse
+    # Variables the target must provide or the run stops under `set -u`. Exact for ${NAME}
+    # placeholders in env values; a best effort for what a raw_shell script reads.
+    required_variables: list[str]
     steps: list[StepResponse]
 
 
@@ -208,3 +211,27 @@ class TagCountResponse(BaseModel):
 
 class TagListResponse(BaseModel):
     items: list[TagCountResponse]
+
+
+class ValidateRequest(BaseModel):
+    """The create shape without a title: a dry run checks steps, and a title checks nothing."""
+
+    os_target: str
+    context: StepContext | None = None
+    steps: Annotated[list[StepRequest], Field(min_length=1, max_length=MAX_STEPS_PER_VERSION)]
+
+
+class FindingResponse(BaseModel):
+    field: str
+    code: str
+    message: str
+
+
+class ValidateResponse(BaseModel):
+    """`ok: false` is an answer, not an error: the findings are what a publish would refuse with.
+    `script` is the text the gate checked; its header carries the nil id and version 0."""
+
+    ok: bool
+    findings: list[FindingResponse]
+    script: str | None
+    required_variables: list[str]
