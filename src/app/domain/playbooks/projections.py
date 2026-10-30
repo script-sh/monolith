@@ -38,3 +38,18 @@ class PlaybookListing:
     current_version: VersionListing
     created_at: datetime
     updated_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class PullStats:
+    """How often /pull served a version, and when it last did. Counts only: no address and no
+    user agent is kept, so this is not an audit log and must not grow into one quietly."""
+
+    count: int
+    last_pulled_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class TagCount:
+    tag: str
+    count: int

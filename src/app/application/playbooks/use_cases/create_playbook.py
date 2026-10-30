@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from src.app.application.playbooks.dto.playbook_dto import PlaybookInsightDTO, PullsDTO
 from src.app.application.playbooks.mappers.playbook_dto_mapper import playbook_detail
 from src.app.application.playbooks.services.step_assembly import assemble_steps, parse_os_target
 from src.app.domain.playbooks.entities.playbook import Playbook
@@ -88,6 +89,12 @@ class CreatePlaybook:
         # learn what this transaction just wrote.
         # True by construction: the gate wrote the compiled row in this transaction, and a
         # publish that did not would have raised instead of reaching here.
+        # Untagged and never pulled for the same reason: nobody has been handed its id yet.
         return playbook_detail(
-            playbook, version, {step.hash_id: step.document for step in canonical}, pullable=True
+            playbook,
+            version,
+            {step.hash_id: step.document for step in canonical},
+            pullable=True,
+            insight=PlaybookInsightDTO.fresh(),
+            current_pulls=PullsDTO.never(),
         )

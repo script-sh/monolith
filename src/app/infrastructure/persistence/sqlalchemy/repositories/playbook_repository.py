@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, exists, func, select, update
 
 from src.app.domain.playbooks.projections import PlaybookListing, VersionListing
 from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRepository
@@ -16,6 +16,7 @@ from src.app.infrastructure.persistence.sqlalchemy.mappers.playbook_mapper impor
 from src.app.infrastructure.persistence.sqlalchemy.models.compiled_script_model import (
     CompiledScriptModel,
 )
+from src.app.infrastructure.persistence.sqlalchemy.models.insight_models import PlaybookTagModel
 from src.app.infrastructure.persistence.sqlalchemy.models.playbook_model import (
     PlaybookModel,
     PlaybookVersionModel,
@@ -26,12 +27,35 @@ if TYPE_CHECKING:
     from datetime import datetime
 
     from sqlalchemy.ext.asyncio import AsyncSession
+    from sqlalchemy.sql.elements import ColumnElement
 
     from src.app.domain.playbooks.entities.playbook import Playbook
     from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
+    from src.app.domain.playbooks.repositories.playbook_repository import PlaybookFilter
     from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
     from src.app.domain.playbooks.value_objects.playbook_title import PlaybookTitle
     from src.app.domain.users.value_objects.user_id import UserId
+
+
+def _escape_like(literal: str) -> str:
+    return literal.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _owned_matching(user_id: UserId, matching: PlaybookFilter) -> list[ColumnElement[bool]]:
+    """Shared by the page and its total, so the two cannot disagree about what matched."""
+    scope = [PlaybookModel.user_id == user_id.value, PlaybookModel.deleted_at.is_(None)]
+    if matching.title_contains is not None:
+        scope.append(
+            PlaybookModel.title.ilike(f"%{_escape_like(matching.title_contains)}%", escape="\\")
+        )
+    if matching.tag is not None:
+        scope.append(
+            exists().where(
+                PlaybookTagModel.playbook_id == PlaybookModel.id,
+                PlaybookTagModel.tag == matching.tag,
+            )
+        )
+    return scope
 
 
 class SqlAlchemyPlaybookRepository(PlaybookRepository):
@@ -80,10 +104,11 @@ class SqlAlchemyPlaybookRepository(PlaybookRepository):
         return playbook_to_domain(model) if model else None
 
     async def list_for_owner(
-        self, user_id: UserId, limit: int, offset: int
+        self, user_id: UserId, limit: int, offset: int, matching: PlaybookFilter
     ) -> tuple[list[PlaybookListing], int]:
         """One query for the page, joining the current version and counting its steps in a
         grouped subquery - never a query per row."""
+        scope = _owned_matching(user_id, matching)
         step_counts = (
             select(
                 PlaybookVersionStepModel.version_id.label("version_id"),
@@ -108,21 +133,13 @@ class SqlAlchemyPlaybookRepository(PlaybookRepository):
                 CompiledScriptModel,
                 CompiledScriptModel.version_id == PlaybookVersionModel.id,
             )
-            .where(
-                PlaybookModel.user_id == user_id.value,
-                PlaybookModel.deleted_at.is_(None),
-            )
+            .where(*scope)
             .order_by(PlaybookModel.updated_at.desc(), PlaybookModel.id.desc())
             .limit(limit)
             .offset(offset)
         )
         total = await self._session.scalar(
-            select(func.count())
-            .select_from(PlaybookModel)
-            .where(
-                PlaybookModel.user_id == user_id.value,
-                PlaybookModel.deleted_at.is_(None),
-            )
+            select(func.count()).select_from(PlaybookModel).where(*scope)
         )
         listings = [
             PlaybookListing(

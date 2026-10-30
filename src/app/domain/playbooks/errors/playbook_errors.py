@@ -95,3 +95,26 @@ class IpRuleNotFoundError(NotFoundError):
 
     def __init__(self) -> None:
         super().__init__("No such rule on this playbook.")
+
+
+class VersionNotCompiledError(ConflictError):
+    """A version minted before the gate existed has no stored script, so there is nothing to
+    show - the same reason `/pull` answers 409 for it."""
+
+    code = "version_not_compiled"
+
+    def __init__(self) -> None:
+        super().__init__("This version predates the safety checks; republish it to compile it.")
+
+
+class InvalidTagError(ValidationError):
+    code = "invalid_tag"
+    field = "tags"
+
+
+class TooManyTagsError(ValidationError):
+    code = "too_many_tags"
+    field = "tags"
+
+    def __init__(self, limit: int) -> None:
+        super().__init__(f"A playbook may have at most {limit} tags.")

@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from src.app.application.common.policies.access_policy import assert_can_access
+from src.app.application.playbooks.dto.playbook_dto import PullsDTO
 from src.app.application.playbooks.mappers.playbook_dto_mapper import version_to_dto
 from src.app.application.playbooks.services.step_assembly import assemble_steps, parse_os_target
 from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
@@ -99,6 +100,10 @@ class MintVersion:
         await self._playbooks.update(playbook)
         await self._unit_of_work.commit()
 
+        # Never pulled by construction: its id was generated in this transaction.
         return version_to_dto(
-            candidate, {step.hash_id: step.document for step in canonical}, pullable=True
+            candidate,
+            {step.hash_id: step.document for step in canonical},
+            pullable=True,
+            pulls=PullsDTO.never(),
         )

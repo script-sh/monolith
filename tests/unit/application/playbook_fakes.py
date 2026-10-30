@@ -7,8 +7,11 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from src.app.application.common.ports.unit_of_work import UnitOfWork
+from src.app.application.playbooks.services.insights import PlaybookInsights
 from src.app.domain.playbooks.projections import PlaybookListing, VersionListing
 from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRepository
+from src.app.domain.playbooks.repositories.pull_stats_repository import PullStatsRepository
+from src.app.domain.playbooks.repositories.tag_repository import TagRepository
 from src.app.domain.playbooks.repositories.version_repository import VersionRepository
 from src.app.domain.steps.repositories.step_repository import StepRepository
 
@@ -18,6 +21,8 @@ if TYPE_CHECKING:
 
     from src.app.domain.playbooks.entities.playbook import Playbook
     from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
+    from src.app.domain.playbooks.projections import PullStats, TagCount
+    from src.app.domain.playbooks.repositories.playbook_repository import PlaybookFilter
     from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
     from src.app.domain.playbooks.value_objects.os_target import Visibility
     from src.app.domain.playbooks.value_objects.playbook_title import PlaybookTitle
@@ -76,7 +81,7 @@ class FakePlaybookRepository(PlaybookRepository):
         return self._active(playbook_id)
 
     async def list_for_owner(
-        self, user_id: UserId, limit: int, offset: int
+        self, user_id: UserId, limit: int, offset: int, matching: PlaybookFilter
     ) -> tuple[list[PlaybookListing], int]:
         owned = [row for row in self.rows.values() if row.user_id == user_id and row.is_active]
         return [
@@ -197,3 +202,31 @@ class FakeVersionRepository(VersionRepository):
             )
             for version in versions[offset : offset + limit]
         ], len(versions)
+
+
+class FakeTagRepository(TagRepository):
+    def __init__(self) -> None:
+        self.tags: dict[PlaybookId, tuple[str, ...]] = {}
+
+    async def for_playbooks(self, ids: Sequence[PlaybookId]) -> dict[PlaybookId, tuple[str, ...]]:
+        return {
+            playbook_id: self.tags[playbook_id] for playbook_id in ids if playbook_id in self.tags
+        }
+
+    async def replace(self, playbook_id: PlaybookId, tags: Sequence[str]) -> None:
+        self.tags[playbook_id] = tuple(tags)
+
+    async def counts_for_owner(self, user_id: UserId) -> list[TagCount]:
+        return []
+
+
+class FakePullStatsRepository(PullStatsRepository):
+    async def for_versions(self, ids: Sequence[VersionId]) -> dict[VersionId, PullStats]:
+        return {}
+
+    async def for_playbooks(self, ids: Sequence[PlaybookId]) -> dict[PlaybookId, PullStats]:
+        return {}
+
+
+def no_insights(tags: FakeTagRepository | None = None) -> PlaybookInsights:
+    return PlaybookInsights(tags or FakeTagRepository(), FakePullStatsRepository())

@@ -17,10 +17,12 @@ from pydantic import BaseModel, Field
 
 from src.app.domain.playbooks.entities.playbook_version import MAX_STEPS_PER_VERSION
 from src.app.domain.playbooks.value_objects.playbook_title import MAX_TITLE_LENGTH
+from src.app.domain.playbooks.value_objects.tag import MAX_TAG_LENGTH
 from src.app.domain.steps.payloads.context import StepContext
 from src.app.domain.steps.payloads.modules import StepPayload
 
 MAX_PAGE_SIZE = 100
+MAX_SEARCH_LENGTH = 100
 
 
 class StepRequest(BaseModel):
@@ -71,6 +73,21 @@ class DeletePlaybookRequest(BaseModel):
     confirm_title: Annotated[str, Field(min_length=1, max_length=MAX_TITLE_LENGTH)]
 
 
+class PlaybookTagsRequest(BaseModel):
+    """The whole set, replacing what is there; `[]` clears it. Normalised and limited in the
+    domain, which counts distinct tags - so the bound here only caps the work, not the rule."""
+
+    tags: Annotated[list[Annotated[str, Field(max_length=64)]], Field(max_length=100)]
+
+
+class PullsResponse(BaseModel):
+    """GETs that /pull answered with the script or with 304 - a 304 is a run from a cached
+    copy. HEAD requests and refusals are not counted, and no address is kept."""
+
+    count: int
+    last_pulled_at: datetime | None
+
+
 class StepResponse(BaseModel):
     index: int
     # A step's own identity, which is not a lookup capability: no endpoint resolves a hash
@@ -92,6 +109,7 @@ class VersionResponse(BaseModel):
     revoked_at: datetime | None
     created_at: datetime
     pullable: bool
+    pulls: PullsResponse
     steps: list[StepResponse]
 
 
@@ -106,6 +124,7 @@ class VersionSummaryResponse(BaseModel):
     # republishes to make it servable, and this is how they learn that rather than from a
     # stranger's curl answering 409.
     pullable: bool
+    pulls: PullsResponse
 
 
 class PlaybookSummaryResponse(BaseModel):
@@ -116,6 +135,9 @@ class PlaybookSummaryResponse(BaseModel):
     # Whether /pull/<playbook_id> resolves. Off until the owner asks, because a playbook id is
     # time-ordered and a pinned link is the one meant to be shared.
     latest_link_enabled: bool
+    tags: list[str]
+    # Summed over every version, revoked ones included.
+    pulls: PullsResponse
     current_version: VersionSummaryResponse
     created_at: datetime
     updated_at: datetime
@@ -127,6 +149,8 @@ class PlaybookResponse(BaseModel):
     default_os_target: str
     visibility: str
     latest_link_enabled: bool
+    tags: list[str]
+    pulls: PullsResponse
     default_context: dict[str, Any]
     current_version: VersionResponse
     created_at: datetime
@@ -164,3 +188,23 @@ class IpRuleResponse(BaseModel):
 
 class IpRuleListResponse(BaseModel):
     items: list[IpRuleResponse]
+
+
+class ScriptResponse(BaseModel):
+    """The bytes /pull serves for this version, exactly. `content_hash` is its ETag there."""
+
+    script: str
+    content_hash: str
+    byte_size: int
+    compiler_version: int
+    gate_version: str
+    created_at: datetime
+
+
+class TagCountResponse(BaseModel):
+    tag: Annotated[str, Field(max_length=MAX_TAG_LENGTH)]
+    count: int
+
+
+class TagListResponse(BaseModel):
+    items: list[TagCountResponse]

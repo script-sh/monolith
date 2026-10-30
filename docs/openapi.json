@@ -584,6 +584,16 @@
             "title": "Latest Link Enabled",
             "type": "boolean"
           },
+          "pulls": {
+            "$ref": "#/components/schemas/PullsResponse"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
           "title": {
             "title": "Title",
             "type": "string"
@@ -604,6 +614,8 @@
           "default_os_target",
           "visibility",
           "latest_link_enabled",
+          "tags",
+          "pulls",
           "default_context",
           "current_version",
           "created_at",
@@ -635,6 +647,16 @@
             "title": "Latest Link Enabled",
             "type": "boolean"
           },
+          "pulls": {
+            "$ref": "#/components/schemas/PullsResponse"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
           "title": {
             "title": "Title",
             "type": "string"
@@ -655,11 +677,32 @@
           "default_os_target",
           "visibility",
           "latest_link_enabled",
+          "tags",
+          "pulls",
           "current_version",
           "created_at",
           "updated_at"
         ],
         "title": "PlaybookSummaryResponse",
+        "type": "object"
+      },
+      "PlaybookTagsRequest": {
+        "description": "The whole set, replacing what is there; `[]` clears it. Normalised and limited in the\ndomain, which counts distinct tags - so the bound here only caps the work, not the rule.",
+        "properties": {
+          "tags": {
+            "items": {
+              "maxLength": 64,
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Tags",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tags"
+        ],
+        "title": "PlaybookTagsRequest",
         "type": "object"
       },
       "PublicProfileResponse": {
@@ -680,6 +723,33 @@
           "joined_at"
         ],
         "title": "PublicProfileResponse",
+        "type": "object"
+      },
+      "PullsResponse": {
+        "description": "GETs that /pull answered with the script or with 304 - a 304 is a run from a cached\ncopy. HEAD requests and refusals are not counted, and no address is kept.",
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "last_pulled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Pulled At"
+          }
+        },
+        "required": [
+          "count",
+          "last_pulled_at"
+        ],
+        "title": "PullsResponse",
         "type": "object"
       },
       "RawShellPayload": {
@@ -765,6 +835,46 @@
           "title"
         ],
         "title": "RenamePlaybookRequest",
+        "type": "object"
+      },
+      "ScriptResponse": {
+        "description": "The bytes /pull serves for this version, exactly. `content_hash` is its ETag there.",
+        "properties": {
+          "byte_size": {
+            "title": "Byte Size",
+            "type": "integer"
+          },
+          "compiler_version": {
+            "title": "Compiler Version",
+            "type": "integer"
+          },
+          "content_hash": {
+            "title": "Content Hash",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "gate_version": {
+            "title": "Gate Version",
+            "type": "string"
+          },
+          "script": {
+            "title": "Script",
+            "type": "string"
+          }
+        },
+        "required": [
+          "script",
+          "content_hash",
+          "byte_size",
+          "compiler_version",
+          "gate_version",
+          "created_at"
+        ],
+        "title": "ScriptResponse",
         "type": "object"
       },
       "SessionResponse": {
@@ -992,6 +1102,41 @@
         "title": "StepResponse",
         "type": "object"
       },
+      "TagCountResponse": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "tag": {
+            "maxLength": 32,
+            "title": "Tag",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tag",
+          "count"
+        ],
+        "title": "TagCountResponse",
+        "type": "object"
+      },
+      "TagListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TagCountResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "TagListResponse",
+        "type": "object"
+      },
       "TokenSubmission": {
         "description": "A one-time link's token, submitted by the page it lands on.",
         "properties": {
@@ -1118,6 +1263,9 @@
             "title": "Pullable",
             "type": "boolean"
           },
+          "pulls": {
+            "$ref": "#/components/schemas/PullsResponse"
+          },
           "revoked_at": {
             "anyOf": [
               {
@@ -1151,6 +1299,7 @@
           "revoked_at",
           "created_at",
           "pullable",
+          "pulls",
           "steps"
         ],
         "title": "VersionResponse",
@@ -1175,6 +1324,9 @@
           "pullable": {
             "title": "Pullable",
             "type": "boolean"
+          },
+          "pulls": {
+            "$ref": "#/components/schemas/PullsResponse"
           },
           "revoked_at": {
             "anyOf": [
@@ -1204,7 +1356,8 @@
           "step_count",
           "revoked_at",
           "created_at",
-          "pullable"
+          "pullable",
+          "pulls"
         ],
         "title": "VersionSummaryResponse",
         "type": "object"
@@ -2412,7 +2565,7 @@
     },
     "/api/v1/playbooks": {
       "get": {
-        "description": "Without steps: a page of them would carry up to 256 payloads per row.",
+        "description": "Without steps: a page of them would carry up to 256 payloads per row.\n\n`q` matches a case-insensitive substring of the title, literally - `%` and `_` are not\nwildcards. `tag` matches one tag exactly. Both together must both hold, and `total` counts\nwhat matched.",
         "operationId": "list_playbooks_api_v1_playbooks_get",
         "parameters": [
           {
@@ -2436,6 +2589,42 @@
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tag",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 32,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tag"
             }
           }
         ],
@@ -3230,6 +3419,105 @@
         ]
       }
     },
+    "/api/v1/playbooks/{playbook_id}/tags": {
+      "put": {
+        "description": "The whole set; `[]` clears it. Each tag is trimmed and lowercased, duplicates collapse,\nand at most ten remain. Tagging does not change `updated_at`, so it never reorders the list.",
+        "operationId": "set_playbook_tags_api_v1_playbooks__playbook_id__tags_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "playbook_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Playbook Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaybookTagsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaybookSummaryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired access token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such resource."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Replace a playbook's tags",
+        "tags": [
+          "playbooks"
+        ]
+      }
+    },
     "/api/v1/playbooks/{playbook_id}/versions": {
       "get": {
         "operationId": "list_versions_api_v1_playbooks__playbook_id__versions_get",
@@ -3453,6 +3741,63 @@
           }
         ],
         "summary": "Mint a new version",
+        "tags": [
+          "playbooks"
+        ]
+      }
+    },
+    "/api/v1/tags": {
+      "get": {
+        "description": "Alphabetical, counting playbooks that are not deleted. For filter chips: pass one back as\n`GET /playbooks?tag=`.",
+        "operationId": "list_tags_api_v1_tags_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TagListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired access token."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "The caller's tags, with how many use each",
         "tags": [
           "playbooks"
         ]
@@ -3721,6 +4066,105 @@
           }
         ],
         "summary": "One version, addressed by its own id",
+        "tags": [
+          "playbooks"
+        ]
+      }
+    },
+    "/api/v1/versions/{version_id}/script": {
+      "get": {
+        "description": "Owner-only, and JSON - this is for reading the script, not for running it, so it is not\na second pull endpoint. 409 `version_not_compiled` for a version minted before the gate,\nwhich has no script to show. A revoked version's script stays readable.",
+        "operationId": "read_version_script_api_v1_versions__version_id__script_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScriptResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired access token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such resource."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "A field is already taken."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "The compiled script /pull serves for this version",
         "tags": [
           "playbooks"
         ]
