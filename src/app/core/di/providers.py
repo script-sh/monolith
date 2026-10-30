@@ -61,6 +61,7 @@ from src.app.application.playbooks.use_cases.read_playbooks import (
     ListTags,
     ListVersions,
 )
+from src.app.application.playbooks.use_cases.run_history import ListRuns, RecordRun
 from src.app.application.playbooks.use_cases.validate_steps import ValidateSteps
 from src.app.application.users.services.access_revoker import AccessRevoker
 from src.app.application.users.services.account_mailer import AccountMailer
@@ -105,6 +106,7 @@ from src.app.domain.playbooks.repositories.ip_rule_repository import IpRuleRepos
 from src.app.domain.playbooks.repositories.overview_repository import OverviewRepository
 from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRepository
 from src.app.domain.playbooks.repositories.pull_stats_repository import PullStatsRepository
+from src.app.domain.playbooks.repositories.run_repository import RunRepository
 from src.app.domain.playbooks.repositories.tag_repository import TagRepository
 from src.app.domain.playbooks.repositories.version_repository import VersionRepository
 from src.app.domain.steps.repositories.step_repository import StepRepository
@@ -144,6 +146,9 @@ from src.app.infrastructure.persistence.sqlalchemy.repositories.pull_stats_repos
 )
 from src.app.infrastructure.persistence.sqlalchemy.repositories.refresh_token_repository import (
     SqlAlchemyRefreshTokenRepository,
+)
+from src.app.infrastructure.persistence.sqlalchemy.repositories.run_repository import (
+    SqlAlchemyRunRepository,
 )
 from src.app.infrastructure.persistence.sqlalchemy.repositories.step_repository import (
     SqlAlchemyStepRepository,
@@ -371,6 +376,26 @@ class RequestProvider(Provider):
     @provide
     def ip_rules(self, session: AsyncSession) -> IpRuleRepository:
         return SqlAlchemyIpRuleRepository(session)
+
+    @provide
+    def runs(self, session: AsyncSession) -> RunRepository:
+        return SqlAlchemyRunRepository(session)
+
+    @provide
+    def record_run(
+        self,
+        versions: VersionRepository,
+        rules: IpRuleRepository,
+        tokens: ApiTokenRepository,
+        runs: RunRepository,
+        limiter: RateLimiter,
+        unit_of_work: UnitOfWork,
+    ) -> RecordRun:
+        return RecordRun(versions, rules, tokens, runs, limiter, unit_of_work)
+
+    @provide
+    def list_runs(self, playbooks: PlaybookRepository, runs: RunRepository) -> ListRuns:
+        return ListRuns(playbooks, runs)
 
     @provide
     def list_ip_rules(self, playbooks: PlaybookRepository, rules: IpRuleRepository) -> ListIpRules:

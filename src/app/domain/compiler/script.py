@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 # Bumped by hand when the emitted text changes in any way. Stored beside every compiled script, so
 # a row can always say which compiler produced it; a bump reaches new versions only, because an
 # already-stored script is never rewritten.
-COMPILER_VERSION: Final = 4
+COMPILER_VERSION: Final = 5
 
 _INDENT: Final = "  "
 
@@ -103,17 +103,46 @@ def step_fragment(
     return f"set -euo pipefail\n{body}\n"
 
 
-def _report_prologue(total: int) -> str:
-    """The run report (`RUN_REPORT_SPEC.md`). A function rather than a quoted trap body, so
-    shellcheck sees its variables assigned. It runs on every exit; only a failure prints, and it
-    names the step that was running - the one line somebody needs when a run dies mid-way."""
+def _report_prologue(version_id: VersionId, total: int) -> str:
+    """The run report (`RUN_REPORT_SPEC.md`) and, when asked for, the run history
+    (`RUN_HISTORY_SPEC.md`). Functions rather than a quoted trap body, so shellcheck sees their
+    variables assigned. The trap runs on every exit; only a failure prints, naming the step that
+    was running. With `SCRIPTSH_REPORT` set it also posts that outcome home - best effort, every
+    failure swallowed, the script's own exit status untouched. `$SECONDS` rather than arithmetic:
+    the gate's parser does not read `$(( ))`."""
+    runs = f"${{SCRIPTSH_REPORT%/}}/pull/{version_id.value}/runs"
     return "\n".join(
         [
+            "_send_report() {",
+            '  _os=$(awk -F= \'$1 == "ID" { i = $2 } $1 == "VERSION_ID" { v = $2 } '
+            "END { print i \"-\" v }' /etc/os-release | tr -cd 'a-z0-9.-')",
+            f'  _url="{runs}?status=$1&step=$2&total={total}&exit=$3&seconds=$SECONDS&os=$_os"',
+            "  if command -v curl >/dev/null 2>&1; then",
+            '    if [ -n "${SCRIPTSH_TOKEN:-}" ]; then',
+            '      curl -fsS -m 5 -o /dev/null -X POST -H "Authorization: Bearer $SCRIPTSH_TOKEN" '
+            '"$_url"',
+            "    else",
+            '      curl -fsS -m 5 -o /dev/null -X POST "$_url"',
+            "    fi",
+            "  elif command -v wget >/dev/null 2>&1; then",
+            '    if [ -n "${SCRIPTSH_TOKEN:-}" ]; then',
+            "      wget -q -T 5 -O /dev/null --post-data= "
+            '--header "Authorization: Bearer $SCRIPTSH_TOKEN" "$_url"',
+            "    else",
+            '      wget -q -T 5 -O /dev/null --post-data= "$_url"',
+            "    fi",
+            "  fi",
+            "}",
+            "",
             "_report() {",
             "  _status=$?",
             '  if [ "$_status" -ne 0 ]; then',
             "    printf 'script.sh: stopped at step %s of %s (exit %s)\\n' "
             f'"${{_step:-0}}" {total} "$_status" >&2',
+            "  fi",
+            '  if [ -n "${SCRIPTSH_REPORT:-}" ]; then',
+            '    if [ "$_status" -eq 0 ]; then _result=ok; else _result=failed; fi',
+            '    _send_report "$_result" "${_step:-0}" "$_status" >/dev/null 2>&1 || true',
             "  fi",
             "}",
             "trap _report EXIT",
@@ -155,7 +184,7 @@ def compile_version(
     # Progress goes to stderr, so stdout stays whatever the steps themselves print.
     sections = [
         "\n".join(_header(version_id, version_number, os_target)),
-        _report_prologue(total),
+        _report_prologue(version_id, total),
         *refresh,
         *blocks,
         f"printf 'script.sh: done, %s steps\\n' {total} >&2",

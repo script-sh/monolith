@@ -77,10 +77,17 @@ class Box:
             self.sh("apk add --no-cache bash", timeout=PACKAGE_TIMEOUT_SECONDS)
 
     def run(
-        self, script: str, *, timeout: int = PACKAGE_TIMEOUT_SECONDS
+        self,
+        script: str,
+        *,
+        timeout: int = PACKAGE_TIMEOUT_SECONDS,
+        env: dict[str, str] | None = None,
     ) -> subprocess.CompletedProcess[str]:
+        variables = [
+            flag for name, value in (env or {}).items() for flag in ("-e", f"{name}={value}")
+        ]
         return subprocess.run(
-            ["docker", "exec", "-i", self.container, "bash"],
+            ["docker", "exec", "-i", *variables, self.container, "bash"],
             input=script,
             capture_output=True,
             text=True,

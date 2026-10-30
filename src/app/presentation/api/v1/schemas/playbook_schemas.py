@@ -274,3 +274,24 @@ class GenerationStatusResponse(BaseModel):
     available: bool
     daily_limit: int
     used: int
+
+
+class RunResponse(BaseModel):
+    """What a script reported about its own run - a claim, shown as reported. `step` is the step
+    it stopped at, or the last one when it finished."""
+
+    id: int
+    version_id: UUID
+    version_number: int
+    status: str
+    step: int
+    total: int
+    exit_code: int
+    seconds: int
+    os: str | None
+    client_ip: str | None
+    reported_at: datetime
+
+
+class RunListResponse(BaseModel):
+    items: list[RunResponse]

@@ -468,6 +468,25 @@ from nothing. The answer:
 A call takes seconds, up to about a minute and a half in the worst case (three attempts). Not
 idempotent: the same description may give different steps, and every call is counted.
 
+### Run history `A`
+
+Specified in [`RUN_HISTORY_SPEC.md`](./RUN_HISTORY_SPEC.md). A script compiled by compiler v5 or
+later reports its own outcome when run with `SCRIPTSH_REPORT` set to the API origin:
+
+```
+curl -fsSL <link> | SCRIPTSH_REPORT=<api origin> bash
+```
+
+Off unless that variable is in the command — offer it as a switch next to the run command, off by
+default. Versions published before compiler v5 do not report; republishing makes them. For a
+private playbook the script forwards `SCRIPTSH_TOKEN` when it is exported, as the pull does.
+
+**`GET /api/v1/playbooks/{id}/runs?limit=`** (1-100, default 20) → `{items: [{id, version_id,
+version_number, status: "ok"|"failed", step, total, exit_code, seconds, os, client_ip,
+reported_at}]}`, newest first across every version. `step` is where it stopped (or the last step
+when it finished); `os` is like `debian-12`, or null. A report is a **claim** — anyone who can pull
+a version can post one — so present it as "reported", with the address.
+
 ## 4. Errors — one shape
 
 Every failure, whatever produced it, arrives in the same envelope:
