@@ -113,11 +113,15 @@ class FakeVersionAnalyzer(VersionAnalyzer):
         worst = max(
             (finding.severity for finding in findings), key=_SCORES.__getitem__, default="info"
         )
+        concerns = sum(1 for finding in findings if finding.severity != "info")
+        notes = len(findings) - concerns
         summary = (
-            f"{len(findings)} thing(s) worth a second look in {len(request.steps)} step(s)."
-            if findings
+            f"{concerns} thing(s) worth a second look in {len(request.steps)} step(s)."
+            if concerns
             else f"Nothing in {len(request.steps)} step(s) matched a known risk."
         )
+        if notes:
+            summary += f" {notes} note(s) about what keeps running afterwards."
         return AnalysisAnswer(
             verdict=worst,
             risk_score=_SCORES[worst],

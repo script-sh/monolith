@@ -78,3 +78,16 @@ async def test_the_verdict_is_the_worst_finding() -> None:
     )
 
     assert (answer.verdict, answer.risk_score) == ("critical", 95)
+
+
+async def test_notes_are_not_counted_as_concerns() -> None:
+    answer = await FakeVersionAnalyzer().analyze(
+        AnalysisRequest(
+            os_target="ubuntu",
+            context={},
+            steps=({"module": "service", "name": "nginx", "state": "started", "enabled": True},),
+        )
+    )
+
+    assert answer.verdict == "info"
+    assert answer.summary.startswith("Nothing in 1 step(s) matched a known risk. 1 note(s)")
