@@ -127,6 +127,14 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       # Links in outgoing mail; must be the URL a browser actually reaches.
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8000}
+      # docs/GENERATION_SPEC.md. Off by default; `fake` needs no key, `openai` refuses to
+      # start without one.
+      GENERATION_PROVIDER: ${GENERATION_PROVIDER:-disabled}
+      GENERATION_API_KEY: ${GENERATION_API_KEY:-}
+      GENERATION_BASE_URL: ${GENERATION_BASE_URL:-}
+      GENERATION_MODEL: ${GENERATION_MODEL:-gpt-4o-mini}
+      GENERATION_TIMEOUT_SECONDS: ${GENERATION_TIMEOUT_SECONDS:-30}
+      GENERATION_DAILY_LIMIT: ${GENERATION_DAILY_LIMIT:-30}
     secrets:
       - source: postgres_app_password
         target: POSTGRES_PASSWORD
