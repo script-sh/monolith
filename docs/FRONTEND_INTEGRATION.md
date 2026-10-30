@@ -230,8 +230,23 @@ per-step `context`:
   ] }
 ```
 
-Four modules exist: `package`, `directory`, `command`, `raw_shell`. Every payload and every
-context object **forbids unknown keys** — a stray field is a `422`, not a silent drop.
+Ten modules exist: `package`, `directory`, `command`, `raw_shell`, and the library added on
+2026-10-30 — `file`, `line_in_file`, `service`, `user`, `download`, `sysctl`. Shapes and examples
+are in `DESIGN.md` §4, the decisions behind them in [`MODULES_SPEC.md`](./MODULES_SPEC.md). Every
+payload and every context object **forbids unknown keys** — a stray field is a `422`, not a
+silent drop.
+
+What an editor has to say about the library, because the schema cannot:
+
+- **`file.content` is literal.** `${NAME}` is written as those characters; it is not a secret
+  placeholder here.
+- **`service` needs `state`, `enabled` or both.** Neither is a `422`.
+- **`user.groups` comes back sorted and deduplicated**, and is only ever added to. On Alpine,
+  `shell` and `home` apply when the account is created, not afterwards.
+- **`download` needs `https://` and a lowercase 64-hex `sha256`.** A minimal Ubuntu or Debian
+  image has neither `curl` nor `wget`; the step then fails with a message saying so — worth a
+  hint when the target is not Alpine.
+- **`sysctl` needs the `sysctl` binary** (`procps` on Debian/Ubuntu, built into Alpine).
 
 **`run_as` is storable and not compilable.** The field is in the context schema and
 `DESIGN.md` §3 documents its pattern, but the gate refuses it in either context layer with

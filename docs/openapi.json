@@ -129,6 +129,59 @@
         "title": "DirectoryPayload",
         "type": "object"
       },
+      "DownloadPayload": {
+        "additionalProperties": false,
+        "description": "`sha256` is required (M12): an unpinned fetch would make a pinned script's result depend\non somebody else's server for as long as the link lives.",
+        "properties": {
+          "mode": {
+            "default": "0644",
+            "pattern": "^[0-7]{3,4}$",
+            "title": "Mode",
+            "type": "string"
+          },
+          "module": {
+            "const": "download",
+            "title": "Module",
+            "type": "string"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "pattern": "^[a-z_][a-z0-9_-]{0,31}\\$?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          },
+          "url": {
+            "maxLength": 2048,
+            "minLength": 9,
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "module",
+          "url",
+          "path",
+          "sha256"
+        ],
+        "title": "DownloadPayload",
+        "type": "object"
+      },
       "EmailCheckResponse": {
         "properties": {
           "exists": {
@@ -224,6 +277,61 @@
         "title": "FieldErrorResponse",
         "type": "object"
       },
+      "FilePayload": {
+        "additionalProperties": false,
+        "description": "`content` is literal: `${NAME}` is written as those characters, never expanded\n(`MODULES_SPEC.md` M1). Expanding would make the written bytes differ from the stored ones\nand route secrets into files through a path nobody reviewed.",
+        "properties": {
+          "content": {
+            "default": "",
+            "maxLength": 65536,
+            "title": "Content",
+            "type": "string"
+          },
+          "mode": {
+            "default": "0644",
+            "pattern": "^[0-7]{3,4}$",
+            "title": "Mode",
+            "type": "string"
+          },
+          "module": {
+            "const": "file",
+            "title": "Module",
+            "type": "string"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "pattern": "^[a-z_][a-z0-9_-]{0,31}\\$?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "state": {
+            "default": "present",
+            "enum": [
+              "present",
+              "absent"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "module",
+          "path"
+        ],
+        "title": "FilePayload",
+        "type": "object"
+      },
       "IpRuleListResponse": {
         "properties": {
           "items": {
@@ -296,6 +404,42 @@
           "created_at"
         ],
         "title": "IpRuleResponse",
+        "type": "object"
+      },
+      "LineInFilePayload": {
+        "additionalProperties": false,
+        "properties": {
+          "line": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Line",
+            "type": "string"
+          },
+          "module": {
+            "const": "line_in_file",
+            "title": "Module",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "state": {
+            "default": "present",
+            "enum": [
+              "present",
+              "absent"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "module",
+          "path",
+          "line"
+        ],
+        "title": "LineInFilePayload",
         "type": "object"
       },
       "LoginCodeSubmission": {
@@ -877,6 +1021,52 @@
         "title": "ScriptResponse",
         "type": "object"
       },
+      "ServicePayload": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          },
+          "module": {
+            "const": "service",
+            "title": "Module",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "started",
+                  "stopped"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          }
+        },
+        "required": [
+          "module",
+          "name"
+        ],
+        "title": "ServicePayload",
+        "type": "object"
+      },
       "SessionResponse": {
         "description": "One live session. `is_current` is what lets a UI avoid offering \"sign out this\ndevice\" as if it were a remote one.",
         "properties": {
@@ -1030,8 +1220,14 @@
           "mapping": {
             "command": "#/components/schemas/CommandPayload",
             "directory": "#/components/schemas/DirectoryPayload",
+            "download": "#/components/schemas/DownloadPayload",
+            "file": "#/components/schemas/FilePayload",
+            "line_in_file": "#/components/schemas/LineInFilePayload",
             "package": "#/components/schemas/PackagePayload",
-            "raw_shell": "#/components/schemas/RawShellPayload"
+            "raw_shell": "#/components/schemas/RawShellPayload",
+            "service": "#/components/schemas/ServicePayload",
+            "sysctl": "#/components/schemas/SysctlPayload",
+            "user": "#/components/schemas/UserPayload"
           },
           "propertyName": "module"
         },
@@ -1047,6 +1243,24 @@
           },
           {
             "$ref": "#/components/schemas/RawShellPayload"
+          },
+          {
+            "$ref": "#/components/schemas/FilePayload"
+          },
+          {
+            "$ref": "#/components/schemas/LineInFilePayload"
+          },
+          {
+            "$ref": "#/components/schemas/ServicePayload"
+          },
+          {
+            "$ref": "#/components/schemas/UserPayload"
+          },
+          {
+            "$ref": "#/components/schemas/DownloadPayload"
+          },
+          {
+            "$ref": "#/components/schemas/SysctlPayload"
           }
         ]
       },
@@ -1102,6 +1316,35 @@
         "title": "StepResponse",
         "type": "object"
       },
+      "SysctlPayload": {
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "maxLength": 128,
+            "pattern": "^[a-z0-9_]+(\\.[a-z0-9_-]+)+$",
+            "title": "Key",
+            "type": "string"
+          },
+          "module": {
+            "const": "sysctl",
+            "title": "Module",
+            "type": "string"
+          },
+          "value": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "module",
+          "key",
+          "value"
+        ],
+        "title": "SysctlPayload",
+        "type": "object"
+      },
       "TagCountResponse": {
         "properties": {
           "count": {
@@ -1151,6 +1394,79 @@
           "token"
         ],
         "title": "TokenSubmission",
+        "type": "object"
+      },
+      "UserPayload": {
+        "additionalProperties": false,
+        "properties": {
+          "groups": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 32,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Groups"
+          },
+          "home": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Home"
+          },
+          "module": {
+            "const": "user",
+            "title": "Module",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 32,
+            "pattern": "^[a-z_][a-z0-9_-]{0,31}\\$?$",
+            "title": "Name",
+            "type": "string"
+          },
+          "shell": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shell"
+          },
+          "state": {
+            "default": "present",
+            "enum": [
+              "present",
+              "absent"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "system": {
+            "default": false,
+            "title": "System",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "module",
+          "name"
+        ],
+        "title": "UserPayload",
         "type": "object"
       },
       "UserResponse": {

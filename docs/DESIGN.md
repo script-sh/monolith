@@ -351,6 +351,20 @@ Structured Outputs on generation *and* Pydantic on ingest). `payload` is the
 { "module": "command", "argv": ["systemctl", "restart", "nginx"] }
 // raw_shell  (must pass shellcheck; runs in an isolating subshell)
 { "module": "raw_shell", "script": "for f in /var/log/*.log; do gzip \"$f\"; done" }
+// --- the module library (MODULES_SPEC.md) ---
+// file  (content is literal: ${NAME} is NOT expanded; written atomically, mode/owner re-applied)
+{ "module": "file", "path": "/etc/app.conf", "content": "port=8080\n", "mode": "0644", "owner": "app" }
+// line_in_file  (exact whole-line match; never fuses with a last line lacking a newline)
+{ "module": "line_in_file", "path": "/etc/ssh/sshd_config", "line": "PermitRootLogin no" }
+// service  (systemd on Ubuntu/Debian, OpenRC on Alpine; state and/or enabled)
+{ "module": "service", "name": "nginx", "state": "started", "enabled": true }
+// user  (groups are a set, stored sorted; added to, never removed from)
+{ "module": "user", "name": "deploy", "shell": "/bin/bash", "groups": ["docker", "sudo"] }
+// download  (https only, sha256 required and verified before the file lands)
+{ "module": "download", "url": "https://example.com/app.tgz", "path": "/opt/app.tgz",
+  "sha256": "…64 hex…" }
+// sysctl  (persisted to /etc/sysctl.d, applied when the live value differs)
+{ "module": "sysctl", "key": "net.ipv4.ip_forward", "value": "1" }
 ```
 
 All payload schemas are `extra="forbid"`: an unknown key is a 422, never silently

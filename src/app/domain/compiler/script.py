@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Final
 
 from src.app.domain.compiler._backends import APT_UPDATE, body_of, needs_index_refresh
 from src.app.domain.compiler._context import merge, prologue_lines
-from src.app.domain.steps.payloads.modules import RawShellPayload
+from src.app.domain.steps.payloads.modules import FilePayload, RawShellPayload
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 # Bumped by hand when the emitted text changes in any way. Stored beside every compiled script, so
 # a row can always say which compiler produced it; a bump reaches new versions only, because an
 # already-stored script is never rewritten.
-COMPILER_VERSION: Final = 2
+COMPILER_VERSION: Final = 3
 
 _INDENT: Final = "  "
 
@@ -65,7 +65,9 @@ def subshell(payload: StepPayload, context: StepContext, os_target: OsTarget) ->
     """
     body = body_of(payload, os_target)
     indented = [f"{_INDENT}{line}" if line else "" for line in prologue_lines(context)]
-    if isinstance(payload, RawShellPayload):
+    # A file's content is a multi-line string literal, so indenting its continuation lines would
+    # write the indentation into the file. Its body is emitted at column zero, like a script.
+    if isinstance(payload, RawShellPayload | FilePayload):
         lines = [*indented, *body.split("\n")]
     else:
         lines = [*indented, *(f"{_INDENT}{line}" if line else "" for line in body.split("\n"))]

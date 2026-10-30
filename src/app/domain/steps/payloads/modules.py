@@ -1,4 +1,4 @@
-"""The four module payloads: the pure action, and nothing about where it runs.
+"""The module payloads: the pure action, and nothing about where it runs.
 
 No field here may be typed `float`. JSON has one number type, so a float field receiving 2
 serialises as `2.0` while an int field serialises as `2` - two hashes for one value. A
@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from src.app.domain.steps.payloads._strings import (
     absolute_path,
+    clean_text,
     reject_control_characters,
     reject_unencodable,
 )
@@ -27,6 +28,23 @@ _UNIX_NAME = re.compile(r"^[a-z_][a-z0-9_-]{0,31}\$?$")
 MAX_ARGV_ITEMS = 64
 MAX_ARGUMENT_LENGTH = 4096
 MAX_SCRIPT_LENGTH = 65536
+MAX_CONTENT_LENGTH = 65536
+MAX_LINE_LENGTH = 4096
+MAX_GROUPS = 32
+
+_SERVICE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9@._:-]{0,127}$")
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_SYSCTL_KEY = re.compile(r"^[a-z0-9_]+(\.[a-z0-9_-]+)+$")
+_URL_FORBIDDEN = re.compile(r"[\s'\"\\`<>$]")
+
+
+def _normalised_text(value: str, *, what: str) -> str:
+    """CRLF and a lone CR become LF before anything is checked, in that order - the same rule as
+    `raw_shell.script`, so one text has one spelling and therefore one hash."""
+    text = value.replace("\r\n", "\n").replace("\r", "\n")
+    reject_unencodable(text, what=what)
+    reject_control_characters(text, what=what, allowed="\n\t")
+    return text
 
 
 class _Payload(BaseModel):
@@ -129,7 +147,163 @@ class RawShellPayload(_Payload):
         return self
 
 
+class FilePayload(_Payload):
+    """`content` is literal: `${NAME}` is written as those characters, never expanded
+    (`MODULES_SPEC.md` M1). Expanding would make the written bytes differ from the stored ones
+    and route secrets into files through a path nobody reviewed."""
+
+    module: Literal["file"]
+    path: str
+    content: Annotated[str, Field(max_length=MAX_CONTENT_LENGTH)] = ""
+    state: Literal["present", "absent"] = "present"
+    mode: Annotated[str, Field(pattern=_MODE.pattern)] = "0644"
+    owner: Annotated[str | None, Field(max_length=32, pattern=_UNIX_NAME.pattern)] = None
+
+    @field_validator("path")
+    @classmethod
+    def _check_path(cls, value: str) -> str:
+        return absolute_path(value, what="A file path")
+
+    @field_validator("content")
+    @classmethod
+    def _check_content(cls, value: str) -> str:
+        return _normalised_text(value, what="File content")
+
+
+class LineInFilePayload(_Payload):
+    module: Literal["line_in_file"]
+    path: str
+    line: Annotated[str, Field(min_length=1, max_length=MAX_LINE_LENGTH)]
+    state: Literal["present", "absent"] = "present"
+
+    @field_validator("path")
+    @classmethod
+    def _check_path(cls, value: str) -> str:
+        return absolute_path(value, what="A file path")
+
+    @field_validator("line")
+    @classmethod
+    def _check_line(cls, value: str) -> str:
+        """One line: a newline would make "the line is present" mean two things at once, and
+        `grep -x` could never find it."""
+        reject_unencodable(value, what="A line")
+        return reject_control_characters(value, what="A line", allowed="\t")
+
+
+class ServicePayload(_Payload):
+    module: Literal["service"]
+    name: str
+    state: Literal["started", "stopped"] | None = None
+    enabled: bool | None = None
+
+    @field_validator("name")
+    @classmethod
+    def _check_name(cls, value: str) -> str:
+        """Alphanumeric first, so a name can never be read as an option - OpenRC's tools take
+        no `--` (`MODULES_SPEC.md` M7)."""
+        if not _SERVICE_NAME.match(value) or value.endswith("\n"):
+            raise ValueError(
+                "A service name must start with a letter or digit and use [A-Za-z0-9@._:-]."
+            )
+        return value
+
+    @model_validator(mode="after")
+    def _says_something(self) -> Self:
+        if self.state is None and self.enabled is None:
+            raise ValueError("A service step needs a state, an enabled flag, or both.")
+        return self
+
+
+class UserPayload(_Payload):
+    module: Literal["user"]
+    name: Annotated[str, Field(max_length=32, pattern=_UNIX_NAME.pattern)]
+    state: Literal["present", "absent"] = "present"
+    system: bool = False
+    shell: str | None = None
+    home: str | None = None
+    groups: Annotated[list[str] | None, Field(max_length=MAX_GROUPS)] = None
+
+    @field_validator("shell")
+    @classmethod
+    def _check_shell(cls, value: str | None) -> str | None:
+        return None if value is None else absolute_path(value, what="A login shell")
+
+    @field_validator("home")
+    @classmethod
+    def _check_home(cls, value: str | None) -> str | None:
+        return None if value is None else absolute_path(value, what="A home directory")
+
+    @field_validator("groups")
+    @classmethod
+    def _check_groups(cls, value: list[str] | None) -> list[str] | None:
+        """A set, stored sorted and deduplicated (M8). Empty becomes None, for the same reason
+        no optional field defaults to an empty container: absent and empty must hash alike."""
+        if not value:
+            return None
+        for group in value:
+            if not _UNIX_NAME.match(group) or group.endswith("\n"):
+                raise ValueError(f"{group!r} is not a valid group name.")
+        return sorted(set(value))
+
+
+class DownloadPayload(_Payload):
+    """`sha256` is required (M12): an unpinned fetch would make a pinned script's result depend
+    on somebody else's server for as long as the link lives."""
+
+    module: Literal["download"]
+    url: Annotated[str, Field(min_length=9, max_length=2048)]
+    path: str
+    sha256: Annotated[str, Field(pattern=_SHA256.pattern)]
+    mode: Annotated[str, Field(pattern=_MODE.pattern)] = "0644"
+    owner: Annotated[str | None, Field(max_length=32, pattern=_UNIX_NAME.pattern)] = None
+
+    @field_validator("url")
+    @classmethod
+    def _check_url(cls, value: str) -> str:
+        clean_text(value, what="A URL")
+        if not value.startswith("https://"):
+            raise ValueError("A download URL must use https://.")
+        if _URL_FORBIDDEN.search(value):
+            raise ValueError("A URL may not contain whitespace, quotes, backslashes, $ or <>.")
+        return value
+
+    @field_validator("path")
+    @classmethod
+    def _check_path(cls, value: str) -> str:
+        return absolute_path(value, what="A file path")
+
+
+class SysctlPayload(_Payload):
+    module: Literal["sysctl"]
+    key: Annotated[str, Field(max_length=128, pattern=_SYSCTL_KEY.pattern)]
+    value: Annotated[str, Field(min_length=1, max_length=256)]
+
+    @field_validator("key")
+    @classmethod
+    def _check_key(cls, value: str) -> str:
+        if value.endswith("\n"):
+            raise ValueError("A sysctl key may not end with a newline.")
+        return value
+
+    @field_validator("value")
+    @classmethod
+    def _check_value(cls, value: str) -> str:
+        clean_text(value, what="A sysctl value")
+        if value != value.strip():
+            raise ValueError("A sysctl value may not start or end with whitespace.")
+        return value
+
+
 type StepPayload = Annotated[
-    PackagePayload | DirectoryPayload | CommandPayload | RawShellPayload,
+    PackagePayload
+    | DirectoryPayload
+    | CommandPayload
+    | RawShellPayload
+    | FilePayload
+    | LineInFilePayload
+    | ServicePayload
+    | UserPayload
+    | DownloadPayload
+    | SysctlPayload,
     Field(discriminator="module"),
 ]
