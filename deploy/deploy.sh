@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Rolls the stack to the images named in deploy/.env.prod (docs/DEPLOY_SPEC.md).
+#
+#   deploy/deploy.sh                                  # re-apply what .env.prod names
+#   deploy/deploy.sh API_IMAGE=ghcr.io/…:sha-abc1234  # move one side, keep the other
+#
+# Run from the repository root on the server. Migrations run in the `migrator` service, which the
+# API waits for, so a failed migration stops the rollout before a new API serves traffic.
+set -euo pipefail
+
+env_file=deploy/.env.prod
+compose=(docker compose -f docker-compose.yml -f deploy/compose.prod.yml --env-file "$env_file")
+
+for assignment in "$@"; do
+  name=${assignment%%=*}
+  value=${assignment#*=}
+  case "$name" in
+    API_IMAGE | FRONTEND_IMAGE) ;;
+    *) echo "deploy.sh: only API_IMAGE and FRONTEND_IMAGE can be set, not $name" >&2; exit 2 ;;
+  esac
+  if ! [[ "$value" =~ ^[a-z0-9./_-]+:[A-Za-z0-9._-]+(@sha256:[0-9a-f]{64})?$ ]]; then
+    echo "deploy.sh: $value is not an image reference" >&2
+    exit 2
+  fi
+  sed -i "s|^$name=.*|$name=$value|" "$env_file"
+done
+
+"${compose[@]}" config --quiet
+"${compose[@]}" pull --quiet traefik api frontend migrator
+"${compose[@]}" up -d --remove-orphans traefik api frontend
+"${compose[@]}" ps

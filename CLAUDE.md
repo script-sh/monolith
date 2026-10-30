@@ -226,5 +226,10 @@ The Dockerfile is one BuildKit-heredoc `RUN` per step from the **same** fragment
 whole gate; cloud-init embeds the **stored** script byte for byte. A step a target cannot express
 refuses the whole target with per-step findings - never a partial document.
 
+Deploy (`docs/DEPLOY_SPEC.md`): `deploy/compose.prod.yml` overlays the base file with Traefik
+(the only published ports, Let's Encrypt, `app.`/`api.` hosts); images come from the `Release`
+workflow (GHCR, `sha-<7>` tags) and `deploy/deploy.sh` rolls one side at a time. Traefik must be
+≥ 3.6 - 3.5 cannot talk to Docker Engine 29.
+
 **Not built:** the advisory AI analysis (`DESIGN.md` §7). The MVP build-out follows `DESIGN.md`
 §5–§8.

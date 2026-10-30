@@ -1,0 +1,61 @@
+# Deploy — one server, two hostnames, images from CI
+
+**Written:** 2026-10-30. **Status: built and verified locally; no server yet.** **Why:** the last item
+of the next wave (`NEXT_WAVE.md`). Everything up to "point DNS at a VPS and run one script" is in
+this repository; the rest needs a server, a domain and an e-mail address that only the owner has.
+
+## D — decisions
+
+| # | Decision |
+|---|---|
+| **P1** | **One VPS, Docker Compose, Traefik as the only edge.** The production overlay `deploy/compose.prod.yml` sits on top of the base `docker-compose.yml`, so development and production share one definition of the API, the database, Redis and the hardening. Only Traefik publishes ports (80, 443); the API, Postgres and Redis are reachable from the compose network only |
+| **P2** | **`app.$DOMAIN` serves the web client, `api.$DOMAIN` the API and `/pull`.** One registrable domain, because the refresh cookie is `SameSite=Strict` (`AUTH_HARDENING.md` D14): verified — the cookie is set on `api.` (`Secure`, `HttpOnly`, `Strict`, path `/api/v1/auth`) and survives a reload of `app.` |
+| **P3** | **TLS from Let's Encrypt** over the HTTP-01 challenge, HTTP redirected to HTTPS, HSTS from the API. Certificates persist in a volume |
+| **P4** | **Images, not builds, on the server.** Each repository's `Release` workflow builds its image on every push to `main` and publishes it to GHCR as `sha-<7>` and `main`. The server pulls a named `sha-` tag, never `main`, so what runs is always a known commit and a rollback is one tag |
+| **P5** | **The web client's image is per environment.** `NEXT_PUBLIC_API_URL` is inlined into the bundle at build time, so it is a build argument from the repository variable `API_ORIGIN`, not a runtime setting |
+| **P6** | **Deploying is opt-in per repository** (`vars.DEPLOY_ENABLED == 'true'`) and goes over SSH with a dedicated key and a pinned `known_hosts`. Each repository moves only its own image: `deploy/deploy.sh API_IMAGE=…` or `FRONTEND_IMAGE=…` |
+| **P7** | **Migrations run before the new API serves.** The base file's `migrator` service runs `alembic upgrade head` and the API waits for it, so a failing migration stops the rollout with the previous API still up |
+| **P8** | **Secrets never leave the server.** They are files under `./secrets` (`make secrets`), mounted as Compose secrets as in development; `deploy/.env.prod` holds only non-secret settings. CI holds the SSH key and nothing else |
+| **P9** | **Maintenance runs from the host's cron** (`deploy/crontab.example`): the analysis sweep every 10 minutes, the account purge and the token prune nightly. One container per run, never an in-process scheduler |
+| **P10** | **Traefik ≥ 3.6.** 3.5 speaks Docker API 1.24, which Docker Engine 29 refuses; Traefik then sees no containers and answers 404 to everything. Found by the local run |
+
+## First deploy (once per server)
+
+1. A VPS with Docker Engine and the Compose plugin; ports 80 and 443 open. DNS: `app.$DOMAIN` and
+   `api.$DOMAIN` → the server.
+2. `git clone` this repository to `$DEPLOY_PATH`, then `make secrets`.
+3. `cp deploy/.env.prod.example deploy/.env.prod` and fill it: `DOMAIN`, `ACME_EMAIL`, the two image
+   tags, and the values that follow from the domain.
+4. `docker login ghcr.io` with a token that can read the two packages (or make them public).
+5. `deploy/deploy.sh`.
+6. `crontab -e` from `deploy/crontab.example`.
+7. In both repositories: variable `DEPLOY_ENABLED=true`, `DEPLOY_PATH`; secrets `DEPLOY_HOST`,
+   `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`. In the web client's repository also the
+   variables `API_ORIGIN=https://api.$DOMAIN` and the three `GCS_LOGO_*`.
+
+**Rollback:** `deploy/deploy.sh API_IMAGE=ghcr.io/…:sha-<previous>` (or `FRONTEND_IMAGE=`). A
+migration is not rolled back by this; a release that changes the schema is rolled back with
+`alembic downgrade` first.
+
+## Verified locally
+
+The whole production stack ran under a separate Compose project, with `DOMAIN=scriptsh.test` on
+ports 8080/8443 and Traefik's own certificate (Let's Encrypt cannot issue for `.test`):
+
+- `api.` `/health` 200, `app.` `/login` 200, an unknown host 404, HTTP → HTTPS, HSTS present,
+  `/pull` errors as `#` comments, CORS preflight from `app.` accepted, the API publishes no port;
+- in Chromium: sign up on `app.`, reload — still signed in; the refresh cookie as in P2; no console
+  errors; publish a playbook from a template; tick "Report runs back here";
+- that exact command run in a real `ubuntu:24.04` container through Traefik: 5 of 5 steps, and the
+  run landed in `version_runs` (`ok`, 5/5, 19 s, `ubuntu-24.04`).
+
+**Not verifiable without a server, and the first thing to check after one exists:** the client
+address. A request from the server itself reaches Traefik through Docker's userland proxy and shows
+the bridge gateway (`172.28.0.1` in the local run). External clients keep their address under
+Docker's default iptables NAT, which IP rules and every per-address limit depend on — confirm with a
+pull from outside and the address in Recent runs.
+
+## Out of scope
+
+More than one server, zero-downtime rollout (the API restarts in place), off-host database backups,
+log shipping, a status page.
