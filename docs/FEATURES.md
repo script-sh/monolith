@@ -226,6 +226,8 @@ Completes the MVP: the trust story and who-can-pull.
 - 💡 **Structured run result** — the emitted script prints a machine-readable
   per-step summary (JSON trailer); cheap now, and the seed for the run beacon →
   telemetry → self-healing chain. _Depends on: compiler, pull endpoint._
+  _**Human half done** (`RUN_REPORT_SPEC.md`, compiler v4): `[i/n]` progress per step, the step and
+  exit code on failure, `done` on success, all on stderr. The beacon is still to decide._
 
 > **MVP done here.** Phases 0–3 = a user can go prompt → version → working
 > `curl … | bash` on Ubuntu & Alpine, public or private, with AI review.

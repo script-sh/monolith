@@ -43,3 +43,19 @@ def test_a_script_broken_outside_its_heredoc_is_still_broken() -> None:
 
 def test_a_here_string_is_left_alone() -> None:
     assert bashlex_view('grep x <<< "$y"') == 'grep x <<< "$y"'
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        "printf '%s' \"cat > /x <<'EOF'\" >&2\necho next\n",
+        "_content=\"line one\ncat <<'EOF'\nstill text\n\"\necho next\n",
+        "echo '<<EOF'\necho next\n",
+        "echo hi # cat <<'EOF'\necho next\n",
+    ],
+    ids=["double-quoted", "multi-line-string", "single-quoted", "comment"],
+)
+def test_a_heredoc_operator_in_text_is_left_as_text(script: str) -> None:
+    """Bash reads all of these as text. Treating the `<<` as an operator swallowed every line
+    after it, until a delimiter that never came."""
+    assert bashlex_view(script) == script

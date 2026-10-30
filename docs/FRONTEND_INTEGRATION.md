@@ -413,6 +413,11 @@ author's `raw_shell` reads and never sets (a best effort — lowercase names, de
 `${X:-y}` and shell-provided names such as `HOME` are left out). Show them next to the run
 command; the variables have to reach **bash**, not curl: `curl -fsSL … | API_TOKEN=… bash`.
 
+**Run report.** Compiled scripts (compiler v4) print `script.sh: [i/n] <module> <subject>`
+before each step, `script.sh: stopped at step i of n (exit c)` on failure and `script.sh: done, n
+steps` on success — all on stderr. Worth one line next to the run command: the person running it
+will see these.
+
 **Heredocs pass the gate.** `cat > /etc/x <<'EOF'` in a `raw_shell` used to be refused with
 `compiled_script_invalid`; it publishes now.
 

@@ -9,7 +9,13 @@ mapping's insertion order.
 
 from typing import TYPE_CHECKING, Final
 
-from src.app.domain.compiler._backends import APT_UPDATE, body_of, needs_index_refresh
+from src.app.domain.compiler._backends import (
+    APT_UPDATE,
+    body_of,
+    label_of,
+    literal,
+    needs_index_refresh,
+)
 from src.app.domain.compiler._context import merge, prologue_lines
 from src.app.domain.steps.payloads.modules import (
     CronPayload,
@@ -30,7 +36,7 @@ if TYPE_CHECKING:
 # Bumped by hand when the emitted text changes in any way. Stored beside every compiled script, so
 # a row can always say which compiler produced it; a bump reaches new versions only, because an
 # already-stored script is never rewritten.
-COMPILER_VERSION: Final = 3
+COMPILER_VERSION: Final = 4
 
 _INDENT: Final = "  "
 
@@ -97,6 +103,31 @@ def step_fragment(
     return f"set -euo pipefail\n{body}\n"
 
 
+def _report_prologue(total: int) -> str:
+    """The run report (`RUN_REPORT_SPEC.md`). A function rather than a quoted trap body, so
+    shellcheck sees its variables assigned. It runs on every exit; only a failure prints, and it
+    names the step that was running - the one line somebody needs when a run dies mid-way."""
+    return "\n".join(
+        [
+            "_report() {",
+            "  _status=$?",
+            '  if [ "$_status" -ne 0 ]; then',
+            "    printf 'script.sh: stopped at step %s of %s (exit %s)\\n' "
+            f'"${{_step:-0}}" {total} "$_status" >&2',
+            "  fi",
+            "}",
+            "trap _report EXIT",
+        ]
+    )
+
+
+def _announce(index: int, total: int, payload: StepPayload) -> str:
+    return (
+        f"_step={index}\n"
+        f"printf 'script.sh: [%s/%s] %s\\n' {index} {total} {literal(label_of(payload))} >&2"
+    )
+
+
 def compile_version(
     *,
     version_id: VersionId,
@@ -113,15 +144,20 @@ def compile_version(
     ordered = sorted(steps, key=lambda pair: pair[0].index)
     payloads = [payload for _, payload in ordered]
 
+    total = len(ordered)
     blocks = [
-        subshell(payload, merge(version_context, step.context), os_target)
-        for step, payload in ordered
+        f"{_announce(position, total, payload)}\n"
+        f"{subshell(payload, merge(version_context, step.context), os_target)}"
+        for position, (step, payload) in enumerate(ordered, start=1)
     ]
     refresh = [APT_UPDATE] if needs_index_refresh(os_target, payloads) else []
 
+    # Progress goes to stderr, so stdout stays whatever the steps themselves print.
     sections = [
         "\n".join(_header(version_id, version_number, os_target)),
+        _report_prologue(total),
         *refresh,
         *blocks,
+        f"printf 'script.sh: done, %s steps\\n' {total} >&2",
     ]
     return "\n\n".join(sections) + "\n"

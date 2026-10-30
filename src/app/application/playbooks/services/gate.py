@@ -114,6 +114,38 @@ _HEREDOC: Final = re.compile(
 )
 
 
+def _heredocs_outside_quotes(
+    line: str, quote: str | None
+) -> tuple[list[re.Match[str]], str | None]:
+    """The heredoc operators on one line that bash would act on, and the quoting state the line
+    ends in. A `<<` inside single or double quotes is text - and a multi-line quoted string, such
+    as a `file` step's content or a step label, carries its state onto the next line."""
+    found: list[re.Match[str]] = []
+    index = 0
+    while index < len(line):
+        char = line[index]
+        if quote == "'":
+            if char == "'":
+                quote = None
+        elif quote == '"':
+            if char == "\\":
+                index += 1
+            elif char == '"':
+                quote = None
+        elif char == "\\":
+            index += 1
+        elif char in "'\"":
+            quote = char
+        elif char == "#" and (index == 0 or line[index - 1] in " \t;&|("):
+            break
+        elif char == "<" and (operator := _HEREDOC.match(line, index)) is not None:
+            found.append(operator)
+            index = operator.end()
+            continue
+        index += 1
+    return found, quote
+
+
 def bashlex_view(script: str) -> str:
     """The script as bashlex is shown it: every heredoc replaced by a redirect from `/dev/null`,
     its body and terminator removed (`GROUNDWORK_SPEC.md` H1-H3).
@@ -123,19 +155,27 @@ def bashlex_view(script: str) -> str:
     gate while shellcheck accepted it and bash ran it. To the parser a redirect is a redirect, so
     the command around it is still checked. Only this copy changes: shellcheck and storage see the
     real script, which is what keeps a misread here from ever letting unchecked text through.
+
+    Quote-aware, across lines: a `<<'EOF'` inside a quoted string is text to bash, and treating it
+    as an operator swallowed the lines after it - which the run report's step labels, quoting a
+    script's first line, did on the first try.
     """
     out: list[str] = []
     pending: list[tuple[str, bool]] = []
+    quote: str | None = None
     for line in script.split("\n"):
         if pending:
             delimiter, strip_tabs = pending[0]
             if (line.lstrip("\t") if strip_tabs else line) == delimiter:
                 pending.pop(0)
             continue
-        for match in _HEREDOC.finditer(line):
+        operators, quote = _heredocs_outside_quotes(line, quote)
+        rewritten = line
+        for match in reversed(operators):
             delimiter = match.group(2) or match.group(3) or match.group(4)
-            pending.append((delimiter, match.group(1) == "-"))
-        out.append(_HEREDOC.sub("</dev/null", line))
+            pending.insert(0, (delimiter, match.group(1) == "-"))
+            rewritten = f"{rewritten[: match.start()]}</dev/null{rewritten[match.end() :]}"
+        out.append(rewritten)
     return "\n".join(out)
 
 
