@@ -187,8 +187,13 @@ def _service(payload: ServicePayload, os_target: OsTarget) -> str:
         return "\n".join(lines)
 
     # OpenRC. `rc-update show` prints "  name | runlevels"; the first field is compared whole,
-    # because a word match would find `nginx` inside `nginx-debug`.
-    in_default = f"rc-update show default | awk '{{print $1}}' | grep -qxF {name}"
+    # because a word match would find `nginx` inside `nginx-debug`. The match happens inside awk,
+    # which reads to the end: a `| grep -q` would exit on the first hit, and under pipefail the
+    # SIGPIPE it leaves upstream makes the pipeline report "absent" for a service that is there -
+    # turning an idempotent enable into a repeat and silently skipping a disable. CI caught it.
+    in_default = (
+        f"rc-update show default | awk -v s={name} '$1 == s {{ found = 1 }} END {{ exit !found }}'"
+    )
     running = f"rc-service {name} status >/dev/null 2>&1"
     if payload.enabled is True:
         lines.append(f"if ! {in_default}; then rc-update add {name} default; fi")
@@ -232,11 +237,13 @@ def _user(payload: UserPayload, os_target: OsTarget) -> str:
         lines.append(f'if [ "$({current})" != {shell} ]; then usermod --shell {shell} {name}; fi')
 
     for group in payload.groups or []:
-        # A pipeline, because bashlex cannot parse a `case` pattern or a `[[ == ]]` glob. Under
-        # pipefail an early-exiting `grep -q` could in principle fail the pipeline through a
-        # SIGPIPE in `tr`, but `id -nG` prints one short line that `tr` writes in a single call
-        # before `grep` can have read it - and the worst outcome is a repeated, idempotent add.
-        member = f"id -nG {name} | tr ' ' '\\n' | grep -qxF {quote(group)}"
+        # Matched inside awk for the same pipefail reason as the OpenRC guard above: a pipeline
+        # ending in `grep -q` can report a group as missing when it is not. And not a `case` or a
+        # `[[ == ]]` glob, which bashlex cannot parse.
+        member = (
+            f"id -nG {name} | awk -v g={quote(group)} "
+            "'{ for (i = 1; i <= NF; i++) if ($i == g) found = 1 } END { exit !found }'"
+        )
         if uses_apt(os_target):
             add = f"usermod -aG {quote(group)} {name}"
         else:

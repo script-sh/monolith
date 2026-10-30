@@ -269,7 +269,14 @@ def test_a_service_is_enabled_and_started_once_and_the_second_run_issues_nothing
         install_stub(target, "rc-service", _RC_SERVICE_STUB)
     else:
         install_stub(target, "systemctl", _SYSTEMCTL_STUB)
-    target.sh("mkdir -p /var/lib/stub && touch /var/lib/stub/enabled.nginx-debug")
+    # `nginx-debug` catches a word match. The thousands of services listed after `nginx` are
+    # more than a pipe buffer holds, so a guard that stops reading at the first match is
+    # guaranteed to SIGPIPE its writer - and under pipefail to report the service absent. CI
+    # caught that race once with three lines; this makes it deterministic.
+    target.sh(
+        "mkdir -p /var/lib/stub && cd /var/lib/stub && touch enabled.nginx-debug"
+        " && seq 1 6000 | sed 's/^/enabled.zz-decoy-/' | xargs touch"
+    )
 
     run_twice(
         target,

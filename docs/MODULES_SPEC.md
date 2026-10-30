@@ -77,8 +77,15 @@ needs its own per-OS design), group creation, firewall rules, `git` checkouts.
   change — **any `raw_shell` script using `<<'EOF'` is refused by the gate today** with
   `compiled_script_invalid`. That is a real limitation for authors and for generation; it is
   logged here rather than fixed in this change, because the fix touches the gate's parser.
-- **bashlex cannot parse a `case` pattern or a `[[ == ]]` glob**, so group membership is a
-  `id -nG | tr | grep -qxF` pipeline.
+- **bashlex cannot parse a `case` pattern or a `[[ == ]]` glob**, so membership checks are
+  pipelines - and **a pipeline must not end in an early-exiting matcher.** The first version
+  ended `rc-update show | awk | grep -q`. Under `pipefail`, `grep -q` exits on its first match,
+  the writer upstream dies of SIGPIPE, and the pipeline reports the service *absent*: an enable
+  repeats and, worse, a disable is silently skipped. It passed locally and failed in CI. Both the
+  OpenRC guard and the group check now match inside `awk`, which reads to the end. The shell test
+  stub lists six thousand services after the match - more than a pipe buffer - so the old form
+  fails on every run rather than when timing allows. The existing `dpkg-query | grep -qx` and
+  `apk info -e | grep -q .` guards read one short line and cannot hit this.
 - **A file body is emitted at column zero.** The compiler indents every line of a step's body;
   for multi-line content inside quotes that indentation would have been written into the file.
 - **The download fixture moved to Alpine's CDN** after a general web host rate-limited the suite.
