@@ -20,8 +20,8 @@ level, so any `raw_shell` using one is refused today with `compiled_script_inval
 ## C — `GET /api/v1/modules`
 
 No credentials, `Cache-Control: public, max-age=3600`. `{items: [{name, summary, example,
-schema}]}` in a fixed order, `schema` being the module's JSON Schema exactly as the API validates
-it. The order and the summaries live in one domain table, `domain/steps/catalog.py`, with a test
+json_schema}]}` in a fixed order, `json_schema` being the module's JSON Schema exactly as the API
+validates it (not `schema`, which shadows a Pydantic `BaseModel` attribute). The order and the summaries live in one domain table, `domain/steps/catalog.py`, with a test
 that it names every `ModuleName` — a module cannot be added without describing it.
 
 ## V — `POST /api/v1/playbooks/validate`
