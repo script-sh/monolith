@@ -13,7 +13,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import ARRAY, INET
+from sqlalchemy.dialects.postgresql import ARRAY, INET, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.app.infrastructure.persistence.sqlalchemy.database import Base
@@ -53,6 +53,10 @@ class VersionRunModel(Base):
     )
     unchecked: Mapped[list[int]] = mapped_column(
         ARRAY(SmallInteger), nullable=False, server_default=text("'{}'")
+    )
+    # VULNERABILITIES_SPEC V1: [[source package, version], ...] as the machine reported them.
+    packages: Mapped[list[list[str]]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb")
     )
     reported_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

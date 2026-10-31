@@ -38,12 +38,14 @@ from src.app.application.common.ports.token_service import TokenService
 from src.app.application.common.ports.token_usage import TokenUsage
 from src.app.application.common.ports.unit_of_work import UnitOfWork
 from src.app.application.common.ports.version_analyzer import VersionAnalyzer
+from src.app.application.common.ports.vulnerability_database import VulnerabilityDatabase
 from src.app.application.common.ports.webhook_sender import WebhookSender
 from src.app.application.jobs.deliver_notifications import DeliverNotifications
 from src.app.application.jobs.prune_activity import PruneActivity
 from src.app.application.jobs.prune_pulls import PrunePullEvents
 from src.app.application.jobs.prune_tokens import PruneRefreshTokens
 from src.app.application.jobs.purge_accounts import PurgeAccounts
+from src.app.application.jobs.scan_packages import ScanPackages
 from src.app.application.playbooks.services.approval_requests import (
     ApprovalRequests,
     RequestApproval,
@@ -89,7 +91,11 @@ from src.app.application.playbooks.use_cases.link_policy import (
     SetLimits,
     WithdrawRelease,
 )
-from src.app.application.playbooks.use_cases.machines import ListMachines, MachineTimeline
+from src.app.application.playbooks.use_cases.machines import (
+    ListMachines,
+    ListVulnerabilities,
+    MachineTimeline,
+)
 from src.app.application.playbooks.use_cases.mint_version import MintVersion
 from src.app.application.playbooks.use_cases.pull_script import PullScript
 from src.app.application.playbooks.use_cases.read_playbooks import (
@@ -142,6 +148,7 @@ from src.app.application.users.use_cases.verify_email import (
 )
 from src.app.application.workspaces.notifications import Notifier, NotifyingActivityLog
 from src.app.core.config.settings import Settings
+from src.app.domain.packages.advisories import PackageScanRepository
 from src.app.domain.playbooks.repositories.analysis_repository import AnalysisRepository
 from src.app.domain.playbooks.repositories.approval_repository import ApprovalRepository
 from src.app.domain.playbooks.repositories.compiled_script_repository import (
@@ -175,6 +182,7 @@ from src.app.infrastructure.cache.redis_rate_limiter import RedisRateLimiter
 from src.app.infrastructure.cache.redis_token_denylist import RedisTokenDenylist
 from src.app.infrastructure.email.console_email_sender import ConsoleEmailSender
 from src.app.infrastructure.email.smtp_email_sender import SmtpEmailSender
+from src.app.infrastructure.external.osv import OsvClient
 from src.app.infrastructure.external.webhook_sender import HttpxWebhookSender
 from src.app.infrastructure.generation.disabled_generator import (
     DisabledScriptExplainer,
@@ -216,6 +224,9 @@ from src.app.infrastructure.persistence.sqlalchemy.repositories.notification_rep
 )
 from src.app.infrastructure.persistence.sqlalchemy.repositories.overview_repository import (
     SqlAlchemyOverviewRepository,
+)
+from src.app.infrastructure.persistence.sqlalchemy.repositories.package_scan_repository import (
+    SqlAlchemyPackageScanRepository,
 )
 from src.app.infrastructure.persistence.sqlalchemy.repositories.playbook_repository import (
     SqlAlchemyPlaybookRepository,
@@ -709,6 +720,29 @@ class RequestProvider(Provider):
     @provide
     def machine_activity(self, session: AsyncSession) -> MachineActivityRepository:
         return SqlAlchemyMachineActivityRepository(session)
+
+    @provide
+    def package_scans(self, session: AsyncSession) -> PackageScanRepository:
+        return SqlAlchemyPackageScanRepository(session)
+
+    @provide(scope=Scope.APP)
+    def vulnerability_database(self, settings: Settings) -> VulnerabilityDatabase:
+        return OsvClient(settings.platform.vulnerability_database_url)
+
+    @provide
+    def scan_packages(
+        self,
+        scans: PackageScanRepository,
+        database: VulnerabilityDatabase,
+        unit_of_work: UnitOfWork,
+    ) -> ScanPackages:
+        return ScanPackages(scans, database, unit_of_work)
+
+    @provide
+    def list_vulnerabilities(
+        self, playbooks: PlaybookRepository, scans: PackageScanRepository
+    ) -> ListVulnerabilities:
+        return ListVulnerabilities(playbooks, scans)
 
     @provide
     def list_machines(

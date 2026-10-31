@@ -5,15 +5,24 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from src.app.application.common.policies.access_policy import Permission, assert_can
+from src.app.application.jobs.scan_packages import REPORTS_WINDOW
+from src.app.domain.packages.advisories import Triple
 from src.app.domain.playbooks.errors.playbook_errors import PlaybookNotFoundError
 from src.app.domain.playbooks.repositories.machine_activity_repository import AUDIT_RETENTION
 
 if TYPE_CHECKING:
     from src.app.application.common.policies.access_policy import Principal
+    from src.app.domain.packages.advisories import (
+        InstalledPackage,
+        PackageScanRepository,
+        ReportedPackages,
+        Scan,
+    )
     from src.app.domain.playbooks.repositories.machine_activity_repository import (
         Machine,
         MachineActivityRepository,
@@ -47,3 +56,49 @@ class MachineTimeline(_Viewing):
     ) -> list[TimelineEntry]:
         await self._check(actor, playbook_id)
         return await self._activity.timeline(playbook_id, key, datetime.now(UTC) - AUDIT_RETENTION)
+
+
+@dataclass(frozen=True, slots=True)
+class MachineVulnerabilities:
+    """VULNERABILITIES_SPEC V6: a machine's reported packages with their scans; a scan is None
+    until the job has looked, which is not the same as clean."""
+
+    reported: ReportedPackages
+    scans: tuple[tuple[InstalledPackage, Scan | None], ...]
+
+
+class ListVulnerabilities:
+    def __init__(self, playbooks: PlaybookRepository, scans: PackageScanRepository) -> None:
+        self._playbooks = playbooks
+        self._scans = scans
+
+    async def execute(
+        self, actor: Principal, playbook_id: PlaybookId
+    ) -> list[MachineVulnerabilities]:
+        playbook = await self._playbooks.get(playbook_id)
+        if playbook is None:
+            raise PlaybookNotFoundError
+        assert_can(actor, playbook.workspace_id, Permission.VIEW)
+        machines = await self._scans.reported(playbook_id.value, datetime.now(UTC) - REPORTS_WINDOW)
+        triples = [
+            Triple(ecosystem, package.name, package.version)
+            for machine in machines
+            if (ecosystem := machine.ecosystem) is not None
+            for package in machine.packages
+        ]
+        scans = await self._scans.scans(triples)
+        return [
+            MachineVulnerabilities(
+                reported=machine,
+                scans=tuple(
+                    (
+                        package,
+                        None
+                        if machine.ecosystem is None
+                        else scans.get(Triple(machine.ecosystem, package.name, package.version)),
+                    )
+                    for package in machine.packages
+                ),
+            )
+            for machine in machines
+        ]

@@ -327,6 +327,11 @@ class PlatformSettings(BaseSettings):
     # NOTIFICATIONS_SPEC N7: webhooks to loopback, private and link-local addresses, and over
     # plain http, are refused. Local development against a receiver on this machine only.
     webhook_allow_private: bool = Field(default=False, alias="WEBHOOK_ALLOW_PRIVATE")
+    # VULNERABILITIES_SPEC V3: where `scan-packages` asks; only distribution, package and
+    # version are ever sent.
+    vulnerability_database_url: str = Field(
+        default="https://api.osv.dev", alias="VULNERABILITY_DATABASE_URL"
+    )
 
     @field_validator("allowed_hosts", "allowed_origins", mode="before")
     @classmethod

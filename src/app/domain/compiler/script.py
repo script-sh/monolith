@@ -7,6 +7,7 @@ header carries no generation time, and the prologue sorts its env keys rather th
 mapping's insertion order.
 """
 
+from shlex import quote
 from typing import TYPE_CHECKING, Final
 
 from src.app.domain.compiler._backends import (
@@ -16,12 +17,14 @@ from src.app.domain.compiler._backends import (
     label_of,
     literal,
     needs_index_refresh,
+    uses_apt,
 )
 from src.app.domain.compiler._context import merge, prologue_lines
 from src.app.domain.steps.payloads.modules import (
     CommandPayload,
     CronPayload,
     FilePayload,
+    PackagePayload,
     RawShellPayload,
     TemplatePayload,
 )
@@ -38,7 +41,7 @@ if TYPE_CHECKING:
 # Bumped by hand when the emitted text changes in any way. Stored beside every compiled script, so
 # a row can always say which compiler produced it; a bump reaches new versions only, because an
 # already-stored script is never rewritten.
-COMPILER_VERSION: Final = 6
+COMPILER_VERSION: Final = 7
 
 _INDENT: Final = "  "
 
@@ -111,6 +114,37 @@ def step_fragment(
     return f"set -euo pipefail\n{body}\n"
 
 
+def _packages_function(os_target: OsTarget, payloads: Sequence[StepPayload]) -> str:
+    """VULNERABILITIES_SPEC V1: the installed source package and version of each package this
+    playbook installs, as `name=version,…`. Called only while sending a report, and never able to
+    fail it: an absent package is simply left out."""
+    names = list(
+        dict.fromkeys(
+            payload.name
+            for payload in payloads
+            if isinstance(payload, PackagePayload) and payload.state == "present"
+        )
+    )
+    if not names:
+        return "_packages() { :; }"
+    listed = " ".join(quote(name) for name in names)
+    if uses_apt(os_target):
+        query = (
+            f"dpkg-query -W -f='${{db:Status-Status}} ${{source:Package}}=${{source:Version}}\\n'"
+            f" -- {listed} 2>/dev/null"
+            ' | awk \'$1 == "installed" && !seen[$2]++ { printf "%s%s", (n++ ? "," : ""), $2 }\''
+            " | sed 's/+/%2B/g'"
+        )
+    else:
+        query = (
+            f"apk list -I {listed} 2>/dev/null"
+            ' | awk \'{ o = $3; gsub(/[{}]/, "", o); v = $1;'
+            " if (match(v, /-[0-9][^-]*-r[0-9]+$/) && !seen[o]++)"
+            ' printf "%s%s=%s", (n++ ? "," : ""), o, substr(v, RSTART + 1) }\''
+        )
+    return "\n".join(["_packages() {", f"  {query} || true", "}"])
+
+
 def _report_prologue(version_id: VersionId, total: int) -> str:
     """The run report (`RUN_REPORT_SPEC.md`) and, when asked for, the run history
     (`RUN_HISTORY_SPEC.md`). Functions rather than a quoted trap body, so shellcheck sees their
@@ -125,7 +159,7 @@ def _report_prologue(version_id: VersionId, total: int) -> str:
             '  _os=$(awk -F= \'$1 == "ID" { i = $2 } $1 == "VERSION_ID" { v = $2 } '
             "END { print i \"-\" v }' /etc/os-release | tr -cd 'a-z0-9.-')",
             f'  _url="{runs}?status=$1&step=$2&total={total}&exit=$3&seconds=$SECONDS&os=$_os'
-            '&drifted=$_drifted&unchecked=$_unchecked"',
+            '&drifted=$_drifted&unchecked=$_unchecked&packages=$(_packages)"',
             "  if command -v curl >/dev/null 2>&1; then",
             '    if [ -n "${SCRIPTSH_TOKEN:-}" ]; then',
             '      curl -fsS -m 5 -o /dev/null -X POST -H "Authorization: Bearer $SCRIPTSH_TOKEN" '
@@ -238,6 +272,7 @@ def compile_version(
     sections = [
         "\n".join(_header(version_id, version_number, os_target)),
         '_drifted=""\n_unchecked=""',
+        _packages_function(os_target, payloads),
         _report_prologue(version_id, total),
         *refresh,
         *blocks,

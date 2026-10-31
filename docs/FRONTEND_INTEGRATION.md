@@ -731,6 +731,24 @@ Specified in [`NOTIFICATIONS_SPEC.md`](./NOTIFICATIONS_SPEC.md). Admin+ for ever
   `X-ScriptSh-Signature: sha256=<HMAC-SHA256(secret, "<X-ScriptSh-Timestamp>.<body>")>`. Worth
   showing next to the secret.
 
+### Known vulnerabilities `A`
+
+Specified in [`VULNERABILITIES_SPEC.md`](./VULNERABILITIES_SPEC.md). A script from compiler v7 or
+later, run with reporting on, tells which **source** package and version of each of the playbook's
+packages the machine has; a job looks them up in OSV every 15 minutes.
+
+**`GET /api/v1/playbooks/{id}/vulnerabilities`** (view) → `{items: [{key, kind, reported_at, os,
+ecosystem, packages: [{name, version, checked_at, fixable: [{advisory, cve, summary, fixed}],
+unfixed}]}]}`, one item per machine (`key` as in `/machines`), newest report first, last 30 days.
+
+- `checked_at: null` means **not looked up yet** - say so; it is not "no vulnerabilities".
+- `ecosystem: null` means a distribution OSV does not cover; nothing is looked up for it.
+- `fixable` are advisories the distribution has a fixed version for: "upgrade to `fixed`". `unfixed`
+  is a count of the rest, mostly rated unimportant by the distribution - show it as a number.
+- Names are **source** packages: `libc6` arrives as `glibc`, `libcrypto3` as `openssl`.
+- Say that the playbook installs packages but does not upgrade them: the fix is an upgrade on the
+  machine. Versions before v7 report no packages.
+
 ### Machine tokens and the Machines tab `A`
 
 Specified in [`MACHINES_SPEC.md`](./MACHINES_SPEC.md).

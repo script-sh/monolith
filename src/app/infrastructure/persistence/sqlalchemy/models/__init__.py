@@ -26,6 +26,10 @@ from src.app.infrastructure.persistence.sqlalchemy.models.notification_model imp
     NotificationDeliveryModel,
     NotificationModel,
 )
+from src.app.infrastructure.persistence.sqlalchemy.models.package_model import (
+    OsvAdvisoryModel,
+    PackageScanModel,
+)
 from src.app.infrastructure.persistence.sqlalchemy.models.playbook_model import (
     PlaybookModel,
     PlaybookVersionModel,
@@ -65,6 +69,8 @@ __all__ = [
     "NotificationChannelModel",
     "NotificationDeliveryModel",
     "NotificationModel",
+    "OsvAdvisoryModel",
+    "PackageScanModel",
     "PlaybookModel",
     "PlaybookTagModel",
     "PlaybookVersionModel",

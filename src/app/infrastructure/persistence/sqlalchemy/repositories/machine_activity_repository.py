@@ -193,6 +193,7 @@ class SqlAlchemyMachineActivityRepository(MachineActivityRepository):
                     total=run.total,
                     exit_code=run.exit_code,
                     os=run.os,
+                    drifted=tuple(run.drifted),
                 ),
             )
             for run, number in rows.tuples()
@@ -258,6 +259,7 @@ class SqlAlchemyMachineActivityRepository(MachineActivityRepository):
                 exit_code=run.exit_code,
                 seconds=run.seconds,
                 os=run.os,
+                drifted=tuple(run.drifted),
             )
             for run, number in runs.tuples()
         ]
