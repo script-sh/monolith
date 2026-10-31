@@ -285,4 +285,10 @@ enrolled account gets `202 {mfa_token}` and finishes at `POST /auth/mfa/verify`.
 as login failures, and a correct password does **not** clear them while a code is owed. A code's
 time step is spent once; ten recovery codes (80 bits, SHA-256). A password reset leaves it on.
 
+Forking (`docs/FORK_SPEC.md`): `POST /playbooks/fork {version_id, workspace_id?}` makes a new playbook
+from one version through the **create path** (gate, target denylist, four-eyes). A member may fork
+anything in their workspace, anybody a version an anonymous pull would serve; everything else is
+the plain `404`. **A fork of a private playbook starts private.** `forked_from_version_id` is history
+only and grants nothing.
+
 The MVP build-out follows `DESIGN.md` §5–§8.

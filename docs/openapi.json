@@ -1368,6 +1368,44 @@
         "title": "FindingResponse",
         "type": "object"
       },
+      "ForkPlaybookRequest": {
+        "properties": {
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "version_id": {
+            "format": "uuid",
+            "title": "Version Id",
+            "type": "string"
+          },
+          "workspace_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace Id"
+          }
+        },
+        "required": [
+          "version_id"
+        ],
+        "title": "ForkPlaybookRequest",
+        "type": "object"
+      },
       "GenerateRequest": {
         "description": "`steps` is the current draft to revise; omitted or empty means start from nothing.\n`history` is the chat so far, oldest first, kept by the client (`REFINE_CHAT_SPEC.md`).",
         "properties": {
@@ -2955,6 +2993,18 @@
           "default_os_target": {
             "title": "Default Os Target",
             "type": "string"
+          },
+          "forked_from_version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forked From Version Id"
           },
           "id": {
             "format": "uuid",
@@ -6861,6 +6911,83 @@
           }
         ],
         "summary": "Create a playbook and its first version",
+        "tags": [
+          "playbooks"
+        ]
+      }
+    },
+    "/api/v1/playbooks/fork": {
+      "post": {
+        "description": "`FORK_SPEC.md`. A version the caller cannot read is `404 version_not_found`, the answer\nfor one that does not exist; the target workspace's policy and four-eyes apply as on any\ncreate, and a fork of a private playbook starts private.",
+        "operationId": "fork_playbook_api_v1_playbooks_fork_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForkPlaybookRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaybookResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired access token."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such resource."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create a playbook from a version you can read",
         "tags": [
           "playbooks"
         ]

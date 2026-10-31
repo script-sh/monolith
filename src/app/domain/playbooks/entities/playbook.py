@@ -46,6 +46,8 @@ class Playbook(Entity[PlaybookId]):
     created_at: datetime
     updated_at: datetime
     deleted_at: datetime | None = None
+    # FORK_SPEC K5: history only; never followed for access.
+    forked_from: VersionId | None = None
 
     @classmethod
     def create(
@@ -59,6 +61,7 @@ class Playbook(Entity[PlaybookId]):
         context: StepContext,
         current_version_id: VersionId,
         created_at: datetime | None = None,
+        forked_from: VersionId | None = None,
     ) -> Self:
         """There is deliberately no `visibility` parameter. Nor is there one for
         `latest_link_enabled`.
@@ -85,6 +88,7 @@ class Playbook(Entity[PlaybookId]):
             current_version_id=current_version_id,
             created_at=now,
             updated_at=now,
+            forked_from=forked_from,
         )
 
     @property

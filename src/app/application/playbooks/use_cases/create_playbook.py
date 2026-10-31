@@ -15,6 +15,7 @@ from src.app.application.playbooks.services.version_holds import refuse_violatio
 from src.app.domain.playbooks.entities.playbook import Playbook
 from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
 from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
+from src.app.domain.playbooks.value_objects.os_target import Visibility
 from src.app.domain.playbooks.value_objects.playbook_title import PlaybookTitle
 from src.app.domain.steps.payloads.context import StepContext
 
@@ -59,6 +60,18 @@ class CreatePlaybook:
         self._policies = policies
 
     async def execute(self, actor: Principal, command: NewPlaybookCommand) -> PlaybookDetailDTO:
+        return await self.publish(actor, command)
+
+    async def publish(
+        self,
+        actor: Principal,
+        command: NewPlaybookCommand,
+        *,
+        forked_from: VersionId | None = None,
+        private: bool = False,
+    ) -> PlaybookDetailDTO:
+        """`forked_from` and `private` are the fork's (FORK_SPEC K3, K5); a plain create
+        leaves both alone."""
         workspace_id = command.workspace_id or actor.personal_workspace_id
         assert_can(actor, workspace_id, Permission.EDIT)
         title = PlaybookTitle(command.title)
@@ -91,7 +104,10 @@ class CreatePlaybook:
             os_target=os_target,
             context=context,
             current_version_id=version_id,
+            forked_from=forked_from,
         )
+        if private:
+            playbook.set_access(visibility=Visibility.PRIVATE)
 
         compiled = await self._gate.verify(version, canonical)
 

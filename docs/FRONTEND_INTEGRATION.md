@@ -356,6 +356,23 @@ response, and **`pullable`** on every version object — false for a version min
 gate existed, which is how an owner learns it is not servable without waiting for somebody's
 `curl` to answer 409.
 
+### Forking a playbook `A`
+
+Specified in [`FORK_SPEC.md`](./FORK_SPEC.md).
+
+- **`POST /api/v1/playbooks/fork {version_id, workspace_id?, title?}`** → `201` with the new playbook,
+  exactly like a create. `workspace_id` omitted means the caller's personal workspace; creating there
+  needs editor or above (`403`). The title defaults to `<source> (fork)`.
+- A version the caller cannot read - private and not their workspace's, revoked, awaiting approval,
+  rejected, or unknown - is **`404 version_not_found`** with one body. A member of the source's
+  workspace can fork any of its versions; anybody signed in can fork a public one, which is how a
+  pull link someone shared becomes their own playbook.
+- **A fork of a private playbook starts private**; otherwise public, as any new playbook.
+- The target workspace's rules apply: a denylisted step is `422 policy_violation` on the step field,
+  four-eyes puts version 1 up for approval.
+- The playbook response has **`forked_from_version_id`** (`null` when not a fork). It grants nothing:
+  `GET /versions/{id}` on it may well be `403`, so show it as a link only when that read succeeds.
+
 ### Two-factor sign-in `A`
 
 Specified in [`MFA_SPEC.md`](./MFA_SPEC.md).

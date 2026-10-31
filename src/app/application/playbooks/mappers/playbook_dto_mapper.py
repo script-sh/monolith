@@ -158,4 +158,5 @@ def playbook_detail(
         ),
         default_context=playbook.context.to_json(),
         current_version=version_to_dto(version, payloads, pullable=pullable, pulls=current_pulls),
+        forked_from_version_id=None if playbook.forked_from is None else playbook.forked_from.value,
     )

@@ -36,6 +36,11 @@ def playbook_to_domain(model: PlaybookModel) -> Playbook:
         created_at=model.created_at,
         updated_at=model.updated_at,
         deleted_at=model.deleted_at,
+        forked_from=(
+            None
+            if model.forked_from_version_id is None
+            else VersionId(model.forked_from_version_id)
+        ),
     )
 
 
@@ -53,6 +58,7 @@ def playbook_to_model(playbook: Playbook) -> PlaybookModel:
         created_at=playbook.created_at,
         updated_at=playbook.updated_at,
         deleted_at=playbook.deleted_at,
+        forked_from_version_id=None if playbook.forked_from is None else playbook.forked_from.value,
     )
 
 
