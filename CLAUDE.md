@@ -273,4 +273,10 @@ pinned, at delivery) or a member's email. Events go into an **outbox** in the tr
 change; `python -m src.app.jobs deliver-notifications` (every minute) sends them with `SKIP LOCKED`
 claims and retries at 1 m, 5 m, 30 m, 2 h, 12 h. `WEBHOOK_ALLOW_PRIVATE` is for local development.
 
+Signed scripts (`docs/SIGNED_SCRIPTS_SPEC.md`, wave plan `docs/TRUST_WAVE.md`): `GET /pull/{id}/signature`
+answers a **minisign** signature of the served bytes, made on request with the one platform key
+(`SIGNING_KEY`, a hex Ed25519 seed; unset turns signing off) and never stored - Ed25519 is
+deterministic. It passes the checks of a `HEAD` of the link and spends nothing; the public key is
+`GET /api/v1/signing-key`.
+
 The MVP build-out follows `DESIGN.md` §5–§8.

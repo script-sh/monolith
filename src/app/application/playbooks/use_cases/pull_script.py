@@ -102,6 +102,7 @@ class PulledScript:
     script: str
     content_hash: str
     pinned: bool
+    version_id: VersionId
 
 
 class PullScript:
@@ -216,7 +217,10 @@ class PullScript:
         if presented.token_hash is not None:
             await self._touch(presented.token_hash, machine=presented.machine)
         return PulledScript(
-            script=compiled.script, content_hash=compiled.content_hash, pinned=pinned
+            script=compiled.script,
+            content_hash=compiled.content_hash,
+            pinned=pinned,
+            version_id=version.id,
         )
 
     async def _latest_servable(

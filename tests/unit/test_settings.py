@@ -14,6 +14,7 @@ from src.app.core.config.settings import (
     RedisSettings,
     SecuritySettings,
     Settings,
+    SigningSettings,
     ThrottleSettings,
 )
 
@@ -313,3 +314,18 @@ def test_the_openai_provider_without_a_key_refuses_to_start(key: str | None) -> 
             GENERATION_PROVIDER="openai",
             GENERATION_API_KEY=None if key is None else SecretStr(key),
         )
+
+
+@pytest.mark.parametrize("key", ["ab" * 31, "zz" * 32, "ab" * 33])
+def test_a_malformed_signing_key_stops_startup(monkeypatch: pytest.MonkeyPatch, key: str) -> None:
+    """SIGNED_SCRIPTS_SPEC S1: present but unusable must not quietly mean "signing off"."""
+    monkeypatch.setenv("SIGNING_KEY", key)
+
+    with pytest.raises(ValidationError, match="64 hex"):
+        SigningSettings(_env_file=None)
+
+
+def test_a_blank_signing_key_is_signing_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SIGNING_KEY", "  ")
+
+    assert SigningSettings(_env_file=None).key is None

@@ -29,6 +29,7 @@ from src.app.application.common.ports.pull_counter import PullCounter
 from src.app.application.common.ports.rate_limiter import RateLimiter
 from src.app.application.common.ports.script_checker import ScriptChecker
 from src.app.application.common.ports.script_explainer import ScriptExplainer
+from src.app.application.common.ports.script_signer import NoSigner, ScriptSigner
 from src.app.application.common.ports.step_generator import StepGenerator
 from src.app.application.common.ports.token_denylist import TokenDenylist
 from src.app.application.common.ports.token_service import TokenService
@@ -97,6 +98,7 @@ from src.app.application.playbooks.use_cases.read_playbooks import (
     ListVersions,
 )
 from src.app.application.playbooks.use_cases.run_history import ListRuns, RecordRun
+from src.app.application.playbooks.use_cases.sign_script import SignScript
 from src.app.application.playbooks.use_cases.validate_steps import ValidateSteps
 from src.app.application.users.services.access_revoker import AccessRevoker
 from src.app.application.users.services.account_mailer import AccountMailer
@@ -238,6 +240,7 @@ from src.app.infrastructure.persistence.sqlalchemy.repositories.version_reposito
 )
 from src.app.infrastructure.persistence.sqlalchemy.unit_of_work import SqlAlchemyUnitOfWork
 from src.app.infrastructure.security.jwt_provider import JwtTokenService
+from src.app.infrastructure.security.minisign import MinisignSigner
 from src.app.infrastructure.security.password_hasher import BcryptPasswordHasher
 from src.app.infrastructure.validation.shellcheck_adapter import ShellcheckAdapter
 
@@ -779,6 +782,15 @@ class RequestProvider(Provider):
         self, approvals: ApprovalRepository, notifier: Notifier
     ) -> ApprovalRequests:
         return RequestApproval(approvals, notifier)
+
+    @provide(scope=Scope.APP)
+    def script_signer(self, settings: Settings) -> ScriptSigner:
+        key = settings.signing.key
+        return NoSigner() if key is None else MinisignSigner.from_hex(key.get_secret_value())
+
+    @provide
+    def sign_script(self, pull_script: PullScript, signer: ScriptSigner) -> SignScript:
+        return SignScript(pull_script, signer)
 
     @provide(scope=Scope.APP)
     def webhook_sender(self, settings: Settings) -> WebhookSender:

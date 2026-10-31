@@ -2,6 +2,7 @@ import os
 import re
 from functools import lru_cache
 from pathlib import Path
+from string import hexdigits
 from typing import Annotated, Final, Literal, Self
 from urllib.parse import quote, urlparse
 
@@ -15,6 +16,7 @@ MIN_SIGNING_KEY_LENGTH: Final = 32
 # Used when only JWT_SECRET_KEY is set, so a single-key deployment needs no kid of its own.
 DEFAULT_KID: Final = "k1"
 _KID_PATTERN: Final = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
+SIGNING_SEED_HEX: Final = 64
 
 SslMode = Literal["disable", "allow", "prefer", "require", "verify-ca", "verify-full"]
 
@@ -394,6 +396,28 @@ class GenerationSettings(BaseSettings):
         return self
 
 
+class SigningSettings(BaseSettings):
+    """`SIGNED_SCRIPTS_SPEC.md` S1: off when unset, fatal when malformed - a key that is present but
+    unusable must not quietly turn signing off."""
+
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
+
+    key: SecretStr | None = Field(default=None, alias="SIGNING_KEY")
+
+    @field_validator("key", mode="after")
+    @classmethod
+    def _a_key_is_a_seed(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None or not value.get_secret_value().strip():
+            return None
+        seed = value.get_secret_value().strip()
+        if len(seed) != SIGNING_SEED_HEX or any(c not in hexdigits for c in seed):
+            raise ValueError(
+                "SIGNING_KEY must be 64 hex characters (a 32-byte Ed25519 seed), as "
+                "`make secrets` writes it."
+            )
+        return SecretStr(seed.lower())
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
 
@@ -408,6 +432,7 @@ class Settings(BaseSettings):
     token_ttls: TokenTtlSettings = Field(default_factory=TokenTtlSettings)
     login_codes: LoginCodeSettings = Field(default_factory=LoginCodeSettings)
     generation: GenerationSettings = Field(default_factory=GenerationSettings)
+    signing: SigningSettings = Field(default_factory=SigningSettings)
 
 
 @lru_cache(maxsize=1)

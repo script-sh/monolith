@@ -10,6 +10,7 @@ from src.app.presentation.api.v1.routers.modules import router as modules_router
 from src.app.presentation.api.v1.routers.overview import router as overview_router
 from src.app.presentation.api.v1.routers.playbooks import router as playbooks_router
 from src.app.presentation.api.v1.routers.policies import router as policies_router
+from src.app.presentation.api.v1.routers.signing import router as signing_router
 from src.app.presentation.api.v1.routers.tags import router as tags_router
 from src.app.presentation.api.v1.routers.users import router as users_router
 from src.app.presentation.api.v1.routers.versions import router as versions_router
@@ -32,6 +33,7 @@ v1_router.include_router(playbooks_router)
 v1_router.include_router(versions_router)
 v1_router.include_router(tags_router)
 v1_router.include_router(modules_router)
+v1_router.include_router(signing_router)
 v1_router.include_router(overview_router)
 v1_router.include_router(workspaces_router)
 v1_router.include_router(invitations_router)

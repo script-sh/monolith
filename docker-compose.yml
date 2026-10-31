@@ -14,6 +14,8 @@ secrets:
     file: ./secrets/jwt_secret_key
   smtp_password:
     file: ./secrets/smtp_password
+  signing_key:
+    file: ./secrets/signing_key
 
 services:
   db:
@@ -145,6 +147,9 @@ services:
         target: REDIS_PASSWORD
       - source: smtp_password
         target: SMTP_PASSWORD
+      # docs/SIGNED_SCRIPTS_SPEC.md: the minisign key every served script is signed with.
+      - source: signing_key
+        target: SIGNING_KEY
     depends_on:
       db:
         condition: service_healthy
