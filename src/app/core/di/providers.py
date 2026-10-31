@@ -52,6 +52,11 @@ from src.app.application.playbooks.use_cases.analyze_version import (
     GetAnalysis,
     RetryAnalysis,
 )
+from src.app.application.playbooks.use_cases.approvals import (
+    DecideApproval,
+    GetApproval,
+    ListPendingApprovals,
+)
 from src.app.application.playbooks.use_cases.compile_target import CompileTarget
 from src.app.application.playbooks.use_cases.create_playbook import CreatePlaybook
 from src.app.application.playbooks.use_cases.edit_playbook import (
@@ -124,6 +129,7 @@ from src.app.application.users.use_cases.verify_email import (
 )
 from src.app.core.config.settings import Settings
 from src.app.domain.playbooks.repositories.analysis_repository import AnalysisRepository
+from src.app.domain.playbooks.repositories.approval_repository import ApprovalRepository
 from src.app.domain.playbooks.repositories.compiled_script_repository import (
     CompiledScriptRepository,
 )
@@ -170,6 +176,9 @@ from src.app.infrastructure.persistence.sqlalchemy.repositories.analysis_reposit
 from src.app.infrastructure.persistence.sqlalchemy.repositories.api_token_repository import (
     SqlAlchemyApiTokenRepository,
     SqlAlchemyTokenUsage,
+)
+from src.app.infrastructure.persistence.sqlalchemy.repositories.approval_repository import (
+    SqlAlchemyApprovalRepository,
 )
 from src.app.infrastructure.persistence.sqlalchemy.repositories.compiled_script_repository import (
     SqlAlchemyCompiledScriptRepository,
@@ -462,6 +471,7 @@ class RequestProvider(Provider):
         version_policy: VersionPolicyRepository,
         holds: VersionHolds,
         allowance: PullAllowance,
+        approvals: ApprovalRepository,
     ) -> PullScript:
         return PullScript(
             versions,
@@ -477,7 +487,32 @@ class RequestProvider(Provider):
             version_policy,
             holds,
             allowance,
+            approvals,
         )
+
+    @provide
+    def approvals(self, session: AsyncSession) -> ApprovalRepository:
+        return SqlAlchemyApprovalRepository(session)
+
+    @provide
+    def get_approval(
+        self, versions: VersionRepository, approvals: ApprovalRepository
+    ) -> GetApproval:
+        return GetApproval(versions, approvals)
+
+    @provide
+    def decide_approval(
+        self,
+        versions: VersionRepository,
+        approvals: ApprovalRepository,
+        unit_of_work: UnitOfWork,
+        activity: ActivityLog,
+    ) -> DecideApproval:
+        return DecideApproval(versions, approvals, unit_of_work, activity)
+
+    @provide
+    def list_pending_approvals(self, approvals: ApprovalRepository) -> ListPendingApprovals:
+        return ListPendingApprovals(approvals)
 
     @provide
     def workspace_policies(self, session: AsyncSession) -> WorkspacePolicyRepository:
@@ -933,8 +968,9 @@ class RequestProvider(Provider):
         gate: PublishGate,
         unit_of_work: UnitOfWork,
         policies: WorkspacePolicyRepository,
+        approvals: ApprovalRepository,
     ) -> CreatePlaybook:
-        return CreatePlaybook(playbooks, steps, compiled, gate, unit_of_work, policies)
+        return CreatePlaybook(playbooks, steps, compiled, gate, unit_of_work, policies, approvals)
 
     @provide
     def mint_version(
@@ -946,8 +982,11 @@ class RequestProvider(Provider):
         gate: PublishGate,
         unit_of_work: UnitOfWork,
         policies: WorkspacePolicyRepository,
+        approvals: ApprovalRepository,
     ) -> MintVersion:
-        return MintVersion(playbooks, versions, steps, compiled, gate, unit_of_work, policies)
+        return MintVersion(
+            playbooks, versions, steps, compiled, gate, unit_of_work, policies, approvals
+        )
 
     @provide
     def tags(self, session: AsyncSession) -> TagRepository:

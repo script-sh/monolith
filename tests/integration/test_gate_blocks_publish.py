@@ -37,7 +37,7 @@ from src.app.infrastructure.persistence.sqlalchemy.repositories.version_reposito
     SqlAlchemyVersionRepository,
 )
 from src.app.infrastructure.persistence.sqlalchemy.unit_of_work import SqlAlchemyUnitOfWork
-from tests._doubles import NoPolicy, principal, stub_gate
+from tests._doubles import NoApprovals, NoPolicy, principal, stub_gate
 from tests.integration._playbook_factory import insert_user
 
 if TYPE_CHECKING:
@@ -59,6 +59,7 @@ def creating(session: AsyncSession) -> CreatePlaybook:
         stub_gate(),
         SqlAlchemyUnitOfWork(session),
         NoPolicy(),
+        NoApprovals(),
     )
 
 
@@ -71,6 +72,7 @@ def minting(session: AsyncSession) -> MintVersion:
         stub_gate(),
         SqlAlchemyUnitOfWork(session),
         NoPolicy(),
+        NoApprovals(),
     )
 
 

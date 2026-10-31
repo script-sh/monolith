@@ -2,13 +2,19 @@
 (`POLICIES_SPEC.md`)."""
 
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, Query, status
 from pydantic import BaseModel, Field
 
+from src.app.application.playbooks.use_cases.approvals import (
+    MAX_REASON_LENGTH,
+    DecideApproval,
+    GetApproval,
+    ListPendingApprovals,
+)
 from src.app.application.playbooks.use_cases.link_policy import (
     GetHold,
     GetLimits,
@@ -58,6 +64,8 @@ class PolicyBody(BaseModel):
     denylist: list[DenyRuleBody] = Field(max_length=MAX_DENY_RULES)
     # `off`, `high` or `critical`.
     analysis_gate: str
+    # Every new version waits for a second admin (FOUR_EYES_SPEC.md); needs two admins.
+    four_eyes: bool = False
 
 
 class WorkspaceIpRuleRequest(BaseModel):
@@ -123,6 +131,7 @@ def _policy(found: PolicyDTO) -> PolicyBody:
     return PolicyBody(
         denylist=[DenyRuleBody(kind=kind, value=value) for kind, value in found.denylist],
         analysis_gate=found.analysis_gate,
+        four_eyes=found.four_eyes,
     )
 
 
@@ -171,13 +180,15 @@ async def update_policy(
     update: FromDishka[UpdatePolicy],
 ) -> PolicyBody:
     """Admin or owner. The denylist applies to every new version at publish and to every
-    existing one on its next pull. `422 invalid_policy` for an unknown kind or gate."""
+    existing one on its next pull. `422 invalid_policy` for an unknown kind or gate;
+    `409 four_eyes_quorum` to turn four-eyes on with fewer than two admins."""
     return _policy(
         await update.execute(
             actor,
             WorkspaceId(workspace_id),
             [(rule.kind, rule.value) for rule in payload.denylist],
             payload.analysis_gate,
+            four_eyes=payload.four_eyes,
         )
     )
 
@@ -315,3 +326,98 @@ async def withdraw_release(
     version_id: UUID, actor: CurrentPrincipal, withdraw: FromDishka[WithdrawRelease]
 ) -> None:
     await withdraw.execute(actor, VersionId(version_id))
+
+
+class ApprovalResponse(BaseModel):
+    # `pending`, `approved` or `rejected`; a version minted without four-eyes is `approved`.
+    state: str
+    requested_by: str | None
+    requested_at: datetime | None
+    decided_by: str | None
+    decided_at: datetime | None
+    reason: str | None
+    # True when the caller may approve or reject it now.
+    can_decide: bool
+
+
+class DecisionRequest(BaseModel):
+    # `approve` or `reject`.
+    decision: Literal["approve", "reject"]
+    reason: str | None = Field(default=None, max_length=MAX_REASON_LENGTH)
+
+
+class PendingVersionResponse(BaseModel):
+    version_id: UUID
+    playbook_id: UUID
+    playbook_title: str
+    version_number: int
+    requested_by: str | None
+    requested_at: datetime
+
+
+class PendingListResponse(BaseModel):
+    items: list[PendingVersionResponse]
+
+
+@router.get(
+    "/versions/{version_id}/approval", responses=SCOPED, summary="A version's approval state"
+)
+async def read_approval(
+    version_id: UUID, actor: CurrentPrincipal, approval: FromDishka[GetApproval]
+) -> ApprovalResponse:
+    found = await approval.execute(actor, VersionId(version_id))
+    return ApprovalResponse(
+        state=found.state,
+        requested_by=found.requested_by,
+        requested_at=found.requested_at,
+        decided_by=found.decided_by,
+        decided_at=found.decided_at,
+        reason=found.reason,
+        can_decide=found.can_decide,
+    )
+
+
+@router.post(
+    "/versions/{version_id}/approval",
+    responses=SCOPED | CONFLICTS,
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Approve or reject a waiting version",
+)
+async def decide_approval(
+    version_id: UUID,
+    actor: CurrentPrincipal,
+    payload: DecisionRequest,
+    decide: FromDishka[DecideApproval],
+) -> None:
+    """Admin or owner, and not the one who published it (`403 own_version`). Only a pending
+    version can be decided (`409 not_pending`); a rejection is final."""
+    await decide.execute(
+        actor,
+        VersionId(version_id),
+        approve=payload.decision == "approve",
+        reason=payload.reason,
+    )
+
+
+@router.get(
+    "/workspaces/{workspace_id}/approvals",
+    responses=SCOPED,
+    summary="Versions waiting for approval",
+)
+async def list_pending(
+    workspace_id: UUID, actor: CurrentPrincipal, pending: FromDishka[ListPendingApprovals]
+) -> PendingListResponse:
+    """Admin or owner. Oldest first."""
+    return PendingListResponse(
+        items=[
+            PendingVersionResponse(
+                version_id=found.version_id.value,
+                playbook_id=found.playbook_id.value,
+                playbook_title=found.playbook_title,
+                version_number=found.version_number,
+                requested_by=found.requested_by,
+                requested_at=found.requested_at,
+            )
+            for found in await pending.execute(actor, WorkspaceId(workspace_id))
+        ]
+    )

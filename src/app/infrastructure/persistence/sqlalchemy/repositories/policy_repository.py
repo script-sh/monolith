@@ -67,6 +67,7 @@ class SqlAlchemyWorkspacePolicyRepository(WorkspacePolicyRepository):
         return WorkspacePolicy.build(
             (DenyRule.parse(rule["kind"], rule["value"]) for rule in row.denylist),
             row.analysis_gate,
+            four_eyes=row.four_eyes,
         )
 
     async def save(self, workspace_id: WorkspaceId, policy: WorkspacePolicy) -> None:
@@ -75,6 +76,7 @@ class SqlAlchemyWorkspacePolicyRepository(WorkspacePolicyRepository):
                 {"kind": rule.kind.value, "value": rule.value} for rule in policy.denylist
             ],
             "analysis_gate": policy.analysis_gate.value,
+            "four_eyes": policy.four_eyes,
             "updated_at": func.now(),
         }
         statement = insert(WorkspacePolicyModel).values(workspace_id=workspace_id.value, **values)

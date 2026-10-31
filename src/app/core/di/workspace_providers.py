@@ -153,15 +153,23 @@ class WorkspaceProvider(Provider):
 
     @provide
     def change_role(
-        self, workspaces: WorkspaceRepository, unit_of_work: UnitOfWork, activity: ActivityLog
+        self,
+        workspaces: WorkspaceRepository,
+        unit_of_work: UnitOfWork,
+        activity: ActivityLog,
+        policies: WorkspacePolicyRepository,
     ) -> ChangeRole:
-        return ChangeRole(workspaces, unit_of_work, activity)
+        return ChangeRole(workspaces, unit_of_work, activity, policies)
 
     @provide
     def remove_member(
-        self, workspaces: WorkspaceRepository, unit_of_work: UnitOfWork, activity: ActivityLog
+        self,
+        workspaces: WorkspaceRepository,
+        unit_of_work: UnitOfWork,
+        activity: ActivityLog,
+        policies: WorkspacePolicyRepository,
     ) -> RemoveMember:
-        return RemoveMember(workspaces, unit_of_work, activity)
+        return RemoveMember(workspaces, unit_of_work, activity, policies)
 
     @provide
     def list_invitations(self, invitations: InvitationRepository) -> ListInvitations:
@@ -232,9 +240,13 @@ class WorkspaceProvider(Provider):
 
     @provide
     def update_policy(
-        self, policies: WorkspacePolicyRepository, unit_of_work: UnitOfWork, activity: ActivityLog
+        self,
+        policies: WorkspacePolicyRepository,
+        workspaces: WorkspaceRepository,
+        unit_of_work: UnitOfWork,
+        activity: ActivityLog,
     ) -> UpdatePolicy:
-        return UpdatePolicy(policies, unit_of_work, activity)
+        return UpdatePolicy(policies, workspaces, unit_of_work, activity)
 
     @provide
     def list_workspace_ip_rules(self, policies: WorkspacePolicyRepository) -> ListWorkspaceIpRules:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from src.app.application.common.policies.access_policy import Permission, assert_can
@@ -23,6 +24,7 @@ if TYPE_CHECKING:
     from src.app.application.playbooks.dto.commands import NewPlaybookCommand
     from src.app.application.playbooks.dto.playbook_dto import PlaybookDetailDTO
     from src.app.application.playbooks.services.gate import PublishGate
+    from src.app.domain.playbooks.repositories.approval_repository import ApprovalRepository
     from src.app.domain.playbooks.repositories.compiled_script_repository import (
         CompiledScriptRepository,
     )
@@ -46,7 +48,9 @@ class CreatePlaybook:
         gate: PublishGate,
         unit_of_work: UnitOfWork,
         policies: WorkspacePolicyRepository,
+        approvals: ApprovalRepository,
     ) -> None:
+        self._approvals = approvals
         self._playbooks = playbooks
         self._steps = steps
         self._compiled = compiled
@@ -61,9 +65,8 @@ class CreatePlaybook:
         os_target = parse_os_target(command.os_target)
         context = command.context or StepContext()
         canonical, version_steps = assemble_steps(command.steps)
-        refuse_violations(
-            await self._policies.get(workspace_id), indexed_documents(canonical, version_steps)
-        )
+        policy = await self._policies.get(workspace_id)
+        refuse_violations(policy, indexed_documents(canonical, version_steps))
 
         # Both ids are generated here and nowhere else - not in the entity factories, not in
         # the repository, not by the database. The playbook row is written first pointing at
@@ -98,6 +101,9 @@ class CreatePlaybook:
         # at. The create path takes no lock and needs none: nothing else can reference an id
         # that has not been returned to anyone yet.
         await self._compiled.add(compiled)
+        if policy.four_eyes:
+            # FOUR_EYES_SPEC F3: published, and waiting for somebody else.
+            await self._approvals.request(version.id, actor.user_id, datetime.now(UTC))
         await self._unit_of_work.commit()
 
         # Assembled from what is already in memory: re-reading would cost a round trip to

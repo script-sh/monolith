@@ -42,6 +42,7 @@ from src.app.domain.users.value_objects.user_id import UserId
 from src.app.domain.workspaces.value_objects import Role, WorkspaceId
 from tests._doubles import (
     InMemoryCompiledScripts,
+    NoApprovals,
     NoPolicy,
     personal_workspace,
     principal,
@@ -103,6 +104,7 @@ async def _seeded() -> tuple[_World, PlaybookId, VersionId]:
         stub_gate(),
         world.unit_of_work,
         NoPolicy(),
+        NoApprovals(),
     ).execute(
         _in_team(OWNER, Role.OWNER),
         NewPlaybookCommand(
@@ -162,6 +164,7 @@ def _calls(
             stub_gate(),
             world.unit_of_work,
             NoPolicy(),
+            NoApprovals(),
         ).execute(
             actor,
             playbook_id,
@@ -305,6 +308,7 @@ async def test_creating_without_a_workspace_lands_in_the_personal_one() -> None:
         stub_gate(),
         world.unit_of_work,
         NoPolicy(),
+        NoApprovals(),
     ).execute(
         principal(OWNER),
         NewPlaybookCommand(

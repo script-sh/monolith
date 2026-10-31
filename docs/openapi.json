@@ -279,6 +279,86 @@
         "title": "ApiTokenResponse",
         "type": "object"
       },
+      "ApprovalResponse": {
+        "properties": {
+          "can_decide": {
+            "title": "Can Decide",
+            "type": "boolean"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "requested_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested At"
+          },
+          "requested_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested By"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "requested_by",
+          "requested_at",
+          "decided_by",
+          "decided_at",
+          "reason",
+          "can_decide"
+        ],
+        "title": "ApprovalResponse",
+        "type": "object"
+      },
       "AssertPayload": {
         "additionalProperties": false,
         "description": "Preconditions that stop the run with a named reason (`MODULES_SPEC.md` N1). The lists are\nsets, stored sorted, for the same one-spelling reason as `user.groups`.",
@@ -601,6 +681,35 @@
           "password"
         ],
         "title": "DeactivateRequest",
+        "type": "object"
+      },
+      "DecisionRequest": {
+        "properties": {
+          "decision": {
+            "enum": [
+              "approve",
+              "reject"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "decision"
+        ],
+        "title": "DecisionRequest",
         "type": "object"
       },
       "DeletePlaybookRequest": {
@@ -2261,6 +2370,70 @@
         "title": "PasswordResetRequest",
         "type": "object"
       },
+      "PendingListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PendingVersionResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "PendingListResponse",
+        "type": "object"
+      },
+      "PendingVersionResponse": {
+        "properties": {
+          "playbook_id": {
+            "format": "uuid",
+            "title": "Playbook Id",
+            "type": "string"
+          },
+          "playbook_title": {
+            "title": "Playbook Title",
+            "type": "string"
+          },
+          "requested_at": {
+            "format": "date-time",
+            "title": "Requested At",
+            "type": "string"
+          },
+          "requested_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested By"
+          },
+          "version_id": {
+            "format": "uuid",
+            "title": "Version Id",
+            "type": "string"
+          },
+          "version_number": {
+            "title": "Version Number",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version_id",
+          "playbook_id",
+          "playbook_title",
+          "version_number",
+          "requested_by",
+          "requested_at"
+        ],
+        "title": "PendingVersionResponse",
+        "type": "object"
+      },
       "PlaybookAccessRequest": {
         "description": "Both optional, and omitting one leaves it alone rather than resetting it: these are two\nindependent access decisions and a client that only wants to change one must not have to\nrestate the other.",
         "properties": {
@@ -2523,6 +2696,11 @@
             "maxItems": 100,
             "title": "Denylist",
             "type": "array"
+          },
+          "four_eyes": {
+            "default": false,
+            "title": "Four Eyes",
+            "type": "boolean"
           }
         },
         "required": [
@@ -8111,6 +8289,194 @@
         ]
       }
     },
+    "/api/v1/versions/{version_id}/approval": {
+      "get": {
+        "operationId": "read_approval_api_v1_versions__version_id__approval_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired access token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such resource."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "A version's approval state",
+        "tags": [
+          "policies"
+        ]
+      },
+      "post": {
+        "description": "Admin or owner, and not the one who published it (`403 own_version`). Only a pending\nversion can be decided (`409 not_pending`); a rejection is final.",
+        "operationId": "decide_approval_api_v1_versions__version_id__approval_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecisionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired access token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such resource."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "A field is already taken."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Approve or reject a waiting version",
+        "tags": [
+          "policies"
+        ]
+      }
+    },
     "/api/v1/versions/{version_id}/explain": {
       "post": {
         "description": "Owner-only and advisory; nothing is stored in the database. Cached per version for 30 days,\nso a repeat costs nothing. Shares the daily allowance with generation: 429 when it is spent,\n503 `generation_disabled` / `generation_unavailable`, 422 `explanation_refused`.",
@@ -9420,6 +9786,95 @@
         ]
       }
     },
+    "/api/v1/workspaces/{workspace_id}/approvals": {
+      "get": {
+        "description": "Admin or owner. Oldest first.",
+        "operationId": "list_pending_api_v1_workspaces__workspace_id__approvals_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired access token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such resource."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Versions waiting for approval",
+        "tags": [
+          "policies"
+        ]
+      }
+    },
     "/api/v1/workspaces/{workspace_id}/invitations": {
       "get": {
         "operationId": "list_invitations_api_v1_workspaces__workspace_id__invitations_get",
@@ -10692,7 +11147,7 @@
         ]
       },
       "put": {
-        "description": "Admin or owner. The denylist applies to every new version at publish and to every\nexisting one on its next pull. `422 invalid_policy` for an unknown kind or gate.",
+        "description": "Admin or owner. The denylist applies to every new version at publish and to every\nexisting one on its next pull. `422 invalid_policy` for an unknown kind or gate;\n`409 four_eyes_quorum` to turn four-eyes on with fewer than two admins.",
         "operationId": "update_policy_api_v1_workspaces__workspace_id__policy_put",
         "parameters": [
           {

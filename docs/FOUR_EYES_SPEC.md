@@ -1,0 +1,49 @@
+# Four-eyes approval of versions
+
+**Written:** 2026-10-31. **Status: built** 2026-10-31 (migration `a7d2e9c4b1f8`). **Governs:** `ORGS_WAVE.md` W13 (PR 4 of the wave).
+**Builds on:** `POLICIES_SPEC.md`, `WORKSPACES_SPEC.md`.
+
+An organisation that turns this on lets no new version reach a server until a second admin has
+looked at it. The author keeps publishing as before; the version simply waits.
+
+## Decisions
+
+| # | Decision | Reason |
+|---|---|---|
+| **F1** | `four_eyes` is a field of the workspace policy (`PUT /workspaces/{id}/policy`). Turning it on needs **two or more** members with admin or owner; otherwise `409 four_eyes_quorum` | W13. With one admin nobody could ever approve |
+| **F2** | While it is on, demoting or removing an admin or owner (or one leaving) that would leave fewer than two is refused with the same `409 four_eyes_quorum` | The same rule as the last owner: the organisation must not lock itself out |
+| **F3** | Every version minted while it is on - by create or by a new version - gets an approval row `pending`, with who asked. `version_approvals(version_id, state, requested_by, decided_by, decided_at, reason)` | Versions are immutable; their approval is not, so it sits beside them like the link limits |
+| **F4** | `POST /versions/{id}/approval {decision: approve \| reject, reason?}` needs **manage**, and the decider must **not** be the one who asked (`403 own_version`). Only a pending version can be decided (`409 not_pending`) | W13: approval by *another* admin. A reject is final |
+| **F5** | On `/pull`, after the access check: a **pending** version answers `404 # awaiting approval` while four-eyes is on; a **rejected** one answers `410 # this version was rejected` always | W13. 404 for pending, because it may still never exist for servers; 410 for rejected, which never will |
+| **F6** | The opt-in **latest** link serves the newest version that is neither pending (while on) nor rejected; with none, `404 # awaiting approval` | W13: "latest" stays on the last approved version |
+| **F7** | Turning four-eyes **off** serves pending versions at once (nobody asked them to wait any more); rejected ones stay unserved | Off means "we trust each other again"; a rejection is a decision about that version, not a mode |
+| **F8** | `GET /versions/{id}/approval` (view) → `{state, requested_by, decided_by, decided_at, reason, can_decide}`; a version without a row is `approved` with nobody named. `GET /workspaces/{id}/approvals` (manage) lists pending versions, oldest first | The playbook page shows the state; admins need an inbox |
+| **F9** | Activity log: `version.approved` and `version.rejected` (with the reason); the policy change records `four_eyes` | P11 of `POLICIES_SPEC.md` |
+
+## As built
+
+- `Approval.blocks(four_eyes=)` is the one rule: rejected always, pending only while on. `/pull`
+  reads the workspace policy first, and for the latest link swaps in
+  `ApprovalRepository.latest_servable` before the access check, so the access check always runs
+  against the playbook that would be served.
+- The approval check runs after `assert_can_pull` and before the compiled-script check; holds
+  and link limits follow it.
+- `CreatePlaybook` and `MintVersion` request approval in the same transaction as the version.
+  `ChangeRole` and `RemoveMember` keep two approvers through `_keep_approvers`.
+- Mutation-checked: self-approval, and turning four-eyes off serving what waits.
+
+## Out of scope
+
+Notifying admins that a version waits (PR 5), requiring more than two people, approval of
+policy changes themselves.
+
+## Tests that must exist
+
+- Turning it on with one admin is refused; with two it works. Demoting the second admin then is
+  refused.
+- A version minted with it on is 404 awaiting approval; its author cannot approve it (403); another
+  admin approves and it serves; an editor cannot decide.
+- A rejected version answers 410 and stays 410 after four-eyes is turned off; a pending one serves
+  once it is turned off.
+- The latest link stays on the last approved version while a newer one waits.
+- A stranger to a private playbook still gets the plain 404.

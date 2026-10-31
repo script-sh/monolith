@@ -23,6 +23,7 @@ from src.app.application.workspaces.dto import (
     MemberDTO,
     WorkspaceDTO,
 )
+from src.app.application.workspaces.policies import approvers_in
 from src.app.core.errors.base import ForbiddenError, TooManyRequestsError
 from src.app.core.logging.logger import get_logger
 from src.app.domain.users.value_objects.email import Email
@@ -40,6 +41,7 @@ from src.app.domain.workspaces.entities import (
 )
 from src.app.domain.workspaces.errors import (
     AlreadyMemberError,
+    FourEyesQuorumError,
     InvalidRoleError,
     InvitationLimitError,
     InvitationMismatchError,
@@ -59,6 +61,7 @@ if TYPE_CHECKING:
     from src.app.domain.users.repositories.user_repository import UserRepository
     from src.app.domain.users.value_objects.user_id import UserId
     from src.app.domain.workspaces.activity import ActivityLog
+    from src.app.domain.workspaces.policy import WorkspacePolicyRepository
     from src.app.domain.workspaces.repositories import (
         InvitationRepository,
         WorkspaceRepository,
@@ -123,6 +126,16 @@ async def _log(
 ) -> None:
     """Into the action's own transaction (POLICIES_SPEC P11)."""
     await activity.record(workspace_id, actor.user_id, action, dict(details), datetime.now(UTC))
+
+
+async def _keep_approvers(
+    policies: WorkspacePolicyRepository, workspaces: WorkspaceRepository, workspace_id: WorkspaceId
+) -> None:
+    """FOUR_EYES_SPEC F2: with four-eyes on, the second approver cannot step away."""
+    if not (await policies.get(workspace_id)).four_eyes:
+        return
+    if await approvers_in(workspaces, workspace_id) <= 2:
+        raise FourEyesQuorumError
 
 
 class LoadPrincipal:
@@ -294,10 +307,12 @@ class ChangeRole:
         workspaces: WorkspaceRepository,
         unit_of_work: UnitOfWork,
         activity: ActivityLog,
+        policies: WorkspacePolicyRepository,
     ) -> None:
         self._workspaces = workspaces
         self._unit_of_work = unit_of_work
         self._activity = activity
+        self._policies = policies
 
     async def execute(
         self, actor: Principal, workspace_id: WorkspaceId, member: UserId, raw_role: str
@@ -322,6 +337,8 @@ class ChangeRole:
             and await self._workspaces.count_owners(workspace_id) <= 1
         ):
             raise LastOwnerError
+        if current.at_least(Role.ADMIN) and not role.at_least(Role.ADMIN):
+            await _keep_approvers(self._policies, self._workspaces, workspace_id)
         await self._workspaces.set_role(workspace_id, member, role)
         await _log(
             self._activity,
@@ -354,10 +371,12 @@ class RemoveMember:
         workspaces: WorkspaceRepository,
         unit_of_work: UnitOfWork,
         activity: ActivityLog,
+        policies: WorkspacePolicyRepository,
     ) -> None:
         self._workspaces = workspaces
         self._unit_of_work = unit_of_work
         self._activity = activity
+        self._policies = policies
 
     async def execute(self, actor: Principal, workspace_id: WorkspaceId, member: UserId) -> None:
         assert_can(actor, workspace_id, Permission.VIEW)
@@ -371,6 +390,8 @@ class RemoveMember:
                 raise ForbiddenError("You can only remove members below your own role.")
         if current is Role.OWNER and await self._workspaces.count_owners(workspace_id) <= 1:
             raise LastOwnerError
+        if current.at_least(Role.ADMIN):
+            await _keep_approvers(self._policies, self._workspaces, workspace_id)
         await self._workspaces.remove_member(workspace_id, member)
         await _log(
             self._activity,
