@@ -542,10 +542,25 @@ default. Versions published before compiler v5 do not report; republishing makes
 private playbook the script forwards `SCRIPTSH_TOKEN` when it is exported, as the pull does.
 
 **`GET /api/v1/playbooks/{id}/runs?limit=`** (1-100, default 20) → `{items: [{id, version_id,
-version_number, status: "ok"|"failed", step, total, exit_code, seconds, os, client_ip,
-reported_at}]}`, newest first across every version. `step` is where it stopped (or the last step
+version_number, status: "ok"|"failed"|"clean"|"drift", step, total, exit_code, seconds, os,
+client_ip, reported_at, drifted, unchecked}]}`, newest first across every version. `step` is where it stopped (or the last step
 when it finished); `os` is like `debian-12`, or null. A report is a **claim** — anyone who can pull
 a version can post one — so present it as "reported", with the address.
+
+**Drift check** ([`DRIFT_SPEC.md`](./DRIFT_SPEC.md)). A script from compiler v6 or later, run with
+`SCRIPTSH_CHECK=1`, changes nothing and reports what a run would change:
+
+```
+curl -fsSL <link> | SCRIPTSH_CHECK=1 SCRIPTSH_REPORT=<api origin> bash
+```
+
+It exits `0` when nothing would change and `3` when something would - fit for a cron line. Its run
+has `status: "clean"` or `"drift"`, `drifted` (step numbers that would change, 1-based) and
+`unchecked` (`raw_shell` and `command` steps, which a check never runs). Offer it as its own
+command beside the run command; say that it needs the same variables and that commands are not
+checked. A drift sends the `run.drift` notification. Versions before v6 ignore the variable and
+**apply** - say "republish to check" for them, and do not offer the check command for a version
+whose script is older.
 
 ### Explaining a version `A`
 
@@ -706,7 +721,7 @@ Specified in [`NOTIFICATIONS_SPEC.md`](./NOTIFICATIONS_SPEC.md). Admin+ for ever
   address (`422 invalid_channel`); at most 10 (`409 channel_limit`). `DELETE
   .../channels/{channel_id}`. `POST .../channels/{channel_id}/test` → `202`, a `test` event to
   that channel alone.
-- **Events** a channel can subscribe to: `run.failed`, `version.awaiting_approval`,
+- **Events** a channel can subscribe to: `run.failed`, `run.drift`, `version.awaiting_approval`,
   `analysis.danger`, `member.joined`, `member.removed`, `machine_token.created`.
 - **Delivery log.** `GET /api/v1/workspaces/{id}/deliveries?limit=` → `{items: [{id, channel_id,
   kind, target, event, status: "pending" | "delivered" | "failed", attempts, last_status,

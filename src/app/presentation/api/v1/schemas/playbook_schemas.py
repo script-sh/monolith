@@ -319,6 +319,10 @@ class RunResponse(BaseModel):
     os: str | None
     client_ip: str | None
     reported_at: datetime
+    # DRIFT_SPEC D5: for a check (`clean` or `drift`), the steps that would change and the ones
+    # that could not be checked without running them. Empty for an ordinary run.
+    drifted: list[int] = []
+    unchecked: list[int] = []
 
 
 class RunListResponse(BaseModel):

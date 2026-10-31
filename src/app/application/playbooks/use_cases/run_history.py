@@ -42,6 +42,11 @@ _KEY: Final = "runs:ip"
 REPORTS_PER_ADDRESS: Final = 30
 REPORT_WINDOW_SECONDS: Final = 3600
 MAX_LISTED_RUNS: Final = 100
+# DRIFT_SPEC D6: a failed run and a check that found drift are worth telling somebody about.
+_NOTIFIED: Final = {
+    RunStatus.FAILED: NotificationEvent.RUN_FAILED,
+    RunStatus.DRIFT: NotificationEvent.RUN_DRIFT,
+}
 
 
 class RecordRun:
@@ -90,10 +95,10 @@ class RecordRun:
         )
 
         await self._runs.add(report, presented.origin)
-        if report.status is RunStatus.FAILED:
+        if report.status in _NOTIFIED:
             await self._notifier.emit(
                 playbook.workspace_id,
-                NotificationEvent.RUN_FAILED,
+                _NOTIFIED[report.status],
                 {
                     "playbook_id": str(playbook.id.value),
                     "title": playbook.title.value,
@@ -103,6 +108,7 @@ class RecordRun:
                     "exit_code": report.exit_code,
                     "os": report.os,
                     "origin": presented.origin.key,
+                    **({"drifted": list(report.drifted)} if report.drifted else {}),
                 },
             )
         await self._unit_of_work.commit()

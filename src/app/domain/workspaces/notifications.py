@@ -34,6 +34,7 @@ RETRY_DELAYS: Final = (
 
 class NotificationEvent(StrEnum):
     RUN_FAILED = "run.failed"
+    RUN_DRIFT = "run.drift"
     VERSION_AWAITING_APPROVAL = "version.awaiting_approval"
     ANALYSIS_DANGER = "analysis.danger"
     MEMBER_JOINED = "member.joined"

@@ -372,6 +372,8 @@ async def list_runs(
                 os=run.os,
                 client_ip=run.client_ip,
                 reported_at=run.reported_at,
+                drifted=list(run.drifted),
+                unchecked=list(run.unchecked),
             )
             for run in found
         ]

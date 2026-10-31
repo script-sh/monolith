@@ -10,6 +10,7 @@ import uuid
 import pytest
 
 from src.app.domain.compiler import COMPILER_VERSION, compile_version
+from src.app.domain.compiler._backends import DRIFT, UNCHECKED
 from src.app.domain.compiler.script import subshell
 from src.app.domain.playbooks.value_objects.identifiers import VersionId
 from src.app.domain.playbooks.value_objects.os_target import OsTarget
@@ -57,11 +58,11 @@ class TestTheEmittedForms:
                 OsTarget.UBUNTU,
                 "if ! dpkg-query -W -f='${db:Status-Status}' -- nginx 2>/dev/null"
                 " | grep -qx installed; then"
-                " DEBIAN_FRONTEND=noninteractive apt-get install -y -- nginx; fi",
+                f" {DRIFT}; DEBIAN_FRONTEND=noninteractive apt-get install -y -- nginx; fi",
             ),
             (
                 OsTarget.ALPINE,
-                "if ! apk info -e -- nginx | grep -q .; then apk add -- nginx; fi",
+                f"if ! apk info -e -- nginx | grep -q .; then {DRIFT}; apk add -- nginx; fi",
             ),
         ],
     )
@@ -74,7 +75,7 @@ class TestTheEmittedForms:
         """
         body = subshell(PackagePayload(module="package", name="nginx"), StepContext(), os_target)
 
-        assert body == f"(\n  {expected}\n) </dev/null"
+        assert body == f"(\n  set -e\n  {expected}\n) </dev/null"
         assert "dpkg -s" not in body
 
     @pytest.mark.parametrize("os_target", [OsTarget.UBUNTU, OsTarget.ALPINE])
@@ -87,7 +88,7 @@ class TestTheEmittedForms:
             PackagePayload(module="package", name="nginx", state="absent"), StepContext(), os_target
         )
 
-        assert body.startswith("(\n  if ")
+        assert body.startswith("(\n  set -e\n  if ")
         assert "&&" not in body
 
     def test_a_directory_is_removed_with_rmdir_and_never_recursively(self) -> None:
@@ -97,7 +98,9 @@ class TestTheEmittedForms:
             OsTarget.UBUNTU,
         )
 
-        assert body == "(\n  if [ -d /srv/app ]; then rmdir -- /srv/app; fi\n) </dev/null"
+        assert body == (
+            f"(\n  set -e\n  if [ -d /srv/app ]; then {DRIFT}; rmdir -- /srv/app; fi\n) </dev/null"
+        )
         assert "rm -rf" not in body
 
     def test_a_directory_carries_its_mode_and_owner(self) -> None:
@@ -107,7 +110,13 @@ class TestTheEmittedForms:
             OsTarget.UBUNTU,
         )
 
-        assert body == "(\n  install -d -m 0700 -o deploy -- /srv/app\n) </dev/null"
+        assert body == (
+            "(\n  set -e\n"
+            '  if ! { [ -d /srv/app ] && [ "$(stat -c %a /srv/app)" = 700 ]'
+            ' && [ "$(stat -c %U /srv/app)" = deploy ]; };'
+            f" then {DRIFT}; install -d -m 0700 -o deploy -- /srv/app; fi\n"
+            ") </dev/null"
+        )
 
 
 class TestQuoting:
@@ -119,7 +128,8 @@ class TestQuoting:
             DirectoryPayload(module="directory", path="/tmp/x;id"), StepContext(), OsTarget.UBUNTU
         )
 
-        assert body == "(\n  install -d -m 0755 -- '/tmp/x;id'\n) </dev/null"
+        assert "install -d -m 0755 -- '/tmp/x;id'" in body
+        assert "[ -d '/tmp/x;id' ]" in body
 
     def test_every_argv_element_is_quoted(self) -> None:
         body = subshell(
@@ -128,7 +138,7 @@ class TestQuoting:
             OsTarget.UBUNTU,
         )
 
-        assert body == "(\n  systemctl restart 'a b;id'\n) </dev/null"
+        assert body == f"(\n  set -e\n  {UNCHECKED}\n  systemctl restart 'a b;id'\n) </dev/null"
 
 
 class TestTheContextPrologue:
@@ -144,6 +154,8 @@ class TestTheContextPrologue:
 
         assert merged == (
             "(\n"
+            "  set -e\n"
+            f"  {UNCHECKED}\n"
             "  cd -- /srv/step\n"
             '  export SHARED="version"\n'
             '  export STEP_ONLY="yes"\n'
@@ -189,7 +201,10 @@ class TestTheContextPrologue:
             OsTarget.UBUNTU,
         )
 
-        assert body == ('(\n  umask 022\n  cd -- /srv\n  export A="one"\n  hostname\n) </dev/null')
+        assert body == (
+            f'(\n  set -e\n  {UNCHECKED}\n  umask 022\n  cd -- /srv\n  export A="one"\n  hostname\n'
+            ") </dev/null"
+        )
 
 
 class TestAssembly:
@@ -237,14 +252,17 @@ class TestAssembly:
             RawShellPayload(module="raw_shell", script='for f in a b; do\n  echo "$f"\ndone')
         )
 
-        assert '(\nfor f in a b; do\n  echo "$f"\ndone\n) </dev/null' in script
+        assert (
+            f'(\n  set -e\n  {UNCHECKED}\nfor f in a b; do\n  echo "$f"\ndone\n) </dev/null'
+            in script
+        )
 
     def test_a_heredoc_survives_compilation(self) -> None:
         script = compile_steps(
             RawShellPayload(module="raw_shell", script="cat <<EOF > /etc/motd\nhello\nEOF")
         )
 
-        assert "(\ncat <<EOF > /etc/motd\nhello\nEOF\n) </dev/null" in script
+        assert "\ncat <<EOF > /etc/motd\nhello\nEOF\n) </dev/null" in script
 
     def test_each_step_is_given_an_empty_stdin(self) -> None:
         """The script arrives on the shell's stdin under `curl … | bash`. A step that reads it
@@ -271,7 +289,7 @@ class TestAssembly:
             OsTarget.UBUNTU,
         )
 
-        assert body.count("\n") == 2
+        assert body.count("\n") == 4
         assert separator in body
 
 

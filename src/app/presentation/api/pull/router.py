@@ -48,6 +48,7 @@ from src.app.domain.playbooks.value_objects.run_report import (
     InvalidRunReportError,
     RunReport,
     RunStatus,
+    parse_steps,
 )
 from src.app.presentation.api.client_ip import resolve_client_ip
 
@@ -234,6 +235,8 @@ def _report_from(raw_id: str, request: Request, client_ip: str | None) -> RunRep
             seconds=int(query.get("seconds", "")),
             os=os,
             client_ip=client_ip,
+            drifted=parse_steps(query.get("drifted", "")),
+            unchecked=parse_steps(query.get("unchecked", "")),
         )
     except ValueError, InvalidRunReportError:
         return None

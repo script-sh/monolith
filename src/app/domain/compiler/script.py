@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Final
 
 from src.app.domain.compiler._backends import (
     APT_UPDATE,
+    UNCHECKED,
     body_of,
     label_of,
     literal,
@@ -18,6 +19,7 @@ from src.app.domain.compiler._backends import (
 )
 from src.app.domain.compiler._context import merge, prologue_lines
 from src.app.domain.steps.payloads.modules import (
+    CommandPayload,
     CronPayload,
     FilePayload,
     RawShellPayload,
@@ -36,7 +38,7 @@ if TYPE_CHECKING:
 # Bumped by hand when the emitted text changes in any way. Stored beside every compiled script, so
 # a row can always say which compiler produced it; a bump reaches new versions only, because an
 # already-stored script is never rewritten.
-COMPILER_VERSION: Final = 5
+COMPILER_VERSION: Final = 6
 
 _INDENT: Final = "  "
 
@@ -75,7 +77,13 @@ def subshell(payload: StepPayload, context: StepContext, os_target: OsTarget) ->
       character, because by then it is gone.
     """
     body = body_of(payload, os_target)
-    indented = [f"{_INDENT}{line}" if line else "" for line in prologue_lines(context)]
+    # `set -e` restated: the runner turns it off around each step to read the step's status
+    # (DRIFT_SPEC D4), and a subshell inherits that. UNCHECKED comes before anything else, so a
+    # check never even changes directory for a step it will not run.
+    guard = [UNCHECKED] if isinstance(payload, RawShellPayload | CommandPayload) else []
+    indented = [
+        f"{_INDENT}{line}" if line else "" for line in ["set -e", *guard, *prologue_lines(context)]
+    ]
     # A file's, template's or cron entry's content is a multi-line string literal, so indenting
     # its continuation lines would write the indentation into the file. Emitted at column zero.
     if isinstance(payload, RawShellPayload | FilePayload | TemplatePayload | CronPayload):
@@ -116,7 +124,8 @@ def _report_prologue(version_id: VersionId, total: int) -> str:
             "_send_report() {",
             '  _os=$(awk -F= \'$1 == "ID" { i = $2 } $1 == "VERSION_ID" { v = $2 } '
             "END { print i \"-\" v }' /etc/os-release | tr -cd 'a-z0-9.-')",
-            f'  _url="{runs}?status=$1&step=$2&total={total}&exit=$3&seconds=$SECONDS&os=$_os"',
+            f'  _url="{runs}?status=$1&step=$2&total={total}&exit=$3&seconds=$SECONDS&os=$_os'
+            '&drifted=$_drifted&unchecked=$_unchecked"',
             "  if command -v curl >/dev/null 2>&1; then",
             '    if [ -n "${SCRIPTSH_TOKEN:-}" ]; then',
             '      curl -fsS -m 5 -o /dev/null -X POST -H "Authorization: Bearer $SCRIPTSH_TOKEN" '
@@ -136,16 +145,54 @@ def _report_prologue(version_id: VersionId, total: int) -> str:
             "",
             "_report() {",
             "  _status=$?",
-            '  if [ "$_status" -ne 0 ]; then',
-            "    printf 'script.sh: stopped at step %s of %s (exit %s)\\n' "
+            '  if [ -n "${_checked:-}" ]; then',
+            '    if [ "$_status" -eq 0 ]; then _result=clean; else _result=drift; fi',
+            "  else",
+            '    if [ "$_status" -ne 0 ]; then',
+            "      printf 'script.sh: stopped at step %s of %s (exit %s)\\n' "
             f'"${{_step:-0}}" {total} "$_status" >&2',
+            "    fi",
+            '    if [ "$_status" -eq 0 ]; then _result=ok; else _result=failed; fi',
             "  fi",
             '  if [ -n "${SCRIPTSH_REPORT:-}" ]; then',
-            '    if [ "$_status" -eq 0 ]; then _result=ok; else _result=failed; fi',
             '    _send_report "$_result" "${_step:-0}" "$_status" >/dev/null 2>&1 || true',
             "  fi",
             "}",
             "trap _report EXIT",
+            "",
+            "# Each step's status, read with errexit off around the step and never through",
+            "# `||`, which would switch errexit off inside the step itself.",
+            "_settle() {",
+            '  if [ "$1" -eq 0 ]; then',
+            "    set -e",
+            '  elif [ -n "${SCRIPTSH_CHECK:-}" ] && [ "$1" -eq 3 ]; then',
+            '    _drifted="${_drifted}${_drifted:+,}${_step}"',
+            f"    printf 'script.sh: [%s/%s] would change\\n' \"$_step\" {total} >&2",
+            "    set -e",
+            '  elif [ -n "${SCRIPTSH_CHECK:-}" ] && [ "$1" -eq 4 ]; then',
+            '    _unchecked="${_unchecked}${_unchecked:+,}${_step}"',
+            "    printf 'script.sh: [%s/%s] not checked: it runs a command\\n' "
+            f'"$_step" {total} >&2',
+            "    set -e",
+            "  else",
+            '    exit "$1"',
+            "  fi",
+            "}",
+        ]
+    )
+
+
+def _check_summary(total: int) -> str:
+    """DRIFT_SPEC D5: a check ends here, 0 when nothing would change and 3 when something would."""
+    return "\n".join(
+        [
+            'if [ -n "${SCRIPTSH_CHECK:-}" ]; then',
+            "  _checked=1",
+            "  printf 'script.sh: checked %s steps; would change: %s; not checked: %s\\n' "
+            f'{total} "${{_drifted:-none}}" "${{_unchecked:-none}}" >&2',
+            '  if [ -n "$_drifted" ]; then exit 3; fi',
+            "  exit 0",
+            "fi",
         ]
     )
 
@@ -176,17 +223,25 @@ def compile_version(
     total = len(ordered)
     blocks = [
         f"{_announce(position, total, payload)}\n"
-        f"{subshell(payload, merge(version_context, step.context), os_target)}"
+        "set +e\n"
+        f"{subshell(payload, merge(version_context, step.context), os_target)}\n"
+        '_settle "$?"'
         for position, (step, payload) in enumerate(ordered, start=1)
     ]
-    refresh = [APT_UPDATE] if needs_index_refresh(os_target, payloads) else []
+    refresh = (
+        [f'if [ -z "${{SCRIPTSH_CHECK:-}}" ]; then {APT_UPDATE}; fi']
+        if needs_index_refresh(os_target, payloads)
+        else []
+    )
 
     # Progress goes to stderr, so stdout stays whatever the steps themselves print.
     sections = [
         "\n".join(_header(version_id, version_number, os_target)),
+        '_drifted=""\n_unchecked=""',
         _report_prologue(version_id, total),
         *refresh,
         *blocks,
+        _check_summary(total),
         f"printf 'script.sh: done, %s steps\\n' {total} >&2",
     ]
     return "\n\n".join(sections) + "\n"

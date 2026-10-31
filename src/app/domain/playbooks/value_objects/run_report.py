@@ -23,6 +23,23 @@ _OS: Final = re.compile(r"^[a-z0-9.-]{0,64}$")
 class RunStatus(StrEnum):
     OK = "ok"
     FAILED = "failed"
+    # DRIFT_SPEC D5: a check run - nothing would change, or something would.
+    CLEAN = "clean"
+    DRIFT = "drift"
+
+
+DRIFT_EXIT: Final = 3
+_CHECKS: Final = frozenset({RunStatus.CLEAN, RunStatus.DRIFT})
+
+
+def parse_steps(raw: str) -> tuple[int, ...]:
+    """`2,5` as a script sends it; empty is none. Anything else is not a report."""
+    if raw == "":
+        return ()
+    try:
+        return tuple(int(part) for part in raw.split(","))
+    except ValueError:
+        raise InvalidRunReportError("steps") from None
 
 
 class InvalidRunReportError(ValueError):
@@ -39,6 +56,8 @@ class RunReport:
     seconds: int
     os: str | None
     client_ip: str | None
+    drifted: tuple[int, ...] = ()
+    unchecked: tuple[int, ...] = ()
 
     def __post_init__(self) -> None:
         if not 0 <= self.total <= MAX_STEPS_PER_VERSION:
@@ -47,8 +66,19 @@ class RunReport:
             raise InvalidRunReportError("step")
         if not 0 <= self.exit_code <= 255:
             raise InvalidRunReportError("exit")
-        if (self.status is RunStatus.OK) != (self.exit_code == 0):
+        expected_exit = {RunStatus.OK: 0, RunStatus.CLEAN: 0, RunStatus.DRIFT: DRIFT_EXIT}
+        if self.status is RunStatus.FAILED:
+            if self.exit_code == 0:
+                raise InvalidRunReportError("status")
+        elif self.exit_code != expected_exit[self.status]:
             raise InvalidRunReportError("status")
+        for steps in (self.drifted, self.unchecked):
+            if self.status not in _CHECKS and steps:
+                raise InvalidRunReportError("steps")
+            if list(steps) != sorted(set(steps)) or any(not 1 <= s <= self.total for s in steps):
+                raise InvalidRunReportError("steps")
+        if (self.status is RunStatus.DRIFT) != bool(self.drifted):
+            raise InvalidRunReportError("drifted")
         if not 0 <= self.seconds <= MAX_RUN_SECONDS:
             raise InvalidRunReportError("seconds")
         if self.os is not None and not _OS.match(self.os):
@@ -68,3 +98,5 @@ class RecordedRun:
     os: str | None
     client_ip: str | None
     reported_at: datetime
+    drifted: tuple[int, ...] = ()
+    unchecked: tuple[int, ...] = ()

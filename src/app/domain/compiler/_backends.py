@@ -46,6 +46,15 @@ APT_UPDATE = (
 )
 
 
+# DRIFT_SPEC D2: the first statement of every branch that changes something. In a check run
+# (`SCRIPTSH_CHECK` set) it leaves the step's subshell with 3, "would change", before anything is
+# touched; otherwise it does nothing. Inline rather than a function, so a fragment stays whole on
+# its own in a Dockerfile or an Ansible task.
+DRIFT = '[ -z "${SCRIPTSH_CHECK:-}" ] || exit 3'
+# D3: a step that cannot be checked without being run is not run at all in a check: 4.
+UNCHECKED = '[ -z "${SCRIPTSH_CHECK:-}" ] || exit 4'
+
+
 def uses_apt(os_target: OsTarget) -> bool:
     return os_target in _APT_TARGETS
 
@@ -73,8 +82,8 @@ def _package(payload: PackagePayload, os_target: OsTarget) -> str:
         remove = f"apk del -- {name}"
 
     if payload.state == "present":
-        return f"if ! {installed}; then {install}; fi"
-    return f"if {installed}; then {remove}; fi"
+        return f"if ! {installed}; then {DRIFT}; {install}; fi"
+    return f"if {installed}; then {DRIFT}; {remove}; fi"
 
 
 def _directory(payload: DirectoryPayload) -> str:
@@ -83,11 +92,15 @@ def _directory(payload: DirectoryPayload) -> str:
         # `install -d` is idempotent by itself and re-applies mode and owner, so this is the one
         # form in the table with no guard in front of it.
         owner = [] if payload.owner is None else ["-o", quote(payload.owner)]
-        return " ".join(["install", "-d", "-m", quote(payload.mode), *owner, "--", path])
+        install = " ".join(["install", "-d", "-m", quote(payload.mode), *owner, "--", path])
+        settled = [f"[ -d {path} ]", _mode_is(path, payload.mode)]
+        if payload.owner is not None:
+            settled.append(_owner_is(path, payload.owner))
+        return f"if ! {{ {' && '.join(settled)}; }}; then {DRIFT}; {install}; fi"
     # `rmdir`, never `rm -rf`: somebody who wrote "this directory should not exist" did not write
     # "delete whatever is inside it", and a non-empty directory failing the step is the safer
     # reading of a path that arrived as JSON.
-    return f"if [ -d {path} ]; then rmdir -- {path}; fi"
+    return f"if [ -d {path} ]; then {DRIFT}; rmdir -- {path}; fi"
 
 
 def _command(payload: CommandPayload) -> str:
@@ -133,6 +146,7 @@ def _write_if_different(path: str, raw_path: str, value: str, mode: str, owner: 
         [
             f"_content={value}",
             f"if ! printf '%s' \"$_content\" | cmp -s - {path}; then",
+            f"  {DRIFT}",
             f"  _tmp=$(mktemp {quote(raw_path + '.XXXXXX')})",
             '  printf \'%s\' "$_content" > "$_tmp"',
             f'  mv -f "$_tmp" {path}',
@@ -143,11 +157,24 @@ def _write_if_different(path: str, raw_path: str, value: str, mode: str, owner: 
 
 
 def _ownership(path: str, mode: str, owner: str | None) -> list[str]:
-    """Applied on every run, outside any content guard: mode and owner drift on their own."""
-    lines = [f"chmod {quote(mode)} {path}"]
+    """Checked on every run, outside any content guard: mode and owner drift on their own."""
+    lines = [f"if ! {_mode_is(path, mode)}; then {DRIFT}; chmod {quote(mode)} {path}; fi"]
     if owner is not None:
-        lines.append(f"chown {quote(owner)} {path}")
+        lines.append(
+            f"if ! {_owner_is(path, owner)}; then {DRIFT}; chown {quote(owner)} {path}; fi"
+        )
     return lines
+
+
+def _mode_is(path: str, mode: str) -> str:
+    """`stat -c %a` prints the mode without leading zeros, in GNU coreutils and BusyBox alike."""
+    return f'[ "$(stat -c %a {path})" = {quote(format(int(mode, 8), "o"))} ]'
+
+
+def _owner_is(path: str, owner: str) -> str:
+    """`user` or `user:group`, compared in the form it was written."""
+    shown = "%U:%G" if ":" in owner else "%U"
+    return f'[ "$(stat -c {shown} {path})" = {quote(owner)} ]'
 
 
 def _file(payload: FilePayload) -> str:
@@ -155,7 +182,7 @@ def _file(payload: FilePayload) -> str:
     if payload.state == "absent":
         # `rm -f` on a directory fails, which is the point: "this file should not exist" said
         # nothing about a directory that happens to be there.
-        return f"if [ -e {path} ] || [ -L {path} ]; then rm -f {path}; fi"
+        return f"if [ -e {path} ] || [ -L {path} ]; then {DRIFT}; rm -f {path}; fi"
     # Assigned once and compared with `cmp` against the exact bytes. Not through `$(…)`, which
     # strips trailing newlines: a file differing only in its final newline would compare equal
     # and never be fixed. A missing file makes `cmp` exit 2, which `!` turns into a write.
@@ -163,6 +190,7 @@ def _file(payload: FilePayload) -> str:
         [
             f"_content={literal(payload.content)}",
             f"if ! printf '%s' \"$_content\" | cmp -s - {path}; then",
+            f"  {DRIFT}",
             f"  _tmp=$(mktemp {quote(payload.path + '.XXXXXX')})",
             '  printf \'%s\' "$_content" > "$_tmp"',
             f'  mv -f "$_tmp" {path}',
@@ -182,6 +210,7 @@ def _line_in_file(payload: LineInFilePayload) -> str:
         return "\n".join(
             [
                 f"if ! grep -qxF -- {line} {path} 2>/dev/null; then",
+                f"  {DRIFT}",
                 f'  if [ -s {path} ] && [ -n "$(tail -c1 {path})" ]; then',
                 f"    printf '\\n' >> {path}",
                 "  fi",
@@ -195,6 +224,7 @@ def _line_in_file(payload: LineInFilePayload) -> str:
     return "\n".join(
         [
             f"if grep -qxF -- {line} {path} 2>/dev/null; then",
+            f"  {DRIFT}",
             f"  _tmp=$(mktemp {quote(payload.path + '.XXXXXX')})",
             f'  grep -vxF -- {line} {path} > "$_tmp" || true',
             f'  cat "$_tmp" > {path}',
@@ -210,18 +240,22 @@ def _service(payload: ServicePayload, os_target: OsTarget) -> str:
     if uses_apt(os_target):
         if payload.enabled is True:
             lines.append(
-                f"if ! systemctl is-enabled --quiet {name}; then systemctl enable {name}; fi"
+                f"if ! systemctl is-enabled --quiet {name}; then "
+                f"{DRIFT}; systemctl enable {name}; fi"
             )
         elif payload.enabled is False:
             lines.append(
-                f"if systemctl is-enabled --quiet {name}; then systemctl disable {name}; fi"
+                f"if systemctl is-enabled --quiet {name}; then "
+                f"{DRIFT}; systemctl disable {name}; fi"
             )
         if payload.state == "started":
             lines.append(
-                f"if ! systemctl is-active --quiet {name}; then systemctl start {name}; fi"
+                f"if ! systemctl is-active --quiet {name}; then {DRIFT}; systemctl start {name}; fi"
             )
         elif payload.state == "stopped":
-            lines.append(f"if systemctl is-active --quiet {name}; then systemctl stop {name}; fi")
+            lines.append(
+                f"if systemctl is-active --quiet {name}; then {DRIFT}; systemctl stop {name}; fi"
+            )
         return "\n".join(lines)
 
     # OpenRC. `rc-update show` prints "  name | runlevels"; the first field is compared whole,
@@ -234,13 +268,13 @@ def _service(payload: ServicePayload, os_target: OsTarget) -> str:
     )
     running = f"rc-service {name} status >/dev/null 2>&1"
     if payload.enabled is True:
-        lines.append(f"if ! {in_default}; then rc-update add {name} default; fi")
+        lines.append(f"if ! {in_default}; then {DRIFT}; rc-update add {name} default; fi")
     elif payload.enabled is False:
-        lines.append(f"if {in_default}; then rc-update del {name} default; fi")
+        lines.append(f"if {in_default}; then {DRIFT}; rc-update del {name} default; fi")
     if payload.state == "started":
-        lines.append(f"if ! {running}; then rc-service {name} start; fi")
+        lines.append(f"if ! {running}; then {DRIFT}; rc-service {name} start; fi")
     elif payload.state == "stopped":
-        lines.append(f"if {running}; then rc-service {name} stop; fi")
+        lines.append(f"if {running}; then {DRIFT}; rc-service {name} stop; fi")
     return "\n".join(lines)
 
 
@@ -251,7 +285,7 @@ def _user(payload: UserPayload, os_target: OsTarget) -> str:
         # The home directory stays (M11): deleting data on the strength of a JSON field is the
         # `rm -rf` the directory module already refuses.
         remove = f"userdel {name}" if uses_apt(os_target) else f"deluser {name}"
-        return f"if {exists}; then {remove}; fi"
+        return f"if {exists}; then {DRIFT}; {remove}; fi"
 
     shell = None if payload.shell is None else quote(payload.shell)
     home = None if payload.home is None else quote(payload.home)
@@ -265,14 +299,16 @@ def _user(payload: UserPayload, os_target: OsTarget) -> str:
         create += ["-S"] if payload.system else []
         create += [] if shell is None else ["-s", shell]
         create += [] if home is None else ["-h", home]
-    lines = [f"if ! {exists}; then {' '.join([*create, name])}; fi"]
+    lines = [f"if ! {exists}; then {DRIFT}; {' '.join([*create, name])}; fi"]
 
     if shell is not None and uses_apt(os_target):
         # Reconciled where `usermod` exists. BusyBox has none, so on Alpine the shell is set at
         # creation only (M10) - a stated limit rather than a package installed behind the
         # author's back.
         current = f"awk -F: -v u={name} '$1 == u {{print $7}}' /etc/passwd"
-        lines.append(f'if [ "$({current})" != {shell} ]; then usermod --shell {shell} {name}; fi')
+        lines.append(
+            f'if [ "$({current})" != {shell} ]; then {DRIFT}; usermod --shell {shell} {name}; fi'
+        )
 
     for group in payload.groups or []:
         # Matched inside awk for the same pipefail reason as the OpenRC guard above: a pipeline
@@ -286,7 +322,7 @@ def _user(payload: UserPayload, os_target: OsTarget) -> str:
             add = f"usermod -aG {quote(group)} {name}"
         else:
             add = f"addgroup {name} {quote(group)}"
-        lines.append(f"if ! {member}; then {add}; fi")
+        lines.append(f"if ! {member}; then {DRIFT}; {add}; fi")
     return "\n".join(lines)
 
 
@@ -301,6 +337,7 @@ def _download(payload: DownloadPayload) -> str:
     return "\n".join(
         [
             f"if ! {{ {matches}; }}; then",
+            f"  {DRIFT}",
             f"  _tmp=$(mktemp {quote(payload.path + '.XXXXXX')})",
             "  if command -v curl >/dev/null 2>&1; then",
             f"    curl -fsSL --proto '=https' -o \"$_tmp\" {url}",
@@ -333,9 +370,11 @@ def _sysctl(payload: SysctlPayload) -> str:
     return "\n".join(
         [
             f"if ! printf '%s\\n' {setting} | cmp -s - {conf}; then",
+            f"  {DRIFT}",
             f"  printf '%s\\n' {setting} > {conf}",
             "fi",
             f'if [ "$(sysctl -n {key})" != {value} ]; then',
+            f"  {DRIFT}",
             f"  sysctl -w {literal(payload.key + '=' + payload.value)} >/dev/null",
             "fi",
         ]
@@ -347,12 +386,12 @@ def _group(payload: GroupPayload, os_target: OsTarget) -> str:
     exists = f"awk -F: -v g={name} '$1 == g {{ found = 1 }} END {{ exit !found }}' /etc/group"
     if payload.state == "absent":
         remove = f"groupdel {name}" if uses_apt(os_target) else f"delgroup {name}"
-        return f"if {exists}; then {remove}; fi"
+        return f"if {exists}; then {DRIFT}; {remove}; fi"
     if uses_apt(os_target):
         create = " ".join(["groupadd", *(["--system"] if payload.system else []), name])
     else:
         create = " ".join(["addgroup", *(["-S"] if payload.system else []), name])
-    return f"if ! {exists}; then {create}; fi"
+    return f"if ! {exists}; then {DRIFT}; {create}; fi"
 
 
 def _fail(message: str) -> str:
@@ -421,7 +460,7 @@ def _cron(payload: CronPayload, os_target: OsTarget) -> str:
         raw_path = f"/etc/cron.d/script-sh-{payload.name}"
         path = quote(raw_path)
         if payload.state == "absent":
-            return f"if [ -e {path} ]; then rm -f {path}; fi"
+            return f"if [ -e {path} ]; then {DRIFT}; rm -f {path}; fi"
         content = (
             "# managed by script.sh\n"
             "SHELL=/bin/sh\n"
@@ -440,10 +479,16 @@ def _cron(payload: CronPayload, os_target: OsTarget) -> str:
         "'length($0) < length(m) || substr($0, length($0) - length(m) + 1) != m' "
         f'{crontab} > "$_tmp"'
     )
+    marked = (
+        f"awk -v m={quote(marker)} "
+        "'length($0) >= length(m) && substr($0, length($0) - length(m) + 1) == m { found = 1 } "
+        f"END {{ exit !found }}' {crontab}"
+    )
     if payload.state == "absent":
         return "\n".join(
             [
-                f"if [ -f {crontab} ]; then",
+                f"if [ -f {crontab} ] && {marked}; then",
+                f"  {DRIFT}",
                 "  _tmp=$(mktemp)",
                 f"  {drop}",
                 f'  cat "$_tmp" > {crontab}',
@@ -453,9 +498,10 @@ def _cron(payload: CronPayload, os_target: OsTarget) -> str:
         )
     return "\n".join(
         [
-            f"touch {crontab}",
-            f"chmod 0600 {crontab}",
+            f"if [ ! -e {crontab} ]; then {DRIFT}; touch {crontab}; fi",
+            f"if ! {_mode_is(crontab, '0600')}; then {DRIFT}; chmod 0600 {crontab}; fi",
             f"if ! grep -qxF -- {entry} {crontab}; then",
+            f"  {DRIFT}",
             "  _tmp=$(mktemp)",
             f"  {drop}",
             f"  printf '%s\\n' {entry} >> \"$_tmp\"",

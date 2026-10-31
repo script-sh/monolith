@@ -38,6 +38,8 @@ class SqlAlchemyRunRepository(RunRepository):
                 seconds=report.seconds,
                 os=report.os,
                 client_ip=origin.address,
+                drifted=list(report.drifted),
+                unchecked=list(report.unchecked),
                 identity_kind=origin.kind.value,
                 identity_key=origin.key,
                 user_id=None if origin.user_id is None else origin.user_id.value,
@@ -80,6 +82,8 @@ class SqlAlchemyRunRepository(RunRepository):
                 os=run.os,
                 client_ip=None if run.client_ip is None else str(run.client_ip),
                 reported_at=run.reported_at,
+                drifted=tuple(run.drifted),
+                unchecked=tuple(run.unchecked),
             )
             for run, number in rows.tuples()
         ]
