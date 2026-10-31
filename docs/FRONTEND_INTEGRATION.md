@@ -448,7 +448,7 @@ publishes. Everything it returns went through the same step models and the same 
 **`GET /api/v1/generation`** — `{available, daily_limit, used}`. Hide or disable the "describe it"
 box when `available` is false (the server has no provider). `used` is a read, never a hit.
 
-**`POST /api/v1/playbooks/generate`** — `{description (1-2000 chars), os_target, steps?}`. `steps`
+**`POST /api/v1/playbooks/generate`** — `{description (1-2000 chars), os_target, steps?, history?}`. `history` is the refining chat so far, oldest first, `[{role: "user" | "assistant", content}]`, at most 12 turns of up to 2000 characters (`REFINE_CHAT_SPEC.md`); the client keeps it, the server stores nothing, and each turn costs one generation. `steps`
 is the current draft in the create shape; send it to revise ("also open 443"), omit it to start
 from nothing. The answer:
 

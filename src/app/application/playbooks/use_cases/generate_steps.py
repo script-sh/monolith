@@ -17,6 +17,7 @@ from src.app.application.common.ports.step_generator import (
     Finding,
     GenerationRequest,
     GeneratorUnavailableError,
+    Turn,
 )
 from src.app.application.playbooks.dto.commands import NewStepCommand
 from src.app.application.playbooks.services.step_assembly import parse_os_target
@@ -94,6 +95,7 @@ class GenerateSteps:
         description: str,
         os_target: str,
         steps: Sequence[NewStepCommand],
+        history: Sequence[Turn] = (),
     ) -> GenerationDTO:
         if not self._generator.available:
             raise GenerationDisabledError
@@ -114,6 +116,7 @@ class GenerateSteps:
                     current_steps=current,
                     previous_steps=previous,
                     feedback=feedback,
+                    history=tuple(history),
                 )
             )
             if answer.refusal is not None:

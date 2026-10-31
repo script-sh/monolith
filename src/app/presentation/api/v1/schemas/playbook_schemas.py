@@ -248,12 +248,22 @@ class ValidateResponse(BaseModel):
 MAX_DESCRIPTION_LENGTH = 2000
 
 
+MAX_CHAT_TURNS = 12
+
+
+class ChatTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: Annotated[str, Field(min_length=1, max_length=MAX_DESCRIPTION_LENGTH)]
+
+
 class GenerateRequest(BaseModel):
-    """`steps` is the current draft to revise; omitted or empty means start from nothing."""
+    """`steps` is the current draft to revise; omitted or empty means start from nothing.
+    `history` is the chat so far, oldest first, kept by the client (`REFINE_CHAT_SPEC.md`)."""
 
     description: Annotated[str, Field(min_length=1, max_length=MAX_DESCRIPTION_LENGTH)]
     os_target: str
     steps: Annotated[list[StepRequest], Field(max_length=MAX_STEPS_PER_VERSION)] = []
+    history: Annotated[list[ChatTurn], Field(max_length=MAX_CHAT_TURNS)] = []
 
 
 class GeneratedStepResponse(BaseModel):
