@@ -24,6 +24,7 @@ from src.app.application.playbooks.use_cases.edit_playbook import (
     SetPlaybookAccess,
     SetPlaybookTags,
 )
+from src.app.application.playbooks.use_cases.fork_playbook import ForkCommand, ForkPlaybook
 from src.app.application.playbooks.use_cases.ip_rules import (
     AddIpRule,
     IpRuleDTO,
@@ -39,7 +40,7 @@ from src.app.application.playbooks.use_cases.read_playbooks import (
 from src.app.application.playbooks.use_cases.run_history import MAX_LISTED_RUNS, ListRuns
 from src.app.application.playbooks.use_cases.validate_steps import ValidateSteps
 from src.app.domain.playbooks.repositories.playbook_repository import PlaybookFilter
-from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
+from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
 from src.app.domain.playbooks.value_objects.ip_rule import IpRuleMode
 from src.app.domain.playbooks.value_objects.os_target import Visibility
 from src.app.domain.playbooks.value_objects.tag import MAX_TAG_LENGTH
@@ -61,6 +62,7 @@ from src.app.presentation.api.v1.schemas.playbook_schemas import (
     MAX_SEARCH_LENGTH,
     DeletePlaybookRequest,
     FindingResponse,
+    ForkPlaybookRequest,
     IpRuleListResponse,
     IpRuleRequest,
     IpRuleResponse,
@@ -172,6 +174,7 @@ def detail_response(detail: PlaybookDetailDTO) -> PlaybookResponse:
         current_version=version_response(detail.current_version),
         created_at=detail.summary.created_at,
         updated_at=detail.summary.updated_at,
+        forked_from_version_id=detail.forked_from_version_id,
     )
 
 
@@ -198,6 +201,34 @@ async def create_playbook(
             context=payload.context,
             steps=to_commands(payload.steps),
             workspace_id=workspace_scope(payload.workspace_id),
+        ),
+    )
+    background.add_task(analyze_later, request.app, detail.current_version.id)
+    return detail_response(detail)
+
+
+@router.post(
+    "/fork",
+    responses=REQUIRES_TOKEN | MAY_BE_MISSING,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create a playbook from a version you can read",
+)
+async def fork_playbook(
+    request: Request,
+    background: BackgroundTasks,
+    actor: CurrentPrincipal,
+    payload: ForkPlaybookRequest,
+    fork: FromDishka[ForkPlaybook],
+) -> PlaybookResponse:
+    """`FORK_SPEC.md`. A version the caller cannot read is `404 version_not_found`, the answer
+    for one that does not exist; the target workspace's policy and four-eyes apply as on any
+    create, and a fork of a private playbook starts private."""
+    detail = await fork.execute(
+        actor,
+        ForkCommand(
+            version_id=VersionId(payload.version_id),
+            workspace_id=workspace_scope(payload.workspace_id),
+            title=payload.title,
         ),
     )
     background.add_task(analyze_later, request.app, detail.current_version.id)

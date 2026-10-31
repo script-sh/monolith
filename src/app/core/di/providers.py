@@ -75,6 +75,7 @@ from src.app.application.playbooks.use_cases.edit_playbook import (
     SetPlaybookTags,
 )
 from src.app.application.playbooks.use_cases.explain_version import ExplainVersion
+from src.app.application.playbooks.use_cases.fork_playbook import ForkPlaybook
 from src.app.application.playbooks.use_cases.generate_steps import (
     GenerateSteps,
     GetGenerationStatus,
@@ -1090,6 +1091,18 @@ class RequestProvider(Provider):
         approvals: ApprovalRequests,
     ) -> CreatePlaybook:
         return CreatePlaybook(playbooks, steps, compiled, gate, unit_of_work, policies, approvals)
+
+    @provide
+    def fork_playbook(
+        self,
+        versions: VersionRepository,
+        steps: StepRepository,
+        workspaces: WorkspaceRepository,
+        approvals: ApprovalRepository,
+        policies: WorkspacePolicyRepository,
+        create: CreatePlaybook,
+    ) -> ForkPlaybook:
+        return ForkPlaybook(versions, steps, workspaces, approvals, policies, create)
 
     @provide
     def mint_version(

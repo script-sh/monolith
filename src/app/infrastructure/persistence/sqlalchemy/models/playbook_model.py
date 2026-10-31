@@ -82,6 +82,17 @@ class PlaybookModel(Base):
         ),
         nullable=False,
     )
+    # FORK_SPEC K5. use_alter for the same cycle as current_version_id; SET NULL so purging the
+    # source never blocks on, or deletes, somebody's fork of it.
+    forked_from_version_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey(
+            "playbook_versions.id",
+            ondelete="SET NULL",
+            use_alter=True,
+            name="fk_playbooks_forked_from_version_id_playbook_versions",
+        ),
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

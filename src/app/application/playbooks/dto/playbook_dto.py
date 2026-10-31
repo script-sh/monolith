@@ -85,6 +85,7 @@ class PlaybookDetailDTO:
     summary: PlaybookSummaryDTO
     default_context: Mapping[str, Any]
     current_version: VersionDTO
+    forked_from_version_id: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)

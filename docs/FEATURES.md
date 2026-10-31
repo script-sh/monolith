@@ -282,8 +282,10 @@ Reusability and workflow features. Independent; pick by user demand.
   _**Done** (`SIGNED_SCRIPTS_SPEC.md`): minisign signatures made on request with one platform key,
   verified by stock `minisign`; nothing stored, because Ed25519 is deterministic._
 - 💡 **Tags / labels & search** — organize playbooks. _Depends on: playbooks._
-- 💡 **Fork / clone / remix** — build on someone's playbook (marketplace
+- ✔ **Fork / clone / remix** — build on someone's playbook (marketplace
   precursor). _Depends on: playbooks, versioning._
+  _**Done** (`FORK_SPEC.md`): from any version the caller may read into any workspace where they
+  may create, re-gated under the target's rules; a fork of a private playbook starts private._
 - 💡 **Per-account module/binary allowlist policies** — org admin restricts which
   modules/binaries are permitted. _Depends on: authorization policy._
 - 💡 **Webhooks / public API** — programmatic playbook creation. _Depends on: PAT._

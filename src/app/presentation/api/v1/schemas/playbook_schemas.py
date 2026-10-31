@@ -162,6 +162,16 @@ class PlaybookResponse(BaseModel):
     current_version: VersionResponse
     created_at: datetime
     updated_at: datetime
+    # FORK_SPEC K5: where this playbook was forked from. History only - it grants nothing, and
+    # the caller may well be unable to read that version.
+    forked_from_version_id: UUID | None = None
+
+
+class ForkPlaybookRequest(BaseModel):
+    version_id: UUID
+    # None forks into the caller's personal workspace.
+    workspace_id: UUID | None = None
+    title: str | None = Field(default=None, max_length=200)
 
 
 class MovePlaybookRequest(BaseModel):
