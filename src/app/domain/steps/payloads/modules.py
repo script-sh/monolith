@@ -10,13 +10,15 @@ field absent would be two hashes for one meaning.
 """
 
 import re
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
 from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    SerializerFunctionWrapHandler,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
@@ -100,6 +102,15 @@ class PackagePayload(_Payload):
             if not _PACKAGE_NAME.match(name):
                 raise ValueError("A package name must start alphanumeric and use [a-z0-9+._-].")
         return value
+
+    @model_serializer(mode="wrap")
+    def _without_absent_names(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        """A package written before `names` existed reads back exactly as it was written: every
+        draft and response that echoes a payload would otherwise grow `names: null`."""
+        document: dict[str, Any] = handler(self)
+        if document.get("names") is None:
+            document.pop("names", None)
+        return document
 
     def name_for(self, family: str) -> str:
         for listed, name in (self.names or {}).items():

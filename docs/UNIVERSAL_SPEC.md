@@ -74,8 +74,9 @@ version that says "these targets", and a script that picks its branch on the mac
   Ubuntu, Debian and Alpine; a Debian box against an Ubuntu+Alpine version stopped at step 0 with
   nothing written; Mint (`ID_LIKE=ubuntu debian`) ran a Debian-only version.
 - Mutation-checked: the canonical order, the dispatch only for differing bodies, the denylist on
-  `names`. The `names` hash guard turned out to be canonicalisation's own null-dropping; the golden
-  hash pins it.
+  `names`. The hash needs nothing: canonicalisation drops the null, and the golden hash pins it. Responses
+  do need the serializer that leaves an absent `names` out, or every echoed package grows
+  `names: null` (CI's `test_a_refinement_sends_the_draft_back_and_keeps_it` caught it).
 
 ## Out of scope
 
