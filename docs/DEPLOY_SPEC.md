@@ -32,6 +32,8 @@ this repository; the rest needs a server, a domain and an e-mail address that on
 7. In both repositories: variable `DEPLOY_ENABLED=true`, `DEPLOY_PATH`; secrets `DEPLOY_HOST`,
    `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`. In the web client's repository also the
    variables `API_ORIGIN=https://api.$DOMAIN` and the three `GCS_LOGO_*`.
+8. Optional: sign-in with GitHub and Google, `OAUTH_SETUP.md` - the client ids in
+   `deploy/.env.prod`, each secret in its file under `secrets/`.
 
 **Rollback:** `deploy/deploy.sh API_IMAGE=ghcr.io/…:sha-<previous>` (or `FRONTEND_IMAGE=`). A
 migration is not rolled back by this; a release that changes the schema is rolled back with

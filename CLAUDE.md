@@ -310,7 +310,8 @@ ${source:Package}`, Alpine's `{origin}`), `+` sent as `%2B` or it arrives as a s
 port, never in the report request; a finding is fixable only with a fixed version for **that**
 ecosystem and package. `GET /playbooks/{id}/vulnerabilities`.
 
-OAuth (`docs/OAUTH_SPEC.md`): GitHub and Google, each on when its client id and secret are set. The
+OAuth (`docs/OAUTH_SPEC.md`, setup in `docs/OAUTH_SETUP.md`): GitHub and Google, each on when its client
+id (environment) and its secret (the file `secrets/<provider>_client_secret`) are set. The
 provider redirects to the **frontend** (`{PUBLIC_BASE_URL}/oauth/{provider}`), which posts `{code,
 state}`; the state is single-use in Redis **and** must equal the HttpOnly `oauth_state` cookie set by
 `start`, which is what stops login CSRF. An identity is keyed on the provider's subject; it is

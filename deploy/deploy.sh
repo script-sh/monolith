@@ -25,6 +25,12 @@ for assignment in "$@"; do
   sed -i "s|^$name=.*|$name=$value|" "$env_file"
 done
 
+# Issued by GitHub and Google, so `make secrets` creates them empty rather than random; a server set
+# up before they existed gets them here, empty, which leaves that sign-in off (docs/OAUTH_SETUP.md).
+for name in github_client_secret google_client_secret; do
+  [ -e "secrets/$name" ] || { : > "secrets/$name"; chmod 644 "secrets/$name"; }
+done
+
 "${compose[@]}" config --quiet
 "${compose[@]}" pull --quiet traefik api frontend migrator
 "${compose[@]}" up -d --remove-orphans traefik api frontend

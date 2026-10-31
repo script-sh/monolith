@@ -3,6 +3,8 @@
 
 SECRETS_DIR := secrets
 SECRET_FILES := postgres_password postgres_app_password redis_password jwt_secret_key smtp_password signing_key mfa_key
+# Issued by GitHub and Google, never generated: created empty, which leaves that sign-in off.
+PROVIDER_SECRET_FILES := github_client_secret google_client_secret
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -55,6 +57,15 @@ secrets: ## Generate any missing Compose secret files under ./secrets (never ove
 		else \
 			openssl rand -hex 32 | tr -d '\n' > "$(SECRETS_DIR)/$$name"; \
 			echo "  generate $(SECRETS_DIR)/$$name"; \
+		fi; \
+		chmod 644 "$(SECRETS_DIR)/$$name"; \
+	done
+	@for name in $(PROVIDER_SECRET_FILES); do \
+		if [ -e "$(SECRETS_DIR)/$$name" ]; then \
+			echo "  keep     $(SECRETS_DIR)/$$name"; \
+		else \
+			: > "$(SECRETS_DIR)/$$name"; \
+			echo "  empty    $(SECRETS_DIR)/$$name (docs/OAUTH_SETUP.md)"; \
 		fi; \
 		chmod 644 "$(SECRETS_DIR)/$$name"; \
 	done
