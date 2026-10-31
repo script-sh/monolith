@@ -275,8 +275,10 @@ Reusability and workflow features. Independent; pick by user demand.
   playbook. _Depends on: generation, versioning._
 - 💡 **Inverse / rollback generation** — AI produces the undo/uninstall steps.
   _Depends on: generation._
-- 💡 **Signed scripts** — sign emitted Bash (minisign/cosign) + a verify step;
+- ✔ **Signed scripts** — sign emitted Bash (minisign/cosign) + a verify step;
   strong trust feature, pairs with private scripts. _Depends on: pull endpoint._
+  _**Done** (`SIGNED_SCRIPTS_SPEC.md`): minisign signatures made on request with one platform key,
+  verified by stock `minisign`; nothing stored, because Ed25519 is deterministic._
 - 💡 **Tags / labels & search** — organize playbooks. _Depends on: playbooks._
 - 💡 **Fork / clone / remix** — build on someone's playbook (marketplace
   precursor). _Depends on: playbooks, versioning._

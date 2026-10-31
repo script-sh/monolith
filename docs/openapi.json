@@ -3479,6 +3479,43 @@
         "title": "SessionStatusResponse",
         "type": "object"
       },
+      "SigningKeyResponse": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "key_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Id"
+          },
+          "public_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Key"
+          }
+        },
+        "required": [
+          "enabled",
+          "key_id",
+          "public_key"
+        ],
+        "title": "SigningKeyResponse",
+        "type": "object"
+      },
       "StepContext": {
         "additionalProperties": false,
         "properties": {
@@ -7847,6 +7884,48 @@
           }
         ],
         "summary": "Mint a new version",
+        "tags": [
+          "playbooks"
+        ]
+      }
+    },
+    "/api/v1/signing-key": {
+      "get": {
+        "description": "No credentials: a public key is public (`SIGNED_SCRIPTS_SPEC.md` S7).",
+        "operationId": "signing_key_api_v1_signing_key_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SigningKeyResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "summary": "The public key every served script is signed with",
         "tags": [
           "playbooks"
         ]

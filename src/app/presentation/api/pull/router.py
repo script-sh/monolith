@@ -38,6 +38,7 @@ from src.app.application.playbooks.use_cases.pull_script import (
     VersionRejectedError,
 )
 from src.app.application.playbooks.use_cases.run_history import RecordRun
+from src.app.application.playbooks.use_cases.sign_script import SigningDisabledError, SignScript
 from src.app.core.config.settings import Settings
 from src.app.core.errors.base import NotFoundError, TooManyRequestsError
 from src.app.core.logging.logger import get_logger
@@ -98,6 +99,60 @@ def _comment(status_code: int, message: str) -> PlainTextResponse:
     )
 
 
+_REFUSALS: Final = (
+    VersionNotFoundError,
+    NotFoundError,
+    ScriptRevokedError,
+    AwaitingApprovalError,
+    VersionRejectedError,
+    LinkExpiredError,
+    LinkUsedUpError,
+    LinkCounterUnavailableError,
+    ScriptHeldError,
+    ScriptNotCompiledError,
+    TooManyRequestsError,
+)
+
+
+def _refusal(refused: Exception) -> PlainTextResponse:
+    """Every way `PullScript` refuses, answered once for the script and its signature alike."""
+    match refused:
+        case ScriptRevokedError():
+            return _comment(410, "this version was revoked and is no longer served.")
+        case AwaitingApprovalError():
+            return _comment(404, "this version is awaiting approval by an admin.")
+        case VersionRejectedError():
+            return _comment(410, "this version was rejected and is never served.")
+        case LinkExpiredError():
+            return _comment(410, "this link has expired.")
+        case LinkUsedUpError():
+            return _comment(410, "this link has been used up.")
+        case LinkCounterUnavailableError():
+            return _comment(503, "this link's uses could not be counted; try again shortly.")
+        case ScriptHeldError(hold=hold):
+            return _comment(403, _held_message(hold))
+        case ScriptNotCompiledError():
+            return _comment(
+                409, "this version predates the safety checks; republish it to make it available."
+            )
+        case TooManyRequestsError(retry_after_seconds=seconds):
+            return _comment(429, f"too many requests; retry in {seconds}s.")
+        case _:
+            return _comment(404, "no script at this address.")
+
+
+def _served_headers(etag: str, *, pinned: bool) -> dict[str, str]:
+    return {
+        # A pinned link's bytes never change, but its *authorisation* can: `public` would let a
+        # shared cache keep serving a playbook that has since been made private. `no-cache`
+        # stores but revalidates, so a revocation takes effect on the next request while a
+        # repeat fetch still costs only a 304.
+        "Cache-Control": "private, no-cache" if pinned else "no-store",
+        "ETag": etag,
+        "X-Content-Type-Options": "nosniff",
+    }
+
+
 def _held_message(hold: Hold) -> str:
     """Names the rule, never more: whoever reads it could already pull the script (P7)."""
     if hold.reason == "policy":
@@ -150,39 +205,11 @@ async def pull(
             user_agent=request.headers.get("user-agent"),
             cached_hash=_held_hash(request),
         )
-    except VersionNotFoundError, NotFoundError:
-        return _comment(404, "no script at this address.")
-    except ScriptRevokedError:
-        return _comment(410, "this version was revoked and is no longer served.")
-    except AwaitingApprovalError:
-        return _comment(404, "this version is awaiting approval by an admin.")
-    except VersionRejectedError:
-        return _comment(410, "this version was rejected and is never served.")
-    except LinkExpiredError:
-        return _comment(410, "this link has expired.")
-    except LinkUsedUpError:
-        return _comment(410, "this link has been used up.")
-    except LinkCounterUnavailableError:
-        return _comment(503, "this link's uses could not be counted; try again shortly.")
-    except ScriptHeldError as held:
-        return _comment(403, _held_message(held.hold))
-    except ScriptNotCompiledError:
-        return _comment(
-            409, "this version predates the safety checks; republish it to make it available."
-        )
-    except TooManyRequestsError as throttled:
-        return _comment(429, f"too many requests; retry in {throttled.retry_after_seconds}s.")
+    except _REFUSALS as refused:
+        return _refusal(refused)
 
     etag = f'"{pulled.content_hash}"'
-    headers = {
-        # A pinned link's bytes never change, but its *authorisation* can: `public` would let a
-        # shared cache keep serving a playbook that has since been made private. `no-cache`
-        # stores but revalidates, so a revocation takes effect on the next request while a
-        # repeat fetch still costs only a 304.
-        "Cache-Control": "private, no-cache" if pulled.pinned else "no-store",
-        "ETag": etag,
-        "X-Content-Type-Options": "nosniff",
-    }
+    headers = _served_headers(etag, pinned=pulled.pinned)
 
     if request.headers.get("if-none-match") == etag:
         # Last, never earlier: comparing the ETag before the revocation and visibility checks
@@ -236,6 +263,36 @@ async def report_run(
     except TooManyRequestsError as throttled:
         return _comment(429, f"too many reports; retry in {throttled.retry_after_seconds}s.")
     return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
+
+@router.api_route("/pull/{raw_id}/signature", methods=_METHODS, include_in_schema=False)
+@inject
+async def signature(
+    request: Request,
+    raw_id: str,
+    sign_script: FromDishka[SignScript],
+    settings: FromDishka[Settings],
+) -> Response:
+    """The script's minisign signature (`SIGNED_SCRIPTS_SPEC.md` S5): the checks of a `HEAD` of
+    the link, so it is exactly as private as the script and never spends a use."""
+    if request.method not in {"GET", "HEAD"}:
+        return _comment(405, "only GET is supported here.")
+    try:
+        signed = await sign_script.execute(
+            raw_id,
+            client_ip=resolve_client_ip(request, settings.platform.trusted_proxy_hops),
+            bearer=_bearer(request),
+        )
+    except SigningDisabledError:
+        return _comment(404, "this server does not sign scripts.")
+    except _REFUSALS as refused:
+        return _refusal(refused)
+
+    etag = f'"{signed.content_hash}.minisig"'
+    headers = _served_headers(etag, pinned=signed.pinned)
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=headers)
+    return Response(content=signed.text, media_type=_COMMENT_TYPE, headers=headers)
 
 
 @router.api_route("/pull", methods=_METHODS, include_in_schema=False)

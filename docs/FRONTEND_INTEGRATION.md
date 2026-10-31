@@ -356,6 +356,28 @@ response, and **`pullable`** on every version object — false for a version min
 gate existed, which is how an owner learns it is not servable without waiting for somebody's
 `curl` to answer 409.
 
+### Signed scripts
+
+Specified in [`SIGNED_SCRIPTS_SPEC.md`](./SIGNED_SCRIPTS_SPEC.md).
+
+- **`GET /api/v1/signing-key`** (no credentials) → `{enabled, key_id, public_key}`; both strings
+  are `null` when `enabled` is false. `public_key` is exactly what `minisign -P` takes.
+- **`GET /pull/{id}/signature`** `P` — the script's `.minisig`, `text/plain`. Same id forms, same
+  credentials and **the same refusals as `/pull`** (a private playbook's signature is the plain
+  404), plus `404 # this server does not sign scripts.` when signing is off. It never counts a
+  pull and never spends a use of a counted link.
+- **The verifying command fetches the signature first**, then the script, verifies, and only then
+  runs it; the other order makes a one-time link refuse the signature after its single use:
+
+  ```bash
+  d=$(mktemp -d) && curl -fsSL <link>/signature -o "$d/s.minisig" && curl -fsSL <link> -o "$d/s.sh" \
+    && minisign -Vqm "$d/s.sh" -x "$d/s.minisig" -P <public_key> && bash "$d/s.sh"
+  ```
+
+- Say what it proves: the bytes were compiled and passed this platform's safety gate and have not
+  changed since. Not who wrote the steps. The user should pin the key once (store it with their
+  infrastructure), not copy it fresh from the page each time.
+
 ### Account overview `A`
 
 **`GET /api/v1/overview`** → `{playbooks, private, versions, tags, pulls: {count, last_pulled_at},
