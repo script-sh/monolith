@@ -18,12 +18,15 @@ from src.app.application.common.ports.rate_limiter import RateLimiterUnavailable
 from src.app.core.errors.base import NotFoundError, TooManyRequestsError
 from src.app.core.logging.logger import get_logger
 from src.app.domain.playbooks.errors.playbook_errors import PlaybookNotFoundError
+from src.app.domain.playbooks.value_objects.run_report import RunStatus
+from src.app.domain.workspaces.notifications import NotificationEvent
 
 if TYPE_CHECKING:
     from src.app.application.common.policies.access_policy import Principal
     from src.app.application.common.ports.rate_limiter import RateLimiter
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.application.playbooks.services.pull_identity import PullIdentity
+    from src.app.application.workspaces.notifications import Notifier
     from src.app.domain.playbooks.repositories.ip_rule_repository import IpRuleRepository
     from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRepository
     from src.app.domain.playbooks.repositories.run_repository import RunRepository
@@ -51,8 +54,10 @@ class RecordRun:
         limiter: RateLimiter,
         unit_of_work: UnitOfWork,
         policies: WorkspacePolicyRepository,
+        notifier: Notifier,
     ) -> None:
         self._policies = policies
+        self._notifier = notifier
         self._versions = versions
         self._rules = rules
         self._identity = identity
@@ -85,6 +90,21 @@ class RecordRun:
         )
 
         await self._runs.add(report, presented.origin)
+        if report.status is RunStatus.FAILED:
+            await self._notifier.emit(
+                playbook.workspace_id,
+                NotificationEvent.RUN_FAILED,
+                {
+                    "playbook_id": str(playbook.id.value),
+                    "title": playbook.title.value,
+                    "version_id": str(report.version_id.value),
+                    "step": report.step,
+                    "total": report.total,
+                    "exit_code": report.exit_code,
+                    "os": report.os,
+                    "origin": presented.origin.key,
+                },
+            )
         await self._unit_of_work.commit()
 
     async def _throttle(self, client_ip: str | None) -> None:

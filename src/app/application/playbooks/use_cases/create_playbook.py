@@ -23,8 +23,8 @@ if TYPE_CHECKING:
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.application.playbooks.dto.commands import NewPlaybookCommand
     from src.app.application.playbooks.dto.playbook_dto import PlaybookDetailDTO
+    from src.app.application.playbooks.services.approval_requests import ApprovalRequests
     from src.app.application.playbooks.services.gate import PublishGate
-    from src.app.domain.playbooks.repositories.approval_repository import ApprovalRepository
     from src.app.domain.playbooks.repositories.compiled_script_repository import (
         CompiledScriptRepository,
     )
@@ -48,7 +48,7 @@ class CreatePlaybook:
         gate: PublishGate,
         unit_of_work: UnitOfWork,
         policies: WorkspacePolicyRepository,
-        approvals: ApprovalRepository,
+        approvals: ApprovalRequests,
     ) -> None:
         self._approvals = approvals
         self._playbooks = playbooks
@@ -103,7 +103,13 @@ class CreatePlaybook:
         await self._compiled.add(compiled)
         if policy.four_eyes:
             # FOUR_EYES_SPEC F3: published, and waiting for somebody else.
-            await self._approvals.request(version.id, actor.user_id, datetime.now(UTC))
+            await self._approvals.request(
+                version,
+                workspace_id=workspace_id,
+                title=title.value,
+                by=actor.user_id,
+                at=datetime.now(UTC),
+            )
         await self._unit_of_work.commit()
 
         # Assembled from what is already in memory: re-reading would cost a round trip to

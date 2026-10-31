@@ -631,6 +631,27 @@ Specified in [`FOUR_EYES_SPEC.md`](./FOUR_EYES_SPEC.md).
   reason); a rejected one never is (410). The latest link stays on the newest servable version.
   Turning four-eyes off serves pending versions at once.
 
+### Notifications `A`
+
+Specified in [`NOTIFICATIONS_SPEC.md`](./NOTIFICATIONS_SPEC.md). Admin+ for everything here.
+
+- **Channels.** `GET /api/v1/workspaces/{id}/channels` → `{items: [{id, kind, target, events,
+  created_by, created_at}]}`. `POST` the same path `{kind: "webhook" | "email", target, events}`
+  → `201` with `secret` (`whsec_…`) for a webhook, **shown once**, `null` for email. A webhook
+  target must be `https://` and not a private address; an email target must be a member's
+  address (`422 invalid_channel`); at most 10 (`409 channel_limit`). `DELETE
+  .../channels/{channel_id}`. `POST .../channels/{channel_id}/test` → `202`, a `test` event to
+  that channel alone.
+- **Events** a channel can subscribe to: `run.failed`, `version.awaiting_approval`,
+  `analysis.danger`, `member.joined`, `member.removed`, `machine_token.created`.
+- **Delivery log.** `GET /api/v1/workspaces/{id}/deliveries?limit=` → `{items: [{id, channel_id,
+  kind, target, event, status: "pending" | "delivered" | "failed", attempts, last_status,
+  last_error, next_attempt_at, delivered_at, created_at}]}`, newest first, kept 30 days.
+  Deliveries go out within about a minute; failures retry for about 15 hours.
+- **What a receiver gets.** `POST` with JSON `{id, event, workspace_id, occurred_at, data}` and
+  `X-ScriptSh-Signature: sha256=<HMAC-SHA256(secret, "<X-ScriptSh-Timestamp>.<body>")>`. Worth
+  showing next to the secret.
+
 ### Machine tokens and the Machines tab `A`
 
 Specified in [`MACHINES_SPEC.md`](./MACHINES_SPEC.md).

@@ -265,4 +265,10 @@ version minted while it is on gets a `pending` row in `version_approvals`; anoth
 rejects it. `/pull` answers `404 # awaiting approval` while it waits and four-eyes is on, `410` once
 rejected (always); the latest link stays on the newest servable version.
 
+Notifications (`docs/NOTIFICATIONS_SPEC.md`): a workspace's **channels** are HMAC-signed webhooks
+(`https://` only, public addresses only - checked at creation and again, with the resolved address
+pinned, at delivery) or a member's email. Events go into an **outbox** in the transaction of the
+change; `python -m src.app.jobs deliver-notifications` (every minute) sends them with `SKIP LOCKED`
+claims and retries at 1 m, 5 m, 30 m, 2 h, 12 h. `WEBHOOK_ALLOW_PRIVATE` is for local development.
+
 The MVP build-out follows `DESIGN.md` §5–§8.

@@ -17,6 +17,11 @@ from src.app.infrastructure.persistence.sqlalchemy.models.machine_model import (
     MachineTokenPlaybookModel,
     PullEventModel,
 )
+from src.app.infrastructure.persistence.sqlalchemy.models.notification_model import (
+    NotificationChannelModel,
+    NotificationDeliveryModel,
+    NotificationModel,
+)
 from src.app.infrastructure.persistence.sqlalchemy.models.playbook_model import (
     PlaybookModel,
     PlaybookVersionModel,
@@ -52,6 +57,9 @@ __all__ = [
     "MachineTokenModel",
     "MachineTokenPlaybookModel",
     "ModuleModel",
+    "NotificationChannelModel",
+    "NotificationDeliveryModel",
+    "NotificationModel",
     "PlaybookModel",
     "PlaybookTagModel",
     "PlaybookVersionModel",

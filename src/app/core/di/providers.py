@@ -35,10 +35,16 @@ from src.app.application.common.ports.token_service import TokenService
 from src.app.application.common.ports.token_usage import TokenUsage
 from src.app.application.common.ports.unit_of_work import UnitOfWork
 from src.app.application.common.ports.version_analyzer import VersionAnalyzer
+from src.app.application.common.ports.webhook_sender import WebhookSender
+from src.app.application.jobs.deliver_notifications import DeliverNotifications
 from src.app.application.jobs.prune_activity import PruneActivity
 from src.app.application.jobs.prune_pulls import PrunePullEvents
 from src.app.application.jobs.prune_tokens import PruneRefreshTokens
 from src.app.application.jobs.purge_accounts import PurgeAccounts
+from src.app.application.playbooks.services.approval_requests import (
+    ApprovalRequests,
+    RequestApproval,
+)
 from src.app.application.playbooks.services.gate import PublishGate
 from src.app.application.playbooks.services.generation_quota import GenerationQuota
 from src.app.application.playbooks.services.insights import PlaybookInsights
@@ -127,6 +133,7 @@ from src.app.application.users.use_cases.verify_email import (
     ConfirmEmailVerification,
     RequestEmailVerification,
 )
+from src.app.application.workspaces.notifications import Notifier, NotifyingActivityLog
 from src.app.core.config.settings import Settings
 from src.app.domain.playbooks.repositories.analysis_repository import AnalysisRepository
 from src.app.domain.playbooks.repositories.approval_repository import ApprovalRepository
@@ -149,6 +156,7 @@ from src.app.domain.users.repositories.api_token_repository import ApiTokenRepos
 from src.app.domain.users.repositories.refresh_token_repository import RefreshTokenRepository
 from src.app.domain.users.repositories.user_repository import UserRepository
 from src.app.domain.workspaces.activity import ActivityLog
+from src.app.domain.workspaces.notifications import NotificationRepository
 from src.app.domain.workspaces.policy import WorkspacePolicyRepository
 from src.app.domain.workspaces.repositories import WorkspaceRepository
 from src.app.infrastructure.cache.redis_cache import RedisCache
@@ -158,6 +166,7 @@ from src.app.infrastructure.cache.redis_rate_limiter import RedisRateLimiter
 from src.app.infrastructure.cache.redis_token_denylist import RedisTokenDenylist
 from src.app.infrastructure.email.console_email_sender import ConsoleEmailSender
 from src.app.infrastructure.email.smtp_email_sender import SmtpEmailSender
+from src.app.infrastructure.external.webhook_sender import HttpxWebhookSender
 from src.app.infrastructure.generation.disabled_generator import (
     DisabledScriptExplainer,
     DisabledStepGenerator,
@@ -189,6 +198,9 @@ from src.app.infrastructure.persistence.sqlalchemy.repositories.ip_rule_reposito
 from src.app.infrastructure.persistence.sqlalchemy.repositories.machine_activity_repository import (
     SqlAlchemyMachineActivityRepository,
     SqlAlchemyPullAudit,
+)
+from src.app.infrastructure.persistence.sqlalchemy.repositories.notification_repository import (
+    SqlAlchemyNotificationRepository,
 )
 from src.app.infrastructure.persistence.sqlalchemy.repositories.overview_repository import (
     SqlAlchemyOverviewRepository,
@@ -523,8 +535,8 @@ class RequestProvider(Provider):
         return SqlAlchemyVersionPolicyRepository(session)
 
     @provide
-    def activity_log(self, session: AsyncSession) -> ActivityLog:
-        return SqlAlchemyActivityLog(session)
+    def activity_log(self, session: AsyncSession, notifier: Notifier) -> ActivityLog:
+        return NotifyingActivityLog(SqlAlchemyActivityLog(session), notifier)
 
     @provide
     def version_holds(
@@ -613,6 +625,7 @@ class RequestProvider(Provider):
         analyzer: VersionAnalyzer,
         limiter: RateLimiter,
         unit_of_work: UnitOfWork,
+        notifier: Notifier,
         settings: Settings,
     ) -> AnalyzeVersion:
         return AnalyzeVersion(
@@ -622,6 +635,7 @@ class RequestProvider(Provider):
             analyzer,
             limiter,
             unit_of_work,
+            notifier,
             daily_limit=settings.generation.analysis_daily_limit,
         )
 
@@ -661,8 +675,9 @@ class RequestProvider(Provider):
         limiter: RateLimiter,
         unit_of_work: UnitOfWork,
         policies: WorkspacePolicyRepository,
+        notifier: Notifier,
     ) -> RecordRun:
-        return RecordRun(versions, rules, identity, runs, limiter, unit_of_work, policies)
+        return RecordRun(versions, rules, identity, runs, limiter, unit_of_work, policies, notifier)
 
     @provide
     def list_runs(self, playbooks: PlaybookRepository, runs: RunRepository) -> ListRuns:
@@ -743,9 +758,41 @@ class RequestProvider(Provider):
 
     @provide
     def prune_activity(
-        self, activity: ActivityLog, lock: AdvisoryLock, unit_of_work: UnitOfWork
+        self,
+        activity: ActivityLog,
+        notifications: NotificationRepository,
+        lock: AdvisoryLock,
+        unit_of_work: UnitOfWork,
     ) -> PruneActivity:
-        return PruneActivity(activity, lock, unit_of_work)
+        return PruneActivity(activity, notifications, lock, unit_of_work)
+
+    @provide
+    def notifications(self, session: AsyncSession) -> NotificationRepository:
+        return SqlAlchemyNotificationRepository(session)
+
+    @provide
+    def notifier(self, notifications: NotificationRepository) -> Notifier:
+        return Notifier(notifications)
+
+    @provide
+    def approval_requests(
+        self, approvals: ApprovalRepository, notifier: Notifier
+    ) -> ApprovalRequests:
+        return RequestApproval(approvals, notifier)
+
+    @provide(scope=Scope.APP)
+    def webhook_sender(self, settings: Settings) -> WebhookSender:
+        return HttpxWebhookSender(allow_private=settings.platform.webhook_allow_private)
+
+    @provide
+    def deliver_notifications(
+        self,
+        notifications: NotificationRepository,
+        webhooks: WebhookSender,
+        email: EmailSender,
+        unit_of_work: UnitOfWork,
+    ) -> DeliverNotifications:
+        return DeliverNotifications(notifications, webhooks, email, unit_of_work)
 
     @provide
     def prune_pulls(
@@ -968,7 +1015,7 @@ class RequestProvider(Provider):
         gate: PublishGate,
         unit_of_work: UnitOfWork,
         policies: WorkspacePolicyRepository,
-        approvals: ApprovalRepository,
+        approvals: ApprovalRequests,
     ) -> CreatePlaybook:
         return CreatePlaybook(playbooks, steps, compiled, gate, unit_of_work, policies, approvals)
 
@@ -982,7 +1029,7 @@ class RequestProvider(Provider):
         gate: PublishGate,
         unit_of_work: UnitOfWork,
         policies: WorkspacePolicyRepository,
-        approvals: ApprovalRepository,
+        approvals: ApprovalRequests,
     ) -> MintVersion:
         return MintVersion(
             playbooks, versions, steps, compiled, gate, unit_of_work, policies, approvals
