@@ -1,6 +1,6 @@
 # Organisations, RBAC and pull security — decision log
 
-**Started:** 2026-10-30 (grilling session). **Status:** decided. PR 1 built (`WORKSPACES_SPEC.md`), PR 2 built (`MACHINES_SPEC.md`), PR 3 built (`POLICIES_SPEC.md`), PR 4 built (`FOUR_EYES_SPEC.md`), PR 6 built (`REFINE_CHAT_SPEC.md`).
+**Started:** 2026-10-30 (grilling session). **Status:** decided. PR 1 built (`WORKSPACES_SPEC.md`), PR 2 built (`MACHINES_SPEC.md`), PR 3 built (`POLICIES_SPEC.md`), PR 4 built (`FOUR_EYES_SPEC.md`), PR 5 built (`NOTIFICATIONS_SPEC.md`), PR 6 built (`REFINE_CHAT_SPEC.md`).
 
 ## Round 1 — settled
 

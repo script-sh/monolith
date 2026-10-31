@@ -23,6 +23,7 @@ from src.app.application.playbooks.use_cases.analyze_version import (
     RetryAnalysis,
 )
 from src.app.application.playbooks.use_cases.create_playbook import CreatePlaybook
+from src.app.application.workspaces.notifications import Notifier
 from src.app.domain.playbooks.errors.generation_errors import AnalysisNotRetryableError
 from src.app.domain.playbooks.value_objects.analysis import AnalysisStatus, Category, Severity
 from src.app.domain.playbooks.value_objects.identifiers import VersionId
@@ -32,6 +33,9 @@ from src.app.infrastructure.persistence.sqlalchemy.repositories.analysis_reposit
 )
 from src.app.infrastructure.persistence.sqlalchemy.repositories.compiled_script_repository import (
     SqlAlchemyCompiledScriptRepository,
+)
+from src.app.infrastructure.persistence.sqlalchemy.repositories.notification_repository import (
+    SqlAlchemyNotificationRepository,
 )
 from src.app.infrastructure.persistence.sqlalchemy.repositories.playbook_repository import (
     SqlAlchemyPlaybookRepository,
@@ -110,6 +114,7 @@ def analyze(
         analyzer,
         limiter or FakeRateLimiter(),
         SqlAlchemyUnitOfWork(session),
+        Notifier(SqlAlchemyNotificationRepository(session)),
         daily_limit=5,
     )
 

@@ -16,6 +16,13 @@ from src.app.application.workspaces.machine_tokens import (
     RevokeMachineToken,
 )
 from src.app.application.workspaces.mailer import InvitationMailer
+from src.app.application.workspaces.notifications import (
+    CreateChannel,
+    ListChannels,
+    ListDeliveries,
+    RemoveChannel,
+    TestChannel,
+)
 from src.app.application.workspaces.policies import (
     AddWorkspaceIpRule,
     GetPolicy,
@@ -52,6 +59,7 @@ from src.app.domain.users.repositories.api_token_repository import ApiTokenRepos
 from src.app.domain.users.repositories.user_repository import UserRepository
 from src.app.domain.workspaces.activity import ActivityLog
 from src.app.domain.workspaces.machine_tokens import MachineTokenRepository
+from src.app.domain.workspaces.notifications import NotificationRepository
 from src.app.domain.workspaces.policy import WorkspacePolicyRepository
 from src.app.domain.workspaces.repositories import InvitationRepository, WorkspaceRepository
 from src.app.infrastructure.persistence.sqlalchemy.repositories.machine_token_repository import (
@@ -267,3 +275,43 @@ class WorkspaceProvider(Provider):
     @provide
     def list_activity(self, activity: ActivityLog) -> ListActivity:
         return ListActivity(activity)
+
+    @provide
+    def list_channels(self, notifications: NotificationRepository) -> ListChannels:
+        return ListChannels(notifications)
+
+    @provide
+    def create_channel(
+        self,
+        notifications: NotificationRepository,
+        workspaces: WorkspaceRepository,
+        unit_of_work: UnitOfWork,
+        activity: ActivityLog,
+        settings: Settings,
+    ) -> CreateChannel:
+        return CreateChannel(
+            notifications,
+            workspaces,
+            unit_of_work,
+            activity,
+            allow_private=settings.platform.webhook_allow_private,
+        )
+
+    @provide
+    def remove_channel(
+        self,
+        notifications: NotificationRepository,
+        unit_of_work: UnitOfWork,
+        activity: ActivityLog,
+    ) -> RemoveChannel:
+        return RemoveChannel(notifications, unit_of_work, activity)
+
+    @provide
+    def test_channel(
+        self, notifications: NotificationRepository, unit_of_work: UnitOfWork
+    ) -> TestChannel:
+        return TestChannel(notifications, unit_of_work)
+
+    @provide
+    def list_deliveries(self, notifications: NotificationRepository) -> ListDeliveries:
+        return ListDeliveries(notifications)

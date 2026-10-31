@@ -38,6 +38,8 @@ class Action(StrEnum):
     LINK_LIMITS_SET = "link_limits.set"
     VERSION_APPROVED = "version.approved"
     VERSION_REJECTED = "version.rejected"
+    CHANNEL_CREATED = "channel.created"
+    CHANNEL_REMOVED = "channel.removed"
     PLAYBOOK_MOVED_IN = "playbook.moved_in"
     PLAYBOOK_MOVED_OUT = "playbook.moved_out"
 

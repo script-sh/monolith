@@ -24,6 +24,14 @@ from src.app.application.playbooks.use_cases.link_policy import (
     SetLimits,
     WithdrawRelease,
 )
+from src.app.application.workspaces.notifications import (
+    ChannelDTO,
+    CreateChannel,
+    ListChannels,
+    ListDeliveries,
+    RemoveChannel,
+    TestChannel,
+)
 from src.app.application.workspaces.policies import (
     AddWorkspaceIpRule,
     GetPolicy,
@@ -38,6 +46,7 @@ from src.app.domain.playbooks.value_objects.identifiers import VersionId
 from src.app.domain.playbooks.value_objects.ip_rule import IpRuleMode
 from src.app.domain.playbooks.value_objects.link_limits import MAX_PULLS_LIMIT
 from src.app.domain.workspaces.activity import MAX_ACTIVITY_PAGE
+from src.app.domain.workspaces.notifications import MAX_DELIVERIES_LISTED
 from src.app.domain.workspaces.policy import MAX_DENY_RULES, MAX_DENY_VALUE
 from src.app.domain.workspaces.value_objects import WorkspaceId
 from src.app.presentation.api.v1.dependencies.auth import CurrentPrincipal
@@ -419,5 +428,160 @@ async def list_pending(
                 requested_at=found.requested_at,
             )
             for found in await pending.execute(actor, WorkspaceId(workspace_id))
+        ]
+    )
+
+
+class ChannelRequest(BaseModel):
+    # `webhook` or `email`.
+    kind: str = Field(min_length=1, max_length=10)
+    # An https:// URL for a webhook; a member's address for email.
+    target: str = Field(min_length=1, max_length=500)
+    events: list[str] = Field(min_length=1, max_length=10)
+
+
+class ChannelResponse(BaseModel):
+    id: int
+    kind: str
+    target: str
+    events: list[str]
+    created_by: str | None
+    created_at: datetime
+
+
+class CreatedChannelResponse(ChannelResponse):
+    # A webhook's signing secret, returned only here.
+    secret: str | None
+
+
+class ChannelListResponse(BaseModel):
+    items: list[ChannelResponse]
+
+
+class DeliveryResponse(BaseModel):
+    id: int
+    channel_id: int
+    kind: str
+    target: str
+    event: str
+    # `pending`, `delivered` or `failed`.
+    status: str
+    attempts: int
+    last_status: int | None
+    last_error: str | None
+    next_attempt_at: datetime | None
+    delivered_at: datetime | None
+    created_at: datetime
+
+
+class DeliveryListResponse(BaseModel):
+    items: list[DeliveryResponse]
+
+
+def _channel(found: ChannelDTO) -> ChannelResponse:
+    return ChannelResponse(
+        id=found.id,
+        kind=found.kind,
+        target=found.target,
+        events=found.events,
+        created_by=found.created_by,
+        created_at=found.created_at,
+    )
+
+
+@router.get(
+    "/workspaces/{workspace_id}/channels", responses=SCOPED, summary="Notification channels"
+)
+async def list_channels(
+    workspace_id: UUID, actor: CurrentPrincipal, channels: FromDishka[ListChannels]
+) -> ChannelListResponse:
+    """Admin or owner. Never the secret."""
+    return ChannelListResponse(
+        items=[
+            _channel(found) for found in await channels.execute(actor, WorkspaceId(workspace_id))
+        ]
+    )
+
+
+@router.post(
+    "/workspaces/{workspace_id}/channels",
+    responses=SCOPED | CONFLICTS,
+    status_code=status.HTTP_201_CREATED,
+    summary="Add a notification channel",
+)
+async def create_channel(
+    workspace_id: UUID,
+    actor: CurrentPrincipal,
+    payload: ChannelRequest,
+    create: FromDishka[CreateChannel],
+) -> CreatedChannelResponse:
+    """Admin or owner. A webhook answers its signing `secret` once. `422 invalid_channel` for an
+    http URL, a private address or an address that is not a member's; `409 channel_limit`."""
+    created = await create.execute(
+        actor,
+        WorkspaceId(workspace_id),
+        kind=payload.kind,
+        target=payload.target,
+        events=payload.events,
+    )
+    return CreatedChannelResponse(**_channel(created.channel).model_dump(), secret=created.secret)
+
+
+@router.delete(
+    "/workspaces/{workspace_id}/channels/{channel_id}",
+    responses=SCOPED,
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Remove a notification channel",
+)
+async def remove_channel(
+    workspace_id: UUID,
+    channel_id: int,
+    actor: CurrentPrincipal,
+    remove: FromDishka[RemoveChannel],
+) -> None:
+    await remove.execute(actor, WorkspaceId(workspace_id), channel_id)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/channels/{channel_id}/test",
+    responses=SCOPED,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Queue a test notification",
+)
+async def test_channel(
+    workspace_id: UUID,
+    channel_id: int,
+    actor: CurrentPrincipal,
+    test: FromDishka[TestChannel],
+) -> None:
+    """Delivered by the next run of the delivery job, like any other."""
+    await test.execute(actor, WorkspaceId(workspace_id), channel_id)
+
+
+@router.get("/workspaces/{workspace_id}/deliveries", responses=SCOPED, summary="The delivery log")
+async def list_deliveries(
+    workspace_id: UUID,
+    actor: CurrentPrincipal,
+    deliveries: FromDishka[ListDeliveries],
+    limit: Annotated[int, Query(ge=1, le=MAX_DELIVERIES_LISTED)] = 50,
+) -> DeliveryListResponse:
+    """Admin or owner. Newest first, kept 30 days."""
+    return DeliveryListResponse(
+        items=[
+            DeliveryResponse(
+                id=found.id,
+                channel_id=found.channel_id,
+                kind=found.kind.value,
+                target=found.target,
+                event=found.event,
+                status=found.status.value,
+                attempts=found.attempts,
+                last_status=found.last_status,
+                last_error=found.last_error,
+                next_attempt_at=found.next_attempt_at,
+                delivered_at=found.delivered_at,
+                created_at=found.created_at,
+            )
+            for found in await deliveries.execute(actor, WorkspaceId(workspace_id), limit)
         ]
     )
