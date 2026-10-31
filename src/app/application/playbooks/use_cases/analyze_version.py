@@ -25,6 +25,7 @@ from src.app.domain.playbooks.value_objects.analysis import (
     VersionAnalysis,
     content_key,
 )
+from src.app.domain.workspaces.notifications import NotificationEvent
 
 if TYPE_CHECKING:
     from src.app.application.common.policies.access_policy import Principal
@@ -35,6 +36,7 @@ if TYPE_CHECKING:
         AnalyzerFinding,
         VersionAnalyzer,
     )
+    from src.app.application.workspaces.notifications import Notifier
     from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
     from src.app.domain.playbooks.repositories.analysis_repository import AnalysisRepository
     from src.app.domain.playbooks.repositories.version_repository import VersionRepository
@@ -43,6 +45,9 @@ if TYPE_CHECKING:
     from src.app.domain.users.value_objects.user_id import UserId
 
 logger = get_logger(__name__)
+
+# NOTIFICATIONS_SPEC N2: what "danger" means for a notification.
+DANGER: Final = frozenset({Severity.HIGH, Severity.CRITICAL})
 
 _KEY: Final = "analysis:user"
 WINDOW_SECONDS: Final = 86_400
@@ -87,6 +92,10 @@ def _findings(raw: tuple[AnalyzerFinding, ...], step_count: int) -> tuple[Analys
     return tuple(kept)
 
 
+def _dangerous(analysis: VersionAnalysis) -> bool:
+    return analysis.status is AnalysisStatus.COMPLETED and analysis.verdict in DANGER
+
+
 class AnalyzeVersion:
     def __init__(
         self,
@@ -96,9 +105,11 @@ class AnalyzeVersion:
         analyzer: VersionAnalyzer,
         limiter: RateLimiter,
         unit_of_work: UnitOfWork,
+        notifier: Notifier,
         *,
         daily_limit: int,
     ) -> None:
+        self._notifier = notifier
         self._versions = versions
         self._steps = steps
         self._analyses = analyses
@@ -135,6 +146,19 @@ class AnalyzeVersion:
             await self._ask(analysis, version)
 
         await self._analyses.save(analysis)
+        if _dangerous(analysis):
+            await self._notifier.emit(
+                playbook.workspace_id,
+                NotificationEvent.ANALYSIS_DANGER,
+                {
+                    "playbook_id": str(playbook.id.value),
+                    "title": playbook.title.value,
+                    "version_id": str(version.id.value),
+                    "version_number": version.version_number,
+                    "verdict": None if analysis.verdict is None else analysis.verdict.value,
+                    "summary": analysis.summary,
+                },
+            )
         await self._unit_of_work.commit()
 
     async def _allowed(self, owner: UserId) -> bool:
