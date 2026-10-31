@@ -14,6 +14,7 @@ from src.app.application.common.ports.step_generator import (
     Finding,
     GenerationRequest,
     GeneratorUnavailableError,
+    Turn,
 )
 from src.app.domain.steps.catalog import CATALOG
 from src.app.infrastructure.generation.openai_generator import OpenAiClient, OpenAiStepGenerator
@@ -152,3 +153,29 @@ def test_the_answer_schema_resolves_every_reference_inside_itself() -> None:
     assert references
     assert references <= set(schema["$defs"])
     assert "Modules:" in system_prompt()
+
+
+@respx.mock
+async def test_a_chat_sends_its_turns_between_the_rules_and_the_request() -> None:
+    """REFINE_CHAT_SPEC C3: user text never lands above the rules, and the current request
+    still comes last, with the draft in it."""
+    route = respx.post(f"{BASE}/chat/completions").respond(
+        json=completion(json.dumps({"title": "Web", "notes": [], "steps": [], "refusal": None}))
+    )
+    chat = GenerationRequest(
+        description="now make that port 8443",
+        os_target="alpine",
+        current_steps=({"module": "package", "name": "nginx", "state": "present"},),
+        history=(
+            Turn("user", "install nginx on port 8080"),
+            Turn("assistant", "Installed nginx and opened 8080."),
+        ),
+    )
+
+    await adapter().generate(chat)
+
+    messages = json.loads(route.calls.last.request.content)["messages"]
+    assert [m["role"] for m in messages] == ["system", "user", "assistant", "user"]
+    assert messages[1]["content"] == "install nginx on port 8080"
+    assert "now make that port 8443" in messages[3]["content"]
+    assert '"nginx"' in messages[3]["content"]

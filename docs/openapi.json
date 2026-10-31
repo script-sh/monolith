@@ -436,6 +436,30 @@
         "title": "AssertPayload",
         "type": "object"
       },
+      "ChatTurn": {
+        "properties": {
+          "content": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Content",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "user",
+              "assistant"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "content"
+        ],
+        "title": "ChatTurn",
+        "type": "object"
+      },
       "CommandPayload": {
         "additionalProperties": false,
         "properties": {
@@ -1072,13 +1096,22 @@
         "type": "object"
       },
       "GenerateRequest": {
-        "description": "`steps` is the current draft to revise; omitted or empty means start from nothing.",
+        "description": "`steps` is the current draft to revise; omitted or empty means start from nothing.\n`history` is the chat so far, oldest first, kept by the client (`REFINE_CHAT_SPEC.md`).",
         "properties": {
           "description": {
             "maxLength": 2000,
             "minLength": 1,
             "title": "Description",
             "type": "string"
+          },
+          "history": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ChatTurn"
+            },
+            "maxItems": 12,
+            "title": "History",
+            "type": "array"
           },
           "os_target": {
             "title": "Os Target",

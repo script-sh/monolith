@@ -22,7 +22,9 @@ from src.app.application.common.ports.step_generator import (
 from src.app.infrastructure.generation.prompt import answer_schema, system_prompt, user_prompt
 
 if TYPE_CHECKING:
-    from src.app.application.common.ports.step_generator import GenerationRequest
+    from collections.abc import Sequence
+
+    from src.app.application.common.ports.step_generator import GenerationRequest, Turn
 
 MAX_OUTPUT_TOKENS = 4096
 
@@ -45,15 +47,26 @@ class OpenAiClient:
         self.model = model
 
     async def complete(
-        self, *, system: str, user: str, name: str, schema: dict[str, Any]
+        self,
+        *,
+        system: str,
+        user: str,
+        name: str,
+        schema: dict[str, Any],
+        history: Sequence[Turn] = (),
     ) -> Completion:
+        """`history` goes between the rules and the request as ordinary earlier messages, so
+        nothing a user wrote ever sits above the system prompt (`REFINE_CHAT_SPEC.md` C3)."""
+        messages: list[Any] = [{"role": "system", "content": system}]
+        messages += [
+            {"role": "assistant" if turn.role == "assistant" else "user", "content": turn.content}
+            for turn in history
+        ]
+        messages.append({"role": "user", "content": user})
         try:
             completion = await self._client.chat.completions.create(
                 model=self.model,
-                messages=[
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": user},
-                ],
+                messages=messages,
                 response_format={
                     "type": "json_schema",
                     "json_schema": {"name": name, "strict": False, "schema": schema},
@@ -117,6 +130,7 @@ class OpenAiStepGenerator(StepGenerator):
             user=user_prompt(request),
             name="playbook",
             schema=answer_schema(),
+            history=request.history,
         )
         refusal = refusal_of(completion)
         if refusal is not None:

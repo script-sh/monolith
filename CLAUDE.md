@@ -210,7 +210,9 @@ AI generation (`docs/GENERATION_SPEC.md`): `POST /playbooks/generate` returns a 
 version - produce, check with the whole gate, repair, at most three attempts. The provider is the
 `StepGenerator` port: `disabled` by default, `fake` (offline, deterministic) for local runs and
 tests, `openai` for any OpenAI-compatible endpoint. The daily quota **fails closed** - the only
-throttle that does, because the endpoint costs money per call.
+throttle that does, because the endpoint costs money per call. A refining chat sends its earlier
+turns as `history` (`docs/REFINE_CHAT_SPEC.md`); the client keeps the conversation, the server
+stores nothing.
 
 Run history (`docs/RUN_HISTORY_SPEC.md`): a v5+ script posts its outcome to `POST
 /pull/{version_id}/runs` **only when run with `SCRIPTSH_REPORT=<api origin>`** - the reporting code is

@@ -27,6 +27,15 @@ class Finding:
 
 
 @dataclass(frozen=True, slots=True)
+class Turn:
+    """One earlier message of a refining chat (`REFINE_CHAT_SPEC.md` C1). `role` is `user` or
+    `assistant`."""
+
+    role: str
+    content: str
+
+
+@dataclass(frozen=True, slots=True)
 class GenerationRequest:
     description: str
     os_target: str
@@ -35,6 +44,8 @@ class GenerationRequest:
     # What the previous attempt got wrong, empty on the first attempt.
     previous_steps: tuple[Any, ...] = ()
     feedback: tuple[Finding, ...] = ()
+    # The chat so far, oldest first; empty for a one-off request.
+    history: tuple[Turn, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

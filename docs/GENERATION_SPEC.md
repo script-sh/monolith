@@ -26,6 +26,7 @@ sees anybody else's data, nothing it produces is stored, and nothing it produces
 | **D12** | **The description is 1–2000 characters.** It is user text sent to a model on that user's behalf; the output is held to the same gate as typing, so a prompt injection can at worst produce a draft the owner then reads. It is never logged — only its length and the attempt count are |
 | **D13** | **The model sees the catalog**, not a hand-written list: each module's summary, example and JSON Schema come from `CATALOG`, so a module added there is generatable without touching the prompt |
 | **D14** | **Per-step context is not generated.** Steps come back with payloads only. `${NAME}` placeholders go in `template` content and `raw_shell`, and the answer lists them in `required_variables` as the dry run does |
+| **D15** | **A chat refines across turns** (`REFINE_CHAT_SPEC.md`): an optional `history` of earlier turns, kept by the client, at most 12. | Each call standing alone made "now change that" meaningless |
 
 ## API
 

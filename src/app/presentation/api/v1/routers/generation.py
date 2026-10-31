@@ -1,6 +1,7 @@
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter
 
+from src.app.application.common.ports.step_generator import Turn
 from src.app.application.playbooks.use_cases.generate_steps import (
     GenerateSteps,
     GetGenerationStatus,
@@ -55,6 +56,7 @@ async def generate_steps(
         description=payload.description,
         os_target=payload.os_target,
         steps=to_commands(payload.steps),
+        history=[Turn(turn.role, turn.content) for turn in payload.history],
     )
     return GenerateResponse(
         ok=result.ok,
