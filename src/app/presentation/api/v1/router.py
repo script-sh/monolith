@@ -6,6 +6,7 @@ from src.app.presentation.api.v1.routers.auth import router as auth_router
 from src.app.presentation.api.v1.routers.generation import router as generation_router
 from src.app.presentation.api.v1.routers.health import router as health_router
 from src.app.presentation.api.v1.routers.machines import router as machines_router
+from src.app.presentation.api.v1.routers.mfa import router as mfa_router
 from src.app.presentation.api.v1.routers.modules import router as modules_router
 from src.app.presentation.api.v1.routers.overview import router as overview_router
 from src.app.presentation.api.v1.routers.playbooks import router as playbooks_router
@@ -26,6 +27,7 @@ router.include_router(pull_router)
 
 v1_router = APIRouter(prefix="/api/v1")
 v1_router.include_router(auth_router)
+v1_router.include_router(mfa_router)
 v1_router.include_router(api_tokens_router)
 v1_router.include_router(users_router)
 v1_router.include_router(generation_router)

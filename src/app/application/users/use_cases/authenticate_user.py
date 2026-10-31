@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from src.app.application.users.dto.session_dto import SessionDTO
 from src.app.domain.users.errors.user_errors import (
     InvalidCredentialsError,
     InvalidEmailError,
@@ -13,10 +14,10 @@ from src.app.domain.users.value_objects.password import RawPassword
 if TYPE_CHECKING:
     from src.app.application.common.ports.password_hasher import PasswordHasher
     from src.app.application.common.ports.unit_of_work import UnitOfWork
-    from src.app.application.users.dto.session_dto import SessionDTO
+    from src.app.application.users.dto.session_dto import MfaChallengeDTO
     from src.app.application.users.services.account_mailer import AccountMailer
     from src.app.application.users.services.auth_throttle import AuthThrottle
-    from src.app.application.users.services.session_issuer import SessionIssuer
+    from src.app.application.users.services.second_factor import SecondFactor
     from src.app.domain.users.repositories.user_repository import UserRepository
 
 
@@ -31,14 +32,14 @@ class AuthenticateUser:
         self,
         users: UserRepository,
         hasher: PasswordHasher,
-        sessions: SessionIssuer,
+        second_factor: SecondFactor,
         throttle: AuthThrottle,
         mailer: AccountMailer,
         unit_of_work: UnitOfWork,
     ) -> None:
         self._users = users
         self._hasher = hasher
-        self._sessions = sessions
+        self._second_factor = second_factor
         self._throttle = throttle
         self._mailer = mailer
         self._unit_of_work = unit_of_work
@@ -59,7 +60,7 @@ class AuthenticateUser:
         *,
         client_ip: str | None = None,
         user_agent: str | None = None,
-    ) -> SessionDTO:
+    ) -> SessionDTO | MfaChallengeDTO:
         try:
             parsed_email = Email(email)
             raw_password = RawPassword(password)
@@ -83,7 +84,12 @@ class AuthenticateUser:
             raise InvalidCredentialsError
 
         assert user.id is not None
-        await self._throttle.clear_login_failures(email=parsed_email)
-        session = await self._sessions.issue(user.id, user_agent=user_agent, client_ip=client_ip)
+        session = await self._second_factor.sign_in(
+            user, user_agent=user_agent, client_ip=client_ip
+        )
+        if isinstance(session, SessionDTO):
+            # Not on a challenge: the failures are cleared by the second factor passing, or a
+            # password holder could reset the block between rounds of guessed codes (M4).
+            await self._throttle.clear_login_failures(email=parsed_email)
         await self._unit_of_work.commit()
         return session

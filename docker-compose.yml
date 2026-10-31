@@ -16,6 +16,8 @@ secrets:
     file: ./secrets/smtp_password
   signing_key:
     file: ./secrets/signing_key
+  mfa_key:
+    file: ./secrets/mfa_key
 
 services:
   db:
@@ -150,6 +152,9 @@ services:
       # docs/SIGNED_SCRIPTS_SPEC.md: the minisign key every served script is signed with.
       - source: signing_key
         target: SIGNING_KEY
+      # docs/MFA_SPEC.md: seals authenticator secrets at rest.
+      - source: mfa_key
+        target: MFA_KEY
     depends_on:
       db:
         condition: service_healthy

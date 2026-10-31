@@ -72,3 +72,42 @@ class SessionStatusResponse(BaseModel):
 
 class EmailCheckResponse(BaseModel):
     exists: bool
+
+
+class MfaChallengeResponse(BaseModel):
+    """`MFA_SPEC.md` M4: the first factor passed; send a code with this token to
+    `/auth/mfa/verify`. No session yet."""
+
+    mfa_required: Literal[True] = True
+    mfa_token: str
+    expires_in: int
+
+
+class MfaVerifyRequest(BaseModel):
+    mfa_token: str = Field(max_length=128)
+    # An app code or a recovery code; unconstrained beyond a cap so a malformed one is a wrong
+    # one, the same 401.
+    code: str = Field(max_length=32)
+
+
+class MfaCodeRequest(BaseModel):
+    code: str = Field(max_length=32)
+
+
+class MfaStatusResponse(BaseModel):
+    enabled: bool
+    enabled_at: datetime | None
+    recovery_codes_left: int
+
+
+class MfaSetupResponse(BaseModel):
+    """Shown once; the secret is never returned again."""
+
+    secret: str
+    otpauth_uri: str
+
+
+class RecoveryCodesResponse(BaseModel):
+    """Shown once; only hashes are kept."""
+
+    recovery_codes: list[str]

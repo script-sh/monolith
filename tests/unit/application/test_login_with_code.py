@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from src.app.application.common.ports.login_code import LoginCodes, LoginCodeUnavailableError
+from src.app.application.users.dto.session_dto import SessionDTO
 from src.app.application.users.services.login_code_mailer import LoginCodeMailer
 from src.app.application.users.use_cases.login_with_code import LoginWithCode, RequestLoginCode
 from src.app.core.config.settings import LoginCodeSettings
@@ -25,7 +26,7 @@ from src.app.domain.users.value_objects.password import PasswordHash
 
 if TYPE_CHECKING:
     from src.app.application.users.services.auth_throttle import AuthThrottle
-    from src.app.application.users.services.session_issuer import SessionIssuer
+    from src.app.application.users.services.second_factor import SecondFactor
     from tests.unit.application.conftest import RecordingEmailSender
     from tests.unit.application.fakes import FakeCache, FakeUnitOfWork, FakeUserRepository
 
@@ -90,12 +91,12 @@ def request_code(
 def sign_in(
     users: FakeUserRepository,
     codes: FakeLoginCodes,
-    sessions: SessionIssuer,
+    second_factor: SecondFactor,
     throttle: AuthThrottle,
     settings: LoginCodeSettings,
     unit_of_work: FakeUnitOfWork,
 ) -> LoginWithCode:
-    return LoginWithCode(users, codes, sessions, throttle, settings, unit_of_work)
+    return LoginWithCode(users, codes, second_factor, throttle, settings, unit_of_work)
 
 
 async def store_user(users: FakeUserRepository, *, deleted: bool = False) -> User:
@@ -174,7 +175,7 @@ class TestRequestingACode:
 
         assert len(sender.sent) == 1
         assert codes.issues == 1
-        assert (await sign_in.execute(EMAIL, first)).access_token
+        assert isinstance(await sign_in.execute(EMAIL, first), SessionDTO)
 
 
 class TestSigningIn:
@@ -247,6 +248,7 @@ class TestSigningIn:
 
         session = await sign_in.execute(EMAIL, code)
 
+        assert isinstance(session, SessionDTO)
         assert session.access_token
         assert (await users.get_by_email(Email(EMAIL))).email_verified_at is not None  # type: ignore[union-attr]
         with pytest.raises(InvalidCredentialsError):

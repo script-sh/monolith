@@ -255,8 +255,10 @@ Right after MVP; small, high-value, mostly independent of each other.
 - ⏩ 💡 **Runtime OS auto-detection ("universal" playbook)** — emit a script that
   detects the OS at runtime and dispatches to apt/apk; removes the `os_target`
   friction. _Depends on: both compiler backends._
-- ⏩ 💡 **MFA / TOTP** — second factor for accounts; near-free given the OTP/Redis
+- ✔ **MFA / TOTP** — second factor for accounts; near-free given the OTP/Redis
   infra already built. _Depends on: users._
+  _**Done** (`MFA_SPEC.md`): authenticator-app codes on both sign-ins, secrets sealed with
+  `MFA_KEY`, ten single-use recovery codes._
   _Deliberately deferred past MVP (`AUTH_HARDENING.md` D20): `SessionIssuer` is
   already the seam a second factor slots into, so waiting costs nothing
   structurally. Real scope is enrollment + QR provisioning + recovery codes + a

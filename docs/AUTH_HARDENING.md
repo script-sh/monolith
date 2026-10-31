@@ -233,7 +233,8 @@ write to every **failed** login — exactly the traffic an attacker floods.
 
 **D20 — MFA/TOTP deferred.** `SessionIssuer` is already the correct seam to insert
 a second factor, so deferring costs nothing structurally. FEATURES.md Phase 4
-keeps it.
+keeps it. **Built** 2026-10-31 (`MFA_SPEC.md`), through `SecondFactor.sign_in` beside
+`SessionIssuer`.
 
 ## 4. Data model changes
 

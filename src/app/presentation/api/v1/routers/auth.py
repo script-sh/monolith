@@ -1,10 +1,11 @@
 from contextlib import suppress
-from typing import Annotated
+from typing import Annotated, Final
 
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, Cookie, Request, Response, status
 
 from src.app.application.common.ports.token_service import TokenService
+from src.app.application.users.dto.session_dto import MfaChallengeDTO, SessionDTO
 from src.app.application.users.use_cases.account_lifecycle import ConfirmReactivation
 from src.app.application.users.use_cases.authenticate_user import AuthenticateUser
 from src.app.application.users.use_cases.change_password import ChangePassword
@@ -14,6 +15,7 @@ from src.app.application.users.use_cases.login_with_code import LoginWithCode, R
 from src.app.application.users.use_cases.logout import Logout
 from src.app.application.users.use_cases.logout_everywhere import LogoutEverywhere
 from src.app.application.users.use_cases.manage_sessions import ListSessions, RevokeSession
+from src.app.application.users.use_cases.mfa import VerifyMfaSignIn
 from src.app.application.users.use_cases.refresh_session import RefreshSession
 from src.app.application.users.use_cases.register_user import RegisterUser
 from src.app.application.users.use_cases.reset_password import (
@@ -38,12 +40,15 @@ from src.app.presentation.api.v1.responses import (
     REJECTS_CREDENTIALS,
     REQUIRES_TOKEN,
     THROTTLED,
+    Responses,
 )
 from src.app.presentation.api.v1.schemas.auth_schemas import (
     AccessTokenResponse,
     EmailCheckResponse,
     EmailSubmission,
     LoginCodeSubmission,
+    MfaChallengeResponse,
+    MfaVerifyRequest,
     PasswordChangeRequest,
     PasswordResetRequest,
     RefreshRequest,
@@ -78,6 +83,26 @@ def _respond_with_session(
     return AccessTokenResponse(access_token=access_token, expires_in=expires_in)
 
 
+def _session_or_challenge(
+    response: Response, settings: Settings, result: SessionDTO | MfaChallengeDTO
+) -> AccessTokenResponse | MfaChallengeResponse:
+    """`MFA_SPEC.md` M4: an enrolled account gets a 202 with a challenge and no cookie."""
+    if isinstance(result, MfaChallengeDTO):
+        response.status_code = status.HTTP_202_ACCEPTED
+        return MfaChallengeResponse(mfa_token=result.mfa_token, expires_in=result.expires_in)
+    return _respond_with_session(
+        response, settings, result.access_token, result.expires_in, result.refresh_token
+    )
+
+
+MFA_CHALLENGE: Final[Responses] = {
+    202: {
+        "model": MfaChallengeResponse,
+        "description": "The account has two-factor sign-in; send a code to `/auth/mfa/verify`.",
+    }
+}
+
+
 @router.post(
     "/register",
     responses=CONFLICTS | THROTTLED,
@@ -105,7 +130,7 @@ async def register(
 
 @router.post(
     "/login",
-    responses=REJECTS_CREDENTIALS | THROTTLED,
+    responses=REJECTS_CREDENTIALS | THROTTLED | MFA_CHALLENGE,
     summary="Exchange credentials for a session",
 )
 async def login(
@@ -114,16 +139,14 @@ async def login(
     response: Response,
     authenticate_user: FromDishka[AuthenticateUser],
     settings: FromDishka[Settings],
-) -> AccessTokenResponse:
-    session = await authenticate_user.execute(
+) -> AccessTokenResponse | MfaChallengeResponse:
+    result = await authenticate_user.execute(
         email=payload.email,
         password=payload.password,
         client_ip=resolve_client_ip(request, settings.platform.trusted_proxy_hops),
         user_agent=request.headers.get("user-agent"),
     )
-    return _respond_with_session(
-        response, settings, session.access_token, session.expires_in, session.refresh_token
-    )
+    return _session_or_challenge(response, settings, result)
 
 
 @router.post(
@@ -148,7 +171,7 @@ async def request_login_code(
 
 @router.post(
     "/otp/verify",
-    responses=REJECTS_CREDENTIALS | THROTTLED,
+    responses=REJECTS_CREDENTIALS | THROTTLED | MFA_CHALLENGE,
     summary="Exchange an emailed code for a session",
 )
 async def verify_login_code(
@@ -157,13 +180,36 @@ async def verify_login_code(
     response: Response,
     login_with_code: FromDishka[LoginWithCode],
     settings: FromDishka[Settings],
-) -> AccessTokenResponse:
+) -> AccessTokenResponse | MfaChallengeResponse:
     """The same 401 for an unknown address, a malformed code, a wrong one, an expired one and a
     spent one. A code dies after its attempt budget, so guessing is bounded by the code and
     not only by the throttle."""
-    session = await login_with_code.execute(
+    result = await login_with_code.execute(
         email=payload.email,
         code=payload.code,
+        client_ip=resolve_client_ip(request, settings.platform.trusted_proxy_hops),
+        user_agent=request.headers.get("user-agent"),
+    )
+    return _session_or_challenge(response, settings, result)
+
+
+@router.post(
+    "/mfa/verify",
+    responses=REJECTS_CREDENTIALS | THROTTLED,
+    summary="Finish a sign-in with a code from the authenticator app",
+)
+async def verify_mfa(
+    request: Request,
+    payload: MfaVerifyRequest,
+    response: Response,
+    verify: FromDishka[VerifyMfaSignIn],
+    settings: FromDishka[Settings],
+) -> AccessTokenResponse:
+    """`401 invalid_mfa_code` leaves the challenge usable for another try; `401
+    mfa_challenge_expired` means sign in again. A recovery code works here too."""
+    session = await verify.execute(
+        payload.mfa_token,
+        payload.code,
         client_ip=resolve_client_ip(request, settings.platform.trusted_proxy_hops),
         user_agent=request.headers.get("user-agent"),
     )

@@ -2,7 +2,7 @@
 .PHONY: help install run test test-shell lint format typecheck openapi openapi-check check migrate revision up down secrets analyze purge prune prune-pulls prune-activity notify
 
 SECRETS_DIR := secrets
-SECRET_FILES := postgres_password postgres_app_password redis_password jwt_secret_key smtp_password signing_key
+SECRET_FILES := postgres_password postgres_app_password redis_password jwt_secret_key smtp_password signing_key mfa_key
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
