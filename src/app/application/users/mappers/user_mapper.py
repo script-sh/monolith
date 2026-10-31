@@ -17,4 +17,6 @@ def to_dto(user: User) -> UserDTO:
         username=user.username.value if user.username else None,
         email_verified_at=user.email_verified_at,
         created_at=user.created_at,
+        has_password=user.has_password,
+        username_claimed=user.has_claimed_username,
     )

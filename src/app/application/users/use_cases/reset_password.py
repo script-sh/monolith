@@ -44,7 +44,10 @@ class RequestPasswordReset:
         except InvalidEmailError:
             return
         user = await self._users.get_by_email(parsed)
-        if user is None or not user.has_password:
+        # An account opened through a provider has no password, and this link is how it sets
+        # one (`OAUTH_SPEC.md` O11). Only with a verified address: the ghost has neither, and
+        # must never be given a way in.
+        if user is None or not (user.has_password or user.is_email_verified):
             return
         await self._mailer.send_password_reset(user)
 

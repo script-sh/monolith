@@ -4,6 +4,7 @@ from typing import Annotated, Final
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, Cookie, Request, Response, status
 
+from src.app.application.common.ports.oauth_flows import OAuthIntent
 from src.app.application.common.ports.token_service import TokenService
 from src.app.application.users.dto.session_dto import MfaChallengeDTO, SessionDTO
 from src.app.application.users.use_cases.account_lifecycle import ConfirmReactivation
@@ -16,6 +17,12 @@ from src.app.application.users.use_cases.logout import Logout
 from src.app.application.users.use_cases.logout_everywhere import LogoutEverywhere
 from src.app.application.users.use_cases.manage_sessions import ListSessions, RevokeSession
 from src.app.application.users.use_cases.mfa import VerifyMfaSignIn
+from src.app.application.users.use_cases.oauth import (
+    FLOW_TTL_SECONDS,
+    LinkProvider,
+    OAuthGate,
+    SignInWithProvider,
+)
 from src.app.application.users.use_cases.refresh_session import RefreshSession
 from src.app.application.users.use_cases.register_user import RegisterUser
 from src.app.application.users.use_cases.reset_password import (
@@ -31,7 +38,13 @@ from src.app.domain.users.errors.user_errors import InvalidRefreshTokenError
 from src.app.domain.users.value_objects.token_jti import TokenJti
 from src.app.domain.users.value_objects.user_id import UserId
 from src.app.presentation.api.client_ip import resolve_client_ip
-from src.app.presentation.api.v1.cookies import clear_refresh_cookie, set_refresh_cookie
+from src.app.presentation.api.v1.cookies import (
+    OAUTH_STATE_COOKIE,
+    clear_oauth_state_cookie,
+    clear_refresh_cookie,
+    set_oauth_state_cookie,
+    set_refresh_cookie,
+)
 from src.app.presentation.api.v1.dependencies.auth import CurrentUser, presented_access_token
 from src.app.presentation.api.v1.responses import (
     COMMON_ERRORS,
@@ -49,6 +62,9 @@ from src.app.presentation.api.v1.schemas.auth_schemas import (
     LoginCodeSubmission,
     MfaChallengeResponse,
     MfaVerifyRequest,
+    OAuthFinishRequest,
+    OAuthProvidersResponse,
+    OAuthStartResponse,
     PasswordChangeRequest,
     PasswordResetRequest,
     RefreshRequest,
@@ -57,6 +73,7 @@ from src.app.presentation.api.v1.schemas.auth_schemas import (
     TokenSubmission,
 )
 from src.app.presentation.api.v1.schemas.user_schemas import (
+    IdentityResponse,
     LoginRequest,
     RegisterRequest,
     UserResponse,
@@ -65,6 +82,7 @@ from src.app.presentation.api.v1.schemas.user_schemas import (
 router = APIRouter(prefix="/auth", tags=["auth"], route_class=DishkaRoute, responses=COMMON_ERRORS)
 
 RefreshCookie = Annotated[str | None, Cookie(alias="refresh_token")]
+OAuthStateCookie = Annotated[str | None, Cookie(alias=OAUTH_STATE_COOKIE)]
 
 
 def _respond_with_session(
@@ -438,13 +456,7 @@ async def read_session(
         return SessionStatusResponse(authenticated=False)
     return SessionStatusResponse(
         authenticated=True,
-        user=UserResponse(
-            id=user.id,
-            email=user.email,
-            username=user.username,
-            email_verified_at=user.email_verified_at,
-            created_at=user.created_at,
-        ),
+        user=UserResponse.of(user),
     )
 
 
@@ -464,3 +476,121 @@ async def check_email(
         client_ip=resolve_client_ip(request, settings.platform.trusted_proxy_hops),
     )
     return EmailCheckResponse(exists=exists)
+
+
+OAUTH_FAILURES: Final[Responses] = {
+    401: {"description": "`oauth_state_invalid` or `oauth_code_invalid`: start again."},
+    404: {"description": "`oauth_provider_not_found`: this provider is not set up here."},
+    503: {"description": "`oauth_unavailable`: the provider cannot be reached."},
+}
+
+
+@router.get("/oauth/providers", summary="Providers this deployment can sign in with")
+async def oauth_providers(gate: FromDishka[OAuthGate]) -> OAuthProvidersResponse:
+    return OAuthProvidersResponse(providers=[provider.value for provider in gate.enabled()])
+
+
+@router.post(
+    "/oauth/{provider}/start",
+    responses=OAUTH_FAILURES | THROTTLED,
+    summary="Begin signing in with a provider",
+)
+async def start_oauth(
+    provider: str,
+    request: Request,
+    response: Response,
+    gate: FromDishka[OAuthGate],
+    settings: FromDishka[Settings],
+) -> OAuthStartResponse:
+    """`OAUTH_SPEC.md` O3, O4: send the browser to `authorize_url`; the provider brings it back
+    to `/oauth/{provider}` on the frontend, which posts the code to `callback`."""
+    started = await gate.start(
+        provider,
+        OAuthIntent.SIGN_IN,
+        user_id=None,
+        client_ip=resolve_client_ip(request, settings.platform.trusted_proxy_hops),
+    )
+    set_oauth_state_cookie(response, settings.cookies, started.state, FLOW_TTL_SECONDS)
+    return OAuthStartResponse(authorize_url=started.authorize_url)
+
+
+@router.post(
+    "/oauth/{provider}/callback",
+    responses=OAUTH_FAILURES | THROTTLED | MFA_CHALLENGE | CONFLICTS,
+    summary="Finish signing in with a provider",
+)
+async def finish_oauth(
+    provider: str,
+    payload: OAuthFinishRequest,
+    request: Request,
+    response: Response,
+    sign_in: FromDishka[SignInWithProvider],
+    settings: FromDishka[Settings],
+    browser_state: OAuthStateCookie = None,
+) -> AccessTokenResponse | MfaChallengeResponse:
+    """O6-O8: the account holding the identity, else the verified account with the address,
+    else a new one. `409 oauth_account_exists` when the address belongs to an account that
+    never verified it; `422 oauth_email_unverified`; `403 oauth_account_deactivated`."""
+    result = await sign_in.execute(
+        provider,
+        code=payload.code,
+        state=payload.state,
+        browser_state=browser_state,
+        client_ip=resolve_client_ip(request, settings.platform.trusted_proxy_hops),
+        user_agent=request.headers.get("user-agent"),
+    )
+    clear_oauth_state_cookie(response, settings.cookies)
+    return _session_or_challenge(response, settings, result)
+
+
+@router.post(
+    "/oauth/{provider}/link/start",
+    responses=REQUIRES_TOKEN | OAUTH_FAILURES | THROTTLED,
+    summary="Begin connecting a provider to this account",
+)
+async def start_oauth_link(
+    provider: str,
+    request: Request,
+    response: Response,
+    current_user: CurrentUser,
+    gate: FromDishka[OAuthGate],
+    settings: FromDishka[Settings],
+) -> OAuthStartResponse:
+    started = await gate.start(
+        provider,
+        OAuthIntent.LINK,
+        user_id=UserId(current_user.id),
+        client_ip=resolve_client_ip(request, settings.platform.trusted_proxy_hops),
+    )
+    set_oauth_state_cookie(response, settings.cookies, started.state, FLOW_TTL_SECONDS)
+    return OAuthStartResponse(authorize_url=started.authorize_url)
+
+
+@router.post(
+    "/oauth/{provider}/link",
+    responses=REQUIRES_TOKEN | OAUTH_FAILURES | THROTTLED | CONFLICTS,
+    status_code=status.HTTP_201_CREATED,
+    summary="Finish connecting a provider to this account",
+)
+async def finish_oauth_link(
+    provider: str,
+    payload: OAuthFinishRequest,
+    request: Request,
+    response: Response,
+    current_user: CurrentUser,
+    link: FromDishka[LinkProvider],
+    settings: FromDishka[Settings],
+    browser_state: OAuthStateCookie = None,
+) -> IdentityResponse:
+    """O10: `409 oauth_identity_taken` when another account holds it, `409
+    oauth_provider_linked` when this one already has an account at the provider."""
+    identity = await link.execute(
+        UserId(current_user.id),
+        provider,
+        code=payload.code,
+        state=payload.state,
+        browser_state=browser_state,
+        client_ip=resolve_client_ip(request, settings.platform.trusted_proxy_hops),
+    )
+    clear_oauth_state_cookie(response, settings.cookies)
+    return IdentityResponse.of(identity)

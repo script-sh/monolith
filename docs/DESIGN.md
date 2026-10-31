@@ -117,8 +117,10 @@ CREATE TABLE user_identities (
     user_id          bigint NOT NULL REFERENCES users(id),
     provider         varchar(20) NOT NULL,        -- google | github  (password & email_otp key off users.email)
     provider_user_id varchar(255) NOT NULL,       -- provider 'sub' / GitHub id — STABLE, never the email
+    login            varchar(255),                -- the handle at the provider, for display only
     created_at       timestamptz NOT NULL DEFAULT now(),
-    UNIQUE (provider, provider_user_id)
+    UNIQUE (provider, provider_user_id),
+    UNIQUE (user_id, provider)                    -- one account per provider (OAUTH_SPEC O10)
 );
 
 CREATE TABLE refresh_tokens (            -- server-side revocation for refresh
@@ -681,7 +683,7 @@ session system.
   actually bounds guessing; see `OTP_SPEC.md`). **Rate-limit both send and verify**, throttle sends to
   prevent email-bombing / SMTP-cost abuse, and return identical responses
   whether or not the account exists (no enumeration). No new table needed.
-- **OAuth — GitHub then Google** **[fast-follow]**. Use a library
+- **OAuth — GitHub then Google** — built, `OAUTH_SPEC.md`. Use a library
   (`authlib` / `httpx-oauth`), never hand-roll: enforce the `state` param (CSRF)
   and **PKCE**, an exact redirect-URI allowlist, and **discard the provider's
   tokens** after fetching the profile (we don't call their APIs). Identities are

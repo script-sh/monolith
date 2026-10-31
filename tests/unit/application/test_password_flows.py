@@ -225,7 +225,8 @@ class TestPasswordReset:
         mailer: AccountMailer,
         sender: RecordingEmailSender,
     ) -> None:
-        """An OAuth-only account has no password to reset."""
+        """No password and an address nobody proved: the ghost is such an account. A verified
+        one is mailed, which is how an account opened through a provider sets a password."""
         now = datetime(2026, 7, 25, 12, 0, tzinfo=UTC)
         await users.add(User(email=Email(EMAIL), created_at=now, updated_at=now))
 

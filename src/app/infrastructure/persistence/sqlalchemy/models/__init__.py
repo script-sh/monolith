@@ -7,6 +7,7 @@ from src.app.infrastructure.persistence.sqlalchemy.models.api_token_model import
 from src.app.infrastructure.persistence.sqlalchemy.models.compiled_script_model import (
     CompiledScriptModel,
 )
+from src.app.infrastructure.persistence.sqlalchemy.models.identity_model import UserIdentityModel
 from src.app.infrastructure.persistence.sqlalchemy.models.insight_models import (
     PlaybookTagModel,
     VersionPullStatsModel,
@@ -79,6 +80,7 @@ __all__ = [
     "RefreshTokenModel",
     "RetiredUsernameModel",
     "StepModel",
+    "UserIdentityModel",
     "UserMfaModel",
     "UserModel",
     "VersionAnalysisModel",

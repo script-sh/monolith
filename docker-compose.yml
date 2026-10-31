@@ -140,6 +140,11 @@ services:
       GENERATION_TIMEOUT_SECONDS: ${GENERATION_TIMEOUT_SECONDS:-30}
       GENERATION_DAILY_LIMIT: ${GENERATION_DAILY_LIMIT:-30}
       ANALYSIS_DAILY_LIMIT: ${ANALYSIS_DAILY_LIMIT:-50}
+      # docs/OAUTH_SPEC.md: a provider is offered only with both halves of its app.
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
     secrets:
       - source: postgres_app_password
         target: POSTGRES_PASSWORD

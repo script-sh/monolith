@@ -236,8 +236,11 @@ Completes the MVP: the trust story and who-can-pull.
 
 Right after MVP; small, high-value, mostly independent of each other.
 
-- ⏩ **OAuth login (GitHub → Google)** — `user_identities`, `state`+PKCE,
+- ✔ **OAuth login (GitHub → Google)** — `user_identities`, `state`+PKCE,
   verified-email-only auto-linking. _Depends on: JWT sessions._
+  _**Done** (`OAUTH_SPEC.md`): both providers through `httpx-oauth`, the redirect lands on the
+  frontend and the second factor applies; a new account gets a generated handle it may claim once
+  (`POST /users/me/username`), and providers are connected and removed from settings._
 - ⏩ **Personal Access Tokens (PAT)** — `api_tokens`; identity-based private
   pulls via `Authorization: Bearer`; composes with IP policy as AND.
   _Depends on: users, visibility/IP policy._
