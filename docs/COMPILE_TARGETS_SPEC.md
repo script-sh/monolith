@@ -19,7 +19,7 @@ same desired state and each held to the same gate. Until now there was one targe
 
 ## Out of scope
 
-Ansible, Kubernetes manifests, serving a target over `/pull`, BuildKit secrets for variables,
+Kubernetes manifests (Ansible arrived later: `ANSIBLE_TARGET_SPEC.md`), serving a target over `/pull`, BuildKit secrets for variables,
 choosing a base image tag, a Dockerfile `CMD`/`ENTRYPOINT` (the image describes a state, not a
 process).
 

@@ -50,6 +50,23 @@ async def test_the_dockerfile_is_built_from_the_same_steps(client: httpx.AsyncCl
     assert "# step 1/1: package nginx" in body["content"]
 
 
+async def test_the_ansible_play_runs_the_same_steps(client: httpx.AsyncClient) -> None:
+    """ANSIBLE_TARGET_SPEC A2: the tag Ansible needs is not one a safe YAML loader knows."""
+    headers = await sign_in(client)
+    _, version_id = await publish(client, headers)
+
+    answered = await client.get(target_path(version_id, "ansible"), headers=headers)
+
+    body = answered.json()
+    assert answered.status_code == 200
+    assert (body["ok"], body["filename"], body["media_type"]) == (
+        True,
+        "playbook-v1.yml",
+        "application/yaml",
+    )
+    assert '- name: !unsafe "[1/1] package nginx"' in body["content"]
+
+
 async def test_a_step_an_image_cannot_hold_makes_the_dockerfile_unavailable(
     client: httpx.AsyncClient,
 ) -> None:
@@ -80,7 +97,7 @@ async def test_targets_are_the_owners_and_the_list_is_closed(client: httpx.Async
     stranger = await sign_in(client, email="stranger@example.com", username="stranger")
 
     theirs = await client.get(target_path(version_id, "bash"), headers=stranger)
-    unknown = await client.get(target_path(version_id, "ansible"), headers=owner)
+    unknown = await client.get(target_path(version_id, "kubernetes"), headers=owner)
 
     assert theirs.status_code == 403
     assert unknown.status_code == 422

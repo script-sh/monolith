@@ -291,4 +291,10 @@ anything in their workspace, anybody a version an anonymous pull would serve; ev
 the plain `404`. **A fork of a private playbook starts private.** `forked_from_version_id` is history
 only and grants nothing.
 
+Ansible (`docs/ANSIBLE_TARGET_SPEC.md`): `targets/ansible` is one play with one `ansible.builtin.shell`
+task per step running the **same** fragment, re-gated like the Dockerfile. Every string from a
+playbook is tagged **`!unsafe`** - without it Ansible evaluates `{{ }}` in author text on the
+controller (the shell layer proves it). Required variables are `{{ NAME | mandatory }}` in the
+play's `environment`.
+
 The MVP build-out follows `DESIGN.md` §5–§8.
