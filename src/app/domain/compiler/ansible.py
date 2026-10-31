@@ -15,7 +15,7 @@ import yaml
 from src.app.domain.compiler._backends import APT_UPDATE, label_of, needs_index_refresh
 from src.app.domain.compiler.script import COMPILER_VERSION, step_fragment
 from src.app.domain.compiler.targets import TARGET_COMPILER_VERSION, CompiledTarget
-from src.app.domain.playbooks.value_objects.os_target import OsTarget
+from src.app.domain.playbooks.value_objects.os_target import Family, Targets
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -72,20 +72,25 @@ def compile_ansible(
     *,
     version_id: VersionId,
     version_number: int,
-    os_target: OsTarget,
+    targets: Targets,
     version_context: StepContext,
     steps: Sequence[tuple[StepContext, StepPayload]],
     required_variables: Sequence[str],
 ) -> CompiledTarget:
     payloads = [payload for _, payload in steps]
     tasks: list[dict[str, Any]] = []
-    if os_target is OsTarget.ALPINE:
+    if Family.APK in targets.families:
         tasks.append({"name": "bash is installed", "ansible.builtin.raw": ALPINE_BASH})
-    if needs_index_refresh(os_target, payloads):
-        tasks.append(_shell("the package index is fresh", APT_UPDATE))
+    if needs_index_refresh(Family.APT, payloads) and Family.APT in targets.families:
+        refresh = (
+            APT_UPDATE
+            if len(targets.families) == 1
+            else f"if command -v apt-get >/dev/null 2>&1; then {APT_UPDATE}; fi"
+        )
+        tasks.append(_shell("the package index is fresh", refresh))
     total = len(steps)
     fragments = [
-        step_fragment(payload, version_context, step_context, os_target)
+        step_fragment(payload, version_context, step_context, targets)
         for step_context, payload in steps
     ]
     for position, (fragment, payload) in enumerate(zip(fragments, payloads, strict=True), 1):
@@ -107,7 +112,7 @@ def compile_ansible(
         "---",
         f"# script.sh - playbook version {version_number} as an Ansible play",
         f"# version id: {version_id.value}",
-        f"# target:     {os_target.value}",
+        f"# targets:    {targets}",
         f"# compiler:   ansible v{TARGET_COMPILER_VERSION}, steps by v{COMPILER_VERSION}",
         "# Every step reports changed: the steps are idempotent but do not say what they did.",
     ]

@@ -10,7 +10,7 @@ from typing import Any
 
 @dataclass(frozen=True, slots=True)
 class AnalysisRequest:
-    os_target: str
+    targets: tuple[str, ...]
     context: dict[str, Any]
     steps: tuple[dict[str, Any], ...]
 

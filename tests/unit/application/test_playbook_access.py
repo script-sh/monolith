@@ -110,7 +110,7 @@ async def _seeded() -> tuple[_World, PlaybookId, VersionId]:
         _in_team(OWNER, Role.OWNER),
         NewPlaybookCommand(
             title="Nginx",
-            os_target="ubuntu",
+            targets=("ubuntu",),
             steps=[NewStepCommand(payload=PackagePayload(module="package", name="nginx"))],
             workspace_id=TEAM,
         ),
@@ -315,7 +315,7 @@ async def test_creating_without_a_workspace_lands_in_the_personal_one() -> None:
         principal(OWNER),
         NewPlaybookCommand(
             title="Mine",
-            os_target="ubuntu",
+            targets=("ubuntu",),
             steps=[NewStepCommand(payload=PackagePayload(module="package", name="nginx"))],
         ),
     )

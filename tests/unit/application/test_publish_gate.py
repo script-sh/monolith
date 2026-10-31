@@ -19,7 +19,7 @@ from src.app.application.common.ports.script_checker import (
 from src.app.application.playbooks.services.gate import PublishGate, gate_version
 from src.app.domain.playbooks.errors.gate_errors import GateFailedError, GateUnavailableError
 from src.app.domain.playbooks.value_objects.identifiers import VersionId
-from src.app.domain.playbooks.value_objects.os_target import OsTarget
+from src.app.domain.playbooks.value_objects.os_target import OsTarget, Targets
 from src.app.domain.playbooks.value_objects.version_step import VersionStep
 from src.app.domain.steps.payloads.context import StepContext
 from src.app.domain.steps.payloads.modules import (
@@ -78,7 +78,7 @@ def step(index: int = 0, **context: object) -> VersionStep:
 async def run(
     *payloads: StepPayload,
     checker: ScriptChecker | None = None,
-    os_target: OsTarget = OsTarget.UBUNTU,
+    targets: Targets = Targets.of([OsTarget.UBUNTU]),
     version_context: StepContext | None = None,
     steps: list[tuple[VersionStep, StepPayload]] | None = None,
 ) -> tuple[str, str]:
@@ -86,7 +86,7 @@ async def run(
     return await gate.compile_and_check(
         version_id=VERSION_ID,
         version_number=1,
-        os_target=os_target,
+        targets=targets,
         version_context=version_context or StepContext(),
         steps=steps if steps is not None else [(step(i), p) for i, p in enumerate(payloads)],
     )
@@ -229,13 +229,16 @@ class TestPackageNames:
         a name no index contains to `apk add`.
         """
         with pytest.raises(GateFailedError) as refused:
-            await run(PackagePayload(module="package", name="nginx\n"), os_target=OsTarget.ALPINE)
+            await run(
+                PackagePayload(module="package", name="nginx\n"),
+                targets=Targets.of([OsTarget.ALPINE]),
+            )
 
         assert codes(refused.value) == ["package_name_invalid"]
 
     async def test_the_same_name_passes_for_alpine(self) -> None:
         script, _ = await run(
-            PackagePayload(module="package", name="my_pkg"), os_target=OsTarget.ALPINE
+            PackagePayload(module="package", name="my_pkg"), targets=Targets.of([OsTarget.ALPINE])
         )
 
         assert "apk add -- my_pkg" in script

@@ -10,12 +10,13 @@ version freezes its own copy, so editing them changes nothing about a link alrea
 """
 
 from datetime import datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from src.app.domain.playbooks.entities.playbook_version import MAX_STEPS_PER_VERSION
+from src.app.domain.playbooks.value_objects.os_target import OsTarget
 from src.app.domain.playbooks.value_objects.playbook_title import MAX_TITLE_LENGTH
 from src.app.domain.playbooks.value_objects.tag import MAX_TAG_LENGTH
 from src.app.domain.steps.payloads.context import StepContext
@@ -34,9 +35,34 @@ class StepRequest(BaseModel):
     context: StepContext | None = None
 
 
-class NewPlaybookRequest(BaseModel):
+_TargetName = Annotated[str, Field(min_length=1, max_length=30)]
+
+
+class _TargetsRequest(BaseModel):
+    """UNIVERSAL_SPEC U12: `targets`, or `os_target` as the shorthand for one; never both."""
+
+    targets: Annotated[list[_TargetName], Field(min_length=1, max_length=10)] | None = None
+    os_target: Annotated[
+        str | None, Field(max_length=30, json_schema_extra={"deprecated": True})
+    ] = None
+
+    @model_validator(mode="after")
+    def _one_spelling(self) -> Self:
+        if self.targets is not None and self.os_target is not None:
+            raise ValueError("Send targets or os_target, not both.")
+        return self
+
+    def chosen_targets(self) -> list[str] | None:
+        if self.targets is not None:
+            return self.targets
+        return None if self.os_target is None else [self.os_target]
+
+    def targets_or_every(self) -> list[str]:
+        return self.chosen_targets() or [target.value for target in OsTarget]
+
+
+class NewPlaybookRequest(_TargetsRequest):
     title: Annotated[str, Field(min_length=1, max_length=MAX_TITLE_LENGTH)]
-    os_target: str
     context: StepContext | None = None
     # Checked here for a clean field path, and again in the domain so that a caller which is
     # not an HTTP request - Phase 2 generation - cannot bypass the same limit.
@@ -45,12 +71,11 @@ class NewPlaybookRequest(BaseModel):
     workspace_id: UUID | None = None
 
 
-class NewVersionRequest(BaseModel):
-    """`null` on os_target or context means inherit the playbook's current default; a value
+class NewVersionRequest(_TargetsRequest):
+    """`null` on targets or context means inherit the playbook's current default; a value
     is used for this version and becomes the new default. An explicitly empty context is not
     null, so it clears rather than inherits."""
 
-    os_target: str | None = None
     context: StepContext | None = None
     steps: Annotated[list[StepRequest], Field(min_length=1, max_length=MAX_STEPS_PER_VERSION)]
 
@@ -106,7 +131,9 @@ class VersionResponse(BaseModel):
     id: UUID
     playbook_id: UUID
     version_number: int
-    os_target: str
+    targets: list[str]
+    # UNIVERSAL_SPEC U13: the one target, or null for more than one.
+    os_target: Annotated[str | None, Field(json_schema_extra={"deprecated": True})]
     context: dict[str, Any]
     revoked_at: datetime | None
     created_at: datetime
@@ -121,7 +148,9 @@ class VersionResponse(BaseModel):
 class VersionSummaryResponse(BaseModel):
     id: UUID
     version_number: int
-    os_target: str
+    targets: list[str]
+    # UNIVERSAL_SPEC U13: the one target, or null for more than one.
+    os_target: Annotated[str | None, Field(json_schema_extra={"deprecated": True})]
     step_count: int
     revoked_at: datetime | None
     created_at: datetime
@@ -136,7 +165,8 @@ class PlaybookSummaryResponse(BaseModel):
     id: UUID
     workspace_id: UUID
     title: str
-    default_os_target: str
+    default_targets: list[str]
+    default_os_target: Annotated[str | None, Field(json_schema_extra={"deprecated": True})]
     visibility: str
     # Whether /pull/<playbook_id> resolves. Off until the owner asks, because a playbook id is
     # time-ordered and a pinned link is the one meant to be shared.
@@ -153,7 +183,8 @@ class PlaybookResponse(BaseModel):
     id: UUID
     workspace_id: UUID
     title: str
-    default_os_target: str
+    default_targets: list[str]
+    default_os_target: Annotated[str | None, Field(json_schema_extra={"deprecated": True})]
     visibility: str
     latest_link_enabled: bool
     tags: list[str]
@@ -231,10 +262,9 @@ class TagListResponse(BaseModel):
     items: list[TagCountResponse]
 
 
-class ValidateRequest(BaseModel):
+class ValidateRequest(_TargetsRequest):
     """The create shape without a title: a dry run checks steps, and a title checks nothing."""
 
-    os_target: str
     context: StepContext | None = None
     steps: Annotated[list[StepRequest], Field(min_length=1, max_length=MAX_STEPS_PER_VERSION)]
 
@@ -266,12 +296,11 @@ class ChatTurn(BaseModel):
     content: Annotated[str, Field(min_length=1, max_length=MAX_DESCRIPTION_LENGTH)]
 
 
-class GenerateRequest(BaseModel):
+class GenerateRequest(_TargetsRequest):
     """`steps` is the current draft to revise; omitted or empty means start from nothing.
     `history` is the chat so far, oldest first, kept by the client (`REFINE_CHAT_SPEC.md`)."""
 
     description: Annotated[str, Field(min_length=1, max_length=MAX_DESCRIPTION_LENGTH)]
-    os_target: str
     steps: Annotated[list[StepRequest], Field(max_length=MAX_STEPS_PER_VERSION)] = []
     history: Annotated[list[ChatTurn], Field(max_length=MAX_CHAT_TURNS)] = []
 

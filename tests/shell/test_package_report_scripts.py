@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from src.app.domain.playbooks.value_objects.os_target import OsTarget
+from src.app.domain.playbooks.value_objects.os_target import OsTarget, Targets
 from src.app.domain.steps.payloads.modules import PackagePayload
 from tests.shell.test_compiled_scripts import (
     ALPINE,
@@ -62,7 +62,8 @@ def test_alpine_reports_the_origin_and_version(
 
     done = target.run(
         compile_steps(
-            PackagePayload(module="package", name="libcrypto3"), os_target=OsTarget.ALPINE
+            PackagePayload(module="package", name="libcrypto3"),
+            targets=Targets.of([OsTarget.ALPINE]),
         ),
         timeout=PACKAGE_TIMEOUT_SECONDS,
         env={"SCRIPTSH_REPORT": origin},

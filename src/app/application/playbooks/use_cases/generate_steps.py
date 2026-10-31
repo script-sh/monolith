@@ -20,7 +20,7 @@ from src.app.application.common.ports.step_generator import (
     Turn,
 )
 from src.app.application.playbooks.dto.commands import NewStepCommand
-from src.app.application.playbooks.services.step_assembly import parse_os_target
+from src.app.application.playbooks.services.step_assembly import parse_targets
 from src.app.application.playbooks.use_cases.validate_steps import ValidationDTO
 from src.app.core.errors.base import ValidationError
 from src.app.core.logging.logger import get_logger
@@ -93,14 +93,14 @@ class GenerateSteps:
         actor: UserId,
         *,
         description: str,
-        os_target: str,
+        targets: Sequence[str],
         steps: Sequence[NewStepCommand],
         history: Sequence[Turn] = (),
     ) -> GenerationDTO:
         if not self._generator.available:
             raise GenerationDisabledError
         # Before the quota: a request that cannot succeed should not cost a generation.
-        parse_os_target(os_target)
+        canonical = tuple(target.value for target in parse_targets(targets).values)
         remaining = await self._quota.consume(actor)
         current = tuple(dict(canonical_step(step.payload).document) for step in steps)
 
@@ -112,7 +112,7 @@ class GenerateSteps:
             answer = await self._ask(
                 GenerationRequest(
                     description=description,
-                    os_target=os_target,
+                    targets=canonical,
                     current_steps=current,
                     previous_steps=previous,
                     feedback=feedback,
@@ -127,7 +127,7 @@ class GenerateSteps:
             if feedback:
                 continue
 
-            checked = _Checked(answer, payloads, await self._check(os_target, payloads), attempt)
+            checked = _Checked(answer, payloads, await self._check(canonical, payloads), attempt)
             if best is None or len(checked.result.findings) <= len(best.result.findings):
                 best = checked
             if checked.result.ok:
@@ -160,10 +160,12 @@ class GenerateSteps:
             logger.warning("Step generator failed: %s", failure)
             raise GenerationUnavailableError from failure
 
-    async def _check(self, os_target: str, payloads: Sequence[StepPayload]) -> ValidationDTO:
+    async def _check(
+        self, targets: Sequence[str], payloads: Sequence[StepPayload]
+    ) -> ValidationDTO:
         commands = [NewStepCommand(payload=payload) for payload in payloads]
         try:
-            return await self._validate.run(os_target=os_target, context=None, steps=commands)
+            return await self._validate.run(targets=targets, context=None, steps=commands)
         except ValidationError as refused:
             # Assembly refuses an oversized step before the gate runs; for a generated draft
             # that is one more finding to repair, not an answer for the person who asked.

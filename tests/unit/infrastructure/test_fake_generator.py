@@ -20,7 +20,7 @@ DESCRIPTIONS = [
 @pytest.mark.parametrize("os_target", ["ubuntu", "debian", "alpine"])
 @pytest.mark.parametrize("description", DESCRIPTIONS)
 async def test_every_answer_is_valid_and_repeatable(description: str, os_target: str) -> None:
-    request = GenerationRequest(description=description, os_target=os_target)
+    request = GenerationRequest(description=description, targets=(os_target,))
 
     first = await FakeStepGenerator().generate(request)
     second = await FakeStepGenerator().generate(request)
@@ -33,7 +33,7 @@ async def test_every_answer_is_valid_and_repeatable(description: str, os_target:
 
 async def test_alpine_gets_alpine_names_and_unpackaged_software_becomes_a_note() -> None:
     answer = await FakeStepGenerator().generate(
-        GenerationRequest(description="redis behind ufw", os_target="alpine")
+        GenerationRequest(description="redis behind ufw", targets=("alpine",))
     )
 
     assert {"module": "package", "name": "redis", "state": "present"} in answer.steps
@@ -46,7 +46,7 @@ async def test_feedback_drops_exactly_the_blamed_steps() -> None:
     answer = await FakeStepGenerator().generate(
         GenerationRequest(
             description="anything",
-            os_target="ubuntu",
+            targets=("ubuntu",),
             previous_steps=previous,
             feedback=(Finding("steps.1.payload", "bad"), Finding("steps.12.payload", "bad")),
         )
@@ -58,7 +58,7 @@ async def test_feedback_drops_exactly_the_blamed_steps() -> None:
 async def test_a_refinement_keeps_the_current_draft_first() -> None:
     current = ({"module": "package", "name": "vim", "state": "present"},)
     answer = await FakeStepGenerator().generate(
-        GenerationRequest(description="add nginx", os_target="ubuntu", current_steps=current)
+        GenerationRequest(description="add nginx", targets=("ubuntu",), current_steps=current)
     )
 
     assert answer.steps[0] == current[0]
@@ -70,7 +70,7 @@ async def test_the_ssh_warning_appears_only_when_port_22_was_not_asked_for(
     ports: str, warned: bool
 ) -> None:
     answer = await FakeStepGenerator().generate(
-        GenerationRequest(description=f"ufw with ports {ports}", os_target="ubuntu")
+        GenerationRequest(description=f"ufw with ports {ports}", targets=("ubuntu",))
     )
 
     assert any("Port 22" in note for note in answer.notes) is warned

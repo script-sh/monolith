@@ -325,4 +325,13 @@ Catalog (`docs/CATALOG_SPEC.md`): **public is not listed** - an admin opts a pub
 would be allowed (alive, not revoked, compiled, not waiting or rejected). It does not evaluate IP
 rules, the analysis gate or link limits; the pull still does.
 
+Universal playbooks (`docs/UNIVERSAL_SPEC.md`, compiler v8): a version carries a **set** of
+`targets` (canonical order ubuntu, debian, alpine; a new playbook gets all three), not one
+`os_target`. The compiler works per **family** (apt, apk): a step whose body differs dispatches on
+`_scriptsh_family`, defined inside the step so a Dockerfile `RUN` stands alone; every script first
+matches `/etc/os-release` (`ID`, then `ID_LIKE`) against its targets and stops before step 1 on any
+other machine. `package.names: {apk?, apt?}` names a package that differs; absent, it is `null` and
+canonicalisation drops it, so old hashes hold. `os_target` survives as a deprecated shorthand in
+requests and a nullable echo in responses.
+
 The MVP build-out follows `DESIGN.md` §5–§8.

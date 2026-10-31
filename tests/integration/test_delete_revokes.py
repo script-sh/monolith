@@ -79,7 +79,7 @@ async def owned(migrated_url: str, session: AsyncSession) -> tuple[AsyncEngine, 
         NoApprovals(),
     ).execute(
         principal(owner),
-        NewPlaybookCommand(title="Nginx", os_target="ubuntu", steps=[_step("nginx")]),
+        NewPlaybookCommand(title="Nginx", targets=("ubuntu",), steps=[_step("nginx")]),
     )
     await session.commit()
     return create_async_engine(migrated_url), owner, PlaybookId(created.summary.id)

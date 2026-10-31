@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from src.app.domain.playbooks.value_objects.os_target import OsTarget
+from src.app.domain.playbooks.value_objects.os_target import OsTarget, Targets
 from src.app.domain.steps.payloads.modules import RawShellPayload
 from tests.shell.test_compiled_scripts import (
     ALPINE,
@@ -102,7 +102,7 @@ def test_a_finished_run_reports_ok_through_busybox_wget(
     target = box(ALPINE)
 
     done = target.run(
-        compile_steps(shell("echo one"), shell("echo two"), os_target=OsTarget.ALPINE),
+        compile_steps(shell("echo one"), shell("echo two"), targets=Targets.of([OsTarget.ALPINE])),
         timeout=PLAIN_TIMEOUT_SECONDS,
         env={"SCRIPTSH_REPORT": origin.rstrip("/")},
     )

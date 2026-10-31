@@ -221,7 +221,7 @@ per-step `context`:
 
 ```jsonc
 { "title": "Nginx on a fresh box",
-  "os_target": "ubuntu",
+  "targets": ["ubuntu", "debian", "alpine"],
   "context": { "cwd": "/opt/app", "env": { "NODE_ENV": "production" } },
   "steps": [
     { "payload": { "module": "package", "name": "nginx" },
@@ -263,15 +263,23 @@ a live stack refused that example.
 
 **Editing sends the whole array, never a delta.** The client holds the full step list and
 posts all of it; the server mints from that. An array identical to the current version
-(same steps, same context, same `os_target`) answers **`409 version_unchanged`** and mints
+(same steps, same context, same `targets`) answers **`409 version_unchanged`** and mints
 nothing — that is the double-clicked Save, and it is deliberately distinguishable from a
 successful save rather than silently succeeding.
 
-**Playbook fields are named `default_os_target` and `default_context`; version fields are
-named `os_target` and `context`.** The names differ because the things differ: the playbook's
+**Playbook fields are named `default_targets` and `default_context`; version fields are
+named `targets` and `context`.** The names differ because the things differ: the playbook's
 are defaults for the *next* mint, and editing them changes nothing about an already-issued
-link. A version's are frozen at mint. Changing the target OS between versions is fine —
-supply `os_target` on the next mint.
+link. A version's are frozen at mint. Changing the targets between versions is fine — supply
+`targets` on the next mint.
+
+**A version runs on a set of targets** (`UNIVERSAL_SPEC.md`): `targets` is a non-empty list
+from `ubuntu`, `debian`, `alpine`, always answered in that order; a new playbook without one
+gets all three. One script serves them all - it detects the machine first and stops before any
+step on one it was not made for. A `package` step whose name differs on Alpine carries
+`names: {"apk": "<name>"}`. `os_target` is still **accepted** in requests as the shorthand for
+one target (both at once is `422`), and still **answered**, deprecated: the target when there
+is exactly one, `null` otherwise. Read `targets`; `os_target` will be removed.
 
 **Payloads come back as stored, not as sent.** They are returned post-canonicalisation, with
 defaults materialised and strings NFC-normalised, because that is what was hashed. Send
@@ -316,7 +324,7 @@ No credentials. The id is a **version id** (the pinned form) or a **playbook id*
 **An Alpine target needs `bash` and `curl` installed first.** Every compiled script is bash —
 `#!/usr/bin/env bash`, `set -euo pipefail`, and `raw_shell` is checked as bash — and a fresh
 Alpine has neither: busybox `ash` is its shell by design, on servers as well as in containers.
-For a version whose `os_target` is `alpine`, show `apk add bash curl` above the command, or the
+For a version whose `targets` include `alpine`, show `apk add bash curl` above the command, or the
 first thing a user sees is `bash: not found`. The Debian family ships `bash`; its minimal
 *container* images lack `curl`, its server images do not. Found by executing the scripts, not by
 reading them — `PIPELINE_SPEC.md` §9.
@@ -436,7 +444,7 @@ Specified in [`CATALOG_SPEC.md`](./CATALOG_SPEC.md).
   plainly in settings: public lets anybody with the link run it, listed lets anybody find it.
 - **Browsing** (no credentials): `GET /catalog?q=&tag=&os_target=&author=&sort=popular|recent&limit=&offset=`
   → `{items, total}`; an item is `{playbook_id, title, author: {kind: "user"|"organization", name},
-  tags, os_target, version_id, version_number, step_count, published_at, pulls_30d, forks}`.
+  tags, targets, os_target (deprecated), version_id, version_number, step_count, published_at, pulls_30d, forks}`.
   `GET /catalog/{playbook_id}` adds `steps: [{index, hash_id, payload, context}]`, `required_variables` and
   `review: {verdict, risk_score, summary} | null`; `404 catalog_entry_not_found` otherwise.
 - Running is the ordinary pull link of `version_id`; forking is `POST /playbooks/fork`. Say that
@@ -524,7 +532,7 @@ Specified in [`GROUNDWORK_SPEC.md`](./GROUNDWORK_SPEC.md).
 example, json_schema}]}` in menu order, typed modules first and `raw_shell` last. `json_schema`
 is exactly what a step is validated against, so a form or a generator can be built from it.
 
-**`POST /api/v1/playbooks/validate`** `A` — `{os_target, context?, steps}`, the create shape
+**`POST /api/v1/playbooks/validate`** `A` — `{targets, context?, steps}`, the create shape
 without a title. Runs the whole publish gate and **stores nothing**.
 
 - A malformed step is the usual `422`.
@@ -557,7 +565,7 @@ publishes. Everything it returns went through the same step models and the same 
 **`GET /api/v1/generation`** — `{available, daily_limit, used}`. Hide or disable the "describe it"
 box when `available` is false (the server has no provider). `used` is a read, never a hit.
 
-**`POST /api/v1/playbooks/generate`** — `{description (1-2000 chars), os_target, steps?, history?}`. `history` is the refining chat so far, oldest first, `[{role: "user" | "assistant", content}]`, at most 12 turns of up to 2000 characters (`REFINE_CHAT_SPEC.md`); the client keeps it, the server stores nothing, and each turn costs one generation. `steps`
+**`POST /api/v1/playbooks/generate`** — `{description (1-2000 chars), targets, steps?, history?}`. `history` is the refining chat so far, oldest first, `[{role: "user" | "assistant", content}]`, at most 12 turns of up to 2000 characters (`REFINE_CHAT_SPEC.md`); the client keeps it, the server stores nothing, and each turn costs one generation. `steps`
 is the current draft in the create shape; send it to revise ("also open 443"), omit it to start
 from nothing. The answer:
 

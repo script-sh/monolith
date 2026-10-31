@@ -1,8 +1,8 @@
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 if TYPE_CHECKING:
     from src.app.application.catalog.use_cases import CatalogDetailDTO, ListingDTO
@@ -28,7 +28,8 @@ class CatalogItemResponse(BaseModel):
     title: str
     author: CatalogAuthorResponse
     tags: list[str]
-    os_target: str
+    targets: list[str]
+    os_target: Annotated[str | None, Field(json_schema_extra={"deprecated": True})]
     version_id: UUID
     version_number: int
     step_count: int
@@ -46,7 +47,8 @@ class CatalogItemResponse(BaseModel):
                 name=item.author_name,
             ),
             tags=list(item.tags),
-            os_target=item.os_target,
+            targets=list(item.targets),
+            os_target=item.targets[0] if len(item.targets) == 1 else None,
             version_id=item.version_id,
             version_number=item.version_number,
             step_count=item.step_count,

@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
-    from src.app.domain.playbooks.value_objects.os_target import OsTarget
+    from src.app.domain.playbooks.value_objects.os_target import OsTarget, Targets
     from src.app.domain.playbooks.value_objects.version_fingerprint import VersionFingerprint
     from src.app.domain.playbooks.value_objects.version_step import VersionStep
     from src.app.domain.steps.payloads.context import StepContext
@@ -31,7 +31,7 @@ class PlaybookVersion(Entity[VersionId]):
     id: VersionId
     playbook_id: PlaybookId
     version_number: int
-    os_target: OsTarget
+    targets: Targets
     context: StepContext
     steps: tuple[VersionStep, ...] = field(default_factory=tuple)
     created_at: datetime
@@ -44,7 +44,7 @@ class PlaybookVersion(Entity[VersionId]):
         id: VersionId,
         playbook_id: PlaybookId,
         version_number: int,
-        os_target: OsTarget,
+        targets: Targets,
         context: StepContext,
         steps: Sequence[VersionStep],
         at: datetime | None = None,
@@ -73,15 +73,20 @@ class PlaybookVersion(Entity[VersionId]):
             id=id,
             playbook_id=playbook_id,
             version_number=version_number,
-            os_target=os_target,
+            targets=targets,
             context=context,
             steps=tuple(steps),
             created_at=at or datetime.now(UTC),
         )
 
     @property
+    def os_target(self) -> OsTarget | None:
+        """UNIVERSAL_SPEC U13: the deprecated single target, or None for more than one."""
+        return self.targets.single
+
+    @property
     def fingerprint(self) -> VersionFingerprint:
-        return fingerprint_of(self.os_target, self.context, self.steps)
+        return fingerprint_of(self.targets, self.context, self.steps)
 
     @property
     def is_revoked(self) -> bool:

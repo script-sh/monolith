@@ -12,7 +12,7 @@ import pytest
 from src.app.domain.compiler import compile_version
 from src.app.domain.compiler.targets import compile_cloud_init, compile_dockerfile
 from src.app.domain.playbooks.value_objects.identifiers import VersionId
-from src.app.domain.playbooks.value_objects.os_target import OsTarget
+from src.app.domain.playbooks.value_objects.os_target import OsTarget, Targets
 from src.app.domain.playbooks.value_objects.version_step import VersionStep
 from src.app.domain.steps.payloads.context import StepContext
 from src.app.domain.steps.payloads.modules import (
@@ -70,7 +70,7 @@ def test_the_dockerfile_builds_and_the_image_holds_every_step(
     result = compile_dockerfile(
         version_id=VERSION,
         version_number=1,
-        os_target=os_target,
+        targets=Targets.of([os_target]),
         version_context=StepContext(),
         steps=[(StepContext(), payload) for payload in STEPS],
         required_variables=("GREETING",),
@@ -108,7 +108,7 @@ def test_cloud_init_accepts_the_document_and_it_carries_the_script() -> None:
     script = compile_version(
         version_id=VERSION,
         version_number=1,
-        os_target=OsTarget.UBUNTU,
+        targets=Targets.of([OsTarget.UBUNTU]),
         version_context=StepContext(),
         steps=[
             (VersionStep(index=i, step_hash=StepHash(f"{i:064x}"), context=StepContext()), p)
@@ -118,7 +118,7 @@ def test_cloud_init_accepts_the_document_and_it_carries_the_script() -> None:
     result = compile_cloud_init(
         version_id=VERSION,
         version_number=1,
-        os_target=OsTarget.UBUNTU,
+        targets=Targets.of([OsTarget.UBUNTU]),
         script=script,
         required_variables=(),
     )

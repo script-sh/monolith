@@ -9,7 +9,7 @@ from src.app.application.playbooks.mappers.playbook_dto_mapper import version_to
 from src.app.application.playbooks.services.step_assembly import (
     assemble_steps,
     indexed_documents,
-    parse_os_target,
+    parse_targets,
 )
 from src.app.application.playbooks.services.version_holds import refuse_violations
 from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
@@ -76,12 +76,12 @@ class MintVersion:
 
         # None means inherit the current default; a value is used here AND becomes the new
         # default. An explicitly empty context is not None, so it clears rather than inherits.
-        os_target = parse_os_target(command.os_target) if command.os_target else playbook.os_target
+        targets = parse_targets(command.targets) if command.targets else playbook.targets
         context = playbook.context if command.context is None else command.context
 
         current = await self._versions.get_current(playbook_id)
         if current is not None and current.fingerprint == fingerprint_of(
-            os_target, context, version_steps
+            targets, context, version_steps
         ):
             # Before any write, before a version number or an id is allocated, and
             # deliberately without a commit: the request scope rolls the read-only
@@ -93,7 +93,7 @@ class MintVersion:
             id=VersionId.generate(),
             playbook_id=playbook_id,
             version_number=await self._versions.next_version_number(playbook_id),
-            os_target=os_target,
+            targets=targets,
             context=context,
             steps=version_steps,
         )

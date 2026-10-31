@@ -20,7 +20,7 @@ class NewStepCommand:
 @dataclass(frozen=True, slots=True)
 class NewPlaybookCommand:
     title: str
-    os_target: str
+    targets: Sequence[str]
     steps: Sequence[NewStepCommand]
     context: StepContext | None = None
     # None means the caller's personal workspace.
@@ -29,7 +29,7 @@ class NewPlaybookCommand:
 
 @dataclass(frozen=True, slots=True)
 class NewVersionCommand:
-    """`None` on os_target or context means INHERIT the playbook's current default; a value
+    """`None` on targets or context means INHERIT the playbook's current default; a value
     means use it for this version and make it the new default.
 
     The distinction matters and is easy to lose: `"context": null` inherits, while
@@ -38,5 +38,5 @@ class NewVersionCommand:
     """
 
     steps: Sequence[NewStepCommand]
-    os_target: str | None = None
+    targets: Sequence[str] | None = None
     context: StepContext | None = None

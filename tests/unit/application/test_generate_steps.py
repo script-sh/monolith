@@ -95,11 +95,11 @@ async def generate(
     generator: StepGenerator,
     limiter: FakeRateLimiter | None = None,
     *,
-    os_target: str = "ubuntu",
+    targets: Sequence[str] = ("ubuntu",),
     current: Sequence[NewStepCommand] = (),
 ) -> Any:
     return await use_case(generator, limiter).execute(
-        ACTOR, description="a web server", os_target=os_target, steps=current
+        ACTOR, description="a web server", targets=targets, steps=current
     )
 
 
@@ -219,7 +219,7 @@ async def test_a_request_that_cannot_succeed_costs_nothing() -> None:
     limiter = FakeRateLimiter()
 
     with pytest.raises(InvalidOsTargetError):
-        await generate(ScriptedGenerator(steps(NGINX)), limiter, os_target="windows")
+        await generate(ScriptedGenerator(steps(NGINX)), limiter, targets=("windows",))
     with pytest.raises(GenerationDisabledError):
         await generate(ScriptedGenerator(steps(NGINX), available=False), limiter)
 

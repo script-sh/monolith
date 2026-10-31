@@ -102,7 +102,7 @@ class TestARefusedPublish:
         with pytest.raises(GateFailedError):
             await creating(session).execute(
                 principal(owner),
-                NewPlaybookCommand(title="Nginx", os_target="ubuntu", steps=[REFUSED]),
+                NewPlaybookCommand(title="Nginx", targets=("ubuntu",), steps=[REFUSED]),
             )
 
         await session.rollback()
@@ -115,7 +115,8 @@ class TestARefusedPublish:
         happened to be bad, it is a version that never existed.
         """
         created = await creating(session).execute(
-            principal(owner), NewPlaybookCommand(title="Nginx", os_target="ubuntu", steps=[ALLOWED])
+            principal(owner),
+            NewPlaybookCommand(title="Nginx", targets=("ubuntu",), steps=[ALLOWED]),
         )
         await session.commit()
         before = await counts(session)
@@ -143,7 +144,8 @@ class TestAPassedPublish:
         fails on every publish rather than in some rare ordering.
         """
         created = await creating(session).execute(
-            principal(owner), NewPlaybookCommand(title="Nginx", os_target="ubuntu", steps=[ALLOWED])
+            principal(owner),
+            NewPlaybookCommand(title="Nginx", targets=("ubuntu",), steps=[ALLOWED]),
         )
         await session.commit()
 
@@ -164,7 +166,8 @@ class TestAPassedPublish:
         self, session: AsyncSession, owner: UserId
     ) -> None:
         created = await creating(session).execute(
-            principal(owner), NewPlaybookCommand(title="Nginx", os_target="ubuntu", steps=[ALLOWED])
+            principal(owner),
+            NewPlaybookCommand(title="Nginx", targets=("ubuntu",), steps=[ALLOWED]),
         )
         await session.commit()
 

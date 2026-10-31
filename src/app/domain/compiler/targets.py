@@ -17,7 +17,7 @@ import yaml
 
 from src.app.domain.compiler._backends import APT_UPDATE, label_of, needs_index_refresh
 from src.app.domain.compiler.script import COMPILER_VERSION, step_fragment
-from src.app.domain.playbooks.value_objects.os_target import OsTarget
+from src.app.domain.playbooks.value_objects.os_target import Family, OsTarget, Targets
 from src.app.domain.steps.payloads.modules import CommandPayload, ServicePayload, SysctlPayload
 
 if TYPE_CHECKING:
@@ -107,7 +107,7 @@ def compile_dockerfile(
     *,
     version_id: VersionId,
     version_number: int,
-    os_target: OsTarget,
+    targets: Targets,
     version_context: StepContext,
     steps: Sequence[tuple[StepContext, StepPayload]],
     required_variables: Sequence[str],
@@ -120,14 +120,15 @@ def compile_dockerfile(
         return _refused(refusals)
 
     total = len(steps)
+    base = targets.values[0]
     lines = [
         "# syntax=docker/dockerfile:1",
         f"# script.sh - playbook version {version_number} as a Dockerfile",
         f"# version id: {version_id.value}",
-        f"# target:     {os_target.value}",
+        f"# targets:    {targets} (the image is the first)",
         f"# compiler:   dockerfile v{TARGET_COMPILER_VERSION}, steps by v{COMPILER_VERSION}",
         "",
-        f"FROM {BASE_IMAGES[os_target]}",
+        f"FROM {BASE_IMAGES[base]}",
     ]
     if required_variables:
         lines += [
@@ -136,15 +137,15 @@ def compile_dockerfile(
             "# image history: do not pass a secret this way.",
             *(f"ARG {name}" for name in required_variables),
         ]
-    if os_target is OsTarget.ALPINE:
+    if base is OsTarget.ALPINE:
         lines += ["", "RUN apk add --no-cache bash"]
-    if needs_index_refresh(os_target, payloads):
+    if needs_index_refresh(base.family, payloads):
         lines += ["", f"RUN {APT_UPDATE}"]
 
     collisions: list[TargetFinding] = []
     for position, (step_context, payload) in enumerate(steps, start=1):
         delimiter = f"SCRIPTSH_STEP_{position}"
-        fragment = step_fragment(payload, version_context, step_context, os_target)
+        fragment = step_fragment(payload, version_context, step_context, targets)
         if delimiter in fragment.splitlines():
             collisions.append(
                 TargetFinding(
@@ -187,7 +188,7 @@ def compile_cloud_init(
     *,
     version_id: VersionId,
     version_number: int,
-    os_target: OsTarget,
+    targets: Targets,
     script: str,
     required_variables: Sequence[str],
 ) -> CompiledTarget:
@@ -209,7 +210,7 @@ def compile_cloud_init(
 
     path = script_path(version_id)
     document: dict[str, Any] = {}
-    if os_target is OsTarget.ALPINE:
+    if Family.APK in targets.families:
         document["packages"] = ["bash"]
     document["write_files"] = [
         {"path": path, "permissions": "0700", "owner": "root:root", "content": script}
@@ -221,7 +222,7 @@ def compile_cloud_init(
         "#cloud-config",
         f"# script.sh - playbook version {version_number} as cloud-init",
         f"# version id: {version_id.value}",
-        f"# target:     {os_target.value}",
+        f"# targets:    {targets}",
         f"# compiler:   cloud-init v{TARGET_COMPILER_VERSION}",
         f"# script sha256: {digest} - the bytes the pull link serves",
     ]

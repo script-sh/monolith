@@ -79,7 +79,7 @@ class ForkPlaybook:
             actor,
             NewPlaybookCommand(
                 title=command.title or fork_title(playbook.title.value),
-                os_target=version.os_target.value,
+                targets=[target.value for target in version.targets.values],
                 steps=steps,
                 context=version.context,
                 workspace_id=command.workspace_id,

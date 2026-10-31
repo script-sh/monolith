@@ -150,13 +150,13 @@ class SqlAlchemyPlaybookRepository(PlaybookRepository):
                 id=playbook.id,
                 workspace_id=playbook.workspace_id,
                 title=playbook.title,
-                default_os_target=playbook.os_target,
+                default_targets=tuple(playbook.targets),
                 visibility=playbook.visibility,
                 latest_link_enabled=playbook.latest_link_enabled,
                 current_version=VersionListing(
                     id=version.id,
                     version_number=version.version_number,
-                    os_target=version.os_target,
+                    targets=tuple(version.targets),
                     step_count=step_count,
                     pullable=pullable,
                     revoked_at=version.revoked_at,
@@ -208,7 +208,8 @@ class SqlAlchemyPlaybookRepository(PlaybookRepository):
             .where(PlaybookModel.id == playbook.id.value)
             .values(
                 title=playbook.title.value,
-                os_target=playbook.os_target.value,
+                os_target=None if playbook.os_target is None else playbook.os_target.value,
+                targets=[target.value for target in playbook.targets.values],
                 context=playbook.context.to_json(),
                 current_version_id=playbook.current_version_id.value,
                 updated_at=playbook.updated_at,

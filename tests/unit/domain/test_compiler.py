@@ -13,7 +13,7 @@ from src.app.domain.compiler import COMPILER_VERSION, compile_version
 from src.app.domain.compiler._backends import DRIFT, UNCHECKED
 from src.app.domain.compiler.script import subshell
 from src.app.domain.playbooks.value_objects.identifiers import VersionId
-from src.app.domain.playbooks.value_objects.os_target import OsTarget
+from src.app.domain.playbooks.value_objects.os_target import OsTarget, Targets
 from src.app.domain.playbooks.value_objects.version_step import VersionStep
 from src.app.domain.steps.payloads.context import StepContext
 from src.app.domain.steps.payloads.modules import (
@@ -38,13 +38,13 @@ def step(index: int, **context: object) -> VersionStep:
 
 def compile_steps(
     *payloads: StepPayload,
-    os_target: OsTarget = OsTarget.UBUNTU,
+    targets: Targets = Targets.of([OsTarget.UBUNTU]),
     version_context: StepContext | None = None,
 ) -> str:
     return compile_version(
         version_id=VERSION_ID,
         version_number=7,
-        os_target=os_target,
+        targets=targets,
         version_context=version_context or StepContext(),
         steps=[(step(index), payload) for index, payload in enumerate(payloads)],
     )
@@ -73,7 +73,9 @@ class TestTheEmittedForms:
         was removed but not purged, so the install would be skipped for a package that is not
         installed and the step would report success having changed nothing.
         """
-        body = subshell(PackagePayload(module="package", name="nginx"), StepContext(), os_target)
+        body = subshell(
+            PackagePayload(module="package", name="nginx"), StepContext(), Targets.of([os_target])
+        )
 
         assert body == f"(\n  set -e\n  {expected}\n) </dev/null"
         assert "dpkg -s" not in body
@@ -85,7 +87,9 @@ class TestTheEmittedForms:
         ordinary case there is.
         """
         body = subshell(
-            PackagePayload(module="package", name="nginx", state="absent"), StepContext(), os_target
+            PackagePayload(module="package", name="nginx", state="absent"),
+            StepContext(),
+            Targets.of([os_target]),
         )
 
         assert body.startswith("(\n  set -e\n  if ")
@@ -95,7 +99,7 @@ class TestTheEmittedForms:
         body = subshell(
             DirectoryPayload(module="directory", path="/srv/app", state="absent"),
             StepContext(),
-            OsTarget.UBUNTU,
+            Targets.of([OsTarget.UBUNTU]),
         )
 
         assert body == (
@@ -107,7 +111,7 @@ class TestTheEmittedForms:
         body = subshell(
             DirectoryPayload(module="directory", path="/srv/app", mode="0700", owner="deploy"),
             StepContext(),
-            OsTarget.UBUNTU,
+            Targets.of([OsTarget.UBUNTU]),
         )
 
         assert body == (
@@ -125,7 +129,9 @@ class TestQuoting:
         segment, and rejects nothing else. Quoting is what makes it inert, not the `--` guard.
         """
         body = subshell(
-            DirectoryPayload(module="directory", path="/tmp/x;id"), StepContext(), OsTarget.UBUNTU
+            DirectoryPayload(module="directory", path="/tmp/x;id"),
+            StepContext(),
+            Targets.of([OsTarget.UBUNTU]),
         )
 
         assert "install -d -m 0755 -- '/tmp/x;id'" in body
@@ -135,7 +141,7 @@ class TestQuoting:
         body = subshell(
             CommandPayload(module="command", argv=["systemctl", "restart", "a b;id"]),
             StepContext(),
-            OsTarget.UBUNTU,
+            Targets.of([OsTarget.UBUNTU]),
         )
 
         assert body == f"(\n  set -e\n  {UNCHECKED}\n  systemctl restart 'a b;id'\n) </dev/null"
@@ -149,7 +155,7 @@ class TestTheContextPrologue:
         merged = subshell(
             CommandPayload(module="command", argv=["hostname"]),
             StepContext(cwd="/srv/step", env={"SHARED": "version", "STEP_ONLY": "yes"}),
-            OsTarget.UBUNTU,
+            Targets.of([OsTarget.UBUNTU]),
         )
 
         assert merged == (
@@ -167,7 +173,7 @@ class TestTheContextPrologue:
         script = compile_version(
             version_id=VERSION_ID,
             version_number=1,
-            os_target=OsTarget.UBUNTU,
+            targets=Targets.of([OsTarget.UBUNTU]),
             version_context=StepContext(cwd="/srv/version", env={"A": "one", "B": "two"}),
             steps=[
                 (
@@ -189,7 +195,7 @@ class TestTheContextPrologue:
         body = subshell(
             CommandPayload(module="command", argv=["hostname"]),
             StepContext(env={"ZULU": "z", "ALPHA": "a"}),
-            OsTarget.UBUNTU,
+            Targets.of([OsTarget.UBUNTU]),
         )
 
         assert body.index('export ALPHA="a"') < body.index('export ZULU="z"')
@@ -198,7 +204,7 @@ class TestTheContextPrologue:
         body = subshell(
             CommandPayload(module="command", argv=["hostname"]),
             StepContext(umask="022", cwd="/srv", env={"A": "one"}),
-            OsTarget.UBUNTU,
+            Targets.of([OsTarget.UBUNTU]),
         )
 
         assert body == (
@@ -232,7 +238,7 @@ class TestAssembly:
         script = compile_version(
             version_id=VERSION_ID,
             version_number=1,
-            os_target=OsTarget.UBUNTU,
+            targets=Targets.of([OsTarget.UBUNTU]),
             version_context=StepContext(),
             steps=[
                 (step(1), CommandPayload(module="command", argv=["hostname"])),
@@ -286,7 +292,7 @@ class TestAssembly:
         body = subshell(
             CommandPayload(module="command", argv=["systemctl", f"a{separator}b"]),
             StepContext(),
-            OsTarget.UBUNTU,
+            Targets.of([OsTarget.UBUNTU]),
         )
 
         assert body.count("\n") == 4
@@ -320,7 +326,7 @@ class TestTheIndexRefresh:
 
     def test_alpine_never_refreshes_because_apk_add_fetches_its_own_index(self) -> None:
         script = compile_steps(
-            PackagePayload(module="package", name="nginx"), os_target=OsTarget.ALPINE
+            PackagePayload(module="package", name="nginx"), targets=Targets.of([OsTarget.ALPINE])
         )
 
         assert "update" not in script

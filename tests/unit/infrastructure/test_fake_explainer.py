@@ -20,7 +20,7 @@ def document(raw: dict[str, Any]) -> dict[str, Any]:
 
 async def explain(*steps: dict[str, Any]) -> Any:
     return await FakeScriptExplainer().explain(
-        ExplanationRequest(os_target="alpine", context={}, steps=steps)
+        ExplanationRequest(targets=("alpine",), context={}, steps=steps)
     )
 
 

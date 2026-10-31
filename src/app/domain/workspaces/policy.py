@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import posixpath
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Final
@@ -17,7 +18,7 @@ from src.app.domain.steps.value_objects.module_name import ModuleName
 from src.app.domain.workspaces.errors import InvalidPolicyError
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Iterable
     from datetime import datetime
 
     from src.app.domain.playbooks.value_objects.ip_rule import IpAddress, IpNetwork, IpRuleMode
@@ -123,7 +124,16 @@ def _offending_field(rule: DenyRule, index: int, document: Mapping[str, Any]) ->
         return f"steps.{index}" if module == rule.value else None
     if rule.kind is DenyKind.PACKAGE:
         installs = module == "package" and document.get("state", "present") == "present"
-        return f"steps.{index}.name" if installs and document.get("name") == rule.value else None
+        if not installs:
+            return None
+        if document.get("name") == rule.value:
+            return f"steps.{index}.name"
+        names = document.get("names")
+        if isinstance(names, Mapping):
+            for family, name in sorted(names.items()):
+                if name == rule.value:
+                    return f"steps.{index}.names.{family}"
+        return None
     argv = document.get("argv")
     if module == "command" and isinstance(argv, list) and argv:
         program = posixpath.basename(str(argv[0]))

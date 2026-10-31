@@ -9,7 +9,7 @@ import yaml
 from src.app.domain.compiler.ansible import ALPINE_BASH, UNSAFE_TAG, compile_ansible
 from src.app.domain.compiler.script import step_fragment
 from src.app.domain.playbooks.value_objects.identifiers import VersionId
-from src.app.domain.playbooks.value_objects.os_target import OsTarget
+from src.app.domain.playbooks.value_objects.os_target import OsTarget, Targets
 from src.app.domain.steps.payloads.context import StepContext
 from src.app.domain.steps.payloads.modules import PackagePayload, RawShellPayload, StepPayload
 
@@ -34,7 +34,7 @@ def play(os_target: OsTarget, variables: list[str] | None = None) -> tuple[str, 
     compiled = compile_ansible(
         version_id=VERSION,
         version_number=4,
-        os_target=os_target,
+        targets=Targets.of([os_target]),
         version_context=StepContext(),
         steps=STEPS,
         required_variables=variables or [],
@@ -53,7 +53,7 @@ def test_one_task_per_step_each_running_its_own_fragment_as_unsafe_text() -> Non
     assert len(tasks) == 3
     assert tasks[0]["name"] == {"unsafe": "the package index is fresh"}
     assert commands[1:] == [
-        {"unsafe": step_fragment(payload, StepContext(), context, OsTarget.UBUNTU)}
+        {"unsafe": step_fragment(payload, StepContext(), context, Targets.of([OsTarget.UBUNTU]))}
         for context, payload in STEPS
     ]
     assert [task["name"]["unsafe"][:5] for task in tasks[1:]] == ["[1/2]", "[2/2]"]

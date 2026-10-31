@@ -60,7 +60,7 @@ MAX_SUMMARY: Final = 1000
 
 def key_of(version: PlaybookVersion) -> str:
     return content_key(
-        version.os_target.value,
+        ",".join(target.value for target in version.targets.values),
         version.context.model_dump(mode="json", exclude_none=True),
         [
             (step.step_hash.value, step.context.model_dump(mode="json", exclude_none=True))
@@ -174,7 +174,7 @@ class AnalyzeVersion:
     async def _ask(self, analysis: VersionAnalysis, version: PlaybookVersion) -> None:
         stored = await self._steps.get_many([step.step_hash for step in version.steps])
         request = AnalysisRequest(
-            os_target=version.os_target.value,
+            targets=tuple(target.value for target in version.targets.values),
             context=version.context.model_dump(mode="json", exclude_none=True),
             steps=tuple(dict(stored[step.step_hash].payload) for step in version.steps),
         )

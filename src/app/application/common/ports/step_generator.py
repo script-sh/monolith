@@ -38,7 +38,7 @@ class Turn:
 @dataclass(frozen=True, slots=True)
 class GenerationRequest:
     description: str
-    os_target: str
+    targets: tuple[str, ...]
     # The draft being refined, as payload documents; empty when starting from nothing.
     current_steps: tuple[dict[str, Any], ...] = ()
     # What the previous attempt got wrong, empty on the first attempt.

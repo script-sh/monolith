@@ -60,22 +60,35 @@ class FakeStepGenerator(StepGenerator):
         if request.feedback:
             return _repaired(request)
 
-        alpine = request.os_target == "alpine"
+        apk = "alpine" in request.targets
+        apt = any(target != "alpine" for target in request.targets)
         steps: list[dict[str, Any]] = [dict(step) for step in request.current_steps]
         notes: list[str] = []
         titles: list[str] = []
         words = set(_WORD.findall(text))
+        where = ", ".join(request.targets)
 
         for keyword, software in _SOFTWARE.items():
             if not any(word.startswith(keyword) for word in words):
                 continue
-            package = software.apk if alpine else software.apt
-            if package is None:
-                notes.append(f"{software.title} is not packaged for {request.os_target}; left out.")
+            if (apt and software.apt is None) or (apk and software.apk is None):
+                notes.append(f"{software.title} is not packaged for all of {where}; left out.")
                 continue
             titles.append(software.title)
-            steps.append({"module": "package", "name": package, "state": "present"})
-            service = (software.service_apk or software.service) if alpine else software.service
+            primary = software.apt if apt else software.apk
+            package: dict[str, Any] = {"module": "package", "name": primary, "state": "present"}
+            if apt and apk and software.apk != software.apt:
+                package["names"] = {"apk": software.apk}
+            steps.append(package)
+            services = {software.service} if apt else set()
+            if apk:
+                services.add(software.service_apk or software.service)
+            if len(services) > 1:
+                notes.append(
+                    f"{software.title}'s service has a different name on each target; left out."
+                )
+                continue
+            service = next(iter(services), None)
             if service is not None:
                 steps.append(
                     {"module": "service", "name": service, "state": "started", "enabled": True}
@@ -86,7 +99,7 @@ class FakeStepGenerator(StepGenerator):
         for path in _DIRECTORY.findall(request.description):
             steps.append({"module": "directory", "path": path.rstrip("/") or "/"})
         ports = [p for match in _PORT.findall(text) for p in re.findall(r"\d{1,5}", match)]
-        if ports and "ufw" in words and not alpine:
+        if ports and "ufw" in words and not apk:
             # raw_shell, not command: ufw is not on the command module's allowlist.
             rules = "".join(f"ufw allow {port}/tcp\n" for port in ports)
             steps.append({"module": "raw_shell", "script": f"{rules}ufw --force enable\n"})

@@ -80,7 +80,7 @@ class ExplainVersion:
         try:
             answer = await self._explainer.explain(
                 ExplanationRequest(
-                    os_target=version.os_target,
+                    targets=tuple(version.targets),
                     context=dict(version.context),
                     steps=tuple(dict(step.payload) for step in version.steps),
                 )

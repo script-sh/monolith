@@ -12,7 +12,7 @@ from src.app.domain.playbooks.errors.playbook_errors import (
     InvalidOsTargetError,
     StepPayloadTooLargeError,
 )
-from src.app.domain.playbooks.value_objects.os_target import OsTarget
+from src.app.domain.playbooks.value_objects.os_target import OsTarget, Targets, TargetsError
 from src.app.domain.playbooks.value_objects.version_step import VersionStep
 from src.app.domain.steps.payloads.context import StepContext
 from src.app.domain.steps.services.canonical_json import canonical_json_bytes
@@ -34,6 +34,14 @@ def parse_os_target(value: str) -> OsTarget:
     except ValueError as unknown:
         supported = ", ".join(target.value for target in OsTarget)
         raise InvalidOsTargetError(f"Supported targets are: {supported}.") from unknown
+
+
+def parse_targets(values: Sequence[str]) -> Targets:
+    """UNIVERSAL_SPEC U1-U2: any order in, the canonical set out."""
+    try:
+        return Targets.of(parse_os_target(value) for value in values)
+    except TargetsError as invalid:
+        raise InvalidOsTargetError(str(invalid)) from invalid
 
 
 def assemble_steps(

@@ -28,7 +28,7 @@ import pytest
 
 from src.app.domain.compiler import compile_version
 from src.app.domain.playbooks.value_objects.identifiers import VersionId
-from src.app.domain.playbooks.value_objects.os_target import OsTarget
+from src.app.domain.playbooks.value_objects.os_target import OsTarget, Targets
 from src.app.domain.playbooks.value_objects.version_step import VersionStep
 from src.app.domain.steps.payloads.context import StepContext
 from src.app.domain.steps.payloads.modules import (
@@ -143,7 +143,7 @@ def box() -> Iterator[Callable[[str], Box]]:
 
 def compile_steps(
     *payloads: StepPayload,
-    os_target: OsTarget = OsTarget.DEBIAN,
+    targets: Targets = Targets.of([OsTarget.DEBIAN]),
     version_context: StepContext | None = None,
     step_contexts: dict[int, StepContext] | None = None,
 ) -> str:
@@ -151,7 +151,7 @@ def compile_steps(
     return compile_version(
         version_id=VersionId(uuid.UUID("11111111-2222-3333-4444-555555555555")),
         version_number=1,
-        os_target=os_target,
+        targets=targets,
         version_context=version_context or StepContext(),
         steps=[
             (
@@ -193,7 +193,7 @@ def test_a_second_run_reaches_the_same_state_without_an_error(
         DirectoryPayload(module="directory", path="/srv/app", mode="0700"),
         CommandPayload(module="command", argv=["hostname"]),
         RawShellPayload(module="raw_shell", script='test "$APP_ENV" = prod'),
-        os_target=os_target,
+        targets=Targets.of([os_target]),
         version_context=StepContext(env={"APP_ENV": "prod"}),
     )
 

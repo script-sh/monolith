@@ -22,7 +22,7 @@ from src.app.infrastructure.generation.prompt import answer_schema, system_promp
 
 BASE = "https://llm.test/v1"
 KEY = "sk-test-do-not-leak-0123456789"
-REQUEST = GenerationRequest(description="install nginx on port 8080", os_target="alpine")
+REQUEST = GenerationRequest(description="install nginx on port 8080", targets=("alpine",))
 
 
 def adapter() -> OpenAiStepGenerator:
@@ -74,7 +74,7 @@ async def test_feedback_and_the_previous_answer_go_back_to_the_model() -> None:
     )
     retry = GenerationRequest(
         description="x",
-        os_target="ubuntu",
+        targets=("ubuntu",),
         previous_steps=({"module": "teleport"},),
         feedback=(Finding("steps.0.payload", "Unknown module."),),
     )
@@ -164,7 +164,7 @@ async def test_a_chat_sends_its_turns_between_the_rules_and_the_request() -> Non
     )
     chat = GenerationRequest(
         description="now make that port 8443",
-        os_target="alpine",
+        targets=("alpine",),
         current_steps=({"module": "package", "name": "nginx", "state": "present"},),
         history=(
             Turn("user", "install nginx on port 8080"),

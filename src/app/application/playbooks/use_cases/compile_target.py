@@ -22,7 +22,7 @@ from src.app.domain.compiler.targets import (
 )
 from src.app.domain.playbooks.errors.playbook_errors import VersionNotCompiledError
 from src.app.domain.playbooks.value_objects.identifiers import VersionId
-from src.app.domain.playbooks.value_objects.os_target import OsTarget
+from src.app.domain.playbooks.value_objects.os_target import OsTarget, Targets
 from src.app.domain.steps.payloads.context import StepContext
 from src.app.domain.steps.payloads.modules import StepPayload
 
@@ -99,7 +99,7 @@ class CompileTarget:
                 result = compile_cloud_init(
                     version_id=version_id,
                     version_number=version.version_number,
-                    os_target=OsTarget(version.os_target),
+                    targets=Targets.of(OsTarget(t) for t in version.targets),
                     script=stored.script,
                     required_variables=version.required_variables,
                 )
@@ -121,7 +121,7 @@ class CompileTarget:
             for step in version.steps
         ]
         checked = await self._validate.run(
-            os_target=version.os_target,
+            targets=version.targets,
             context=context,
             steps=[
                 NewStepCommand(payload=payload, context=step_context)
@@ -134,7 +134,7 @@ class CompileTarget:
         result = compile_to(
             version_id=VersionId(version.id),
             version_number=version.version_number,
-            os_target=OsTarget(version.os_target),
+            targets=Targets.of(OsTarget(t) for t in version.targets),
             version_context=context,
             steps=steps,
             required_variables=version.required_variables,

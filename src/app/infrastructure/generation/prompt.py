@@ -22,16 +22,18 @@ if TYPE_CHECKING:
 
 _RULES = """\
 You write server setup playbooks for script.sh. A playbook is an ordered list of typed steps;
-the platform compiles them into an idempotent Bash script for one target OS and checks it with
-shellcheck before anyone can run it.
+the platform compiles them into one idempotent Bash script that runs on every listed target OS
+and checks it with shellcheck before anyone can run it.
 
 Answer with one JSON object: {"title": str, "notes": [str], "steps": [step], "refusal": null}.
 
 Rules:
 - Prefer a typed module to raw_shell. Use raw_shell only when no module expresses the action,
   and keep each raw_shell script short, idempotent and shellcheck-clean.
-- Package names are those of the target's package manager: apt on ubuntu and debian, apk on
-  alpine.
+- Every step must work on every listed target. A package's "name" is its apt name (ubuntu,
+  debian) or, when alpine is the only target, its apk name. When the name differs between apt and
+  apk and both are targets, add "names": {"apk": "<apk name>"}. Leave out what one target cannot
+  install, and say so in a note.
 - Never put a secret value in a step. Write ${NAME} in template content or raw_shell and say in
   a note that NAME must be exported before running.
 - Put an assert step first when the playbook needs an architecture, a command or disk space.
@@ -57,7 +59,7 @@ def system_prompt() -> str:
 
 
 def user_prompt(request: GenerationRequest) -> str:
-    parts = [f"Target OS: {request.os_target}", "", "Request:", request.description]
+    parts = [f"Target OS: {', '.join(request.targets)}", "", "Request:", request.description]
     if request.current_steps:
         parts += ["", "Current playbook:", json.dumps(list(request.current_steps), indent=1)]
     if request.feedback:
@@ -120,7 +122,7 @@ def explain_system_prompt() -> str:
 
 def explain_user_prompt(request: ExplanationRequest) -> str:
     indexed = [{"index": index, **step} for index, step in enumerate(request.steps)]
-    parts = [f"Target OS: {request.os_target}"]
+    parts = [f"Target OS: {', '.join(request.targets)}"]
     if request.context:
         parts += ["Context shared by every step:", json.dumps(request.context, sort_keys=True)]
     parts += ["Steps:", json.dumps(indexed, indent=1)]
@@ -180,7 +182,7 @@ def analysis_system_prompt() -> str:
 
 def analysis_user_prompt(request: AnalysisRequest) -> str:
     indexed = [{"index": index, **step} for index, step in enumerate(request.steps)]
-    parts = [f"Target OS: {request.os_target}"]
+    parts = [f"Target OS: {', '.join(request.targets)}"]
     if request.context:
         parts += ["Context shared by every step:", json.dumps(request.context, sort_keys=True)]
     parts += ["Steps:", json.dumps(indexed, indent=1)]

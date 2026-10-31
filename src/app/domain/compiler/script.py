@@ -20,6 +20,7 @@ from src.app.domain.compiler._backends import (
     uses_apt,
 )
 from src.app.domain.compiler._context import merge, prologue_lines
+from src.app.domain.playbooks.value_objects.os_target import Family, OsTarget
 from src.app.domain.steps.payloads.modules import (
     CommandPayload,
     CronPayload,
@@ -30,10 +31,10 @@ from src.app.domain.steps.payloads.modules import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
     from src.app.domain.playbooks.value_objects.identifiers import VersionId
-    from src.app.domain.playbooks.value_objects.os_target import OsTarget
+    from src.app.domain.playbooks.value_objects.os_target import Targets
     from src.app.domain.playbooks.value_objects.version_step import VersionStep
     from src.app.domain.steps.payloads.context import StepContext
     from src.app.domain.steps.payloads.modules import StepPayload
@@ -41,19 +42,19 @@ if TYPE_CHECKING:
 # Bumped by hand when the emitted text changes in any way. Stored beside every compiled script, so
 # a row can always say which compiler produced it; a bump reaches new versions only, because an
 # already-stored script is never rewritten.
-COMPILER_VERSION: Final = 7
+COMPILER_VERSION: Final = 8
 
 _INDENT: Final = "  "
 
 
-def _header(version_id: VersionId, version_number: int, os_target: OsTarget) -> list[str]:
+def _header(version_id: VersionId, version_number: int, targets: Targets) -> list[str]:
     return [
         "#!/usr/bin/env bash",
         "set -euo pipefail",
         "",
         f"# script.sh - playbook version {version_number}",
         f"# version id: {version_id}",
-        f"# target:     {os_target.value}",
+        f"# targets:    {targets}",
         f"# compiler:   v{COMPILER_VERSION}",
         "#",
         "# Run at your own risk. This script was generated from a playbook and checked",
@@ -63,7 +64,7 @@ def _header(version_id: VersionId, version_number: int, os_target: OsTarget) -> 
     ]
 
 
-def subshell(payload: StepPayload, context: StepContext, os_target: OsTarget) -> str:
+def subshell(payload: StepPayload, context: StepContext, targets: Targets) -> str:
     """One step, isolated. The subshell stops a `cd` or an `export` leaking into the next step -
     which is all it does: it is not a sandbox and nothing here is a security boundary.
 
@@ -79,7 +80,7 @@ def subshell(payload: StepPayload, context: StepContext, os_target: OsTarget) ->
       path than the one stored - and the control-character check would never see the
       character, because by then it is gone.
     """
-    body = body_of(payload, os_target)
+    bodies = {family: body_of(payload, family) for family in targets.families}
     # `set -e` restated: the runner turns it off around each step to read the step's status
     # (DRIFT_SPEC D4), and a subshell inherits that. UNCHECKED comes before anything else, so a
     # check never even changes directory for a step it will not run.
@@ -89,10 +90,18 @@ def subshell(payload: StepPayload, context: StepContext, os_target: OsTarget) ->
     ]
     # A file's, template's or cron entry's content is a multi-line string literal, so indenting
     # its continuation lines would write the indentation into the file. Emitted at column zero.
-    if isinstance(payload, RawShellPayload | FilePayload | TemplatePayload | CronPayload):
-        lines = [*indented, *body.split("\n")]
+    verbatim = isinstance(payload, RawShellPayload | FilePayload | TemplatePayload | CronPayload)
+
+    def emitted(body: str) -> list[str]:
+        if verbatim:
+            return body.split("\n")
+        return [f"{_INDENT}{line}" if line else "" for line in body.split("\n")]
+
+    distinct = list(dict.fromkeys(bodies.values()))
+    if len(distinct) == 1:
+        lines = [*indented, *emitted(distinct[0])]
     else:
-        lines = [*indented, *(f"{_INDENT}{line}" if line else "" for line in body.split("\n"))]
+        lines = [*indented, *_dispatch(bodies, emitted)]
     # `) </dev/null` and not a bare `)`. The delivery is `curl … | bash`, so the script is the
     # shell's standard input: a step that reads stdin - `cat`, an interactive prompt, `apk` on
     # a tty-less terminal - consumes the steps that follow and the run exits 0 having applied
@@ -100,35 +109,128 @@ def subshell(payload: StepPayload, context: StepContext, os_target: OsTarget) ->
     return "\n".join(["(", *lines, ") </dev/null"])
 
 
+def _ids_of(family: Family) -> list[str]:
+    return [target.value for target in OsTarget if target.family is family]
+
+
+def _is_family(variable: str, family: Family) -> str:
+    return " || ".join(f'[ "${variable}" = {target} ]' for target in _ids_of(family))
+
+
+_OS_FIELD: Final = (
+    "awk -F= '$1 == \"{field}\" {{ print $2 }}' /etc/os-release 2>/dev/null | tr -d '\"'; true"
+)
+
+
+def _family_probe() -> str:
+    """UNIVERSAL_SPEC U7: defined inside the step that needs it, so a fragment run on its own - a
+    Dockerfile `RUN`, an Ansible task - knows its machine without the script's prologue."""
+    words = (
+        f"_os_id=$({_OS_FIELD.format(field='ID')}); "
+        f"_os_like=$({_OS_FIELD.format(field='ID_LIKE')}); "
+        '_os=" $_os_id $_os_like "'
+    )
+    tests = []
+    for position, family in enumerate(Family):
+        keyword = "if" if position == 0 else "elif"
+        matched = " || ".join(f'[ "${{_os#* {i} }}" != "$_os" ]' for i in _ids_of(family))
+        tests.append(f"{keyword} {matched}; then echo {family.value};")
+    return f"_scriptsh_family() {{ {words}; {' '.join(tests)} fi; }}"
+
+
+def _dispatch(bodies: dict[Family, str], emitted: Callable[[str], list[str]]) -> list[str]:
+    lines = [f"{_INDENT}{_family_probe()}", f"{_INDENT}_family=$(_scriptsh_family)"]
+    for position, (family, body) in enumerate(bodies.items()):
+        keyword = "if" if position == 0 else "elif"
+        lines.append(f'{_INDENT}{keyword} [ "$_family" = {family.value} ]; then')
+        lines.extend(emitted(body))
+    lines.extend(
+        [
+            f"{_INDENT}else",
+            f"{_INDENT}{_INDENT}echo 'script.sh: this step does not know this machine' >&2",
+            f"{_INDENT}{_INDENT}exit 1",
+            f"{_INDENT}fi",
+        ]
+    )
+    return lines
+
+
+def _machine_check(targets: Targets) -> str:
+    """UNIVERSAL_SPEC U5: before any step, so a machine the version was not made for is left
+    untouched. `ID` first, then each word of `ID_LIKE`."""
+    lines = [
+        f"_os_id=$({_OS_FIELD.format(field='ID')})",
+        f"_os_like=$({_OS_FIELD.format(field='ID_LIKE')})",
+        '_os_like=" $_os_like "',
+        '_target=""',
+    ]
+    for target in targets.values:
+        lines.append(f'if [ -z "$_target" ] && [ "$_os_id" = {target} ]; then _target={target}; fi')
+    for target in targets.values:
+        lines.append(
+            f'if [ -z "$_target" ] && [ "${{_os_like#* {target} }}" != "$_os_like" ]; then '
+            f"_target={target}; fi"
+        )
+    lines.extend(
+        [
+            'if [ -z "$_target" ]; then',
+            "  printf 'script.sh: this machine is %s; the playbook runs on %s\\n' "
+            f'"${{_os_id:-unknown}}" {literal(str(targets))} >&2',
+            "  exit 1",
+            "fi",
+        ]
+    )
+    return "\n".join(lines)
+
+
 def step_fragment(
     payload: StepPayload,
     version_context: StepContext,
     step_context: StepContext,
-    os_target: OsTarget,
+    targets: Targets,
 ) -> str:
     """One step as the gate sees it: the subshell it will become, under the directives the
     assembled script runs it with. Checking a fragment without them would judge a shell nobody
     executes.
     """
-    body = subshell(payload, merge(version_context, step_context), os_target)
+    body = subshell(payload, merge(version_context, step_context), targets)
     return f"set -euo pipefail\n{body}\n"
 
 
-def _packages_function(os_target: OsTarget, payloads: Sequence[StepPayload]) -> str:
+def _packages_function(targets: Targets, payloads: Sequence[StepPayload]) -> str:
     """VULNERABILITIES_SPEC V1: the installed source package and version of each package this
     playbook installs, as `name=version,…`. Called only while sending a report, and never able to
     fail it: an absent package is simply left out."""
+    queries = {
+        family: _packages_query(family, payloads)
+        for family in targets.families
+        if _packages_query(family, payloads)
+    }
+    if not queries:
+        return "_packages() { :; }"
+    if len(targets.families) == 1:
+        (query,) = queries.values()
+        return "\n".join(["_packages() {", f"  {query} || true", "}"])
+    lines = ["_packages() {"]
+    for position, (family, query) in enumerate(queries.items()):
+        keyword = "if" if position == 0 else "elif"
+        lines.extend([f"  {keyword} {_is_family('_target', family)}; then", f"    {query} || true"])
+    lines.extend(["  fi", "}"])
+    return "\n".join(lines)
+
+
+def _packages_query(family: Family, payloads: Sequence[StepPayload]) -> str:
     names = list(
         dict.fromkeys(
-            payload.name
+            payload.name_for(family)
             for payload in payloads
             if isinstance(payload, PackagePayload) and payload.state == "present"
         )
     )
     if not names:
-        return "_packages() { :; }"
+        return ""
     listed = " ".join(quote(name) for name in names)
-    if uses_apt(os_target):
+    if uses_apt(family):
         query = (
             f"dpkg-query -W -f='${{db:Status-Status}} ${{source:Package}}=${{source:Version}}\\n'"
             f" -- {listed} 2>/dev/null"
@@ -142,7 +244,7 @@ def _packages_function(os_target: OsTarget, payloads: Sequence[StepPayload]) -> 
             " if (match(v, /-[0-9][^-]*-r[0-9]+$/) && !seen[o]++)"
             ' printf "%s%s=%s", (n++ ? "," : ""), o, substr(v, RSTART + 1) }\''
         )
-    return "\n".join(["_packages() {", f"  {query} || true", "}"])
+    return query
 
 
 def _report_prologue(version_id: VersionId, total: int) -> str:
@@ -242,7 +344,7 @@ def compile_version(
     *,
     version_id: VersionId,
     version_number: int,
-    os_target: OsTarget,
+    targets: Targets,
     version_context: StepContext,
     steps: Sequence[tuple[VersionStep, StepPayload]],
 ) -> str:
@@ -258,22 +360,28 @@ def compile_version(
     blocks = [
         f"{_announce(position, total, payload)}\n"
         "set +e\n"
-        f"{subshell(payload, merge(version_context, step.context), os_target)}\n"
+        f"{subshell(payload, merge(version_context, step.context), targets)}\n"
         '_settle "$?"'
         for position, (step, payload) in enumerate(ordered, start=1)
     ]
-    refresh = (
-        [f'if [ -z "${{SCRIPTSH_CHECK:-}}" ]; then {APT_UPDATE}; fi']
-        if needs_index_refresh(os_target, payloads)
-        else []
-    )
+    refresh: list[str] = []
+    if needs_index_refresh(Family.APT, payloads) and Family.APT in targets.families:
+        if len(targets.families) == 1:
+            refresh = [f'if [ -z "${{SCRIPTSH_CHECK:-}}" ]; then {APT_UPDATE}; fi']
+        else:
+            refresh = [
+                f'if [ -z "${{SCRIPTSH_CHECK:-}}" ]; then\n'
+                f"  if {_is_family('_target', Family.APT)}; then {APT_UPDATE}; fi\n"
+                "fi"
+            ]
 
     # Progress goes to stderr, so stdout stays whatever the steps themselves print.
     sections = [
-        "\n".join(_header(version_id, version_number, os_target)),
+        "\n".join(_header(version_id, version_number, targets)),
         '_drifted=""\n_unchecked=""',
-        _packages_function(os_target, payloads),
+        _packages_function(targets, payloads),
         _report_prologue(version_id, total),
+        _machine_check(targets),
         *refresh,
         *blocks,
         _check_summary(total),

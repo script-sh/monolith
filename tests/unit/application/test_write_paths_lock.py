@@ -87,7 +87,7 @@ async def world() -> tuple[
         unit_of_work,
         NoPolicy(),
         NoApprovals(),
-    ).execute(OWNER, NewPlaybookCommand(title="Nginx", os_target="ubuntu", steps=[_step("nginx")]))
+    ).execute(OWNER, NewPlaybookCommand(title="Nginx", targets=("ubuntu",), steps=[_step("nginx")]))
     playbooks.locked.clear()
     playbooks.read_unlocked.clear()
     return playbooks, versions, steps, unit_of_work, PlaybookId(created.summary.id)

@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 import pytest
 from pydantic import TypeAdapter
 
-from src.app.domain.playbooks.value_objects.os_target import OsTarget
+from src.app.domain.playbooks.value_objects.os_target import OsTarget, Targets
 from src.app.domain.steps.payloads.modules import StepPayload
 from tests.shell.test_compiled_scripts import (
     ALPINE,
@@ -86,7 +86,7 @@ def test_a_file_is_written_byte_for_byte_and_put_back_when_it_drifts(
     content = "home=$HOME \"q\" 'q' `x` \\n\tend\n  indented\nlast"
     script = compile_steps(
         step(module="file", path="/etc/app.conf", content=content, mode="0600"),
-        os_target=os_target,
+        targets=Targets.of([os_target]),
     )
     put(target, "/expected", content)
 
@@ -99,7 +99,10 @@ def test_a_file_is_written_byte_for_byte_and_put_back_when_it_drifts(
     assert hexdump(target, "/etc/app.conf") == hexdump(target, "/expected")
     assert target.sh("stat -c %a /etc/app.conf") == "600"
 
-    run_twice(target, compile_steps(step(module="file", path="/etc/app.conf", state="absent")))
+    removal = compile_steps(
+        step(module="file", path="/etc/app.conf", state="absent"), targets=Targets.of([os_target])
+    )
+    run_twice(target, removal)
     assert target.sh("test -e /etc/app.conf && echo present || echo gone") == "gone"
 
 
@@ -114,7 +117,8 @@ def test_a_line_does_not_fuse_with_a_last_line_lacking_a_newline_and_is_never_do
     run_twice(
         target,
         compile_steps(
-            step(module="line_in_file", path="/etc/app.conf", line=line), os_target=os_target
+            step(module="line_in_file", path="/etc/app.conf", line=line),
+            targets=Targets.of([os_target]),
         ),
     )
     assert target.sh("cat /etc/app.conf") == f"first\n{line}"
@@ -124,7 +128,7 @@ def test_a_line_does_not_fuse_with_a_last_line_lacking_a_newline_and_is_never_do
         target,
         compile_steps(
             step(module="line_in_file", path="/etc/app.conf", line=line, state="absent"),
-            os_target=os_target,
+            targets=Targets.of([os_target]),
         ),
     )
     assert target.sh("cat /etc/app.conf") == "first"
@@ -141,7 +145,7 @@ def test_a_user_is_created_joins_its_groups_and_a_second_run_is_quiet(
         target.sh("groupadd ops && groupadd audit")
     script = compile_steps(
         step(module="user", name="deploy", shell="/bin/sh", groups=["ops", "audit", "ops"]),
-        os_target=os_target,
+        targets=Targets.of([os_target]),
     )
 
     run_twice(target, script)
@@ -152,7 +156,9 @@ def test_a_user_is_created_joins_its_groups_and_a_second_run_is_quiet(
 
     run_twice(
         target,
-        compile_steps(step(module="user", name="deploy", state="absent"), os_target=os_target),
+        compile_steps(
+            step(module="user", name="deploy", state="absent"), targets=Targets.of([os_target])
+        ),
     )
     assert target.sh("id -u deploy >/dev/null 2>&1 && echo present || echo gone") == "gone"
 
@@ -165,7 +171,7 @@ def test_a_drifted_login_shell_is_put_back_where_usermod_exists(
 ) -> None:
     target = box(image)
     script = compile_steps(
-        step(module="user", name="deploy", shell="/bin/bash"), os_target=os_target
+        step(module="user", name="deploy", shell="/bin/bash"), targets=Targets.of([os_target])
     )
     run_twice(target, script)
     target.sh("usermod --shell /bin/sh deploy")
@@ -187,14 +193,14 @@ def test_a_download_is_verified_before_it_lands_and_a_wrong_checksum_leaves_noth
         target,
         compile_steps(
             step(module="download", url=FIXTURE_URL, path="/opt/fixture", sha256=FIXTURE_SHA256),
-            os_target=os_target,
+            targets=Targets.of([os_target]),
         ),
     )
     assert target.sh("sha256sum < /opt/fixture | cut -c1-64") == FIXTURE_SHA256
 
     wrong = compile_steps(
         step(module="download", url=FIXTURE_URL, path="/opt/other.txt", sha256="0" * 64),
-        os_target=os_target,
+        targets=Targets.of([os_target]),
     )
     done = target.run(wrong, timeout=PLAIN_TIMEOUT_SECONDS * 3)
     assert done.returncode != 0
@@ -282,7 +288,7 @@ def test_a_service_is_enabled_and_started_once_and_the_second_run_issues_nothing
         target,
         compile_steps(
             step(module="service", name="nginx", state="started", enabled=True),
-            os_target=os_target,
+            targets=Targets.of([os_target]),
         ),
     )
 
@@ -299,7 +305,8 @@ def test_a_persisted_sysctl_already_in_effect_is_written_once_and_not_reapplied(
     run_twice(
         target,
         compile_steps(
-            step(module="sysctl", key="kernel.ostype", value="Linux"), os_target=OsTarget.ALPINE
+            step(module="sysctl", key="kernel.ostype", value="Linux"),
+            targets=Targets.of([OsTarget.ALPINE]),
         ),
     )
 

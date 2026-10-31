@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 
 from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
 from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
-from src.app.domain.playbooks.value_objects.os_target import OsTarget
+from src.app.domain.playbooks.value_objects.os_target import OsTarget, Targets
 from src.app.domain.playbooks.value_objects.version_step import VersionStep
 from src.app.domain.steps.payloads.context import StepContext
 from src.app.domain.steps.value_objects.step_hash import StepHash
@@ -19,12 +19,14 @@ FIRST = StepHash("a" * 64)
 SECOND = StepHash("b" * 64)
 
 
-def _version(*, steps: list[VersionStep], os_target: OsTarget = OsTarget.UBUNTU) -> PlaybookVersion:
+def _version(
+    *, steps: list[VersionStep], targets: Targets = Targets.of([OsTarget.UBUNTU])
+) -> PlaybookVersion:
     return PlaybookVersion.mint(
         id=VersionId.generate(),
         playbook_id=PLAYBOOK,
         version_number=1,
-        os_target=os_target,
+        targets=targets,
         context=StepContext(),
         steps=steps,
         at=AT,
@@ -56,8 +58,8 @@ def test_swapping_two_steps_is_a_different_version() -> None:
 def test_the_target_os_is_part_of_the_fingerprint() -> None:
     """Same steps compiled for a different distribution is a different script, so re-minting
     after switching targets must not be refused as unchanged."""
-    ubuntu = _version(steps=[_step(0, FIRST)], os_target=OsTarget.UBUNTU)
-    alpine = _version(steps=[_step(0, FIRST)], os_target=OsTarget.ALPINE)
+    ubuntu = _version(steps=[_step(0, FIRST)], targets=Targets.of([OsTarget.UBUNTU]))
+    alpine = _version(steps=[_step(0, FIRST)], targets=Targets.of([OsTarget.ALPINE]))
 
     assert ubuntu.fingerprint != alpine.fingerprint
 

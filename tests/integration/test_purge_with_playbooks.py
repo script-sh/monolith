@@ -55,7 +55,7 @@ async def _playbook_for(session: AsyncSession, owner: UserId, title: str) -> str
         NoApprovals(),
     ).execute(
         principal(owner),
-        NewPlaybookCommand(title=title, os_target="ubuntu", steps=[_step("nginx")]),
+        NewPlaybookCommand(title=title, targets=("ubuntu",), steps=[_step("nginx")]),
     )
     return str(created.summary.id)
 
