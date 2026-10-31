@@ -12,7 +12,7 @@ from src.app.infrastructure.generation.prompt import explanation_schema
 from tests.unit.infrastructure.test_openai_generator import BASE, client, completion
 
 REQUEST = ExplanationRequest(
-    os_target="debian",
+    targets=("debian",),
     context={"env": {"APP_ENV": "prod"}},
     steps=(
         {"module": "package", "name": "nginx", "state": "present"},

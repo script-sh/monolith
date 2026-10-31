@@ -12,7 +12,7 @@ from src.app.infrastructure.generation.fake_analyzer import FakeVersionAnalyzer
 
 async def judge(*steps: dict[str, Any]) -> list[tuple[int | None, str, str]]:
     answer = await FakeVersionAnalyzer().analyze(
-        AnalysisRequest(os_target="ubuntu", context={}, steps=steps)
+        AnalysisRequest(targets=("ubuntu",), context={}, steps=steps)
     )
     return [(f.step_index, f.severity, f.category) for f in answer.findings]
 
@@ -71,7 +71,7 @@ async def test_plain_setup_raises_nothing(step: dict[str, Any]) -> None:
 async def test_the_verdict_is_the_worst_finding() -> None:
     answer = await FakeVersionAnalyzer().analyze(
         AnalysisRequest(
-            os_target="ubuntu",
+            targets=("ubuntu",),
             context={},
             steps=({"module": "package", "name": "x", "state": "absent"}, shell("rm -rf /")),
         )
@@ -83,7 +83,7 @@ async def test_the_verdict_is_the_worst_finding() -> None:
 async def test_notes_are_not_counted_as_concerns() -> None:
     answer = await FakeVersionAnalyzer().analyze(
         AnalysisRequest(
-            os_target="ubuntu",
+            targets=("ubuntu",),
             context={},
             steps=({"module": "service", "name": "nginx", "state": "started", "enabled": True},),
         )

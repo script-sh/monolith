@@ -15,7 +15,7 @@ from src.app.domain.playbooks.entities.playbook_version import (
 )
 from src.app.domain.playbooks.errors.playbook_errors import EmptyVersionError, TooManyStepsError
 from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
-from src.app.domain.playbooks.value_objects.os_target import OsTarget, Visibility
+from src.app.domain.playbooks.value_objects.os_target import OsTarget, Targets, Visibility
 from src.app.domain.playbooks.value_objects.playbook_title import PlaybookTitle
 from src.app.domain.playbooks.value_objects.version_step import VersionStep
 from src.app.domain.steps.payloads.context import StepContext
@@ -39,7 +39,7 @@ def _mint(steps: list[VersionStep], *, version_number: int = 1) -> PlaybookVersi
         id=VersionId.generate(),
         playbook_id=PLAYBOOK,
         version_number=version_number,
-        os_target=OsTarget.UBUNTU,
+        targets=Targets.of([OsTarget.UBUNTU]),
         context=StepContext(),
         steps=steps,
         at=AT,
@@ -97,7 +97,7 @@ def test_a_playbook_is_created_public_and_has_no_way_to_be_created_otherwise() -
         workspace_id=WorkspaceId(uuid.uuid4()),
         user_id=UserId(1),
         title=PlaybookTitle("Nginx"),
-        os_target=OsTarget.UBUNTU,
+        targets=Targets.of([OsTarget.UBUNTU]),
         context=StepContext(),
         current_version_id=VersionId.generate(),
         created_at=AT,
@@ -115,7 +115,7 @@ def test_pointing_at_a_version_carries_its_defaults_forward_but_not_its_visibili
         workspace_id=WorkspaceId(uuid.uuid4()),
         user_id=UserId(1),
         title=PlaybookTitle("Nginx"),
-        os_target=OsTarget.UBUNTU,
+        targets=Targets.of([OsTarget.UBUNTU]),
         context=StepContext(),
         current_version_id=VersionId.generate(),
         created_at=AT,
@@ -124,7 +124,7 @@ def test_pointing_at_a_version_carries_its_defaults_forward_but_not_its_visibili
         id=VersionId.generate(),
         playbook_id=PLAYBOOK,
         version_number=2,
-        os_target=OsTarget.ALPINE,
+        targets=Targets.of([OsTarget.ALPINE]),
         context=StepContext(cwd="/srv"),
         steps=_steps(1),
         at=AT,

@@ -136,9 +136,10 @@ def test_the_visibility_constraint_refuses_a_third_value(engine: Engine) -> None
         with pytest.raises(IntegrityError, match="ck_playbooks_visibility"):
             connection.execute(
                 text(
-                    "INSERT INTO playbooks (id, workspace_id, user_id, title, os_target, "
+                    "INSERT INTO playbooks (id, workspace_id, user_id, title, os_target, targets, "
                     "visibility, current_version_id) VALUES (:pb, (SELECT id FROM workspaces "
-                    "WHERE personal_owner_id = :user), :user, 't', 'ubuntu', 'unknown', :ver)"
+                    "WHERE personal_owner_id = :user), :user, 't', 'ubuntu', '{ubuntu}', "
+                    "'unknown', :ver)"
                 ),
                 {"pb": playbook_id, "user": user_id, "ver": version_id},
             )

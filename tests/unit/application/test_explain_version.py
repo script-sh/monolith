@@ -46,7 +46,7 @@ def version(step_count: int = 2) -> VersionDTO:
         id=VERSION_ID.value,
         playbook_id=uuid.uuid4(),
         version_number=1,
-        os_target="ubuntu",
+        targets=("ubuntu",),
         context={},
         revoked_at=None,
         created_at=datetime(2026, 1, 1, tzinfo=UTC),
@@ -231,4 +231,4 @@ async def test_the_provider_sees_every_step_in_order() -> None:
 
     request: Any = explainer.requests[0]
     assert [step["name"] for step in request.steps] == ["p0", "p1", "p2"]
-    assert request.os_target == "ubuntu"
+    assert request.targets == ("ubuntu",)

@@ -19,17 +19,18 @@ if TYPE_CHECKING:
     from src.app.application.common.ports.script_explainer import ExplanationRequest
 
 
-def _manager(os_target: str) -> str:
-    return "apk" if os_target == "alpine" else "apt"
+def _manager(targets: tuple[str, ...]) -> str:
+    managers = dict.fromkeys("apk" if target == "alpine" else "apt" for target in targets)
+    return " or ".join(managers)
 
 
-def _sentence(step: dict[str, Any], os_target: str) -> str:
+def _sentence(step: dict[str, Any], targets: tuple[str, ...]) -> str:
     module = step.get("module")
     absent = step.get("state") == "absent"
     match module:
         case "package":
             verb = "Removes" if absent else "Installs"
-            return f"{verb} the package {step['name']} with {_manager(os_target)}."
+            return f"{verb} the package {step['name']} with {_manager(targets)}."
         case "directory":
             if absent:
                 return f"Removes the directory {step['path']} if it is empty."
@@ -112,11 +113,12 @@ class FakeScriptExplainer(ScriptExplainer):
         ]
         return ExplanationAnswer(
             summary=(
-                f"{count} step(s) for {request.os_target}. A typed step changes nothing when the "
-                "machine already matches it. Written by the offline explainer, not a model."
+                f"{count} step(s) for {', '.join(request.targets)}. A typed step changes "
+                "nothing when the machine already matches it. Written by the offline explainer, "
+                "not a model."
             ),
             steps=tuple(
-                StepExplanation(index, _sentence(step, request.os_target))
+                StepExplanation(index, _sentence(step, request.targets))
                 for index, step in enumerate(request.steps)
             ),
             cautions=tuple(cautions),

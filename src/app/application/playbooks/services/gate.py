@@ -28,7 +28,7 @@ from src.app.domain.compiler import COMPILER_VERSION, compile_version, step_frag
 from src.app.domain.playbooks.entities.compiled_script import CompiledScript
 from src.app.domain.playbooks.errors.gate_errors import GateFailedError, GateUnavailableError
 from src.app.domain.playbooks.value_objects.identifiers import VersionId
-from src.app.domain.playbooks.value_objects.os_target import OsTarget
+from src.app.domain.playbooks.value_objects.os_target import Family, OsTarget, Targets
 from src.app.domain.steps.allowlist import ALLOWED_BINARIES, ALLOWLIST_VERSION
 from src.app.domain.steps.payloads.modules import (
     CommandPayload,
@@ -215,18 +215,31 @@ def _context_findings(prefix: str, context: StepContext) -> list[FieldError]:
     return findings
 
 
-def _payload_findings(index: int, payload: StepPayload, os_target: OsTarget) -> list[FieldError]:
+def _payload_findings(index: int, payload: StepPayload, targets: Targets) -> list[FieldError]:
     findings: list[FieldError] = []
 
-    rule = _ALPINE_PACKAGE if os_target is OsTarget.ALPINE else _DEBIAN_PACKAGE
-    if isinstance(payload, PackagePayload) and rule.fullmatch(payload.name) is None:
-        findings.append(
-            FieldError(
-                field=f"steps.{index}.name",
-                code="package_name_invalid",
-                message=f"{payload.name!r} is not a valid package name for {os_target.value}.",
-            )
-        )
+    if isinstance(payload, PackagePayload):
+        for target in targets.values:
+            rule = _ALPINE_PACKAGE if target is OsTarget.ALPINE else _DEBIAN_PACKAGE
+            name = payload.name_for(target.family)
+            if rule.fullmatch(name) is None:
+                field = "name" if name == payload.name else f"names.{target.family.value}"
+                findings.append(
+                    FieldError(
+                        field=f"steps.{index}.{field}",
+                        code="package_name_invalid",
+                        message=f"({target.value}) {name!r} is not a valid package name there.",
+                    )
+                )
+        for listed in payload.names or {}:
+            if Family(listed) not in targets.families:
+                findings.append(
+                    FieldError(
+                        field=f"steps.{index}.names.{listed}",
+                        code="package_name_unused",
+                        message=f"No target of this version uses {listed}.",
+                    )
+                )
 
     if isinstance(payload, RawShellPayload) and _SHELLCHECK_DIRECTIVE.search(payload.script):
         findings.append(
@@ -266,7 +279,7 @@ class PublishGate:
     async def preview(
         self,
         *,
-        os_target: OsTarget,
+        targets: Targets,
         version_context: StepContext,
         version_steps: Sequence[VersionStep],
         canonical: Sequence[CanonicalStep],
@@ -277,7 +290,7 @@ class PublishGate:
         script, _ = await self.compile_and_check(
             version_id=VersionId(uuid.UUID(int=0)),
             version_number=0,
-            os_target=os_target,
+            targets=targets,
             version_context=version_context,
             steps=list(zip(version_steps, payloads, strict=True)),
         )
@@ -299,7 +312,7 @@ class PublishGate:
         script, stamp = await self.compile_and_check(
             version_id=version.id,
             version_number=version.version_number,
-            os_target=version.os_target,
+            targets=version.targets,
             version_context=version.context,
             steps=list(zip(version.steps, payloads, strict=True)),
         )
@@ -315,7 +328,7 @@ class PublishGate:
         *,
         version_id: VersionId,
         version_number: int,
-        os_target: OsTarget,
+        targets: Targets,
         version_context: StepContext,
         steps: Sequence[tuple[VersionStep, StepPayload]],
     ) -> tuple[str, str]:
@@ -326,20 +339,20 @@ class PublishGate:
         """
         ordered = sorted(steps, key=lambda pair: pair[0].index)
 
-        findings = self._static_findings(os_target, version_context, ordered)
+        findings = self._static_findings(targets, version_context, ordered)
         if findings:
             raise GateFailedError(findings)
 
         script = compile_version(
             version_id=version_id,
             version_number=version_number,
-            os_target=os_target,
+            targets=targets,
             version_context=version_context,
             steps=ordered,
         )
 
-        findings = self._emitted_findings(os_target, version_context, ordered)
-        findings.extend(await self._checked_findings(script, os_target, version_context, ordered))
+        findings = self._emitted_findings(targets, version_context, ordered)
+        findings.extend(await self._checked_findings(script, targets, version_context, ordered))
         if findings:
             raise GateFailedError(findings)
 
@@ -347,25 +360,25 @@ class PublishGate:
 
     def _static_findings(
         self,
-        os_target: OsTarget,
+        targets: Targets,
         version_context: StepContext,
         ordered: Sequence[tuple[VersionStep, StepPayload]],
     ) -> list[FieldError]:
         findings = _context_findings("context", version_context)
         for step, payload in ordered:
-            findings.extend(_payload_findings(step.index, payload, os_target))
+            findings.extend(_payload_findings(step.index, payload, targets))
             findings.extend(_context_findings(f"steps.{step.index}.context", step.context))
         return findings
 
     def _emitted_findings(
         self,
-        os_target: OsTarget,
+        targets: Targets,
         version_context: StepContext,
         ordered: Sequence[tuple[VersionStep, StepPayload]],
     ) -> list[FieldError]:
         findings: list[FieldError] = []
         for step, payload in ordered:
-            fragment = self._fragment(os_target, version_context, step, payload)
+            fragment = self._fragment(targets, version_context, step, payload)
             if _FORBIDDEN_CONTROL.search(fragment):
                 findings.append(
                     FieldError(
@@ -379,7 +392,7 @@ class PublishGate:
     async def _checked_findings(
         self,
         script: str,
-        os_target: OsTarget,
+        targets: Targets,
         version_context: StepContext,
         ordered: Sequence[tuple[VersionStep, StepPayload]],
     ) -> list[FieldError]:
@@ -395,7 +408,7 @@ class PublishGate:
             ]
 
         fragments = {
-            f"steps.{step.index}": self._fragment(os_target, version_context, step, payload)
+            f"steps.{step.index}": self._fragment(targets, version_context, step, payload)
             for step, payload in ordered
         }
         fragments[_ASSEMBLY] = script
@@ -418,12 +431,12 @@ class PublishGate:
 
     @staticmethod
     def _fragment(
-        os_target: OsTarget,
+        targets: Targets,
         version_context: StepContext,
         step: VersionStep,
         payload: StepPayload,
     ) -> str:
-        return step_fragment(payload, version_context, step.context, os_target)
+        return step_fragment(payload, version_context, step.context, targets)
 
     @staticmethod
     def _as_field_error(finding: ScriptFinding, authored: frozenset[str]) -> FieldError:

@@ -11,7 +11,7 @@ import pytest
 
 from src.app.domain.compiler.ansible import compile_ansible
 from src.app.domain.playbooks.value_objects.identifiers import VersionId
-from src.app.domain.playbooks.value_objects.os_target import OsTarget
+from src.app.domain.playbooks.value_objects.os_target import OsTarget, Targets
 from src.app.domain.steps.payloads.context import StepContext
 from src.app.domain.steps.payloads.modules import DirectoryPayload, RawShellPayload
 from tests.shell.test_compiled_scripts import ALPINE, PACKAGE_TIMEOUT_SECONDS, Box
@@ -37,7 +37,7 @@ def run_play(box: Box, *extra: str) -> subprocess.CompletedProcess[str]:
     compiled = compile_ansible(
         version_id=VersionId(uuid.uuid4()),
         version_number=1,
-        os_target=OsTarget.ALPINE,
+        targets=Targets.of([OsTarget.ALPINE]),
         version_context=StepContext(),
         steps=[
             (StepContext(), DirectoryPayload(module="directory", path="/srv/app")),

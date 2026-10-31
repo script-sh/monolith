@@ -15,7 +15,7 @@ read as an option - is what makes them inert.
 import re
 from shlex import quote
 
-from src.app.domain.playbooks.value_objects.os_target import OsTarget
+from src.app.domain.playbooks.value_objects.os_target import Family
 from src.app.domain.steps.payloads.modules import (
     AssertPayload,
     CommandPayload,
@@ -33,8 +33,6 @@ from src.app.domain.steps.payloads.modules import (
     TemplatePayload,
     UserPayload,
 )
-
-_APT_TARGETS = frozenset({OsTarget.UBUNTU, OsTarget.DEBIAN})
 
 # Refreshing the index is not free and not always wanted, so it is emitted once above every
 # subshell and only when the version installs something. Its failure is swallowed: a transient
@@ -55,17 +53,17 @@ DRIFT = '[ -z "${SCRIPTSH_CHECK:-}" ] || exit 3'
 UNCHECKED = '[ -z "${SCRIPTSH_CHECK:-}" ] || exit 4'
 
 
-def uses_apt(os_target: OsTarget) -> bool:
-    return os_target in _APT_TARGETS
+def uses_apt(family: Family) -> bool:
+    return family is Family.APT
 
 
-def needs_index_refresh(os_target: OsTarget, payloads: list[StepPayload]) -> bool:
-    return uses_apt(os_target) and any(isinstance(p, PackagePayload) for p in payloads)
+def needs_index_refresh(family: Family, payloads: list[StepPayload]) -> bool:
+    return uses_apt(family) and any(isinstance(p, PackagePayload) for p in payloads)
 
 
-def _package(payload: PackagePayload, os_target: OsTarget) -> str:
-    name = quote(payload.name)
-    if uses_apt(os_target):
+def _package(payload: PackagePayload, family: Family) -> str:
+    name = quote(payload.name_for(family))
+    if uses_apt(family):
         # Not `dpkg -s`: for a package removed but not purged it exits 0 and reports
         # `deinstall ok config-files`, so a guard built on it skips the install for a package
         # that is not installed - the step then reports success having changed nothing.
@@ -234,10 +232,10 @@ def _line_in_file(payload: LineInFilePayload) -> str:
     )
 
 
-def _service(payload: ServicePayload, os_target: OsTarget) -> str:
+def _service(payload: ServicePayload, family: Family) -> str:
     name = quote(payload.name)
     lines: list[str] = []
-    if uses_apt(os_target):
+    if uses_apt(family):
         if payload.enabled is True:
             lines.append(
                 f"if ! systemctl is-enabled --quiet {name}; then "
@@ -278,18 +276,18 @@ def _service(payload: ServicePayload, os_target: OsTarget) -> str:
     return "\n".join(lines)
 
 
-def _user(payload: UserPayload, os_target: OsTarget) -> str:
+def _user(payload: UserPayload, family: Family) -> str:
     name = quote(payload.name)
     exists = f"id -u {name} >/dev/null 2>&1"
     if payload.state == "absent":
         # The home directory stays (M11): deleting data on the strength of a JSON field is the
         # `rm -rf` the directory module already refuses.
-        remove = f"userdel {name}" if uses_apt(os_target) else f"deluser {name}"
+        remove = f"userdel {name}" if uses_apt(family) else f"deluser {name}"
         return f"if {exists}; then {DRIFT}; {remove}; fi"
 
     shell = None if payload.shell is None else quote(payload.shell)
     home = None if payload.home is None else quote(payload.home)
-    if uses_apt(os_target):
+    if uses_apt(family):
         create = ["useradd"]
         create += ["--system"] if payload.system else ["--create-home"]
         create += [] if shell is None else ["--shell", shell]
@@ -301,7 +299,7 @@ def _user(payload: UserPayload, os_target: OsTarget) -> str:
         create += [] if home is None else ["-h", home]
     lines = [f"if ! {exists}; then {DRIFT}; {' '.join([*create, name])}; fi"]
 
-    if shell is not None and uses_apt(os_target):
+    if shell is not None and uses_apt(family):
         # Reconciled where `usermod` exists. BusyBox has none, so on Alpine the shell is set at
         # creation only (M10) - a stated limit rather than a package installed behind the
         # author's back.
@@ -318,7 +316,7 @@ def _user(payload: UserPayload, os_target: OsTarget) -> str:
             f"id -nG {name} | awk -v g={quote(group)} "
             "'{ for (i = 1; i <= NF; i++) if ($i == g) found = 1 } END { exit !found }'"
         )
-        if uses_apt(os_target):
+        if uses_apt(family):
             add = f"usermod -aG {quote(group)} {name}"
         else:
             add = f"addgroup {name} {quote(group)}"
@@ -381,13 +379,13 @@ def _sysctl(payload: SysctlPayload) -> str:
     )
 
 
-def _group(payload: GroupPayload, os_target: OsTarget) -> str:
+def _group(payload: GroupPayload, family: Family) -> str:
     name = quote(payload.name)
     exists = f"awk -F: -v g={name} '$1 == g {{ found = 1 }} END {{ exit !found }}' /etc/group"
     if payload.state == "absent":
-        remove = f"groupdel {name}" if uses_apt(os_target) else f"delgroup {name}"
+        remove = f"groupdel {name}" if uses_apt(family) else f"delgroup {name}"
         return f"if {exists}; then {DRIFT}; {remove}; fi"
-    if uses_apt(os_target):
+    if uses_apt(family):
         create = " ".join(["groupadd", *(["--system"] if payload.system else []), name])
     else:
         create = " ".join(["addgroup", *(["-S"] if payload.system else []), name])
@@ -452,11 +450,11 @@ _CRON_SHORTCUTS = {
 }
 
 
-def _cron(payload: CronPayload, os_target: OsTarget) -> str:
+def _cron(payload: CronPayload, family: Family) -> str:
     schedule = _CRON_SHORTCUTS.get(payload.schedule, payload.schedule)
     # cron turns an unescaped % into a newline and feeds the rest to stdin (N5).
     command = payload.command.replace("%", "\\%")
-    if uses_apt(os_target):
+    if uses_apt(family):
         raw_path = f"/etc/cron.d/script-sh-{payload.name}"
         path = quote(raw_path)
         if payload.state == "absent":
@@ -551,10 +549,10 @@ def label_of(payload: StepPayload) -> str:
     return label if len(label) <= _LABEL_LIMIT else f"{label[: _LABEL_LIMIT - 1]}…"
 
 
-def body_of(payload: StepPayload, os_target: OsTarget) -> str:
+def body_of(payload: StepPayload, family: Family) -> str:
     match payload:
         case PackagePayload():
-            return _package(payload, os_target)
+            return _package(payload, family)
         case DirectoryPayload():
             return _directory(payload)
         case CommandPayload():
@@ -566,18 +564,18 @@ def body_of(payload: StepPayload, os_target: OsTarget) -> str:
         case LineInFilePayload():
             return _line_in_file(payload)
         case ServicePayload():
-            return _service(payload, os_target)
+            return _service(payload, family)
         case UserPayload():
-            return _user(payload, os_target)
+            return _user(payload, family)
         case DownloadPayload():
             return _download(payload)
         case SysctlPayload():
             return _sysctl(payload)
         case GroupPayload():
-            return _group(payload, os_target)
+            return _group(payload, family)
         case AssertPayload():
             return _assert(payload)
         case CronPayload():
-            return _cron(payload, os_target)
+            return _cron(payload, family)
         case TemplatePayload():
             return _template(payload)

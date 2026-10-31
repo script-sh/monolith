@@ -105,12 +105,17 @@ def to_commands(steps: list[StepRequest]) -> list[NewStepCommand]:
     return [NewStepCommand(payload=step.payload, context=step.context) for step in steps]
 
 
+def _single(targets: tuple[str, ...]) -> str | None:
+    return targets[0] if len(targets) == 1 else None
+
+
 def version_response(version: VersionDTO) -> VersionResponse:
     return VersionResponse(
         id=version.id,
         playbook_id=version.playbook_id,
         version_number=version.version_number,
-        os_target=version.os_target,
+        targets=list(version.targets),
+        os_target=_single(version.targets),
         context=dict(version.context),
         revoked_at=version.revoked_at,
         created_at=version.created_at,
@@ -137,7 +142,8 @@ def version_summary_response(version: VersionSummaryDTO) -> VersionSummaryRespon
     return VersionSummaryResponse(
         id=version.id,
         version_number=version.version_number,
-        os_target=version.os_target,
+        targets=list(version.targets),
+        os_target=_single(version.targets),
         step_count=version.step_count,
         revoked_at=version.revoked_at,
         created_at=version.created_at,
@@ -151,7 +157,8 @@ def summary_response(summary: PlaybookSummaryDTO) -> PlaybookSummaryResponse:
         id=summary.id,
         workspace_id=summary.workspace_id,
         title=summary.title,
-        default_os_target=summary.default_os_target,
+        default_targets=list(summary.default_targets),
+        default_os_target=_single(summary.default_targets),
         visibility=summary.visibility,
         latest_link_enabled=summary.latest_link_enabled,
         tags=list(summary.tags),
@@ -167,7 +174,8 @@ def detail_response(detail: PlaybookDetailDTO) -> PlaybookResponse:
         id=detail.summary.id,
         workspace_id=detail.summary.workspace_id,
         title=detail.summary.title,
-        default_os_target=detail.summary.default_os_target,
+        default_targets=list(detail.summary.default_targets),
+        default_os_target=_single(detail.summary.default_targets),
         visibility=detail.summary.visibility,
         latest_link_enabled=detail.summary.latest_link_enabled,
         tags=list(detail.summary.tags),
@@ -199,7 +207,7 @@ async def create_playbook(
         actor,
         NewPlaybookCommand(
             title=payload.title,
-            os_target=payload.os_target,
+            targets=payload.targets_or_every(),
             context=payload.context,
             steps=to_commands(payload.steps),
             workspace_id=workspace_scope(payload.workspace_id),
@@ -252,7 +260,7 @@ async def validate_steps(
     per account, because every call runs shellcheck."""
     result = await validate.execute(
         actor.user_id,
-        os_target=payload.os_target,
+        targets=payload.targets_or_every(),
         context=payload.context,
         steps=to_commands(payload.steps),
     )
@@ -539,7 +547,7 @@ async def mint_version(
         actor,
         PlaybookId(playbook_id),
         NewVersionCommand(
-            os_target=payload.os_target,
+            targets=payload.chosen_targets(),
             context=payload.context,
             steps=to_commands(payload.steps),
         ),

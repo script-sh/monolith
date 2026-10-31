@@ -92,7 +92,7 @@ class SqlAlchemyCatalogReader(CatalogReader):
                 WorkspaceModel.kind.label("author_kind"),
                 func.coalesce(UserModel.username, WorkspaceModel.name).label("author_name"),
                 tags.label("tags"),
-                version.os_target,
+                version.targets,
                 version.id.label("version_id"),
                 version.version_number,
                 steps.label("step_count"),
@@ -134,7 +134,7 @@ class SqlAlchemyCatalogReader(CatalogReader):
                 .exists()
             )
         if query.os_target:
-            conditions.append(PlaybookVersionModel.os_target == query.os_target)
+            conditions.append(PlaybookVersionModel.targets.contains([query.os_target]))
         if query.author:
             conditions.append(UserModel.username == query.author)
         filtered = base.where(and_(*conditions)) if conditions else base
@@ -165,7 +165,7 @@ def _item(row: Any) -> CatalogItem:
         author_kind=row.author_kind,
         author_name=row.author_name,
         tags=tuple(sorted(row.tags)),
-        os_target=row.os_target,
+        targets=tuple(row.targets),
         version_id=row.version_id,
         version_number=row.version_number,
         step_count=row.step_count,

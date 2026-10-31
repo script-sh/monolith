@@ -11,7 +11,7 @@ from src.app.domain.shared.entity import Entity
 if TYPE_CHECKING:
     from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
     from src.app.domain.playbooks.value_objects.identifiers import VersionId
-    from src.app.domain.playbooks.value_objects.os_target import OsTarget
+    from src.app.domain.playbooks.value_objects.os_target import OsTarget, Targets
     from src.app.domain.playbooks.value_objects.playbook_title import PlaybookTitle
     from src.app.domain.steps.payloads.context import StepContext
     from src.app.domain.users.value_objects.user_id import UserId
@@ -34,7 +34,7 @@ class Playbook(Entity[PlaybookId]):
     workspace_id: WorkspaceId
     user_id: UserId
     title: PlaybookTitle
-    os_target: OsTarget
+    targets: Targets
     visibility: Visibility
     # The moving "latest" pull link is off until an owner asks for it. A playbook id is a uuid7
     # and therefore time-ordered, so turning it on publishes this playbook's creation time to
@@ -57,7 +57,7 @@ class Playbook(Entity[PlaybookId]):
         workspace_id: WorkspaceId,
         user_id: UserId,
         title: PlaybookTitle,
-        os_target: OsTarget,
+        targets: Targets,
         context: StepContext,
         current_version_id: VersionId,
         created_at: datetime | None = None,
@@ -81,7 +81,7 @@ class Playbook(Entity[PlaybookId]):
             workspace_id=workspace_id,
             user_id=user_id,
             title=title,
-            os_target=os_target,
+            targets=targets,
             visibility=Visibility.PUBLIC,
             latest_link_enabled=False,
             context=context,
@@ -90,6 +90,11 @@ class Playbook(Entity[PlaybookId]):
             updated_at=now,
             forked_from=forked_from,
         )
+
+    @property
+    def os_target(self) -> OsTarget | None:
+        """UNIVERSAL_SPEC U13: the deprecated single target, or None for more than one."""
+        return self.targets.single
 
     @property
     def is_public(self) -> bool:
@@ -108,11 +113,11 @@ class Playbook(Entity[PlaybookId]):
         self.updated_at = at or datetime.now(UTC)
 
     def point_at(self, version: PlaybookVersion, at: datetime | None = None) -> None:
-        """Carries the new version's os_target and context forward as the defaults for the
+        """Carries the new version's targets and context forward as the defaults for the
         next mint - they are defaults, not properties of the playbook, and each version keeps
         the copy it froze. Never touches visibility."""
         self.current_version_id = version.id
-        self.os_target = version.os_target
+        self.targets = version.targets
         self.context = version.context
         self.updated_at = at or datetime.now(UTC)
 

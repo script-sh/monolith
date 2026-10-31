@@ -151,7 +151,7 @@ class SqlAlchemyVersionRepository(VersionRepository):
             VersionListing(
                 id=version.id,
                 version_number=version.version_number,
-                os_target=version.os_target,
+                targets=tuple(version.targets),
                 step_count=step_count,
                 pullable=pullable,
                 revoked_at=version.revoked_at,

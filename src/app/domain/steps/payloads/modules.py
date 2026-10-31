@@ -12,7 +12,13 @@ field absent would be two hashes for one meaning.
 import re
 from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from src.app.domain.steps.payloads._strings import (
     absolute_path,
@@ -75,6 +81,31 @@ class PackagePayload(_Payload):
         if not _PACKAGE_NAME.match(value):
             raise ValueError("A package name must start alphanumeric and use [a-z0-9+._-].")
         return value
+
+    names: (
+        dict[Literal["apt", "apk"], Annotated[str, Field(min_length=1, max_length=128)]] | None
+    ) = None
+
+    @field_validator("names")
+    @classmethod
+    def _check_names(
+        cls, value: dict[Literal["apt", "apk"], str] | None
+    ) -> dict[Literal["apt", "apk"], str] | None:
+        """UNIVERSAL_SPEC U4: the name in one family when it is not `name`."""
+        if value is None:
+            return None
+        if not value:
+            raise ValueError("names lists at least one family, or is left out.")
+        for name in value.values():
+            if not _PACKAGE_NAME.match(name):
+                raise ValueError("A package name must start alphanumeric and use [a-z0-9+._-].")
+        return value
+
+    def name_for(self, family: str) -> str:
+        for listed, name in (self.names or {}).items():
+            if listed == family:
+                return name
+        return self.name
 
 
 class DirectoryPayload(_Payload):

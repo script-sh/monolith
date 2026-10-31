@@ -132,7 +132,7 @@ async def publish(session: AsyncSession, owner: UserId, title: str) -> VersionId
         principal(owner),
         NewPlaybookCommand(
             title=title,
-            os_target="ubuntu",
+            targets=("ubuntu",),
             steps=[
                 NewStepCommand(payload=PackagePayload(module="package", name="curl")),
                 NewStepCommand(

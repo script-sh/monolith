@@ -11,7 +11,7 @@ import yaml
 
 from src.app.domain.compiler.targets import compile_cloud_init, compile_dockerfile, script_path
 from src.app.domain.playbooks.value_objects.identifiers import VersionId
-from src.app.domain.playbooks.value_objects.os_target import OsTarget
+from src.app.domain.playbooks.value_objects.os_target import OsTarget, Targets
 from src.app.domain.steps.payloads.context import StepContext
 from src.app.domain.steps.payloads.modules import (
     CommandPayload,
@@ -29,12 +29,14 @@ VERSION = VersionId(uuid.UUID("11111111-2222-3333-4444-555555555555"))
 
 
 def dockerfile(
-    *payloads: StepPayload, os_target: OsTarget = OsTarget.DEBIAN, variables: tuple[str, ...] = ()
+    *payloads: StepPayload,
+    targets: Targets = Targets.of([OsTarget.DEBIAN]),
+    variables: tuple[str, ...] = (),
 ) -> tuple[str | None, list[tuple[int | None, str]]]:
     result = compile_dockerfile(
         version_id=VERSION,
         version_number=3,
-        os_target=os_target,
+        targets=targets,
         version_context=StepContext(),
         steps=[(StepContext(), payload) for payload in payloads],
         required_variables=variables,
@@ -75,7 +77,7 @@ def test_one_run_per_step_in_order_with_one_index_refresh_before_the_first() -> 
 
 
 def test_alpine_installs_bash_first_and_needs_no_index_refresh() -> None:
-    content, _ = dockerfile(package("jq"), os_target=OsTarget.ALPINE)
+    content, _ = dockerfile(package("jq"), targets=Targets.of([OsTarget.ALPINE]))
 
     assert content is not None
     runs = [line for line in content.splitlines() if line.startswith("RUN ")]
@@ -128,7 +130,7 @@ def test_cloud_init_carries_the_script_byte_for_byte_and_names_its_hash(script: 
     result = compile_cloud_init(
         version_id=VERSION,
         version_number=3,
-        os_target=OsTarget.UBUNTU,
+        targets=Targets.of([OsTarget.UBUNTU]),
         script=script,
         required_variables=(),
     )
@@ -148,7 +150,7 @@ def test_cloud_init_on_alpine_installs_bash() -> None:
     result = compile_cloud_init(
         version_id=VERSION,
         version_number=3,
-        os_target=OsTarget.ALPINE,
+        targets=Targets.of([OsTarget.ALPINE]),
         script="#!/usr/bin/env bash\n",
         required_variables=(),
     )
@@ -161,7 +163,7 @@ def test_cloud_init_refuses_a_version_that_needs_variables() -> None:
     result = compile_cloud_init(
         version_id=VERSION,
         version_number=3,
-        os_target=OsTarget.UBUNTU,
+        targets=Targets.of([OsTarget.UBUNTU]),
         script="#!/usr/bin/env bash\n",
         required_variables=("DB_PASSWORD",),
     )

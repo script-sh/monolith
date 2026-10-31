@@ -39,7 +39,7 @@ class VersionDTO:
     id: UUID
     playbook_id: UUID
     version_number: int
-    os_target: str
+    targets: tuple[str, ...]
     context: Mapping[str, Any]
     revoked_at: datetime | None
     created_at: datetime
@@ -53,7 +53,7 @@ class VersionDTO:
 class VersionSummaryDTO:
     id: UUID
     version_number: int
-    os_target: str
+    targets: tuple[str, ...]
     step_count: int
     revoked_at: datetime | None
     created_at: datetime
@@ -69,7 +69,7 @@ class PlaybookSummaryDTO:
     # Named `default_` because that is what it is: the value the next mint will start from,
     # not a property of the playbook. Each version freezes its own copy, so editing this
     # changes nothing about a link already handed out.
-    default_os_target: str
+    default_targets: tuple[str, ...]
     visibility: str
     latest_link_enabled: bool
     tags: tuple[str, ...]

@@ -14,7 +14,7 @@ import pytest
 from src.app.application.playbooks.services.gate import PublishGate
 from src.app.domain.playbooks.errors.gate_errors import GateFailedError
 from src.app.domain.playbooks.value_objects.identifiers import VersionId
-from src.app.domain.playbooks.value_objects.os_target import OsTarget
+from src.app.domain.playbooks.value_objects.os_target import OsTarget, Targets
 from src.app.domain.playbooks.value_objects.version_step import VersionStep
 from src.app.domain.steps.payloads.context import StepContext
 from src.app.domain.steps.payloads.modules import (
@@ -36,7 +36,7 @@ async def publish_many(payloads: list[StepPayload], version_context: StepContext
     script, _ = await gate.compile_and_check(
         version_id=VersionId(uuid.UUID("11111111-2222-3333-4444-555555555555")),
         version_number=1,
-        os_target=OsTarget.UBUNTU,
+        targets=Targets.of([OsTarget.UBUNTU]),
         version_context=version_context,
         steps=[
             (

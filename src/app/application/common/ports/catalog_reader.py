@@ -36,7 +36,7 @@ class CatalogItem:
     author_kind: str
     author_name: str
     tags: tuple[str, ...]
-    os_target: str
+    targets: tuple[str, ...]
     version_id: UUID
     version_number: int
     step_count: int

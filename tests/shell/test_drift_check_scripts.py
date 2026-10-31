@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from src.app.domain.playbooks.value_objects.os_target import OsTarget
+from src.app.domain.playbooks.value_objects.os_target import OsTarget, Targets
 from src.app.domain.steps.payloads.modules import (
     DirectoryPayload,
     FilePayload,
@@ -31,7 +31,7 @@ def playbook(os_target: OsTarget) -> str:
         DirectoryPayload(module="directory", path="/srv/app", mode="0750"),
         FilePayload(module="file", path="/srv/app/motd", content="hello\n", mode="0644"),
         RawShellPayload(module="raw_shell", script="touch /srv/ran"),
-        os_target=os_target,
+        targets=Targets.of([os_target]),
     )
 
 

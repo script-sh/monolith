@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 class VersionListing:
     id: UUID
     version_number: int
-    os_target: str
+    targets: tuple[str, ...]
     step_count: int
     revoked_at: datetime | None
     created_at: datetime
@@ -33,7 +33,7 @@ class PlaybookListing:
     id: UUID
     workspace_id: UUID
     title: str
-    default_os_target: str
+    default_targets: tuple[str, ...]
     visibility: str
     latest_link_enabled: bool
     current_version: VersionListing

@@ -17,10 +17,14 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.app.infrastructure.persistence.sqlalchemy.database import Base
+
+_TARGETS_CHECK = (
+    "cardinality(targets) >= 1 AND targets <@ ARRAY['ubuntu', 'debian', 'alpine']::varchar[]"
+)
 
 
 class PlaybookModel(Base):
@@ -32,6 +36,7 @@ class PlaybookModel(Base):
         # permanently on the NO ACTION foreign key below. The column has exactly two values
         # and no API surface, so unlike os_target there is no future value to accommodate.
         CheckConstraint("visibility IN ('public', 'private')", name="visibility"),
+        CheckConstraint(_TARGETS_CHECK, name="targets"),
         # Not partial, deliberately: the owner listing filters deleted_at IS NULL but the
         # purge must see soft-deleted rows too, and a partial index would degrade it to a
         # sequential scan on the largest table in the system.
@@ -52,7 +57,8 @@ class PlaybookModel(Base):
     title: Mapped[str] = mapped_column(Text, nullable=False)
     # Defaults for the NEXT mint, not properties of the playbook: each version freezes its
     # own copy, so editing these changes nothing about an already-issued link.
-    os_target: Mapped[str] = mapped_column(String(30), nullable=False)
+    os_target: Mapped[str | None] = mapped_column(String(30))
+    targets: Mapped[list[str]] = mapped_column(ARRAY(String(30)), nullable=False)
     context: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, server_default=text("'{}'::jsonb")
     )
@@ -108,6 +114,7 @@ class PlaybookVersionModel(Base):
     __tablename__ = "playbook_versions"
     __table_args__ = (
         CheckConstraint("version_number >= 1", name="version_number_positive"),
+        CheckConstraint(_TARGETS_CHECK, name="targets"),
         UniqueConstraint("playbook_id", "version_number"),
     )
 
@@ -118,7 +125,8 @@ class PlaybookVersionModel(Base):
         nullable=False,
     )
     version_number: Mapped[int] = mapped_column(Integer, nullable=False)
-    os_target: Mapped[str] = mapped_column(String(30), nullable=False)
+    os_target: Mapped[str | None] = mapped_column(String(30))
+    targets: Mapped[list[str]] = mapped_column(ARRAY(String(30)), nullable=False)
     context: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, server_default=text("'{}'::jsonb")
     )

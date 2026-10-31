@@ -54,7 +54,7 @@ async def generate_steps(
     result = await generate.execute(
         UserId(current_user.id),
         description=payload.description,
-        os_target=payload.os_target,
+        targets=payload.targets_or_every(),
         steps=to_commands(payload.steps),
         history=[Turn(turn.role, turn.content) for turn in payload.history],
     )

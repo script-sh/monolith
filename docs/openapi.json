@@ -468,8 +468,16 @@
             "type": "integer"
           },
           "os_target": {
-            "title": "Os Target",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "deprecated": true,
+            "title": "Os Target"
           },
           "playbook_id": {
             "format": "uuid",
@@ -520,6 +528,13 @@
             "title": "Tags",
             "type": "array"
           },
+          "targets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Targets",
+            "type": "array"
+          },
           "title": {
             "title": "Title",
             "type": "string"
@@ -539,6 +554,7 @@
           "title",
           "author",
           "tags",
+          "targets",
           "os_target",
           "version_id",
           "version_number",
@@ -563,8 +579,16 @@
             "type": "integer"
           },
           "os_target": {
-            "title": "Os Target",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "deprecated": true,
+            "title": "Os Target"
           },
           "playbook_id": {
             "format": "uuid",
@@ -591,6 +615,13 @@
             "title": "Tags",
             "type": "array"
           },
+          "targets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Targets",
+            "type": "array"
+          },
           "title": {
             "title": "Title",
             "type": "string"
@@ -610,6 +641,7 @@
           "title",
           "author",
           "tags",
+          "targets",
           "os_target",
           "version_id",
           "version_number",
@@ -1733,8 +1765,17 @@
             "type": "array"
           },
           "os_target": {
-            "title": "Os Target",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 30,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "deprecated": true,
+            "title": "Os Target"
           },
           "steps": {
             "default": [],
@@ -1744,11 +1785,28 @@
             "maxItems": 256,
             "title": "Steps",
             "type": "array"
+          },
+          "targets": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 30,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 10,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Targets"
           }
         },
         "required": [
-          "description",
-          "os_target"
+          "description"
         ],
         "title": "GenerateRequest",
         "type": "object"
@@ -3072,8 +3130,17 @@
             ]
           },
           "os_target": {
-            "title": "Os Target",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 30,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "deprecated": true,
+            "title": "Os Target"
           },
           "steps": {
             "items": {
@@ -3083,6 +3150,24 @@
             "minItems": 1,
             "title": "Steps",
             "type": "array"
+          },
+          "targets": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 30,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 10,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Targets"
           },
           "title": {
             "maxLength": 200,
@@ -3105,14 +3190,13 @@
         },
         "required": [
           "title",
-          "os_target",
           "steps"
         ],
         "title": "NewPlaybookRequest",
         "type": "object"
       },
       "NewVersionRequest": {
-        "description": "`null` on os_target or context means inherit the playbook's current default; a value\nis used for this version and becomes the new default. An explicitly empty context is not\nnull, so it clears rather than inherits.",
+        "description": "`null` on targets or context means inherit the playbook's current default; a value\nis used for this version and becomes the new default. An explicitly empty context is not\nnull, so it clears rather than inherits.",
         "properties": {
           "context": {
             "anyOf": [
@@ -3127,12 +3211,14 @@
           "os_target": {
             "anyOf": [
               {
+                "maxLength": 30,
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
+            "deprecated": true,
             "title": "Os Target"
           },
           "steps": {
@@ -3143,6 +3229,24 @@
             "minItems": 1,
             "title": "Steps",
             "type": "array"
+          },
+          "targets": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 30,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 10,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Targets"
           }
         },
         "required": [
@@ -3268,6 +3372,28 @@
             "minLength": 1,
             "title": "Name",
             "type": "string"
+          },
+          "names": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "propertyNames": {
+                  "enum": [
+                    "apt",
+                    "apk"
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Names"
           },
           "state": {
             "default": "present",
@@ -3542,8 +3668,23 @@
             "type": "object"
           },
           "default_os_target": {
-            "title": "Default Os Target",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "deprecated": true,
+            "title": "Default Os Target"
+          },
+          "default_targets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Default Targets",
+            "type": "array"
           },
           "forked_from_version_id": {
             "anyOf": [
@@ -3599,6 +3740,7 @@
           "id",
           "workspace_id",
           "title",
+          "default_targets",
           "default_os_target",
           "visibility",
           "latest_link_enabled",
@@ -3623,8 +3765,23 @@
             "$ref": "#/components/schemas/VersionSummaryResponse"
           },
           "default_os_target": {
-            "title": "Default Os Target",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "deprecated": true,
+            "title": "Default Os Target"
+          },
+          "default_targets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Default Targets",
+            "type": "array"
           },
           "id": {
             "format": "uuid",
@@ -3668,6 +3825,7 @@
           "id",
           "workspace_id",
           "title",
+          "default_targets",
           "default_os_target",
           "visibility",
           "latest_link_enabled",
@@ -4957,8 +5115,17 @@
             ]
           },
           "os_target": {
-            "title": "Os Target",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 30,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "deprecated": true,
+            "title": "Os Target"
           },
           "steps": {
             "items": {
@@ -4968,10 +5135,27 @@
             "minItems": 1,
             "title": "Steps",
             "type": "array"
+          },
+          "targets": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 30,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 10,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Targets"
           }
         },
         "required": [
-          "os_target",
           "steps"
         ],
         "title": "ValidateRequest",
@@ -5068,8 +5252,16 @@
             "type": "string"
           },
           "os_target": {
-            "title": "Os Target",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "deprecated": true,
+            "title": "Os Target"
           },
           "playbook_id": {
             "format": "uuid",
@@ -5109,6 +5301,13 @@
             "title": "Steps",
             "type": "array"
           },
+          "targets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Targets",
+            "type": "array"
+          },
           "version_number": {
             "title": "Version Number",
             "type": "integer"
@@ -5118,6 +5317,7 @@
           "id",
           "playbook_id",
           "version_number",
+          "targets",
           "os_target",
           "context",
           "revoked_at",
@@ -5143,8 +5343,16 @@
             "type": "string"
           },
           "os_target": {
-            "title": "Os Target",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "deprecated": true,
+            "title": "Os Target"
           },
           "pullable": {
             "title": "Pullable",
@@ -5169,6 +5377,13 @@
             "title": "Step Count",
             "type": "integer"
           },
+          "targets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Targets",
+            "type": "array"
+          },
           "version_number": {
             "title": "Version Number",
             "type": "integer"
@@ -5177,6 +5392,7 @@
         "required": [
           "id",
           "version_number",
+          "targets",
           "os_target",
           "step_count",
           "revoked_at",

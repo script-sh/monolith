@@ -14,7 +14,7 @@ from pydantic import TypeAdapter
 
 from src.app.application.playbooks.services.gate import PublishGate
 from src.app.domain.playbooks.value_objects.identifiers import VersionId
-from src.app.domain.playbooks.value_objects.os_target import OsTarget
+from src.app.domain.playbooks.value_objects.os_target import OsTarget, Targets
 from src.app.domain.playbooks.value_objects.version_step import VersionStep
 from src.app.domain.steps.payloads.context import StepContext
 from src.app.domain.steps.payloads.modules import StepPayload
@@ -97,7 +97,7 @@ async def test_the_compiled_body_passes_the_gate(name: str, os_target: OsTarget)
     script, _ = await PublishGate(ShellcheckAdapter()).compile_and_check(
         version_id=VersionId(uuid.UUID("11111111-2222-3333-4444-555555555555")),
         version_number=1,
-        os_target=os_target,
+        targets=Targets.of([os_target]),
         version_context=StepContext(),
         steps=[
             (

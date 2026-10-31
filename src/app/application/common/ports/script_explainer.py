@@ -12,7 +12,7 @@ from typing import Any
 
 @dataclass(frozen=True, slots=True)
 class ExplanationRequest:
-    os_target: str
+    targets: tuple[str, ...]
     context: dict[str, Any]
     # Each step's payload document, in order; the position is the step's index.
     steps: tuple[dict[str, Any], ...]

@@ -9,7 +9,7 @@ from src.app.application.playbooks.mappers.playbook_dto_mapper import playbook_d
 from src.app.application.playbooks.services.step_assembly import (
     assemble_steps,
     indexed_documents,
-    parse_os_target,
+    parse_targets,
 )
 from src.app.application.playbooks.services.version_holds import refuse_violations
 from src.app.domain.playbooks.entities.playbook import Playbook
@@ -75,7 +75,7 @@ class CreatePlaybook:
         workspace_id = command.workspace_id or actor.personal_workspace_id
         assert_can(actor, workspace_id, Permission.EDIT)
         title = PlaybookTitle(command.title)
-        os_target = parse_os_target(command.os_target)
+        targets = parse_targets(command.targets)
         context = command.context or StepContext()
         canonical, version_steps = assemble_steps(command.steps)
         policy = await self._policies.get(workspace_id)
@@ -92,7 +92,7 @@ class CreatePlaybook:
             id=version_id,
             playbook_id=playbook_id,
             version_number=1,
-            os_target=os_target,
+            targets=targets,
             context=context,
             steps=version_steps,
         )
@@ -101,7 +101,7 @@ class CreatePlaybook:
             workspace_id=workspace_id,
             user_id=actor.user_id,
             title=title,
-            os_target=os_target,
+            targets=targets,
             context=context,
             current_version_id=version_id,
             forked_from=forked_from,

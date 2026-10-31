@@ -77,7 +77,7 @@ async def _create(session: AsyncSession, owner: UserId) -> PlaybookId:
         NoApprovals(),
     ).execute(
         principal(owner),
-        NewPlaybookCommand(title="Nginx", os_target="ubuntu", steps=[_step("nginx")]),
+        NewPlaybookCommand(title="Nginx", targets=("ubuntu",), steps=[_step("nginx")]),
     )
     return PlaybookId(created.summary.id)
 

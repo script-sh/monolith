@@ -13,6 +13,7 @@ from src.app.application.playbooks.use_cases.create_playbook import CreatePlaybo
 from src.app.application.playbooks.use_cases.mint_version import MintVersion
 from src.app.domain.playbooks.errors.playbook_errors import VersionUnchangedError
 from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
+from src.app.domain.playbooks.value_objects.os_target import OsTarget
 from src.app.domain.steps.payloads.context import StepContext
 from src.app.domain.steps.payloads.modules import PackagePayload
 from src.app.domain.users.value_objects.user_id import UserId
@@ -64,7 +65,7 @@ async def _world_with_playbook(*, context: StepContext | None = None) -> tuple[_
     created = await world.create.execute(
         OWNER,
         NewPlaybookCommand(
-            title="Nginx", os_target="ubuntu", steps=[_step("nginx")], context=context
+            title="Nginx", targets=("ubuntu",), steps=[_step("nginx")], context=context
         ),
     )
     return world, PlaybookId(created.summary.id)
@@ -130,12 +131,12 @@ async def test_a_supplied_target_is_frozen_here_and_becomes_the_next_default() -
     first = world.playbooks.versions[str(playbook_id)][0]
 
     minted = await world.mint.execute(
-        OWNER, playbook_id, NewVersionCommand(steps=[_step("nginx")], os_target="alpine")
+        OWNER, playbook_id, NewVersionCommand(steps=[_step("nginx")], targets=("alpine",))
     )
 
-    assert minted.os_target == "alpine"
-    assert first.os_target.value == "ubuntu"
-    assert world.playbooks.rows[str(playbook_id)].os_target.value == "alpine"
+    assert minted.targets == ("alpine",)
+    assert first.os_target is OsTarget.UBUNTU
+    assert world.playbooks.rows[str(playbook_id)].os_target is OsTarget.ALPINE
 
 
 async def test_the_same_steps_under_a_different_target_are_not_unchanged() -> None:
@@ -144,7 +145,7 @@ async def test_the_same_steps_under_a_different_target_are_not_unchanged() -> No
     world, playbook_id = await _world_with_playbook()
 
     minted = await world.mint.execute(
-        OWNER, playbook_id, NewVersionCommand(steps=[_step("nginx")], os_target="alpine")
+        OWNER, playbook_id, NewVersionCommand(steps=[_step("nginx")], targets=("alpine",))
     )
 
     assert minted.version_number == 2

@@ -10,7 +10,7 @@ from sqlalchemy import text
 from src.app.domain.playbooks.entities.playbook import Playbook
 from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
 from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
-from src.app.domain.playbooks.value_objects.os_target import OsTarget
+from src.app.domain.playbooks.value_objects.os_target import OsTarget, Targets
 from src.app.domain.playbooks.value_objects.playbook_title import PlaybookTitle
 from src.app.domain.playbooks.value_objects.version_step import VersionStep
 from src.app.domain.steps.payloads.context import StepContext
@@ -75,7 +75,7 @@ def build(
         id=version_id,
         playbook_id=playbook_id,
         version_number=1,
-        os_target=OsTarget.UBUNTU,
+        targets=Targets.of([OsTarget.UBUNTU]),
         context=context or StepContext(),
         steps=[
             VersionStep(index=index, step_hash=step.hash_id, context=contexts[index])
@@ -88,7 +88,7 @@ def build(
         workspace_id=personal_workspace(user_id),
         user_id=user_id,
         title=PlaybookTitle(title),
-        os_target=OsTarget.UBUNTU,
+        targets=Targets.of([OsTarget.UBUNTU]),
         context=context or StepContext(),
         current_version_id=version_id,
         created_at=now,

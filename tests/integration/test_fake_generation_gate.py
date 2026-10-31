@@ -23,7 +23,7 @@ pytestmark = pytest.mark.integration
 @pytest.mark.parametrize("description", DESCRIPTIONS)
 async def test_the_offline_generator_passes_the_real_gate(description: str, os_target: str) -> None:
     answer = await FakeStepGenerator().generate(
-        GenerationRequest(description=description, os_target=os_target)
+        GenerationRequest(description=description, targets=(os_target,))
     )
     payloads, problems = _parse(answer.steps)
     validate = ValidateSteps(
@@ -32,7 +32,7 @@ async def test_the_offline_generator_passes_the_real_gate(description: str, os_t
     )
 
     result = await validate.run(
-        os_target=os_target,
+        targets=(os_target,),
         context=None,
         steps=[NewStepCommand(payload=payload) for payload in payloads],
     )

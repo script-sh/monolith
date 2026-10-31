@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from src.app.application.playbooks.services.step_assembly import assemble_steps, parse_os_target
+from src.app.application.playbooks.services.step_assembly import assemble_steps, parse_targets
 from src.app.domain.compiler.variables import required_variables
 from src.app.domain.playbooks.errors.gate_errors import GateFailedError
 from src.app.domain.steps.payloads.context import StepContext
@@ -42,29 +42,29 @@ class ValidateSteps:
         self,
         actor: UserId,
         *,
-        os_target: str,
+        targets: Sequence[str],
         context: StepContext | None,
         steps: Sequence[NewStepCommand],
     ) -> ValidationDTO:
         await self._throttle.check(actor)
-        return await self.run(os_target=os_target, context=context, steps=steps)
+        return await self.run(targets=targets, context=context, steps=steps)
 
     async def run(
         self,
         *,
-        os_target: str,
+        targets: Sequence[str],
         context: StepContext | None,
         steps: Sequence[NewStepCommand],
     ) -> ValidationDTO:
         """Unthrottled, for a caller that meters itself - generation runs this once per attempt
         under its own quota."""
-        target = parse_os_target(os_target)
+        parsed = parse_targets(targets)
         version_context = context or StepContext()
         canonical, version_steps = assemble_steps(steps)
 
         try:
             script, payloads = await self._gate.preview(
-                os_target=target,
+                targets=parsed,
                 version_context=version_context,
                 version_steps=version_steps,
                 canonical=canonical,

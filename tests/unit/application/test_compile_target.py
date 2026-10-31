@@ -37,7 +37,7 @@ class StubVersions(GetVersion):
             id=VERSION_ID.value,
             playbook_id=uuid.uuid4(),
             version_number=1,
-            os_target="debian",
+            targets=("debian",),
             context={},
             revoked_at=None,
             created_at=datetime(2026, 1, 1, tzinfo=UTC),

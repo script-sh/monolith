@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 from src.app.domain.playbooks.entities.playbook import Playbook
 from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
 from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
-from src.app.domain.playbooks.value_objects.os_target import OsTarget, Visibility
+from src.app.domain.playbooks.value_objects.os_target import OsTarget, Targets, Visibility
 from src.app.domain.playbooks.value_objects.playbook_title import PlaybookTitle
 from src.app.domain.playbooks.value_objects.version_step import VersionStep
 from src.app.domain.steps.payloads.context import StepContext
@@ -28,7 +28,7 @@ def playbook_to_domain(model: PlaybookModel) -> Playbook:
         workspace_id=WorkspaceId(model.workspace_id),
         user_id=UserId(model.user_id),
         title=PlaybookTitle(model.title),
-        os_target=OsTarget(model.os_target),
+        targets=Targets.of(OsTarget(target) for target in model.targets),
         visibility=Visibility(model.visibility),
         latest_link_enabled=model.latest_link_enabled,
         context=StepContext.from_json(model.context),
@@ -50,7 +50,8 @@ def playbook_to_model(playbook: Playbook) -> PlaybookModel:
         workspace_id=playbook.workspace_id.value,
         user_id=playbook.user_id.value,
         title=playbook.title.value,
-        os_target=playbook.os_target.value,
+        os_target=None if playbook.os_target is None else playbook.os_target.value,
+        targets=[target.value for target in playbook.targets.values],
         visibility=playbook.visibility.value,
         latest_link_enabled=playbook.latest_link_enabled,
         context=playbook.context.to_json(),
@@ -69,7 +70,7 @@ def version_to_domain(
         id=VersionId(model.id),
         playbook_id=PlaybookId(model.playbook_id),
         version_number=model.version_number,
-        os_target=OsTarget(model.os_target),
+        targets=Targets.of(OsTarget(target) for target in model.targets),
         context=StepContext.from_json(model.context),
         steps=tuple(
             VersionStep(
@@ -89,7 +90,8 @@ def version_to_model(version: PlaybookVersion) -> PlaybookVersionModel:
         id=version.id.value,
         playbook_id=version.playbook_id.value,
         version_number=version.version_number,
-        os_target=version.os_target.value,
+        os_target=None if version.os_target is None else version.os_target.value,
+        targets=[target.value for target in version.targets.values],
         context=version.context.to_json(),
         created_at=version.created_at,
         revoked_at=version.revoked_at,
