@@ -4,6 +4,7 @@ from src.app.infrastructure.persistence.sqlalchemy.models.analysis_model import 
     VersionAnalysisModel,
 )
 from src.app.infrastructure.persistence.sqlalchemy.models.api_token_model import ApiTokenModel
+from src.app.infrastructure.persistence.sqlalchemy.models.catalog_model import CatalogListingModel
 from src.app.infrastructure.persistence.sqlalchemy.models.compiled_script_model import (
     CompiledScriptModel,
 )
@@ -61,6 +62,7 @@ from src.app.infrastructure.persistence.sqlalchemy.models.workspace_model import
 
 __all__ = [
     "ApiTokenModel",
+    "CatalogListingModel",
     "CompiledScriptModel",
     "IpRuleModel",
     "MachineTokenModel",

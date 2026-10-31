@@ -54,6 +54,7 @@ from tests.unit.application.playbook_fakes import (
     FakeTagRepository,
     FakeUnitOfWork,
     FakeVersionRepository,
+    InMemoryListings,
     no_insights,
 )
 from tests.unit.application.workspace_fakes import (
@@ -146,6 +147,7 @@ def _calls(
             world.versions,
             InMemoryCompiledScripts(),
             no_insights(),
+            InMemoryListings(),
             world.unit_of_work,
         ).execute(actor, playbook_id, visibility=Visibility.PRIVATE, latest_link_enabled=None),
         "set_tags": lambda actor: SetPlaybookTags(

@@ -17,8 +17,14 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+from src.app.application.catalog.use_cases import (
+    BrowseCatalog,
+    ManageListing,
+    ReadCatalogEntry,
+)
 from src.app.application.common.ports.advisory_lock import AdvisoryLock
 from src.app.application.common.ports.cache import Cache
+from src.app.application.common.ports.catalog_reader import CatalogReader
 from src.app.application.common.ports.email_sender import EmailSender
 from src.app.application.common.ports.identity_provider import (
     IdentityProvider,
@@ -59,7 +65,7 @@ from src.app.application.playbooks.services.gate import PublishGate
 from src.app.application.playbooks.services.generation_quota import GenerationQuota
 from src.app.application.playbooks.services.insights import PlaybookInsights
 from src.app.application.playbooks.services.pull_identity import PullIdentity
-from src.app.application.playbooks.services.pull_throttle import PullThrottle
+from src.app.application.playbooks.services.pull_throttle import CatalogThrottle, PullThrottle
 from src.app.application.playbooks.services.validate_throttle import ValidateThrottle
 from src.app.application.playbooks.services.version_holds import VersionHolds
 from src.app.application.playbooks.use_cases.analyze_version import (
@@ -162,6 +168,7 @@ from src.app.application.users.use_cases.verify_email import (
 )
 from src.app.application.workspaces.notifications import Notifier, NotifyingActivityLog
 from src.app.core.config.settings import Settings
+from src.app.domain.catalog.listing import ListingRepository
 from src.app.domain.packages.advisories import PackageScanRepository
 from src.app.domain.playbooks.repositories.analysis_repository import AnalysisRepository
 from src.app.domain.playbooks.repositories.approval_repository import ApprovalRepository
@@ -226,6 +233,9 @@ from src.app.infrastructure.persistence.sqlalchemy.repositories.api_token_reposi
 from src.app.infrastructure.persistence.sqlalchemy.repositories.approval_repository import (
     SqlAlchemyApprovalRepository,
 )
+from src.app.infrastructure.persistence.sqlalchemy.repositories.catalog_reader import (
+    SqlAlchemyCatalogReader,
+)
 from src.app.infrastructure.persistence.sqlalchemy.repositories.compiled_script_repository import (
     SqlAlchemyCompiledScriptRepository,
 )
@@ -234,6 +244,9 @@ from src.app.infrastructure.persistence.sqlalchemy.repositories.identity_reposit
 )
 from src.app.infrastructure.persistence.sqlalchemy.repositories.ip_rule_repository import (
     SqlAlchemyIpRuleRepository,
+)
+from src.app.infrastructure.persistence.sqlalchemy.repositories.listing_repository import (
+    SqlAlchemyListingRepository,
 )
 from src.app.infrastructure.persistence.sqlalchemy.repositories.machine_activity_repository import (
     SqlAlchemyMachineActivityRepository,
@@ -1308,9 +1321,50 @@ class RequestProvider(Provider):
         versions: VersionRepository,
         compiled: CompiledScriptRepository,
         insights: PlaybookInsights,
+        listings: ListingRepository,
         unit_of_work: UnitOfWork,
     ) -> SetPlaybookAccess:
-        return SetPlaybookAccess(playbooks, versions, compiled, insights, unit_of_work)
+        return SetPlaybookAccess(playbooks, versions, compiled, insights, listings, unit_of_work)
+
+    @provide
+    def listings(self, session: AsyncSession) -> ListingRepository:
+        return SqlAlchemyListingRepository(session)
+
+    @provide
+    def catalog_reader(self, session: AsyncSession) -> CatalogReader:
+        return SqlAlchemyCatalogReader(session)
+
+    @provide
+    def catalog_throttle(self, limiter: RateLimiter, settings: Settings) -> CatalogThrottle:
+        return CatalogThrottle(
+            limiter,
+            limit=settings.throttle.catalog_per_ip,
+            window_seconds=settings.throttle.catalog_window_seconds,
+        )
+
+    @provide
+    def manage_listing(
+        self,
+        playbooks: PlaybookRepository,
+        listings: ListingRepository,
+        unit_of_work: UnitOfWork,
+    ) -> ManageListing:
+        return ManageListing(playbooks, listings, unit_of_work)
+
+    @provide
+    def browse_catalog(self, reader: CatalogReader, throttle: CatalogThrottle) -> BrowseCatalog:
+        return BrowseCatalog(reader, throttle)
+
+    @provide
+    def read_catalog_entry(
+        self,
+        reader: CatalogReader,
+        versions: VersionRepository,
+        steps: StepRepository,
+        analyses: AnalysisRepository,
+        throttle: CatalogThrottle,
+    ) -> ReadCatalogEntry:
+        return ReadCatalogEntry(reader, versions, steps, analyses, throttle)
 
     @provide
     def set_playbook_tags(

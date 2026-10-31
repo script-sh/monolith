@@ -27,6 +27,9 @@ _KEY: Final = "pull:ip"
 
 
 class PullThrottle:
+    _key: str = _KEY
+    _message: str = "Too many requests for this script."
+
     def __init__(self, limiter: RateLimiter, *, limit: int, window_seconds: int) -> None:
         self._limiter = limiter
         self._limit = limit
@@ -39,7 +42,7 @@ class PullThrottle:
 
         try:
             decision = await self._limiter.consume(
-                f"{_KEY}:{client_ip}",
+                f"{self._key}:{client_ip}",
                 limit=self._limit,
                 window_seconds=self._window_seconds,
             )
@@ -48,6 +51,11 @@ class PullThrottle:
             return
 
         if not decision.allowed:
-            raise TooManyRequestsError(
-                "Too many requests for this script.", decision.retry_after_seconds
-            )
+            raise TooManyRequestsError(self._message, decision.retry_after_seconds)
+
+
+class CatalogThrottle(PullThrottle):
+    """`CATALOG_SPEC.md` L8: anonymous and read-only, so it fails open for the same reasons."""
+
+    _key = "catalog:ip"
+    _message = "Too many requests. Try again shortly."

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from src.app.application.common.ports.unit_of_work import UnitOfWork
 from src.app.application.playbooks.services.insights import PlaybookInsights
+from src.app.domain.catalog.listing import ListingRepository
 from src.app.domain.playbooks.projections import PlaybookListing, VersionListing
 from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRepository
 from src.app.domain.playbooks.repositories.pull_stats_repository import PullStatsRepository
@@ -240,3 +241,17 @@ class FakePullStatsRepository(PullStatsRepository):
 
 def no_insights(tags: FakeTagRepository | None = None) -> PlaybookInsights:
     return PlaybookInsights(tags or FakeTagRepository(), FakePullStatsRepository())
+
+
+class InMemoryListings(ListingRepository):
+    def __init__(self) -> None:
+        self.listed: dict[PlaybookId, datetime] = {}
+
+    async def listed_at(self, playbook_id: PlaybookId) -> datetime | None:
+        return self.listed.get(playbook_id)
+
+    async def list(self, playbook_id: PlaybookId, by: UserId, at: datetime) -> datetime:
+        return self.listed.setdefault(playbook_id, at)
+
+    async def unlist(self, playbook_id: PlaybookId) -> None:
+        self.listed.pop(playbook_id, None)
