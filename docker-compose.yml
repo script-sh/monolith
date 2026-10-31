@@ -18,6 +18,10 @@ secrets:
     file: ./secrets/signing_key
   mfa_key:
     file: ./secrets/mfa_key
+  github_client_secret:
+    file: ./secrets/github_client_secret
+  google_client_secret:
+    file: ./secrets/google_client_secret
 
 services:
   db:
@@ -140,11 +144,10 @@ services:
       GENERATION_TIMEOUT_SECONDS: ${GENERATION_TIMEOUT_SECONDS:-30}
       GENERATION_DAILY_LIMIT: ${GENERATION_DAILY_LIMIT:-30}
       ANALYSIS_DAILY_LIMIT: ${ANALYSIS_DAILY_LIMIT:-50}
-      # docs/OAUTH_SPEC.md: a provider is offered only with both halves of its app.
+      # docs/OAUTH_SETUP.md: a provider is offered only with both halves of its app. The ids
+      # are public; the secrets are the two files below.
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
-      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
-      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
     secrets:
       - source: postgres_app_password
         target: POSTGRES_PASSWORD
@@ -160,6 +163,10 @@ services:
       # docs/MFA_SPEC.md: seals authenticator secrets at rest.
       - source: mfa_key
         target: MFA_KEY
+      - source: github_client_secret
+        target: GITHUB_CLIENT_SECRET
+      - source: google_client_secret
+        target: GOOGLE_CLIENT_SECRET
     depends_on:
       db:
         condition: service_healthy
