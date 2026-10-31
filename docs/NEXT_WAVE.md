@@ -16,7 +16,7 @@ Frontend: desktop only for now.
 ## Candidates kept for later
 
 A3 rollback version · A4 signed scripts · A5 sandbox run from the UI · B2 OAuth · B3 drift check ·
-B4 public catalog · B5 audit log · C2 semantic search · C3 SBOM/CVE · C4 telemetry · C5 self-healing.
+B4 public catalog (built, `CATALOG_SPEC.md`) · B5 audit log · C2 semantic search · C3 SBOM/CVE · C4 telemetry · C5 self-healing.
 
 ## A2 — decided
 

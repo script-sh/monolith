@@ -115,6 +115,8 @@ class ThrottleSettings(BaseSettings):
     refresh_window_seconds: int = Field(
         default=900, alias="REFRESH_RATE_LIMIT_WINDOW_SECONDS", gt=0
     )
+    catalog_per_ip: int = Field(default=120, alias="CATALOG_RATE_LIMIT_PER_IP", gt=0)
+    catalog_window_seconds: int = Field(default=60, alias="CATALOG_RATE_LIMIT_WINDOW_SECONDS", gt=0)
     oauth_per_ip: int = Field(default=20, alias="OAUTH_RATE_LIMIT_PER_IP", gt=0)
     oauth_window_seconds: int = Field(default=900, alias="OAUTH_RATE_LIMIT_WINDOW_SECONDS", gt=0)
 

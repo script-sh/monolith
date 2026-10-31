@@ -356,6 +356,9 @@ The "enterprise-level" / thesis extensions.
   _Depends on: telemetry, generation._
 - 🔮 **Marketplace** — public catalog of vetted playbooks. _Depends on: OAuth,
   tags/search, signing, RAG._
+  _**First half done** (`CATALOG_SPEC.md`): an opt-in public catalog with search, tags, OS,
+  author and a 30-day popularity order; steps readable before running, forking from it. Not
+  vetted - the advisory review is shown as advisory._
 
 ---
 

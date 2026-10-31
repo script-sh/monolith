@@ -10,6 +10,7 @@ from src.app.domain.playbooks.errors.playbook_errors import (
     ConfirmationMismatchError,
     PlaybookNotFoundError,
 )
+from src.app.domain.playbooks.value_objects.os_target import Visibility
 from src.app.domain.playbooks.value_objects.playbook_title import PlaybookTitle
 from src.app.domain.playbooks.value_objects.tag import normalize_tags
 from src.app.domain.workspaces.activity import Action
@@ -21,6 +22,7 @@ if TYPE_CHECKING:
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.application.playbooks.dto.playbook_dto import PlaybookSummaryDTO
     from src.app.application.playbooks.services.insights import PlaybookInsights
+    from src.app.domain.catalog.listing import ListingRepository
     from src.app.domain.playbooks.entities.playbook import Playbook
     from src.app.domain.playbooks.repositories.compiled_script_repository import (
         CompiledScriptRepository,
@@ -32,7 +34,6 @@ if TYPE_CHECKING:
     )
     from src.app.domain.playbooks.repositories.version_repository import VersionRepository
     from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
-    from src.app.domain.playbooks.value_objects.os_target import Visibility
     from src.app.domain.workspaces.activity import ActivityLog
     from src.app.domain.workspaces.machine_tokens import MachineTokenRepository
     from src.app.domain.workspaces.policy import WorkspacePolicyRepository
@@ -109,12 +110,14 @@ class SetPlaybookAccess:
         versions: VersionRepository,
         compiled: CompiledScriptRepository,
         insights: PlaybookInsights,
+        listings: ListingRepository,
         unit_of_work: UnitOfWork,
     ) -> None:
         self._playbooks = playbooks
         self._versions = versions
         self._compiled = compiled
         self._insights = insights
+        self._listings = listings
         self._unit_of_work = unit_of_work
 
     async def execute(
@@ -137,6 +140,9 @@ class SetPlaybookAccess:
             latest_link_enabled=latest_link_enabled,
             at=now,
         )
+        if visibility is not None and visibility is not Visibility.PUBLIC:
+            # CATALOG_SPEC L2: or turning it public again would silently relist it.
+            await self._listings.unlist(playbook_id)
         await self._unit_of_work.commit()
 
         playbook.set_access(visibility=visibility, latest_link_enabled=latest_link_enabled, at=now)

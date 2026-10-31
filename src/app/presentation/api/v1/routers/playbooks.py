@@ -4,6 +4,7 @@ from uuid import UUID
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, BackgroundTasks, Query, Request, status
 
+from src.app.application.catalog.use_cases import ManageListing
 from src.app.application.playbooks.dto.commands import (
     NewPlaybookCommand,
     NewStepCommand,
@@ -57,6 +58,7 @@ from src.app.presentation.api.v1.responses import (
     THROTTLED,
     TOO_LARGE,
 )
+from src.app.presentation.api.v1.schemas.catalog_schemas import ListingResponse
 from src.app.presentation.api.v1.schemas.playbook_schemas import (
     MAX_PAGE_SIZE,
     MAX_SEARCH_LENGTH,
@@ -336,6 +338,34 @@ async def set_playbook_access(
             latest_link_enabled=payload.latest_link_enabled,
         )
     )
+
+
+@router.get("/{playbook_id}/listing", responses=OWNED, summary="Whether it is in the catalog")
+async def read_listing(
+    playbook_id: UUID, actor: CurrentPrincipal, listing: FromDishka[ManageListing]
+) -> ListingResponse:
+    return ListingResponse.of(await listing.read(actor, PlaybookId(playbook_id)))
+
+
+@router.put("/{playbook_id}/listing", responses=OWNED, summary="List it in the public catalog")
+async def list_playbook(
+    playbook_id: UUID, actor: CurrentPrincipal, listing: FromDishka[ManageListing]
+) -> ListingResponse:
+    """`CATALOG_SPEC.md` L1, L2: admin and up, public only (`422 listing_requires_public`).
+    Making the playbook private unlists it."""
+    return ListingResponse.of(await listing.list(actor, PlaybookId(playbook_id)))
+
+
+@router.delete(
+    "/{playbook_id}/listing",
+    responses=OWNED,
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Take it out of the public catalog",
+)
+async def unlist_playbook(
+    playbook_id: UUID, actor: CurrentPrincipal, listing: FromDishka[ManageListing]
+) -> None:
+    await listing.unlist(actor, PlaybookId(playbook_id))
 
 
 def _rule(rule: IpRuleDTO) -> IpRuleResponse:

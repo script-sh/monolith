@@ -426,6 +426,23 @@ Specified in [`OAUTH_SPEC.md`](./OAUTH_SPEC.md).
   account already has one there). `DELETE /users/me/identities/{provider}` → `204`; allowed for
   the last one, an emailed code still signs in.
 
+### Public catalog
+
+Specified in [`CATALOG_SPEC.md`](./CATALOG_SPEC.md).
+
+- **Listing** (access token, admin and up): `GET /playbooks/{id}/listing` → `{listed, listed_at}`,
+  `PUT` lists it, `DELETE` → `204` unlists it. `422 listing_requires_public` for a private playbook;
+  making a playbook private unlists it, and making it public again does **not** relist it. Say it
+  plainly in settings: public lets anybody with the link run it, listed lets anybody find it.
+- **Browsing** (no credentials): `GET /catalog?q=&tag=&os_target=&author=&sort=popular|recent&limit=&offset=`
+  → `{items, total}`; an item is `{playbook_id, title, author: {kind: "user"|"organization", name},
+  tags, os_target, version_id, version_number, step_count, published_at, pulls_30d, forks}`.
+  `GET /catalog/{playbook_id}` adds `steps: [{index, hash_id, payload, context}]`, `required_variables` and
+  `review: {verdict, risk_score, summary} | null`; `404 catalog_entry_not_found` otherwise.
+- Running is the ordinary pull link of `version_id`; forking is `POST /playbooks/fork`. Say that
+  nothing in the catalog is vetted and the review is advisory, and show the steps before the
+  command.
+
 ### Signed scripts
 
 Specified in [`SIGNED_SCRIPTS_SPEC.md`](./SIGNED_SCRIPTS_SPEC.md).

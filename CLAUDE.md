@@ -318,4 +318,10 @@ auto-linked **only** to an account whose `email_verified_at` is set (`409 oauth_
 otherwise), and a new account is verified, passwordless, with a generated handle it may claim once.
 Provider tokens are never stored.
 
+Catalog (`docs/CATALOG_SPEC.md`): **public is not listed** - an admin opts a public playbook in
+(`PUT /playbooks/{id}/listing`), and making it private unlists it. `GET /catalog` and
+`GET /catalog/{id}` need no credentials and show the current version only while an anonymous fork
+would be allowed (alive, not revoked, compiled, not waiting or rejected). It does not evaluate IP
+rules, the analysis gate or link limits; the pull still does.
+
 The MVP build-out follows `DESIGN.md` §5–§8.
