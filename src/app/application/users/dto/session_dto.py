@@ -15,3 +15,11 @@ class SessionDTO:
     expires_in: int
     refresh_token: str
     refresh_expires_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class MfaChallengeDTO:
+    """The first factor passed and a second is owed (`MFA_SPEC.md` M4). No session yet."""
+
+    mfa_token: str
+    expires_in: int

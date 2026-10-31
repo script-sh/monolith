@@ -279,4 +279,10 @@ answers a **minisign** signature of the served bytes, made on request with the o
 deterministic. It passes the checks of a `HEAD` of the link and spends nothing; the public key is
 `GET /api/v1/signing-key`.
 
+Two-factor sign-in (`docs/MFA_SPEC.md`): TOTP from an authenticator app, the secret sealed with
+AES-GCM under `MFA_KEY`. Every sign-in that starts a session goes through `SecondFactor.sign_in`; an
+enrolled account gets `202 {mfa_token}` and finishes at `POST /auth/mfa/verify`. Wrong codes count
+as login failures, and a correct password does **not** clear them while a code is owed. A code's
+time step is spent once; ten recovery codes (80 bits, SHA-256). A password reset leaves it on.
+
 The MVP build-out follows `DESIGN.md` §5–§8.

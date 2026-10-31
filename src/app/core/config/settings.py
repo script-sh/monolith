@@ -16,7 +16,7 @@ MIN_SIGNING_KEY_LENGTH: Final = 32
 # Used when only JWT_SECRET_KEY is set, so a single-key deployment needs no kid of its own.
 DEFAULT_KID: Final = "k1"
 _KID_PATTERN: Final = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
-SIGNING_SEED_HEX: Final = 64
+HEX_KEY_LENGTH: Final = 64
 
 SslMode = Literal["disable", "allow", "prefer", "require", "verify-ca", "verify-full"]
 
@@ -396,6 +396,16 @@ class GenerationSettings(BaseSettings):
         return self
 
 
+def _hex_key(value: SecretStr | None, name: str, what: str) -> SecretStr | None:
+    """Blank is unset; anything else must be 64 hex characters, as `make secrets` writes it."""
+    if value is None or not value.get_secret_value().strip():
+        return None
+    key = value.get_secret_value().strip()
+    if len(key) != HEX_KEY_LENGTH or any(c not in hexdigits for c in key):
+        raise ValueError(f"{name} must be 64 hex characters ({what}), as `make secrets` writes it.")
+    return SecretStr(key.lower())
+
+
 class SigningSettings(BaseSettings):
     """`SIGNED_SCRIPTS_SPEC.md` S1: off when unset, fatal when malformed - a key that is present but
     unusable must not quietly turn signing off."""
@@ -407,15 +417,21 @@ class SigningSettings(BaseSettings):
     @field_validator("key", mode="after")
     @classmethod
     def _a_key_is_a_seed(cls, value: SecretStr | None) -> SecretStr | None:
-        if value is None or not value.get_secret_value().strip():
-            return None
-        seed = value.get_secret_value().strip()
-        if len(seed) != SIGNING_SEED_HEX or any(c not in hexdigits for c in seed):
-            raise ValueError(
-                "SIGNING_KEY must be 64 hex characters (a 32-byte Ed25519 seed), as "
-                "`make secrets` writes it."
-            )
-        return SecretStr(seed.lower())
+        return _hex_key(value, "SIGNING_KEY", "a 32-byte Ed25519 seed")
+
+
+class MfaSettings(BaseSettings):
+    """`MFA_SPEC.md` M2: the key TOTP secrets are sealed with. Off when unset, fatal when
+    malformed."""
+
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
+
+    key: SecretStr | None = Field(default=None, alias="MFA_KEY")
+
+    @field_validator("key", mode="after")
+    @classmethod
+    def _a_key_is_32_bytes(cls, value: SecretStr | None) -> SecretStr | None:
+        return _hex_key(value, "MFA_KEY", "a 32-byte AES-256 key")
 
 
 class Settings(BaseSettings):
@@ -433,6 +449,7 @@ class Settings(BaseSettings):
     login_codes: LoginCodeSettings = Field(default_factory=LoginCodeSettings)
     generation: GenerationSettings = Field(default_factory=GenerationSettings)
     signing: SigningSettings = Field(default_factory=SigningSettings)
+    mfa: MfaSettings = Field(default_factory=MfaSettings)
 
 
 @lru_cache(maxsize=1)

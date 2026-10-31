@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Final
 
 from src.app.application.common.ports.login_code import LoginCodeUnavailableError
+from src.app.application.users.dto.session_dto import SessionDTO
 from src.app.core.errors.base import ServiceUnavailableError
 from src.app.domain.users.errors.user_errors import InvalidCredentialsError, InvalidEmailError
 from src.app.domain.users.value_objects.email import Email
@@ -10,10 +11,10 @@ from src.app.domain.users.value_objects.email import Email
 if TYPE_CHECKING:
     from src.app.application.common.ports.login_code import LoginCodes
     from src.app.application.common.ports.unit_of_work import UnitOfWork
-    from src.app.application.users.dto.session_dto import SessionDTO
+    from src.app.application.users.dto.session_dto import MfaChallengeDTO
     from src.app.application.users.services.auth_throttle import AuthThrottle
     from src.app.application.users.services.login_code_mailer import LoginCodeMailer
-    from src.app.application.users.services.session_issuer import SessionIssuer
+    from src.app.application.users.services.second_factor import SecondFactor
     from src.app.core.config.settings import LoginCodeSettings
     from src.app.domain.users.repositories.user_repository import UserRepository
 
@@ -58,14 +59,14 @@ class LoginWithCode:
         self,
         users: UserRepository,
         codes: LoginCodes,
-        sessions: SessionIssuer,
+        second_factor: SecondFactor,
         throttle: AuthThrottle,
         settings: LoginCodeSettings,
         unit_of_work: UnitOfWork,
     ) -> None:
         self._users = users
         self._codes = codes
-        self._sessions = sessions
+        self._second_factor = second_factor
         self._throttle = throttle
         self._settings = settings
         self._unit_of_work = unit_of_work
@@ -77,7 +78,7 @@ class LoginWithCode:
         *,
         client_ip: str | None = None,
         user_agent: str | None = None,
-    ) -> SessionDTO:
+    ) -> SessionDTO | MfaChallengeDTO:
         try:
             parsed = Email(email)
         except InvalidEmailError as exc:
@@ -97,10 +98,15 @@ class LoginWithCode:
             await self._throttle.record_login_failure(email=parsed)
             raise InvalidCredentialsError
 
-        await self._throttle.clear_login_failures(email=parsed)
         user.verify_email()
         await self._users.update(user)
-        session = await self._sessions.issue(user.id, user_agent=user_agent, client_ip=client_ip)
+        session = await self._second_factor.sign_in(
+            user, user_agent=user_agent, client_ip=client_ip
+        )
+        if isinstance(session, SessionDTO):
+            # Not on a challenge: the failures are cleared by the second factor passing, or a
+            # password holder could reset the block between rounds of guessed codes (M4).
+            await self._throttle.clear_login_failures(email=parsed)
         await self._unit_of_work.commit()
         return session
 

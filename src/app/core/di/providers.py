@@ -21,6 +21,7 @@ from src.app.application.common.ports.advisory_lock import AdvisoryLock
 from src.app.application.common.ports.cache import Cache
 from src.app.application.common.ports.email_sender import EmailSender
 from src.app.application.common.ports.login_code import LoginCodes
+from src.app.application.common.ports.mfa_challenges import MfaChallenges
 from src.app.application.common.ports.one_time_token import OneTimeTokens
 from src.app.application.common.ports.password_hasher import PasswordHasher
 from src.app.application.common.ports.pull_allowance import PullAllowance
@@ -30,6 +31,7 @@ from src.app.application.common.ports.rate_limiter import RateLimiter
 from src.app.application.common.ports.script_checker import ScriptChecker
 from src.app.application.common.ports.script_explainer import ScriptExplainer
 from src.app.application.common.ports.script_signer import NoSigner, ScriptSigner
+from src.app.application.common.ports.secret_box import NoSecretBox, SecretBox
 from src.app.application.common.ports.step_generator import StepGenerator
 from src.app.application.common.ports.token_denylist import TokenDenylist
 from src.app.application.common.ports.token_service import TokenService
@@ -104,6 +106,7 @@ from src.app.application.users.services.access_revoker import AccessRevoker
 from src.app.application.users.services.account_mailer import AccountMailer
 from src.app.application.users.services.auth_throttle import AuthThrottle
 from src.app.application.users.services.login_code_mailer import LoginCodeMailer
+from src.app.application.users.services.second_factor import SecondFactor
 from src.app.application.users.services.session_issuer import SessionIssuer
 from src.app.application.users.services.username_policy import UsernamePolicy
 from src.app.application.users.use_cases.account_lifecycle import (
@@ -125,6 +128,7 @@ from src.app.application.users.use_cases.login_with_code import LoginWithCode, R
 from src.app.application.users.use_cases.logout import Logout
 from src.app.application.users.use_cases.logout_everywhere import LogoutEverywhere
 from src.app.application.users.use_cases.manage_sessions import ListSessions, RevokeSession
+from src.app.application.users.use_cases.mfa import ManageMfa, VerifyMfaSignIn
 from src.app.application.users.use_cases.refresh_session import RefreshSession
 from src.app.application.users.use_cases.register_user import RegisterUser
 from src.app.application.users.use_cases.reset_password import (
@@ -154,6 +158,7 @@ from src.app.domain.playbooks.repositories.tag_repository import TagRepository
 from src.app.domain.playbooks.repositories.version_policy_repository import VersionPolicyRepository
 from src.app.domain.playbooks.repositories.version_repository import VersionRepository
 from src.app.domain.steps.repositories.step_repository import StepRepository
+from src.app.domain.users.mfa.repository import MfaRepository
 from src.app.domain.users.repositories.api_token_repository import ApiTokenRepository
 from src.app.domain.users.repositories.refresh_token_repository import RefreshTokenRepository
 from src.app.domain.users.repositories.user_repository import UserRepository
@@ -163,6 +168,7 @@ from src.app.domain.workspaces.policy import WorkspacePolicyRepository
 from src.app.domain.workspaces.repositories import WorkspaceRepository
 from src.app.infrastructure.cache.redis_cache import RedisCache
 from src.app.infrastructure.cache.redis_login_codes import RedisLoginCodes
+from src.app.infrastructure.cache.redis_mfa_challenges import RedisMfaChallenges
 from src.app.infrastructure.cache.redis_one_time_token import RedisOneTimeTokens
 from src.app.infrastructure.cache.redis_rate_limiter import RedisRateLimiter
 from src.app.infrastructure.cache.redis_token_denylist import RedisTokenDenylist
@@ -200,6 +206,9 @@ from src.app.infrastructure.persistence.sqlalchemy.repositories.ip_rule_reposito
 from src.app.infrastructure.persistence.sqlalchemy.repositories.machine_activity_repository import (
     SqlAlchemyMachineActivityRepository,
     SqlAlchemyPullAudit,
+)
+from src.app.infrastructure.persistence.sqlalchemy.repositories.mfa_repository import (
+    SqlAlchemyMfaRepository,
 )
 from src.app.infrastructure.persistence.sqlalchemy.repositories.notification_repository import (
     SqlAlchemyNotificationRepository,
@@ -239,6 +248,7 @@ from src.app.infrastructure.persistence.sqlalchemy.repositories.version_reposito
     SqlAlchemyVersionRepository,
 )
 from src.app.infrastructure.persistence.sqlalchemy.unit_of_work import SqlAlchemyUnitOfWork
+from src.app.infrastructure.security.aes_secret_box import AesSecretBox
 from src.app.infrastructure.security.jwt_provider import JwtTokenService
 from src.app.infrastructure.security.minisign import MinisignSigner
 from src.app.infrastructure.security.password_hasher import BcryptPasswordHasher
@@ -360,6 +370,15 @@ class AppProvider(Provider):
     @provide
     def one_time_tokens(self, client: Redis) -> OneTimeTokens:
         return RedisOneTimeTokens(client)
+
+    @provide
+    def mfa_challenges(self, client: Redis) -> MfaChallenges:
+        return RedisMfaChallenges(client)
+
+    @provide
+    def secret_box(self, settings: Settings) -> SecretBox:
+        key = settings.mfa.key
+        return NoSecretBox() if key is None else AesSecretBox.from_hex(key.get_secret_value())
 
     @provide
     def login_codes(self, client: Redis, settings: Settings) -> LoginCodes:
@@ -866,12 +885,51 @@ class RequestProvider(Provider):
         self,
         users: UserRepository,
         hasher: PasswordHasher,
-        sessions: SessionIssuer,
+        second_factor: SecondFactor,
         throttle: AuthThrottle,
         mailer: AccountMailer,
         unit_of_work: UnitOfWork,
     ) -> AuthenticateUser:
-        return AuthenticateUser(users, hasher, sessions, throttle, mailer, unit_of_work)
+        return AuthenticateUser(users, hasher, second_factor, throttle, mailer, unit_of_work)
+
+    @provide
+    def mfa_repository(self, session: AsyncSession) -> MfaRepository:
+        return SqlAlchemyMfaRepository(session)
+
+    @provide
+    def second_factor(
+        self,
+        mfa: MfaRepository,
+        box: SecretBox,
+        challenges: MfaChallenges,
+        sessions: SessionIssuer,
+    ) -> SecondFactor:
+        return SecondFactor(mfa, box, challenges, sessions)
+
+    @provide
+    def manage_mfa(
+        self,
+        users: UserRepository,
+        mfa: MfaRepository,
+        second_factor: SecondFactor,
+        unit_of_work: UnitOfWork,
+    ) -> ManageMfa:
+        return ManageMfa(users, mfa, second_factor, unit_of_work)
+
+    @provide
+    def verify_mfa_sign_in(
+        self,
+        users: UserRepository,
+        mfa: MfaRepository,
+        challenges: MfaChallenges,
+        second_factor: SecondFactor,
+        sessions: SessionIssuer,
+        throttle: AuthThrottle,
+        unit_of_work: UnitOfWork,
+    ) -> VerifyMfaSignIn:
+        return VerifyMfaSignIn(
+            users, mfa, challenges, second_factor, sessions, throttle, unit_of_work
+        )
 
     @provide
     def request_login_code(
@@ -884,12 +942,14 @@ class RequestProvider(Provider):
         self,
         users: UserRepository,
         codes: LoginCodes,
-        sessions: SessionIssuer,
+        second_factor: SecondFactor,
         throttle: AuthThrottle,
         settings: Settings,
         unit_of_work: UnitOfWork,
     ) -> LoginWithCode:
-        return LoginWithCode(users, codes, sessions, throttle, settings.login_codes, unit_of_work)
+        return LoginWithCode(
+            users, codes, second_factor, throttle, settings.login_codes, unit_of_work
+        )
 
     @provide
     def refresh_session(

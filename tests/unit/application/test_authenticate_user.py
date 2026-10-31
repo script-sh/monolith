@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from src.app.application.users.dto.session_dto import SessionDTO
 from src.app.application.users.use_cases.authenticate_user import AuthenticateUser
 from src.app.domain.users.entities.user import User
 from src.app.domain.users.errors.user_errors import InvalidCredentialsError
@@ -14,7 +15,7 @@ from src.app.domain.users.value_objects.password import PasswordHash
 if TYPE_CHECKING:
     from src.app.application.users.services.account_mailer import AccountMailer
     from src.app.application.users.services.auth_throttle import AuthThrottle
-    from src.app.application.users.services.session_issuer import SessionIssuer
+    from src.app.application.users.services.second_factor import SecondFactor
     from tests.unit.application.fakes import (
         FakePasswordHasher,
         FakeRefreshTokenRepository,
@@ -31,12 +32,12 @@ REGISTERED_AT = datetime(2026, 7, 25, 12, 0, tzinfo=UTC)
 def login(
     users: FakeUserRepository,
     hasher: FakePasswordHasher,
-    sessions: SessionIssuer,
+    second_factor: SecondFactor,
     throttle: AuthThrottle,
     mailer: AccountMailer,
     unit_of_work: FakeUnitOfWork,
 ) -> AuthenticateUser:
-    return AuthenticateUser(users, hasher, sessions, throttle, mailer, unit_of_work)
+    return AuthenticateUser(users, hasher, second_factor, throttle, mailer, unit_of_work)
 
 
 async def store_user(
@@ -64,6 +65,7 @@ async def test_correct_credentials_return_a_session(
 
     session = await login.execute(EMAIL, PASSWORD)
 
+    assert isinstance(session, SessionDTO)
     assert session.access_token
     assert session.refresh_token
 
@@ -187,5 +189,7 @@ class TestSideEffects:
         first = await login.execute(EMAIL, PASSWORD)
         second = await login.execute(EMAIL, PASSWORD)
 
+        assert isinstance(first, SessionDTO)
+        assert isinstance(second, SessionDTO)
         assert first.refresh_token != second.refresh_token
         assert refresh_tokens.active_count(user.id) == 2

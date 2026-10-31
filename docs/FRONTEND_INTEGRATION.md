@@ -356,6 +356,27 @@ response, and **`pullable`** on every version object — false for a version min
 gate existed, which is how an owner learns it is not servable without waiting for somebody's
 `curl` to answer 409.
 
+### Two-factor sign-in `A`
+
+Specified in [`MFA_SPEC.md`](./MFA_SPEC.md).
+
+- **Signing in.** `POST /auth/login` and `POST /auth/otp/verify` answer **`202`
+  `{mfa_required: true, mfa_token, expires_in}`** for an account with two-factor sign-in, and set
+  no cookie. Ask for a code, then `POST /auth/mfa/verify {mfa_token, code}` → the usual session
+  (`200`, access token, refresh cookie). A recovery code goes in the same `code` field.
+  - `401 invalid_mfa_code`: wrong code; the token stays valid, let them try again.
+  - `401 mfa_challenge_expired`: five minutes passed or five wrong codes; back to the first step.
+  - `429` as for a login: wrong codes count against the account.
+  - `503 mfa_unavailable`: the server cannot check codes right now.
+- **Settings** (access token): `GET /auth/mfa` → `{enabled, enabled_at, recovery_codes_left}`.
+  `POST /auth/mfa/setup` → `{secret, otpauth_uri}`: render the URI as a QR code and show the
+  secret for manual entry (`409 mfa_enabled` if already on, `503 mfa_unavailable`).
+  `POST /auth/mfa/enable {code}` → `{recovery_codes: [10]}`, **shown once**; `422
+  invalid_mfa_code` on the field. `POST /auth/mfa/disable {code}` → `204`. `POST
+  /auth/mfa/recovery-codes {code}` → a new set; the old one stops working.
+- Say: a password reset does **not** turn it off, and without the app and the recovery codes there
+  is no way back into the account.
+
 ### Signed scripts
 
 Specified in [`SIGNED_SCRIPTS_SPEC.md`](./SIGNED_SCRIPTS_SPEC.md).

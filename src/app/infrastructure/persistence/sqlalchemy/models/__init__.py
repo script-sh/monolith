@@ -17,6 +17,10 @@ from src.app.infrastructure.persistence.sqlalchemy.models.machine_model import (
     MachineTokenPlaybookModel,
     PullEventModel,
 )
+from src.app.infrastructure.persistence.sqlalchemy.models.mfa_model import (
+    MfaRecoveryCodeModel,
+    UserMfaModel,
+)
 from src.app.infrastructure.persistence.sqlalchemy.models.notification_model import (
     NotificationChannelModel,
     NotificationDeliveryModel,
@@ -56,6 +60,7 @@ __all__ = [
     "IpRuleModel",
     "MachineTokenModel",
     "MachineTokenPlaybookModel",
+    "MfaRecoveryCodeModel",
     "ModuleModel",
     "NotificationChannelModel",
     "NotificationDeliveryModel",
@@ -68,6 +73,7 @@ __all__ = [
     "RefreshTokenModel",
     "RetiredUsernameModel",
     "StepModel",
+    "UserMfaModel",
     "UserModel",
     "VersionAnalysisModel",
     "VersionApprovalModel",
