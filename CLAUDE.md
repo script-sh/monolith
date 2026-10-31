@@ -123,7 +123,7 @@ AI analysis).
   which is what bounds guessing; verification is one atomic Redis script. Never reuse
   `OneTimeTokens` for one. See `docs/OTP_SPEC.md`.
 - **Auth:** every method (password/bcrypt, email OTP via Redis, OAuth
-  GitHub/Google **[fast-follow]**) ends by minting our own JWT access+refresh;
+  GitHub/Google) ends by minting our own JWT access+refresh;
   `password_hash`/`username` are nullable for OAuth/OTP-only accounts. OTP codes
   are HMAC'd, attempt-limited and rate-limited in Redis; email goes through the `EmailSender` port
   (Gmail SMTP stopgap → transactional provider for production).
@@ -309,5 +309,13 @@ ${source:Package}`, Alpine's `{origin}`), `+` sent as `%2B` or it arrives as a s
 `scan-packages` job (every 15 min) looks the triples up in OSV through the `VulnerabilityDatabase`
 port, never in the report request; a finding is fixable only with a fixed version for **that**
 ecosystem and package. `GET /playbooks/{id}/vulnerabilities`.
+
+OAuth (`docs/OAUTH_SPEC.md`): GitHub and Google, each on when its client id and secret are set. The
+provider redirects to the **frontend** (`{PUBLIC_BASE_URL}/oauth/{provider}`), which posts `{code,
+state}`; the state is single-use in Redis **and** must equal the HttpOnly `oauth_state` cookie set by
+`start`, which is what stops login CSRF. An identity is keyed on the provider's subject; it is
+auto-linked **only** to an account whose `email_verified_at` is set (`409 oauth_account_exists`
+otherwise), and a new account is verified, passwordless, with a generated handle it may claim once.
+Provider tokens are never stored.
 
 The MVP build-out follows `DESIGN.md` §5–§8.

@@ -119,9 +119,18 @@ class TestAuthenticatedAccess:
     async def test_the_profile_leaks_no_password_material(self, client: httpx.AsyncClient) -> None:
         created = await register(client)
 
-        body = (await client.get(ME, headers=bearer(created))).text
+        body = (await client.get(ME, headers=bearer(created))).json()
 
-        assert "password" not in body.lower()
+        assert set(body) == {
+            "id",
+            "email",
+            "username",
+            "email_verified_at",
+            "created_at",
+            "has_password",
+            "username_claimed",
+        }
+        assert body["has_password"] is True
 
     @pytest.mark.parametrize(
         "header",

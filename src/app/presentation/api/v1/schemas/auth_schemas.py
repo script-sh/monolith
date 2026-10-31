@@ -111,3 +111,18 @@ class RecoveryCodesResponse(BaseModel):
     """Shown once; only hashes are kept."""
 
     recovery_codes: list[str]
+
+
+class OAuthProvidersResponse(BaseModel):
+    providers: list[Literal["github", "google"]]
+
+
+class OAuthStartResponse(BaseModel):
+    authorize_url: str
+
+
+class OAuthFinishRequest(BaseModel):
+    """What the provider put in the query of the page it sent the browser back to."""
+
+    code: str = Field(min_length=1, max_length=512)
+    state: str = Field(min_length=1, max_length=128)

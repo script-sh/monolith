@@ -21,6 +21,7 @@ _REGISTER_IP: Final = "rl:register:ip:{}"
 _REFRESH_IP: Final = "rl:refresh:ip:{}"
 _EMAIL_IP: Final = "rl:email:ip:{}"
 _PROBE_IP: Final = "rl:probe:ip:{}"
+_OAUTH_IP: Final = "rl:oauth:ip:{}"
 _LOGIN_FAILURES: Final = "authn:login:fail:{}"
 _LOGIN_BLOCK: Final = "authn:login:block:{}"
 
@@ -74,6 +75,19 @@ class AuthThrottle:
                 _REGISTER_IP,
                 limit=self._settings.register_per_ip,
                 window_seconds=self._settings.register_window_seconds,
+            )
+        except _DEPENDENCY_OUTAGES as exc:
+            raise ServiceUnavailableError(_UNAVAILABLE_MESSAGE) from exc
+
+    async def check_oauth(self, *, client_ip: str | None) -> None:
+        """`OAUTH_SPEC.md` O12: a finish may create an account and calls a provider, so it is
+        budgeted like a registration and fails closed."""
+        try:
+            await self._enforce_ip_window(
+                client_ip,
+                _OAUTH_IP,
+                limit=self._settings.oauth_per_ip,
+                window_seconds=self._settings.oauth_window_seconds,
             )
         except _DEPENDENCY_OUTAGES as exc:
             raise ServiceUnavailableError(_UNAVAILABLE_MESSAGE) from exc

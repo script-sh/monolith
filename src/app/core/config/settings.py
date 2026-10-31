@@ -115,6 +115,8 @@ class ThrottleSettings(BaseSettings):
     refresh_window_seconds: int = Field(
         default=900, alias="REFRESH_RATE_LIMIT_WINDOW_SECONDS", gt=0
     )
+    oauth_per_ip: int = Field(default=20, alias="OAUTH_RATE_LIMIT_PER_IP", gt=0)
+    oauth_window_seconds: int = Field(default=900, alias="OAUTH_RATE_LIMIT_WINDOW_SECONDS", gt=0)
 
     @model_validator(mode="after")
     def _backoff_must_not_exceed_its_cap(self) -> Self:
@@ -439,6 +441,41 @@ class MfaSettings(BaseSettings):
         return _hex_key(value, "MFA_KEY", "a 32-byte AES-256 key")
 
 
+class OAuthSettings(BaseSettings):
+    """`OAUTH_SPEC.md` O1: a provider is on when both halves of its app are set. Half of one is
+    a startup failure, not a button that cannot work."""
+
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
+
+    github_client_id: str | None = Field(default=None, alias="GITHUB_CLIENT_ID")
+    github_client_secret: SecretStr | None = Field(default=None, alias="GITHUB_CLIENT_SECRET")
+    google_client_id: str | None = Field(default=None, alias="GOOGLE_CLIENT_ID")
+    google_client_secret: SecretStr | None = Field(default=None, alias="GOOGLE_CLIENT_SECRET")
+
+    @field_validator(
+        "github_client_id",
+        "github_client_secret",
+        "google_client_id",
+        "google_client_secret",
+        mode="before",
+    )
+    @classmethod
+    def _blank_means_unset(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @model_validator(mode="after")
+    def _both_halves(self) -> Self:
+        for name, client_id, secret in (
+            ("GITHUB", self.github_client_id, self.github_client_secret),
+            ("GOOGLE", self.google_client_id, self.google_client_secret),
+        ):
+            if (client_id is None) != (secret is None):
+                raise ValueError(f"{name}_CLIENT_ID and {name}_CLIENT_SECRET must be set together.")
+        return self
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
 
@@ -455,6 +492,7 @@ class Settings(BaseSettings):
     generation: GenerationSettings = Field(default_factory=GenerationSettings)
     signing: SigningSettings = Field(default_factory=SigningSettings)
     mfa: MfaSettings = Field(default_factory=MfaSettings)
+    oauth: OAuthSettings = Field(default_factory=OAuthSettings)
 
 
 @lru_cache(maxsize=1)

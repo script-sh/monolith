@@ -14,3 +14,5 @@ class UserDTO:
     username: str | None
     email_verified_at: datetime | None
     created_at: datetime
+    has_password: bool
+    username_claimed: bool

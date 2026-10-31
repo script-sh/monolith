@@ -33,3 +33,33 @@ def clear_refresh_cookie(response: Response, settings: CookieSettings) -> None:
         path=settings.path,
         domain=settings.domain,
     )
+
+
+OAUTH_STATE_COOKIE = "oauth_state"
+
+
+def set_oauth_state_cookie(
+    response: Response, settings: CookieSettings, state: str, max_age_seconds: int
+) -> None:
+    """`OAUTH_SPEC.md` O4: next to the refresh cookie, so only the auth routes ever see it."""
+    response.set_cookie(
+        key=OAUTH_STATE_COOKIE,
+        value=state,
+        max_age=max_age_seconds,
+        httponly=True,
+        secure=settings.secure,
+        samesite=settings.samesite,
+        path=settings.path,
+        domain=settings.domain,
+    )
+
+
+def clear_oauth_state_cookie(response: Response, settings: CookieSettings) -> None:
+    response.delete_cookie(
+        key=OAUTH_STATE_COOKIE,
+        httponly=True,
+        secure=settings.secure,
+        samesite=settings.samesite,
+        path=settings.path,
+        domain=settings.domain,
+    )

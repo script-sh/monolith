@@ -46,6 +46,21 @@ class User(Entity[UserId]):
             updated_at=now,
         )
 
+    @classmethod
+    def from_provider(
+        cls, *, email: Email, username: Username, verified_at: datetime | None = None
+    ) -> Self:
+        """`OAUTH_SPEC.md` O6, O9: the provider proved the address; there is no password, and the
+        handle was chosen by the system, so it stays claimable once."""
+        now = verified_at or datetime.now(UTC)
+        return cls(
+            email=email,
+            username=username,
+            email_verified_at=now,
+            created_at=now,
+            updated_at=now,
+        )
+
     @property
     def is_active(self) -> bool:
         return self.deleted_at is None

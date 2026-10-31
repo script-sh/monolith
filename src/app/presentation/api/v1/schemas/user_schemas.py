@@ -1,7 +1,11 @@
 from datetime import datetime
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, EmailStr, Field
 
+if TYPE_CHECKING:
+    from src.app.application.users.dto.user_dto import UserDTO
+    from src.app.domain.users.identities.identity import LinkedIdentity
 from src.app.domain.users.value_objects.email import MAX_EMAIL_LENGTH
 from src.app.domain.users.value_objects.password import MAX_PASSWORD_BYTES, MIN_PASSWORD_BYTES
 from src.app.domain.users.value_objects.username import (
@@ -39,6 +43,25 @@ class UserResponse(BaseModel):
     username: str | None
     email_verified_at: datetime | None
     created_at: datetime
+    # `OAUTH_SPEC.md` O9, O11: an account opened through a provider has neither yet.
+    has_password: bool
+    username_claimed: bool
+
+    @classmethod
+    def of(cls, user: UserDTO) -> UserResponse:
+        return cls(
+            id=user.id,
+            email=user.email,
+            username=user.username,
+            email_verified_at=user.email_verified_at,
+            created_at=user.created_at,
+            has_password=user.has_password,
+            username_claimed=user.username_claimed,
+        )
+
+
+class UsernameClaimRequest(BaseModel):
+    username: str = Field(max_length=100)
 
 
 class PublicProfileResponse(BaseModel):
@@ -52,3 +75,21 @@ class DeactivateRequest(BaseModel):
     """The password is re-checked, so losing an account needs more than a stolen token."""
 
     password: str = Field(max_length=1024)
+
+
+class IdentityResponse(BaseModel):
+    provider: Literal["github", "google"]
+    login: str | None
+    created_at: datetime
+
+    @classmethod
+    def of(cls, identity: LinkedIdentity) -> IdentityResponse:
+        return cls(
+            provider=identity.provider.value,
+            login=identity.login,
+            created_at=identity.created_at,
+        )
+
+
+class IdentityListResponse(BaseModel):
+    items: list[IdentityResponse]

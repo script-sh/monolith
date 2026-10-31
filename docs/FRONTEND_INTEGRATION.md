@@ -394,6 +394,38 @@ Specified in [`MFA_SPEC.md`](./MFA_SPEC.md).
 - Say: a password reset does **not** turn it off, and without the app and the recovery codes there
   is no way back into the account.
 
+### Signing in with GitHub or Google
+
+Specified in [`OAUTH_SPEC.md`](./OAUTH_SPEC.md).
+
+- `GET /auth/oauth/providers` → `{providers: ["github", "google"]}`: only these get a button. An
+  empty list means none is set up here.
+- **Signing in.** `POST /auth/oauth/{provider}/start` (`credentials: 'include'`) → `{authorize_url}`
+  and an HttpOnly `oauth_state` cookie; set `window.location` to the URL. The provider sends the
+  browser back to **`/oauth/{provider}?code=…&state=…`** on the frontend; that page posts
+  `POST /auth/oauth/{provider}/callback {code, state}` (with credentials, so the cookie goes) and
+  gets what every sign-in gets: `200` with a session, or `202 {mfa_token}` for the code step. A
+  `?error=access_denied` in that query means the person cancelled at the provider.
+  - `401 oauth_state_invalid`: expired (ten minutes), already used, or started in another
+    browser; start again. `401 oauth_code_invalid`: the provider refused the code.
+  - `409 oauth_account_exists`: an account has this address but never verified it. Say: sign in
+    to it (the emailed code verifies the address), then connect the provider in settings.
+  - `422 oauth_email_unverified`: the provider has no verified address for them.
+  - `403 oauth_account_deactivated`: a reactivation link went to the address.
+  - `503 oauth_unavailable`, `429` as for a login.
+- **A new account** has a verified address, **no password** (`has_password: false` on
+  `UserResponse`) and a generated handle (`username_claimed: false`).
+  `POST /users/me/username {username}` replaces the handle **once** (`409 username_already_claimed`
+  afterwards; the usual `username_*` conflicts). "Forgot password" now mails such an account too:
+  it is how one sets a password, which deactivating asks for.
+- **Settings.** `GET /users/me/identities` → `{items: [{provider, login, created_at}]}`.
+  Connecting: `POST /auth/oauth/{provider}/link/start` with the access token, the same redirect,
+  and the page posts `POST /auth/oauth/{provider}/link {code, state}` with the access token →
+  `201 {provider, login, created_at}`. The page tells the two apart by what it stored before
+  leaving. `409 oauth_identity_taken` (another account has it), `409 oauth_provider_linked` (this
+  account already has one there). `DELETE /users/me/identities/{provider}` → `204`; allowed for
+  the last one, an emailed code still signs in.
+
 ### Signed scripts
 
 Specified in [`SIGNED_SCRIPTS_SPEC.md`](./SIGNED_SCRIPTS_SPEC.md).
@@ -979,9 +1011,7 @@ answers as though there were no session.
 
 No endpoint exists for any of this; do not build UI against it:
 
-- **Claiming a generated handle** — `POST /users/me/username`. Specified, but no creation
-  path produces a generated handle yet, so it would be dead code until OAuth lands.
-- **OAuth** (GitHub, Google), **MFA/TOTP**, breach-password warnings.
+- Breach-password warnings.
 - **Account edits** — `PATCH /users/me` will not be built. A handle is frozen once
   claimed ([`AUTH_HARDENING.md`](./AUTH_HARDENING.md) D12), and email, id and the
   timestamps are not user-writable either, so the request body would be empty. Changing
