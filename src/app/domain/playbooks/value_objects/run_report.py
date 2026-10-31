@@ -13,6 +13,7 @@ from src.app.domain.playbooks.entities.playbook_version import MAX_STEPS_PER_VER
 if TYPE_CHECKING:
     from datetime import datetime
 
+    from src.app.domain.packages.advisories import InstalledPackage
     from src.app.domain.playbooks.value_objects.identifiers import VersionId
 
 MAX_RUN_SECONDS: Final = 7 * 86_400
@@ -58,6 +59,8 @@ class RunReport:
     client_ip: str | None
     drifted: tuple[int, ...] = ()
     unchecked: tuple[int, ...] = ()
+    # VULNERABILITIES_SPEC V1, V2: parsed and bounded by `parse_packages`.
+    packages: tuple[InstalledPackage, ...] = ()
 
     def __post_init__(self) -> None:
         if not 0 <= self.total <= MAX_STEPS_PER_VERSION:

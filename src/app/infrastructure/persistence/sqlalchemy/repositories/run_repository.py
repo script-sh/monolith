@@ -40,6 +40,7 @@ class SqlAlchemyRunRepository(RunRepository):
                 client_ip=origin.address,
                 drifted=list(report.drifted),
                 unchecked=list(report.unchecked),
+                packages=[[package.name, package.version] for package in report.packages],
                 identity_kind=origin.kind.value,
                 identity_key=origin.key,
                 user_id=None if origin.user_id is None else origin.user_id.value,

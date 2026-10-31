@@ -42,6 +42,8 @@ from src.app.application.playbooks.use_cases.sign_script import SigningDisabledE
 from src.app.core.config.settings import Settings
 from src.app.core.errors.base import NotFoundError, TooManyRequestsError
 from src.app.core.logging.logger import get_logger
+from src.app.domain.packages.advisories import parse_packages
+from src.app.domain.playbooks.entities.playbook_version import MAX_STEPS_PER_VERSION
 from src.app.domain.playbooks.errors.playbook_errors import VersionNotFoundError
 from src.app.domain.playbooks.value_objects.identifiers import VersionId
 from src.app.domain.playbooks.value_objects.run_report import (
@@ -237,6 +239,7 @@ def _report_from(raw_id: str, request: Request, client_ip: str | None) -> RunRep
             client_ip=client_ip,
             drifted=parse_steps(query.get("drifted", "")),
             unchecked=parse_steps(query.get("unchecked", "")),
+            packages=parse_packages(query.get("packages", ""), MAX_STEPS_PER_VERSION),
         )
     except ValueError, InvalidRunReportError:
         return None

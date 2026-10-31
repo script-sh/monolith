@@ -303,4 +303,11 @@ nothing. Every branch that mutates starts with `DRIFT` (`exit 3` in a check); `r
 `set +e` around it and **never through `||`**, which would switch errexit off inside the step. A
 new module must guard each of its mutations the same way.
 
+Vulnerabilities (`docs/VULNERABILITIES_SPEC.md`, compiler v7): a report carries `packages=` - the
+**source** package and version of each package the playbook installs (`dpkg-query
+${source:Package}`, Alpine's `{origin}`), `+` sent as `%2B` or it arrives as a space. The
+`scan-packages` job (every 15 min) looks the triples up in OSV through the `VulnerabilityDatabase`
+port, never in the report request; a finding is fixable only with a fixed version for **that**
+ecosystem and package. `GET /playbooks/{id}/vulnerabilities`.
+
 The MVP build-out follows `DESIGN.md` §5–§8.

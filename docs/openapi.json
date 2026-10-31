@@ -1368,6 +1368,41 @@
         "title": "FindingResponse",
         "type": "object"
       },
+      "FixResponse": {
+        "properties": {
+          "advisory": {
+            "title": "Advisory",
+            "type": "string"
+          },
+          "cve": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cve"
+          },
+          "fixed": {
+            "title": "Fixed",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "advisory",
+          "cve",
+          "summary",
+          "fixed"
+        ],
+        "title": "FixResponse",
+        "type": "object"
+      },
       "ForkPlaybookRequest": {
         "properties": {
           "title": {
@@ -1931,6 +1966,14 @@
             "title": "At",
             "type": "string"
           },
+          "drifted": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "title": "Drifted",
+            "type": "array"
+          },
           "exit_code": {
             "title": "Exit Code",
             "type": "integer"
@@ -2376,6 +2419,63 @@
         "title": "MachineTokenResponse",
         "type": "object"
       },
+      "MachineVulnerabilitiesResponse": {
+        "description": "`ecosystem` null: a distribution OSV does not cover, so nothing is looked up.",
+        "properties": {
+          "ecosystem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ecosystem"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "os": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Os"
+          },
+          "packages": {
+            "items": {
+              "$ref": "#/components/schemas/PackageVulnerabilitiesResponse"
+            },
+            "title": "Packages",
+            "type": "array"
+          },
+          "reported_at": {
+            "format": "date-time",
+            "title": "Reported At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "kind",
+          "reported_at",
+          "os",
+          "ecosystem",
+          "packages"
+        ],
+        "title": "MachineVulnerabilitiesResponse",
+        "type": "object"
+      },
       "MemberListResponse": {
         "properties": {
           "items": {
@@ -2778,6 +2878,51 @@
           "name"
         ],
         "title": "PackagePayload",
+        "type": "object"
+      },
+      "PackageVulnerabilitiesResponse": {
+        "description": "`checked_at` null: not looked up yet, which is not the same as clean.",
+        "properties": {
+          "checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "fixable": {
+            "items": {
+              "$ref": "#/components/schemas/FixResponse"
+            },
+            "title": "Fixable",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "unfixed": {
+            "title": "Unfixed",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "version",
+          "checked_at",
+          "fixable",
+          "unfixed"
+        ],
+        "title": "PackageVulnerabilitiesResponse",
         "type": "object"
       },
       "PasswordChangeRequest": {
@@ -4097,6 +4242,14 @@
             ],
             "title": "Cached"
           },
+          "drifted": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "title": "Drifted",
+            "type": "array"
+          },
           "exit_code": {
             "anyOf": [
               {
@@ -4602,6 +4755,22 @@
           "pulls"
         ],
         "title": "VersionSummaryResponse",
+        "type": "object"
+      },
+      "VulnerabilitiesResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MachineVulnerabilitiesResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "VulnerabilitiesResponse",
         "type": "object"
       },
       "WorkspaceIpRuleListResponse": {
@@ -8580,6 +8749,95 @@
         "summary": "Mint a new version",
         "tags": [
           "playbooks"
+        ]
+      }
+    },
+    "/api/v1/playbooks/{playbook_id}/vulnerabilities": {
+      "get": {
+        "description": "`VULNERABILITIES_SPEC.md` V6. Per machine, its latest report with packages in the last 30\ndays; per package, the advisories with a fixed version and the count without one.",
+        "operationId": "list_vulnerabilities_api_v1_playbooks__playbook_id__vulnerabilities_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "playbook_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Playbook Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VulnerabilitiesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired access token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such resource."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Known vulnerabilities in the packages its machines reported",
+        "tags": [
+          "machines"
         ]
       }
     },

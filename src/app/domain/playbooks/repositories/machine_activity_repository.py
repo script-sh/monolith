@@ -45,6 +45,7 @@ class LastRun:
     total: int
     exit_code: int
     os: str | None
+    drifted: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,6 +83,7 @@ class TimelineEntry:
     exit_code: int | None = None
     seconds: int | None = None
     os: str | None = None
+    drifted: tuple[int, ...] = ()
 
 
 class MachineActivityRepository(ABC):

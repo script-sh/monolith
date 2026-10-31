@@ -8,7 +8,11 @@ from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, Query, status
 from pydantic import BaseModel, Field
 
-from src.app.application.playbooks.use_cases.machines import ListMachines, MachineTimeline
+from src.app.application.playbooks.use_cases.machines import (
+    ListMachines,
+    ListVulnerabilities,
+    MachineTimeline,
+)
 from src.app.application.workspaces.machine_tokens import (
     CreateMachineToken,
     ListMachineTokens,
@@ -86,6 +90,8 @@ class LastRunResponse(BaseModel):
     total: int
     exit_code: int
     os: str | None
+    # DRIFT_SPEC D5: the steps a check found would change; empty otherwise.
+    drifted: list[int] = []
 
 
 class MachineResponse(BaseModel):
@@ -120,6 +126,8 @@ class TimelineEntryResponse(BaseModel):
     exit_code: int | None
     seconds: int | None
     os: str | None
+    # DRIFT_SPEC D5: the steps a check found would change; empty otherwise.
+    drifted: list[int] = []
 
 
 class TimelineResponse(BaseModel):
@@ -163,6 +171,7 @@ def _last_run(found: LastRun | None) -> LastRunResponse | None:
         total=found.total,
         exit_code=found.exit_code,
         os=found.os,
+        drifted=list(found.drifted),
     )
 
 
@@ -195,6 +204,7 @@ def _entry(found: TimelineEntry) -> TimelineEntryResponse:
         exit_code=found.exit_code,
         seconds=found.seconds,
         os=found.os,
+        drifted=list(found.drifted),
     )
 
 
@@ -288,5 +298,82 @@ async def machine_timeline(
         items=[
             _entry(found)
             for found in await timeline.execute(actor, PlaybookId(playbook_id), identity)
+        ]
+    )
+
+
+class FixResponse(BaseModel):
+    advisory: str
+    cve: str | None
+    summary: str
+    fixed: str
+
+
+class PackageVulnerabilitiesResponse(BaseModel):
+    """`checked_at` null: not looked up yet, which is not the same as clean."""
+
+    name: str
+    version: str
+    checked_at: datetime | None
+    fixable: list[FixResponse]
+    unfixed: int
+
+
+class MachineVulnerabilitiesResponse(BaseModel):
+    """`ecosystem` null: a distribution OSV does not cover, so nothing is looked up."""
+
+    key: str
+    kind: str
+    reported_at: datetime
+    os: str | None
+    ecosystem: str | None
+    packages: list[PackageVulnerabilitiesResponse]
+
+
+class VulnerabilitiesResponse(BaseModel):
+    items: list[MachineVulnerabilitiesResponse]
+
+
+@router.get(
+    "/playbooks/{playbook_id}/vulnerabilities",
+    responses=SCOPED,
+    summary="Known vulnerabilities in the packages its machines reported",
+)
+async def list_vulnerabilities(
+    playbook_id: UUID, actor: CurrentPrincipal, vulnerabilities: FromDishka[ListVulnerabilities]
+) -> VulnerabilitiesResponse:
+    """`VULNERABILITIES_SPEC.md` V6. Per machine, its latest report with packages in the last 30
+    days; per package, the advisories with a fixed version and the count without one."""
+    found = await vulnerabilities.execute(actor, PlaybookId(playbook_id))
+    return VulnerabilitiesResponse(
+        items=[
+            MachineVulnerabilitiesResponse(
+                key=machine.reported.key,
+                kind=machine.reported.kind,
+                reported_at=machine.reported.reported_at,
+                os=machine.reported.os,
+                ecosystem=machine.reported.ecosystem,
+                packages=[
+                    PackageVulnerabilitiesResponse(
+                        name=package.name,
+                        version=package.version,
+                        checked_at=None if scan is None else scan.scanned_at,
+                        fixable=[]
+                        if scan is None
+                        else [
+                            FixResponse(
+                                advisory=fix.advisory,
+                                cve=fix.cve,
+                                summary=fix.summary,
+                                fixed=fix.fixed,
+                            )
+                            for fix in scan.assessment.fixable
+                        ],
+                        unfixed=0 if scan is None else scan.assessment.unfixed,
+                    )
+                    for package, scan in machine.scans
+                ],
+            )
+            for machine in found
         ]
     )

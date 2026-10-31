@@ -306,10 +306,12 @@ Larger investments; several gate on tenancy.
   until the one-backend contract is proven._
   _**Bash, Dockerfile, cloud-init** (`COMPILE_TARGETS_SPEC.md`) **and Ansible**
   (`ANSIBLE_TARGET_SPEC.md`) are built, all from the same checked fragments._
-- 🔮 💡 **SBOM + CVE scanning** — from `package` steps you know exactly what a
+- ✔ **SBOM + CVE scanning** — from `package` steps you know exactly what a
   playbook installs; cross-reference OSV / a vuln DB and flag known-vulnerable
   packages. Sibling of the advisory validator / AI-antivirus.
   _Depends on: package module, advisory validator._
+  _**Done** (`VULNERABILITIES_SPEC.md`): machines report the source package and version they
+  installed, `scan-packages` looks them up in OSV, the Machines tab shows fixable advisories._
 - 🔮 **Multi-tenancy (orgs/teams)** — shared-schema + `tenant_id`; backfill
   personal tenants; CAS stays global. _Depends on: the single-authz-policy seam._
   _**Done** (`WORKSPACES_SPEC.md`): `workspace_id` on playbooks, four fixed roles, email

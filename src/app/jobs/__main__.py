@@ -9,6 +9,7 @@ entrypoint a systemd timer, a compose profile or a Kubernetes CronJob invokes.
     python -m src.app.jobs prune-pulls
     python -m src.app.jobs prune-activity
     python -m src.app.jobs deliver-notifications
+    python -m src.app.jobs scan-packages
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from src.app.application.jobs.prune_activity import PruneActivity
 from src.app.application.jobs.prune_pulls import PrunePullEvents
 from src.app.application.jobs.prune_tokens import PruneRefreshTokens
 from src.app.application.jobs.purge_accounts import PurgeAccounts
+from src.app.application.jobs.scan_packages import ScanPackages
 from src.app.application.playbooks.use_cases.analyze_version import AnalyzePending
 from src.app.core.config.settings import get_settings
 from src.app.core.di.container import make_container
@@ -38,6 +40,7 @@ ANALYZE: Final = "analyze-pending"
 PRUNE_PULLS: Final = "prune-pulls"
 PRUNE_ACTIVITY: Final = "prune-activity"
 DELIVER: Final = "deliver-notifications"
+SCAN: Final = "scan-packages"
 
 
 async def _run(command: str) -> int:
@@ -56,6 +59,9 @@ async def _run(command: str) -> int:
             elif command == DELIVER:
                 delivered = await (await scope.get(DeliverNotifications)).execute()
                 logger.info("delivery finished: %s", delivered)
+            elif command == SCAN:
+                scanned = await (await scope.get(ScanPackages)).execute()
+                logger.info("package scan finished: %s", scanned)
             elif command == PRUNE_ACTIVITY:
                 report_activity = await (await scope.get(PruneActivity)).execute()
                 logger.info("activity prune finished: %s", report_activity)
@@ -70,7 +76,7 @@ async def _run(command: str) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m src.app.jobs")
     parser.add_argument(
-        "command", choices=[PURGE, PRUNE, ANALYZE, PRUNE_PULLS, PRUNE_ACTIVITY, DELIVER]
+        "command", choices=[PURGE, PRUNE, ANALYZE, PRUNE_PULLS, PRUNE_ACTIVITY, DELIVER, SCAN]
     )
     arguments = parser.parse_args(argv)
 
