@@ -563,11 +563,11 @@ body → `200 {summary, steps: [{index, text}], cautions: [string], cached, rema
   `generation_unavailable`; `422 explanation_refused`. Offer it only when `GET /generation` says
   `available`.
 
-### One version, three targets `A`
+### One version, four targets `A`
 
 Specified in [`COMPILE_TARGETS_SPEC.md`](./COMPILE_TARGETS_SPEC.md).
 **`GET /api/v1/versions/{id}/targets/{target}`**, `target` one of `bash`, `dockerfile`,
-`cloud-init` (anything else is 422) → `{target, ok, content, filename, media_type, findings}`.
+`cloud-init`, `ansible` (anything else is 422) → `{target, ok, content, filename, media_type, findings}`.
 
 - `bash` is the stored script, the same bytes `/pull` serves and the Script tab shows.
 - `dockerfile` is one `RUN` per step built from the same fragments, re-checked by the whole gate —
@@ -576,6 +576,10 @@ Specified in [`COMPILE_TARGETS_SPEC.md`](./COMPILE_TARGETS_SPEC.md).
   finding per step (`steps.N`, `not_in_an_image`). Required variables become `ARG` lines.
 - `cloud-init` embeds the stored script byte for byte and runs it at first boot; the header carries
   its sha256. A version with required variables is `ok: false` (`needs_variables`, field `steps`).
+- `ansible` ([`ANSIBLE_TARGET_SPEC.md`](./ANSIBLE_TARGET_SPEC.md)) is one play, `hosts: all`, one
+  task per step running the same fragment, re-checked and throttled like the Dockerfile. Required
+  variables are mandatory play variables (`-e NAME=…` or a vault). Never refused. Say that every step
+  reports *changed* and that check mode skips them.
 - Offer `content` for copy and download under `filename`. No partial document is ever returned.
 - 403/404 as for the version; `409 version_not_compiled` for a version minted before the gate.
 

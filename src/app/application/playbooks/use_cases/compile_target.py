@@ -13,6 +13,7 @@ from pydantic import TypeAdapter
 
 from src.app.application.playbooks.dto.commands import NewStepCommand
 from src.app.core.errors.base import FieldError
+from src.app.domain.compiler.ansible import compile_ansible
 from src.app.domain.compiler.targets import (
     Target,
     TargetFinding,
@@ -41,6 +42,7 @@ _MEDIA_TYPES: Final[dict[Target, str]] = {
     Target.BASH: "text/x-shellscript",
     Target.DOCKERFILE: "text/plain",
     Target.CLOUD_INIT: "text/cloud-config",
+    Target.ANSIBLE: "application/yaml",
 }
 
 
@@ -62,6 +64,8 @@ def _filename(target: Target, version_number: int) -> str:
             return "Dockerfile"
         case Target.CLOUD_INIT:
             return f"cloud-init-v{version_number}.yaml"
+        case Target.ANSIBLE:
+            return f"playbook-v{version_number}.yml"
 
 
 def _field(finding: TargetFinding) -> FieldError:
@@ -102,11 +106,12 @@ class CompileTarget:
                 return _answer(
                     target, version, result.content, tuple(_field(f) for f in result.findings)
                 )
-            case Target.DOCKERFILE:
+            case Target.DOCKERFILE | Target.ANSIBLE:
                 await self._throttle.check(actor.user_id)
-                return await self._dockerfile(version)
+                return await self._from_fragments(target, version)
 
-    async def _dockerfile(self, version: VersionDTO) -> TargetDTO:
+    async def _from_fragments(self, target: Target, version: VersionDTO) -> TargetDTO:
+        """T2, A2: built from the step fragments and checked again by the whole gate."""
         context = StepContext.model_validate(dict(version.context))
         steps = [
             (
@@ -124,8 +129,9 @@ class CompileTarget:
             ],
         )
         if not checked.ok:
-            return _answer(Target.DOCKERFILE, version, None, checked.findings)
-        result = compile_dockerfile(
+            return _answer(target, version, None, checked.findings)
+        compile_to = compile_ansible if target is Target.ANSIBLE else compile_dockerfile
+        result = compile_to(
             version_id=VersionId(version.id),
             version_number=version.version_number,
             os_target=OsTarget(version.os_target),
@@ -133,9 +139,7 @@ class CompileTarget:
             steps=steps,
             required_variables=version.required_variables,
         )
-        return _answer(
-            Target.DOCKERFILE, version, result.content, tuple(_field(f) for f in result.findings)
-        )
+        return _answer(target, version, result.content, tuple(_field(f) for f in result.findings))
 
 
 def _answer(

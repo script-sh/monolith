@@ -3951,7 +3951,8 @@
         "enum": [
           "bash",
           "dockerfile",
-          "cloud-init"
+          "cloud-init",
+          "ansible"
         ],
         "title": "Target",
         "type": "string"

@@ -304,6 +304,8 @@ Larger investments; several gate on tenancy.
   gate, and stay pinnable/auditable. The AI becomes one replaceable way to author
   IR. _Depends on: a rock-solid single (Bash) backend + validation. Don't start
   until the one-backend contract is proven._
+  _**Bash, Dockerfile, cloud-init** (`COMPILE_TARGETS_SPEC.md`) **and Ansible**
+  (`ANSIBLE_TARGET_SPEC.md`) are built, all from the same checked fragments._
 - 🔮 💡 **SBOM + CVE scanning** — from `package` steps you know exactly what a
   playbook installs; cross-reference OSV / a vuln DB and flag known-vulnerable
   packages. Sibling of the advisory validator / AI-antivirus.

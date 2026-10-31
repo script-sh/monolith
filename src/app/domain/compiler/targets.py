@@ -41,6 +41,7 @@ class Target(StrEnum):
     BASH = "bash"
     DOCKERFILE = "dockerfile"
     CLOUD_INIT = "cloud-init"
+    ANSIBLE = "ansible"
 
 
 @dataclass(frozen=True, slots=True)
