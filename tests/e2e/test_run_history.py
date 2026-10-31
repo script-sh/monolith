@@ -70,6 +70,12 @@ async def test_a_private_playbook_takes_reports_only_with_its_owners_token(
         "status=ok&step=1&total=1&exit=0&seconds=1&os=Ubuntu%2024",
         "status=ok&step=1&total=1&exit=0",
         "status=ok&step=x&total=1&exit=0&seconds=1",
+        "status=drift&step=3&total=3&exit=0&seconds=1&drifted=2",
+        "status=clean&step=3&total=3&exit=3&seconds=1",
+        "status=drift&step=3&total=3&exit=3&seconds=1&drifted=",
+        "status=ok&step=1&total=1&exit=0&seconds=1&drifted=1",
+        "status=drift&step=3&total=3&exit=3&seconds=1&drifted=4",
+        "status=drift&step=3&total=3&exit=3&seconds=1&drifted=3,1",
     ],
 )
 async def test_a_malformed_report_is_a_commented_400_and_stores_nothing(
@@ -83,6 +89,24 @@ async def test_a_malformed_report_is_a_commented_400_and_stores_nothing(
     assert answered.status_code == 400
     assert answered.text.startswith("# script.sh:")
     assert await sql(migrated_url, "SELECT count(*) FROM version_runs") == [(0,)]
+
+
+async def test_a_check_lands_with_the_steps_it_found(client: httpx.AsyncClient) -> None:
+    """DRIFT_SPEC D5."""
+    headers = await sign_in(client)
+    playbook_id, version_id = await publish(client, headers)
+
+    landed = await client.post(
+        report(
+            version_id,
+            "status=drift&step=3&total=3&exit=3&seconds=2&os=debian-12&drifted=2,3&unchecked=1",
+        )
+    )
+    listed = await client.get(f"{PLAYBOOKS}/{playbook_id}/runs", headers=headers)
+
+    assert landed.status_code == 204, landed.text
+    (run,) = listed.json()["items"]
+    assert (run["status"], run["drifted"], run["unchecked"]) == ("drift", [2, 3], [1])
 
 
 async def test_reports_are_bounded_per_address(client: httpx.AsyncClient) -> None:

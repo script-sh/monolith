@@ -331,8 +331,10 @@ Larger investments; several gate on tenancy.
   written once. What remains for later is the **history** — keeping the output of an older
   compiler beside a newer one. A pinned URL deliberately keeps serving the row it was published
   with, so this buys an audit trail rather than a behaviour change._
-- 🔮 💡 **Scheduled pulls / drift detection** — re-run to keep target in desired
+- ✔ **Scheduled pulls / drift detection** — re-run to keep target in desired
   state. _Depends on: pull endpoint, run beacon._
+  _**Check built** (`DRIFT_SPEC.md`): `SCRIPTSH_CHECK=1` makes the served script report what would
+  change without changing it; scheduling stays the user's cron._
 
 ## Phase 7 — Data engineering & advanced AI 🔮 (diploma capstone)
 

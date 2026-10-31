@@ -297,4 +297,10 @@ playbook is tagged **`!unsafe`** - without it Ansible evaluates `{{ }}` in autho
 controller (the shell layer proves it). Required variables are `{{ NAME | mandatory }}` in the
 play's `environment`.
 
+Drift check (`docs/DRIFT_SPEC.md`, compiler v6): the served script run with `SCRIPTSH_CHECK=1` changes
+nothing. Every branch that mutates starts with `DRIFT` (`exit 3` in a check); `raw_shell` and
+`command` start with `UNCHECKED` (`exit 4`, never run); the runner reads each step's status with
+`set +e` around it and **never through `||`**, which would switch errexit off inside the step. A
+new module must guard each of its mutations the same way.
+
 The MVP build-out follows `DESIGN.md` §5–§8.

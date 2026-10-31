@@ -3392,6 +3392,14 @@
             ],
             "title": "Client Ip"
           },
+          "drifted": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "title": "Drifted",
+            "type": "array"
+          },
           "exit_code": {
             "title": "Exit Code",
             "type": "integer"
@@ -3431,6 +3439,14 @@
           "total": {
             "title": "Total",
             "type": "integer"
+          },
+          "unchecked": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "title": "Unchecked",
+            "type": "array"
           },
           "version_id": {
             "format": "uuid",

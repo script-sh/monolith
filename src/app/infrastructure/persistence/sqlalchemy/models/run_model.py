@@ -11,8 +11,9 @@ from sqlalchemy import (
     String,
     Uuid,
     func,
+    text,
 )
-from sqlalchemy.dialects.postgresql import INET
+from sqlalchemy.dialects.postgresql import ARRAY, INET
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.app.infrastructure.persistence.sqlalchemy.database import Base
@@ -24,7 +25,7 @@ class VersionRunModel(Base):
 
     __tablename__ = "version_runs"
     __table_args__ = (
-        CheckConstraint("status IN ('ok', 'failed')", name="status_known"),
+        CheckConstraint("status IN ('ok', 'failed', 'clean', 'drift')", name="status_known"),
         CheckConstraint("step >= 0 AND step <= total", name="step_within_total"),
         CheckConstraint(
             "identity_kind IN ('member', 'machine', 'anonymous')", name="identity_kind_known"
@@ -46,6 +47,13 @@ class VersionRunModel(Base):
     seconds: Mapped[int] = mapped_column(BigInteger, nullable=False)
     os: Mapped[str | None] = mapped_column(String(64), nullable=True)
     client_ip: Mapped[str | None] = mapped_column(INET, nullable=True)
+    # DRIFT_SPEC D5: the steps a check found would change, and the ones it could not check.
+    drifted: Mapped[list[int]] = mapped_column(
+        ARRAY(SmallInteger), nullable=False, server_default=text("'{}'")
+    )
+    unchecked: Mapped[list[int]] = mapped_column(
+        ARRAY(SmallInteger), nullable=False, server_default=text("'{}'")
+    )
     reported_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

@@ -118,7 +118,7 @@ async def test_events_fan_out_to_the_channels_that_asked_for_them(
         team,
         kind="webhook",
         target="https://hooks.example.com/in",
-        events=["run.failed"],
+        events=["run.failed", "run.drift"],
     )
     await channel(
         client, owner, team, kind="email", target="owner@example.com", events=["member.joined"]
@@ -127,11 +127,19 @@ async def test_events_fan_out_to_the_channels_that_asked_for_them(
 
     await client.post(f"/pull/{version_id}/runs?{OK}")
     await client.post(f"/pull/{version_id}/runs?{FAILED}")
+    await client.post(f"/pull/{version_id}/runs?status=clean&step=1&total=1&exit=0&seconds=1")
+    await client.post(
+        f"/pull/{version_id}/runs?status=drift&step=1&total=1&exit=3&seconds=1&drifted=1"
+    )
     await invite_and_accept(
         client, mailbox, team, owner, member, email="member@example.com", role="viewer"
     )
 
-    assert await queued(migrated_url) == [("run.failed", "webhook"), ("member.joined", "email")]
+    assert await queued(migrated_url) == [
+        ("run.failed", "webhook"),
+        ("run.drift", "webhook"),
+        ("member.joined", "email"),
+    ]
 
 
 async def test_a_refused_change_queues_nothing(
