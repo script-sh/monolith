@@ -32,7 +32,6 @@ class SqlAlchemyCompiledScriptRepository(CompiledScriptRepository):
         self._session.add(
             CompiledScriptModel(
                 version_id=compiled.version_id.value,
-                script=compiled.script,
                 byte_size=compiled.byte_size,
                 content_hash=compiled.content_hash,
                 compiler_version=compiled.compiler_version,
@@ -49,27 +48,16 @@ class SqlAlchemyCompiledScriptRepository(CompiledScriptRepository):
         row = (
             await self._session.execute(
                 select(CompiledScriptModel, BlobModel.data)
-                .outerjoin(BlobModel, BlobModel.hash == CompiledScriptModel.content_hash)
+                .join(BlobModel, BlobModel.hash == CompiledScriptModel.content_hash)
                 .where(CompiledScriptModel.version_id == version_id.value)
             )
         ).first()
         if row is None:
             return None
         model, data = row
-        script = (
-            data.decode()
-            if data is not None
-            else await self._session.scalar(
-                select(CompiledScriptModel.script).where(
-                    CompiledScriptModel.version_id == version_id.value
-                )
-            )
-        )
-        if script is None:
-            return None
         return CompiledScript(
             version_id=VersionId(model.version_id),
-            script=script,
+            script=data.decode(),
             byte_size=model.byte_size,
             content_hash=model.content_hash,
             compiler_version=model.compiler_version,

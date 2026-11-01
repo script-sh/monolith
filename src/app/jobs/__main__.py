@@ -11,6 +11,7 @@ entrypoint a systemd timer, a compose profile or a Kubernetes CronJob invokes.
     python -m src.app.jobs deliver-notifications
     python -m src.app.jobs scan-packages
     python -m src.app.jobs prune-tasks
+    python -m src.app.jobs prune-blobs
     python -m src.app.jobs tasks-dead
     python -m src.app.jobs tasks-retry <id>
 """
@@ -26,6 +27,7 @@ from uuid import UUID
 
 from dishka import Scope
 
+from src.app.application.common.ports.blob_store import BlobSweep
 from src.app.application.common.ports.task_queue import TaskStore
 from src.app.application.jobs.deliver_notifications import DeliverNotifications
 from src.app.application.jobs.prune_activity import PruneActivity
@@ -50,6 +52,8 @@ SCAN: Final = "scan-packages"
 PRUNE_TASKS: Final = "prune-tasks"
 TASKS_DEAD: Final = "tasks-dead"
 TASKS_RETRY: Final = "tasks-retry"
+PRUNE_BLOBS: Final = "prune-blobs"
+BLOB_GRACE: Final = timedelta(days=1)
 DONE_KEPT: Final = timedelta(days=7)
 DEAD_KEPT: Final = timedelta(days=30)
 DEAD_LISTED: Final = 100
@@ -71,6 +75,16 @@ async def _tasks(command: str, task_id: UUID | None) -> int:
             logger.error("no dead task %s", task_id)
             return 1
         logger.info("task %s requeued", task_id)
+        return 0
+    finally:
+        await container.close()
+
+
+async def _prune_blobs() -> int:
+    container = make_container(get_settings())
+    try:
+        swept = await (await container.get(BlobSweep)).sweep(BLOB_GRACE)
+        logger.info("blob prune finished: %s blob(s)", swept)
         return 0
     finally:
         await container.close()
@@ -121,12 +135,15 @@ def main(argv: list[str] | None = None) -> int:
             PRUNE_TASKS,
             TASKS_DEAD,
             TASKS_RETRY,
+            PRUNE_BLOBS,
         ],
     )
     parser.add_argument("task_id", nargs="?", type=UUID)
     arguments = parser.parse_args(argv)
 
     configure_logging()
+    if arguments.command == PRUNE_BLOBS:
+        return asyncio.run(_prune_blobs())
     if arguments.command in {PRUNE_TASKS, TASKS_DEAD, TASKS_RETRY}:
         return asyncio.run(_tasks(arguments.command, arguments.task_id))
     return asyncio.run(_run(arguments.command))

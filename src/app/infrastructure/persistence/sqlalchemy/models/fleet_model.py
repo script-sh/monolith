@@ -37,8 +37,9 @@ class MachineModel(Base):
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_address: Mapped[str | None] = mapped_column(INET)
     agent_version: Mapped[str | None] = mapped_column(String(64))
-    facts: Mapped[dict[str, Any] | None] = mapped_column(JSONB, deferred=True)
-    facts_hash: Mapped[str | None] = mapped_column(String(64))
+    facts_hash: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("blobs.hash", ondelete="RESTRICT"), index=True
+    )
     facts_volatile: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     facts_hostname: Mapped[str | None] = mapped_column(String(200))
     facts_os_id: Mapped[str | None] = mapped_column(String(64))
