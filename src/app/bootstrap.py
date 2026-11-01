@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from src.app.core import telemetry
 from src.app.core.config.settings import get_settings
 from src.app.core.di.container import make_container
 from src.app.presentation.api.errors.handlers import register_error_handlers
@@ -65,5 +66,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     register_error_handlers(app)
     app.include_router(api_router)
     _add_middleware(app, resolved.platform)
+    provider = telemetry.tracing(telemetry.API, resolved.platform.otel_endpoint)
+    if provider is not None:
+        telemetry.instrument(provider)
+        telemetry.instrument_app(app, provider)
     setup_dishka(make_container(resolved), app)
     return app

@@ -1,6 +1,6 @@
 # Speed and sight - the pull byte cache, PgBouncer, API workers, OpenTelemetry
 
-**Written:** 2026-11-02. **Status: parts 1 and 2 built** (the cache, SS6, SS9, SS10; PgBouncer SS5-SS8); OpenTelemetry follows in its own PR. Not reviewed by spec-critic. **Governs:** `AGENT_PLATFORM.md` A0.3.
+**Written:** 2026-11-02. **Status: built** in three PRs (the cache with SS6, SS9 and SS10; PgBouncer, SS5-SS8; OpenTelemetry, SS11-SS14). Not reviewed by spec-critic. **Governs:** `AGENT_PLATFORM.md` A0.3.
 **Builds on:** `BLOB_STORE_SPEC.md` (scripts are blobs), `DEPLOY_SPEC.md`, `TASK_QUEUE_SPEC.md` (the
 worker). **Amends:** `AGENT_PLATFORM.md` A0.3 in two places - the cache key (SS1) and the Redis tier
 (SS3).
@@ -65,7 +65,7 @@ served byte.
 |---|---|---|
 | **SS11** | Traces only, OTLP over HTTP. On when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, otherwise nothing is installed. Instrumented: FastAPI, SQLAlchemy, Redis, httpx; the worker opens one span per task (`task.kind`, `task.id`) | A trace across the API, the database and the queue is what A3's "why was this job slow" needs; metrics and logs keep their current path |
 | **SS12** | `service.name` is `scriptsh-api`, `scriptsh-worker` or `scriptsh-jobs` | Three processes, three services in the trace view |
-| **SS13** | No request or response headers, no bodies, no SQL parameters are recorded; the URL is recorded without its query string | Tokens travel in headers, secrets in bodies, and an email or a code can sit in a SQL parameter or a query string; a trace store is not a place for any of them |
+| **SS13** | No request or response headers, no bodies, no SQL parameters, no Redis arguments are recorded; an incoming URL is recorded as its path without the query string, and an outgoing one as its origin only | Tokens travel in headers, secrets in bodies, and an email or a code can sit in a SQL parameter, a Redis key or a query string. An outgoing URL can carry its secret in the path - a chat webhook's is exactly that - so not even the path goes into a trace |
 | **SS14** | The SDK, the exporter and the instrumentations are dependencies of the image; setup lives in `src/app/core/telemetry.py`, called once by each entry point | The layers keep their contract: `core` already holds logging, and nothing in `domain` or `application` imports OpenTelemetry |
 
 ## Rollout
@@ -100,6 +100,11 @@ in one PR; PgBouncer in a second; OpenTelemetry in a third, each independently r
   identical bytes, the API log held no prepared-statement error, and `prune-tokens` ran twice in a
   row taking its advisory lock each time (`skipped_locked=False`), which it could not have done
   through transaction pooling.
+
+- OpenTelemetry 1.45 / instrumentations 0.66b2. Redis arguments are replaced by `?` by the
+  instrumentation itself; the incoming query string and the outgoing path are removed by hooks in
+  `core/telemetry.py`, each pinned by a mutation-checked test. `tracing()` sets the global provider
+  only in the entry points; tests build their own.
 
 ## Out of scope
 

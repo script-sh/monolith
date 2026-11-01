@@ -36,6 +36,7 @@ from src.app.application.jobs.prune_tokens import PruneRefreshTokens
 from src.app.application.jobs.purge_accounts import PurgeAccounts
 from src.app.application.jobs.scan_packages import ScanPackages
 from src.app.application.playbooks.use_cases.analyze_version import AnalyzePending
+from src.app.core import telemetry
 from src.app.core.config.settings import get_settings
 from src.app.core.di.container import make_container
 from src.app.core.logging.logger import configure_logging, get_logger
@@ -142,6 +143,9 @@ def main(argv: list[str] | None = None) -> int:
     arguments = parser.parse_args(argv)
 
     configure_logging()
+    provider = telemetry.tracing(telemetry.JOBS, get_settings().platform.otel_endpoint)
+    if provider is not None:
+        telemetry.instrument(provider)
     if arguments.command == PRUNE_BLOBS:
         return asyncio.run(_prune_blobs())
     if arguments.command in {PRUNE_TASKS, TASKS_DEAD, TASKS_RETRY}:
