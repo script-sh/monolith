@@ -100,5 +100,9 @@ class MachineTokenRepository(ABC):
         """Whatever its state: whether it opens anything is `MachineToken.opens`."""
 
     @abstractmethod
+    async def get(self, token_id: int) -> MachineToken | None:
+        """By id, whatever its state - for a machine enrolled with it (`FLEET_SPEC.md` E3)."""
+
+    @abstractmethod
     async def unscope(self, playbook_id: PlaybookId) -> None:
         """Drops the playbook from every token's chosen list (M5)."""

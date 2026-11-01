@@ -49,6 +49,7 @@ from src.app.application.workspaces.use_cases import (
     RevokeInvitation,
 )
 from src.app.core.config.settings import Settings
+from src.app.domain.fleet.machine import MachineRepository
 from src.app.domain.playbooks.repositories.compiled_script_repository import (
     CompiledScriptRepository,
 )
@@ -62,6 +63,9 @@ from src.app.domain.workspaces.machine_tokens import MachineTokenRepository
 from src.app.domain.workspaces.notifications import NotificationRepository
 from src.app.domain.workspaces.policy import WorkspacePolicyRepository
 from src.app.domain.workspaces.repositories import InvitationRepository, WorkspaceRepository
+from src.app.infrastructure.persistence.sqlalchemy.repositories.machine_repository import (
+    SqlAlchemyMachineRepository,
+)
 from src.app.infrastructure.persistence.sqlalchemy.repositories.machine_token_repository import (
     SqlAlchemyMachineTokenRepository,
 )
@@ -91,13 +95,18 @@ class WorkspaceProvider(Provider):
         return SqlAlchemyMachineTokenRepository(session)
 
     @provide
+    def machines(self, session: AsyncSession) -> MachineRepository:
+        return SqlAlchemyMachineRepository(session)
+
+    @provide
     def pull_identity(
         self,
         tokens: ApiTokenRepository,
         machine_tokens: MachineTokenRepository,
         workspaces: WorkspaceRepository,
+        machines: MachineRepository,
     ) -> PullIdentity:
-        return PullIdentity(tokens, machine_tokens, workspaces)
+        return PullIdentity(tokens, machine_tokens, workspaces, machines)
 
     @provide
     def create_machine_token(

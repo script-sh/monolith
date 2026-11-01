@@ -281,6 +281,9 @@ class FakeMachineTokenRepository(MachineTokenRepository):
     async def find(self, token_hash: str) -> MachineToken | None:
         return next((t for t in self.rows if t.token_hash == token_hash), None)
 
+    async def get(self, token_id: int) -> MachineToken | None:
+        return next((t for t in self.rows if t.id == token_id), None)
+
     async def unscope(self, playbook_id: PlaybookId) -> None:
         self.rows = [replace(t, playbook_ids=t.playbook_ids - {playbook_id}) for t in self.rows]
 

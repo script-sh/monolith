@@ -1,0 +1,154 @@
+"""An enrolled server (`FLEET_SPEC.md` E1-E14)."""
+
+from __future__ import annotations
+
+import re
+import secrets
+import uuid
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+from datetime import timedelta
+from typing import TYPE_CHECKING, Any, Final
+
+from src.app.domain.fleet.errors import InvalidLabelsError, InvalidMachineNameError
+
+if TYPE_CHECKING:
+    from datetime import datetime
+
+    from src.app.domain.workspaces.value_objects import WorkspaceId
+
+MACHINE_CREDENTIAL_PREFIX: Final = "ssmc_"
+MAX_MACHINES: Final = 500
+MAX_LABELS: Final = 20
+MAX_NAME: Final = 100
+ONLINE_WINDOW: Final = timedelta(minutes=15)
+HEARTBEAT_EVERY_SECONDS: Final = 20
+
+_KEY: Final = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,62}$")
+_VALUE: Final = re.compile(r"^[A-Za-z0-9_.-]{0,63}$")
+_NAME: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
+
+
+def new_machine_credential() -> str:
+    return MACHINE_CREDENTIAL_PREFIX + secrets.token_urlsafe(32)
+
+
+def looks_like_a_machine_credential(value: str) -> bool:
+    return value.startswith(MACHINE_CREDENTIAL_PREFIX) and 30 <= len(value) <= 100
+
+
+def machine_name(value: str) -> str:
+    name = value.strip()
+    if not _NAME.match(name):
+        raise InvalidMachineNameError(
+            "A machine name is 1-100 characters of letters, digits, '.', '_' and '-'."
+        )
+    return name
+
+
+def _pair(text: str) -> tuple[str, str]:
+    key, separator, value = text.strip().partition("=")
+    if not separator or not _KEY.match(key) or not _VALUE.match(value):
+        raise InvalidLabelsError(
+            f"{text!r} is not key=value (a lowercase key, a value of letters, digits, '._-')."
+        )
+    return key, value
+
+
+def labels_from(texts: list[str]) -> dict[str, str]:
+    """E13: one value per key, at most twenty, in key order so one set has one spelling."""
+    labels: dict[str, str] = {}
+    for text in texts:
+        key, value = _pair(text)
+        if key in labels:
+            raise InvalidLabelsError(f"The label {key!r} is given twice.")
+        labels[key] = value
+    if len(labels) > MAX_LABELS:
+        raise InvalidLabelsError(f"A machine carries at most {MAX_LABELS} labels.")
+    return dict(sorted(labels.items()))
+
+
+def as_texts(labels: dict[str, str]) -> list[str]:
+    return [f"{key}={value}" for key, value in sorted(labels.items())]
+
+
+@dataclass(frozen=True, slots=True)
+class Selector:
+    """E14: every pair must be carried. An empty selector matches everything."""
+
+    pairs: dict[str, str] = field(default_factory=dict)
+
+    @classmethod
+    def parse(cls, text: str | None) -> Selector:
+        if text is None or not text.strip():
+            return cls()
+        return cls(labels_from([part for part in text.split(",") if part.strip()]))
+
+    def matches(self, labels: dict[str, str]) -> bool:
+        return all(labels.get(key) == value for key, value in self.pairs.items())
+
+
+@dataclass(slots=True)
+class Machine:
+    workspace_id: WorkspaceId
+    name: str
+    labels: dict[str, str]
+    credential_hash: str
+    credential_prefix: str
+    token_id: int | None
+    enrolled_at: datetime
+    id: uuid.UUID = field(default_factory=uuid.uuid4)
+    last_seen_at: datetime | None = None
+    last_address: str | None = None
+    agent_version: str | None = None
+    facts: dict[str, Any] | None = None
+    facts_hash: str | None = None
+    facts_at: datetime | None = None
+    revoked_at: datetime | None = None
+
+    def online(self, now: datetime) -> bool:
+        return (
+            self.revoked_at is None
+            and self.last_seen_at is not None
+            and now - self.last_seen_at <= ONLINE_WINDOW
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class MachineListing:
+    machine: Machine
+    token_name: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class MachineQuery:
+    selector: Selector = field(default_factory=Selector)
+    text: str | None = None
+    status: str | None = None
+    limit: int = 50
+    offset: int = 0
+
+
+class MachineRepository(ABC):
+    @abstractmethod
+    async def add(self, machine: Machine) -> None: ...
+
+    @abstractmethod
+    async def get(self, machine_id: uuid.UUID) -> MachineListing | None: ...
+
+    @abstractmethod
+    async def by_credential(self, credential_hash: str) -> Machine | None: ...
+
+    @abstractmethod
+    async def count_live(self, workspace_id: WorkspaceId) -> int: ...
+
+    @abstractmethod
+    async def browse(
+        self, workspace_id: WorkspaceId, query: MachineQuery, now: datetime
+    ) -> tuple[list[MachineListing], int]: ...
+
+    @abstractmethod
+    async def save(self, machine: Machine) -> None: ...
+
+    @abstractmethod
+    async def names(self, machine_ids: set[uuid.UUID]) -> dict[uuid.UUID, str]: ...

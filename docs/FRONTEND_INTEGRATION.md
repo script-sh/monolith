@@ -289,6 +289,16 @@ carries (`null` otherwise). `404 version_not_found` for a version of another pla
 version_revoked`, `409 version_unchanged` when the current version already is that content;
 editors and up only.
 
+**The fleet** (`FLEET_SPEC.md`): servers enrol themselves with a machine token (`POST
+/api/v1/agent/enroll`, done by `scriptsh agent`) and check in with their own credential. The UI
+reads and labels them: `GET /api/v1/workspaces/{id}/machines?selector=role=web,env=prod&q=&status=
+online|offline|revoked` (view; `{items, total}`, sorted by name), `GET /api/v1/machines/{id}` (view;
+with `facts` - OS, kernel, arch, CPUs, memory, disks, installed packages, services, uptime),
+`PATCH /api/v1/machines/{id} {name?, labels?: ["key=value"]}` and `DELETE /api/v1/machines/{id}`
+(manage; revokes, the row stays). Labels come back as an object `{key: value}`. `online` is "seen in
+the last 15 minutes". On a playbook's Machines tab an enrolled server is its own row, keyed
+`host:<machine id>`, with the machine's name as `token_name`.
+
 **Payloads come back as stored, not as sent.** They are returned post-canonicalisation, with
 defaults materialised and strings NFC-normalised, because that is what was hashed. Send
 `{"module":"package","name":"nginx"}` and the response carries

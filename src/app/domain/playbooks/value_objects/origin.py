@@ -37,6 +37,7 @@ class Origin:
     user_id: UserId | None = None
     api_token_id: int | None = None
     machine_token_id: int | None = None
+    machine_id: str | None = None
 
     @classmethod
     def anonymous(cls, client_ip: str | None, *, public: bool) -> Origin:
@@ -55,13 +56,24 @@ class Origin:
         )
 
     @classmethod
-    def machine(cls, client_ip: str | None, machine_token_id: int) -> Origin:
-        return cls(kind=OriginKind.MACHINE, address=client_ip, machine_token_id=machine_token_id)
+    def machine(
+        cls, client_ip: str | None, machine_token_id: int, machine_id: str | None = None
+    ) -> Origin:
+        """`machine_id` is set for an enrolled server (`FLEET_SPEC.md` E6), which then has a row of
+        its own instead of sharing its token's."""
+        return cls(
+            kind=OriginKind.MACHINE,
+            address=client_ip,
+            machine_token_id=machine_token_id,
+            machine_id=machine_id,
+        )
 
     @property
     def key(self) -> str:
         """What one row of the Machines tab groups by: the token that granted the pull, or
         the address when nothing did."""
+        if self.machine_id is not None:
+            return f"host:{self.machine_id}"
         if self.machine_token_id is not None:
             return f"machine:{self.machine_token_id}"
         if self.api_token_id is not None:

@@ -8,6 +8,7 @@ from src.app.infrastructure.persistence.sqlalchemy.models.catalog_model import C
 from src.app.infrastructure.persistence.sqlalchemy.models.compiled_script_model import (
     CompiledScriptModel,
 )
+from src.app.infrastructure.persistence.sqlalchemy.models.fleet_model import MachineModel
 from src.app.infrastructure.persistence.sqlalchemy.models.identity_model import UserIdentityModel
 from src.app.infrastructure.persistence.sqlalchemy.models.insight_models import (
     PlaybookTagModel,
@@ -65,6 +66,7 @@ __all__ = [
     "CatalogListingModel",
     "CompiledScriptModel",
     "IpRuleModel",
+    "MachineModel",
     "MachineTokenModel",
     "MachineTokenPlaybookModel",
     "MfaRecoveryCodeModel",

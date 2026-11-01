@@ -59,3 +59,11 @@ class CatalogThrottle(PullThrottle):
 
     _key = "catalog:ip"
     _message = "Too many requests. Try again shortly."
+
+
+class HeartbeatThrottle(PullThrottle):
+    """`FLEET_SPEC.md` E8: one check-in per machine per window, keyed by the machine rather than
+    an address, and failing open like the pull so a cache outage does not mark a fleet dead."""
+
+    _key = "heartbeat:machine"
+    _message = "Checked in too recently; wait before the next heartbeat."
