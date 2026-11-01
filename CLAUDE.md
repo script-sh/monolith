@@ -357,4 +357,21 @@ handlers for. `EventBus` signals (Redis pub/sub) are **hints** published after t
 notifications keep their own outbox and the worker drives it. import-linter (`make lint`) keeps
 `domain` and `application` free of frameworks and outer layers.
 
+Blob store (`docs/BLOB_STORE_SPEC.md`, A0.2): large immutable bytes live in `blobs`, named by their
+SHA-256, behind the `BlobStore` port. A compiled script is the blob named by `content_hash`; a
+machine's facts are a **stable** blob (`facts_hash`, everything but `collected_at`,
+`uptime_seconds`, `disks`) plus `facts_volatile`, and the Fleet list reads only the summary columns.
+**A reference is written only in a transaction that `put` its blob first** - the foreign keys are
+`ON DELETE RESTRICT`, and `prune-blobs` (daily) deletes what nothing references after a day; a new
+referencing column joins `REFERENCES` in `postgres_blob_sweep.py`, which a test compares with the
+catalog. A schema change that the previous release's code cannot run under ships in stages
+(expand, then contract), and a rollback goes image first, never through `deploy.sh`
+(`DEPLOY_SPEC.md`).
+
+Speed and sight (`docs/SPEED_AND_SIGHT_SPEC.md`, A0.3): `CachedBlobStore` keeps blob bytes in a
+per-process LRU (`PULL_CACHE_BYTES`, 64 MiB), which never needs invalidating because a blob never
+changes; every check of a pull still reads its own rows. The API runs `WEB_CONCURRENCY` uvicorn
+processes, so **nothing may keep correctness state in process memory** - a test lists the
+process-wide dependencies. psycopg's server-side prepared statements are off for PgBouncer.
+
 The MVP build-out follows `DESIGN.md` §5–§8.

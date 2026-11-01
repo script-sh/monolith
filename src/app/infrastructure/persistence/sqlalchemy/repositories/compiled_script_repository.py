@@ -10,22 +10,28 @@ from src.app.domain.playbooks.repositories.compiled_script_repository import (
 )
 from src.app.domain.playbooks.value_objects.identifiers import VersionId
 from src.app.infrastructure.blobs.postgres_blob_store import PostgresBlobStore
-from src.app.infrastructure.persistence.sqlalchemy.models.blob_model import BlobModel
 from src.app.infrastructure.persistence.sqlalchemy.models.compiled_script_model import (
     CompiledScriptModel,
 )
 
+
+class MissingScriptBlobError(RuntimeError):
+    pass
+
+
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
+
+    from src.app.application.common.ports.blob_store import BlobStore
 
 
 class SqlAlchemyCompiledScriptRepository(CompiledScriptRepository):
     """No update path, deliberately: a stored script is written once, and an UPDATE against this
     table should read as a defect rather than as a feature nobody uses."""
 
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(self, session: AsyncSession, blobs: BlobStore | None = None) -> None:
         self._session = session
-        self._blobs = PostgresBlobStore(session)
+        self._blobs = PostgresBlobStore(session) if blobs is None else blobs
 
     async def add(self, compiled: CompiledScript) -> None:
         await self._blobs.put(compiled.script.encode())
@@ -45,16 +51,12 @@ class SqlAlchemyCompiledScriptRepository(CompiledScriptRepository):
         await self._session.flush()
 
     async def get(self, version_id: VersionId) -> CompiledScript | None:
-        row = (
-            await self._session.execute(
-                select(CompiledScriptModel, BlobModel.data)
-                .join(BlobModel, BlobModel.hash == CompiledScriptModel.content_hash)
-                .where(CompiledScriptModel.version_id == version_id.value)
-            )
-        ).first()
-        if row is None:
+        model = await self._session.get(CompiledScriptModel, version_id.value)
+        if model is None:
             return None
-        model, data = row
+        data = await self._blobs.get(model.content_hash)
+        if data is None:
+            raise MissingScriptBlobError(model.content_hash)
         return CompiledScript(
             version_id=VersionId(model.version_id),
             script=data.decode(),
