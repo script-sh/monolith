@@ -372,6 +372,8 @@ Speed and sight (`docs/SPEED_AND_SIGHT_SPEC.md`, A0.3): `CachedBlobStore` keeps 
 per-process LRU (`PULL_CACHE_BYTES`, 64 MiB), which never needs invalidating because a blob never
 changes; every check of a pull still reads its own rows. The API runs `WEB_CONCURRENCY` uvicorn
 processes, so **nothing may keep correctness state in process memory** - a test lists the
-process-wide dependencies. psycopg's server-side prepared statements are off for PgBouncer.
+process-wide dependencies. `api` and `worker` reach Postgres through **PgBouncer in transaction
+mode**, so psycopg's server-side prepared statements are off and nothing may hold session state
+across transactions; `jobs` (session advisory locks) and `migrator` connect to `db` directly.
 
 The MVP build-out follows `DESIGN.md` §5–§8.

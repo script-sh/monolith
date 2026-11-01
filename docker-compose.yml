@@ -75,6 +75,48 @@ services:
     mem_limit: 256m
     pids_limit: 128
 
+  pgbouncer:
+    <<: *hardening
+    image: edoburu/pgbouncer:v1.24.1-p1@sha256:3db3d7223e93af52b4116f642951a1a5fa44702a88c2a59cf7562cac19320c9e
+    entrypoint:
+      - /bin/sh
+      - -c
+      - DB_PASSWORD="$$(cat /run/secrets/postgres_app_password)" exec /entrypoint.sh /usr/bin/pgbouncer /etc/pgbouncer/pgbouncer.ini
+    environment:
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_USER: ${POSTGRES_USER:-monolith_app}
+      AUTH_TYPE: scram-sha-256
+      POOL_MODE: transaction
+      MAX_CLIENT_CONN: 200
+      DEFAULT_POOL_SIZE: 20
+      LISTEN_PORT: 5432
+    secrets:
+      - postgres_app_password
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs:
+      - /etc/pgbouncer:size=1m,uid=70,gid=70,mode=0700
+      - /tmp:size=1m,mode=1777
+    healthcheck:
+      test:
+        - CMD
+        - pg_isready
+        - -h
+        - 127.0.0.1
+        - -U
+        - ${POSTGRES_USER:-monolith_app}
+        - -d
+        - ${POSTGRES_DB:-monolith}
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    depends_on:
+      db:
+        condition: service_healthy
+    mem_limit: 64m
+    pids_limit: 32
+
   migrator:
     image: monolith-api:latest
     build: .
@@ -113,6 +155,7 @@ services:
       - "${BACKEND_BIND:-127.0.0.1}:${BACKEND_PORT:-8000}:8000"
     environment: &api_env
       <<: *db_env
+      POSTGRES_HOST: pgbouncer
       BACKEND_PORT: 8000
       WEB_CONCURRENCY: ${WEB_CONCURRENCY:-2}
       REDIS_HOST: redis
@@ -179,6 +222,8 @@ services:
         condition: service_healthy
       migrator:
         condition: service_completed_successfully
+      pgbouncer:
+        condition: service_healthy
     mem_limit: 768m
     cpus: ${API_CPUS:-2}
     pids_limit: 256
@@ -209,6 +254,8 @@ services:
         condition: service_healthy
       migrator:
         condition: service_completed_successfully
+      pgbouncer:
+        condition: service_healthy
     mem_limit: 512m
     pids_limit: 256
 
