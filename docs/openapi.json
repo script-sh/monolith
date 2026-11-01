@@ -3561,6 +3561,40 @@
         "title": "OverviewResponse",
         "type": "object"
       },
+      "PackageNames": {
+        "additionalProperties": false,
+        "description": "UNIVERSAL_SPEC U4: the name in one family when it is not `name`. An object with named\nfields, not a map: a map's JSON schema needs `propertyNames`, which Anthropic's structured\noutputs refuse, and every OpenRouter route to Claude with it.",
+        "properties": {
+          "apk": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Apk"
+          },
+          "apt": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Apt"
+          }
+        },
+        "title": "PackageNames",
+        "type": "object"
+      },
       "PackagePayload": {
         "additionalProperties": false,
         "properties": {
@@ -3578,24 +3612,12 @@
           "names": {
             "anyOf": [
               {
-                "additionalProperties": {
-                  "maxLength": 128,
-                  "minLength": 1,
-                  "type": "string"
-                },
-                "propertyNames": {
-                  "enum": [
-                    "apt",
-                    "apk"
-                  ]
-                },
-                "type": "object"
+                "$ref": "#/components/schemas/PackageNames"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Names"
+            ]
           },
           "state": {
             "default": "present",
