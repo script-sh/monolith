@@ -329,3 +329,13 @@ def test_a_blank_signing_key_is_signing_off(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setenv("SIGNING_KEY", "  ")
 
     assert SigningSettings(_env_file=None).key is None
+
+
+def test_a_key_file_ending_in_a_newline_is_not_sent_with_it() -> None:
+    """`echo key > secrets/generation_api_key` leaves a newline that would break the header."""
+    settings = GenerationSettings(
+        _env_file=None, GENERATION_PROVIDER="openai", GENERATION_API_KEY=SecretStr("sk-or-x\n")
+    )
+
+    assert settings.api_key is not None
+    assert settings.api_key.get_secret_value() == "sk-or-x"
