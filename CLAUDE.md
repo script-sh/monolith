@@ -375,5 +375,8 @@ processes, so **nothing may keep correctness state in process memory** - a test 
 process-wide dependencies. `api` and `worker` reach Postgres through **PgBouncer in transaction
 mode**, so psycopg's server-side prepared statements are off and nothing may hold session state
 across transactions; `jobs` (session advisory locks) and `migrator` connect to `db` directly.
+OpenTelemetry traces (`core/telemetry.py`) are on only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set; a
+hook strips the query from incoming URLs and everything but the origin from outgoing ones, and no
+header, body, SQL parameter or Redis argument is recorded.
 
 The MVP build-out follows `DESIGN.md` §5–§8.

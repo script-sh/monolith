@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from dishka import Scope
+from opentelemetry import trace
 from pydantic import ValidationError
 
 from src.app.application.common.ports.event_bus import Signal
@@ -25,6 +26,7 @@ if TYPE_CHECKING:
     from src.app.application.common.tasks import Registration, TaskRegistry
 
 logger = get_logger(__name__)
+_tracer = trace.get_tracer(__name__)
 
 DEFAULT_POLICY = TaskPolicy()
 
@@ -147,9 +149,12 @@ class Worker:
             return
         extender = asyncio.create_task(self._keep_leased(claimed, policy))
         try:
-            async with self._container(scope=Scope.REQUEST) as scope:
-                handler = await scope.get(registration.handler)
-                await handler.handle(task)
+            with _tracer.start_as_current_span(
+                "task", attributes={"task.kind": claimed.kind, "task.id": str(claimed.id)}
+            ):
+                async with self._container(scope=Scope.REQUEST) as scope:
+                    handler = await scope.get(registration.handler)
+                    await handler.handle(task)
         except asyncio.CancelledError:
             await self._store.release(claimed)
             raise

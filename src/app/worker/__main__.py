@@ -9,6 +9,7 @@ from typing import Final
 
 from src.app.application.common.ports.event_bus import EventBus
 from src.app.application.common.ports.task_queue import TaskStore
+from src.app.core import telemetry
 from src.app.core.config.settings import get_settings
 from src.app.core.di.container import make_container
 from src.app.core.logging.logger import configure_logging, get_logger
@@ -22,6 +23,9 @@ HEALTH_MAX_AGE_SECONDS: Final = 60.0
 
 async def _run() -> int:
     settings = get_settings()
+    provider = telemetry.tracing(telemetry.WORKER, settings.platform.otel_endpoint)
+    if provider is not None:
+        telemetry.instrument(provider)
     container = make_container(settings)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
