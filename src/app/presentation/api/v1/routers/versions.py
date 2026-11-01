@@ -1,7 +1,7 @@
 from uuid import UUID
 
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
-from fastapi import APIRouter, BackgroundTasks, Request
+from fastapi import APIRouter
 
 from src.app.application.playbooks.use_cases.analyze_version import (
     AnalysisDTO,
@@ -13,7 +13,6 @@ from src.app.application.playbooks.use_cases.explain_version import ExplainVersi
 from src.app.application.playbooks.use_cases.read_playbooks import GetVersion, GetVersionScript
 from src.app.domain.compiler.targets import Target
 from src.app.domain.playbooks.value_objects.identifiers import VersionId
-from src.app.presentation.api.v1.background import analyze_later
 from src.app.presentation.api.v1.dependencies.auth import CurrentPrincipal
 from src.app.presentation.api.v1.responses import (
     COMMON_ERRORS,
@@ -176,8 +175,6 @@ async def read_analysis(
     summary="Run the safety review again",
 )
 async def retry_analysis(
-    request: Request,
-    background: BackgroundTasks,
     version_id: UUID,
     actor: CurrentPrincipal,
     retry: FromDishka[RetryAnalysis],
@@ -185,6 +182,4 @@ async def retry_analysis(
     """Only a `failed` or `skipped` review, or a version that has none; 409
     `analysis_not_retryable` otherwise. Answers `pending` and runs after the response."""
     result = await retry.execute(actor, VersionId(version_id))
-    if result.status == "pending":
-        background.add_task(analyze_later, request.app, version_id)
     return _analysis(result)

@@ -1,6 +1,6 @@
 # Task queue, event bus and the worker
 
-**Written:** 2026-11-01. **Status: spec**, settled with the owner; not built. **Governs:**
+**Written:** 2026-11-01. **Status: built** 2026-11-01 (migration `b4e9d2c7a1f3`). **Governs:**
 `AGENT_PLATFORM.md` A0.1 (G19, G20, G21). **Builds on:** `ANALYSIS_SPEC.md`, `NOTIFICATIONS_SPEC.md`,
 `DEPLOY_SPEC.md`. **Amends:** `AGENT_PLATFORM.md` G24.4 (the read/write seam moves out of A0, TQ19).
 
@@ -150,6 +150,27 @@ with `entrypoint: [python, -m, src.app.worker]`, the same secrets as `jobs` plus
 delivery need (generation key, SMTP, webhook settings), `restart: unless-stopped`, read-only, tmpfs
 `/tmp`. `deploy.sh` pulls and starts it with the API. `deploy/crontab.example` loses
 `deliver-notifications`, gains `prune-tasks` (daily), keeps `analyze-pending` for one release.
+
+## As built
+
+- Ports: `application/common/ports/{task_queue,event_bus,unit_of_work}.py`; the registry and
+  `TaskPolicy` in `application/common/tasks.py`; `CommitSignals` (`application/common/signals.py`) is
+  how a use case's adapter asks for a signal after its commit - the queue for `TASKS`, `Notifier` for
+  `NOTIFICATIONS`.
+- `CreatePlaybook`, `MintVersion` and `RetryAnalysis` enqueue; `ForkPlaybook` and `RestoreVersion`
+  reach it through them. `background.py` is gone and the five routers schedule nothing.
+- The worker is `src/app/worker/` (`runner.Worker`, `registry.task_registry`); `Worker.drain()` runs
+  everything due, in order, and is what the e2e tests use instead of a running loop.
+  `python -m src.app.worker --check` is the container's health check.
+- The handler a registration names is resolved from a fresh `REQUEST` scope per task, so each task
+  has its own session and unit of work.
+- import-linter ignores imports under `TYPE_CHECKING` (`exclude_type_checking_imports`): two
+  application modules name `core.config` settings types only for annotations.
+- Mutation-checked: the lease token on settling, the attempt given back on shutdown, the reap
+  boundary.
+- Local runs: a developer `.env` with OAuth or a model provider configured makes the settings refuse
+  to load in tests; CI has none. Run the suite from `tests/` (`uv run --project .. pytest -c
+  ../pyproject.toml --rootdir .. ..`) to keep it out.
 
 ## Tests that must exist
 

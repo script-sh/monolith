@@ -33,6 +33,7 @@ from src.app.domain.users.value_objects.password import PasswordHash
 from src.app.domain.users.value_objects.user_id import UserId
 
 if TYPE_CHECKING:
+    from src.app.application.common.ports.unit_of_work import AfterCommit
     from src.app.domain.users.entities.refresh_token import RefreshToken
     from src.app.domain.users.entities.user import User
     from src.app.domain.users.value_objects.email import Email
@@ -193,14 +194,21 @@ class FakePasswordHasher(PasswordHasher):
 
 class FakeUnitOfWork(UnitOfWork):
     def __init__(self) -> None:
+        self.callbacks: list[AfterCommit] = []
         self.commits = 0
         self.rollbacks = 0
 
     async def commit(self) -> None:
         self.commits += 1
+        callbacks, self.callbacks = self.callbacks, []
+        for callback in callbacks:
+            await callback()
 
     async def rollback(self) -> None:
         self.rollbacks += 1
+
+    def after_commit(self, callback: AfterCommit) -> None:
+        self.callbacks.append(callback)
 
 
 class FakeCache(Cache):

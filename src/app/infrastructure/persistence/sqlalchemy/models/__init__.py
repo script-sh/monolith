@@ -54,6 +54,7 @@ from src.app.infrastructure.persistence.sqlalchemy.models.retired_username_model
 )
 from src.app.infrastructure.persistence.sqlalchemy.models.run_model import VersionRunModel
 from src.app.infrastructure.persistence.sqlalchemy.models.step_model import ModuleModel, StepModel
+from src.app.infrastructure.persistence.sqlalchemy.models.task_model import TaskModel
 from src.app.infrastructure.persistence.sqlalchemy.models.user_model import UserModel
 from src.app.infrastructure.persistence.sqlalchemy.models.workspace_model import (
     WorkspaceInvitationModel,
@@ -84,6 +85,7 @@ __all__ = [
     "RefreshTokenModel",
     "RetiredUsernameModel",
     "StepModel",
+    "TaskModel",
     "UserIdentityModel",
     "UserMfaModel",
     "UserModel",

@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, Final
 from urllib.parse import urlsplit
 
 from src.app.application.common.policies.access_policy import Permission, assert_can
+from src.app.application.common.ports.event_bus import Signal
 from src.app.core.errors.base import ConflictError, NotFoundError, ValidationError
 from src.app.domain.users.value_objects.email import Email
 from src.app.domain.workspaces.activity import Action, ActivityEntry, ActivityLog
@@ -28,6 +29,7 @@ if TYPE_CHECKING:
 
     from src.app.application.common.policies.access_policy import Principal
     from src.app.application.common.ports.unit_of_work import UnitOfWork
+    from src.app.application.common.signals import CommitSignals
     from src.app.domain.users.value_objects.user_id import UserId
     from src.app.domain.workspaces.notifications import (
         DeliveryListing,
@@ -60,13 +62,15 @@ class ChannelNotFoundError(NotFoundError):
 class Notifier:
     """Queues an event into the caller's transaction (N3); nothing is sent here."""
 
-    def __init__(self, notifications: NotificationRepository) -> None:
+    def __init__(self, notifications: NotificationRepository, signals: CommitSignals) -> None:
         self._notifications = notifications
+        self._signals = signals
 
     async def emit(
         self, workspace_id: WorkspaceId, event: NotificationEvent, data: dict[str, Any]
     ) -> None:
         await self._notifications.emit(workspace_id, event, data, datetime.now(UTC))
+        self._signals.after_commit(Signal.NOTIFICATIONS)
 
 
 _ACTION_EVENTS: Final = {

@@ -34,7 +34,14 @@ from src.app.domain.steps.payloads.modules import PackagePayload
 if TYPE_CHECKING:
     from src.app.domain.playbooks.entities.playbook import Playbook
 from src.app.domain.users.value_objects.user_id import UserId
-from tests._doubles import InMemoryCompiledScripts, NoApprovals, NoPolicy, principal, stub_gate
+from tests._doubles import (
+    InMemoryCompiledScripts,
+    NoApprovals,
+    NoPolicy,
+    RecordingTasks,
+    principal,
+    stub_gate,
+)
 from tests.unit.application.playbook_fakes import (
     FakePlaybookRepository,
     FakeStepRepository,
@@ -87,6 +94,7 @@ async def world() -> tuple[
         unit_of_work,
         NoPolicy(),
         NoApprovals(),
+        RecordingTasks(),
     ).execute(OWNER, NewPlaybookCommand(title="Nginx", targets=("ubuntu",), steps=[_step("nginx")]))
     playbooks.locked.clear()
     playbooks.read_unlocked.clear()
@@ -109,6 +117,7 @@ async def test_minting_takes_the_row_lock(
         unit_of_work,
         NoPolicy(),
         NoApprovals(),
+        RecordingTasks(),
     ).execute(OWNER, playbook_id, NewVersionCommand(steps=[_step("curl")]))
 
     assert playbooks.locked == [str(playbook_id)]

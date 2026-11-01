@@ -16,7 +16,9 @@ from src.app.application.common.ports.version_analyzer import (
     AnalyzerFinding,
     VersionAnalyzer,
 )
+from src.app.application.common.signals import CommitSignals
 from src.app.application.playbooks.dto.commands import NewPlaybookCommand, NewStepCommand
+from src.app.application.playbooks.task_handlers import AnalyzeVersionHandler
 from src.app.application.playbooks.use_cases.analyze_version import (
     AnalyzePending,
     AnalyzeVersion,
@@ -28,6 +30,7 @@ from src.app.domain.playbooks.errors.generation_errors import AnalysisNotRetryab
 from src.app.domain.playbooks.value_objects.analysis import AnalysisStatus, Category, Severity
 from src.app.domain.playbooks.value_objects.identifiers import VersionId
 from src.app.domain.steps.payloads.modules import PackagePayload, RawShellPayload
+from src.app.infrastructure.messaging.memory_event_bus import MemoryEventBus
 from src.app.infrastructure.persistence.sqlalchemy.repositories.analysis_repository import (
     SqlAlchemyAnalysisRepository,
 )
@@ -47,7 +50,7 @@ from src.app.infrastructure.persistence.sqlalchemy.repositories.version_reposito
     SqlAlchemyVersionRepository,
 )
 from src.app.infrastructure.persistence.sqlalchemy.unit_of_work import SqlAlchemyUnitOfWork
-from tests._doubles import NoApprovals, NoPolicy, principal, stub_gate
+from tests._doubles import NoApprovals, NoPolicy, RecordingTasks, principal, stub_gate
 from tests.integration._playbook_factory import insert_user
 from tests.unit.application.fakes import FakeRateLimiter
 
@@ -107,19 +110,24 @@ def analyze(
     analyzer: VersionAnalyzer,
     limiter: FakeRateLimiter | None = None,
 ) -> AnalyzeVersion:
+    unit_of_work = SqlAlchemyUnitOfWork(session)
     return AnalyzeVersion(
         SqlAlchemyVersionRepository(session),
         SqlAlchemyStepRepository(session),
         SqlAlchemyAnalysisRepository(session),
         analyzer,
         limiter or FakeRateLimiter(),
-        SqlAlchemyUnitOfWork(session),
-        Notifier(SqlAlchemyNotificationRepository(session)),
+        unit_of_work,
+        Notifier(
+            SqlAlchemyNotificationRepository(session), CommitSignals(unit_of_work, MemoryEventBus())
+        ),
         daily_limit=5,
     )
 
 
-async def publish(session: AsyncSession, owner: UserId, title: str) -> VersionId:
+async def publish(
+    session: AsyncSession, owner: UserId, title: str, tasks: RecordingTasks | None = None
+) -> VersionId:
     created = await CreatePlaybook(
         SqlAlchemyPlaybookRepository(session),
         SqlAlchemyStepRepository(session),
@@ -128,6 +136,7 @@ async def publish(session: AsyncSession, owner: UserId, title: str) -> VersionId
         SqlAlchemyUnitOfWork(session),
         NoPolicy(),
         NoApprovals(),
+        tasks or RecordingTasks(),
     ).execute(
         principal(owner),
         NewPlaybookCommand(
@@ -171,6 +180,24 @@ async def test_a_completed_analysis_is_held_to_its_findings_and_to_the_version(
     assert [step["module"] for step in analyzer.requests[0].steps] == ["package", "raw_shell"]
 
 
+async def test_the_queued_task_analyses_once_however_often_it_is_delivered(
+    session: AsyncSession,
+) -> None:
+    owner = await insert_user(session, "q@example.com", "queued")
+    tasks = RecordingTasks()
+    version_id = await publish(session, owner, "Twice", tasks)
+    ((task, dedupe_key),) = tasks.enqueued
+    analyzer = ScriptedAnalyzer(RISKY)
+    handler = AnalyzeVersionHandler(analyze(session, analyzer))
+
+    await handler.handle(task)
+    await handler.handle(task)
+
+    assert dedupe_key == str(version_id.value)
+    assert len(analyzer.requests) == 1
+    assert (await stored(session, version_id)).status is AnalysisStatus.COMPLETED
+
+
 async def test_identical_content_shares_one_analysis_per_analyzer(session: AsyncSession) -> None:
     owner = await insert_user(session, "b@example.com", "sharer")
     first = await publish(session, owner, "First")
@@ -198,6 +225,7 @@ async def test_provider_failures_retry_then_fail_and_only_then_can_be_reopened(
         SqlAlchemyAnalysisRepository(session),
         analyzer,
         SqlAlchemyUnitOfWork(session),
+        RecordingTasks(),
     )
 
     await analyze(session, analyzer).execute(version_id)

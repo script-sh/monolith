@@ -488,6 +488,16 @@ class OAuthSettings(BaseSettings):
         return self
 
 
+class WorkerSettings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
+
+    concurrency: int = Field(default=4, alias="WORKER_CONCURRENCY", ge=1, le=64)
+    poll_seconds: float = Field(default=5.0, alias="WORKER_POLL_SECONDS", gt=0)
+    notifications_seconds: float = Field(default=15.0, alias="WORKER_NOTIFICATIONS_SECONDS", gt=0)
+    shutdown_seconds: float = Field(default=30.0, alias="WORKER_SHUTDOWN_SECONDS", ge=0)
+    health_file: str = Field(default="/tmp/worker-alive", alias="WORKER_HEALTH_FILE")
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
 
@@ -505,6 +515,7 @@ class Settings(BaseSettings):
     signing: SigningSettings = Field(default_factory=SigningSettings)
     mfa: MfaSettings = Field(default_factory=MfaSettings)
     oauth: OAuthSettings = Field(default_factory=OAuthSettings)
+    worker: WorkerSettings = Field(default_factory=WorkerSettings)
 
 
 @lru_cache(maxsize=1)

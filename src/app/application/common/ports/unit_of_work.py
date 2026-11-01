@@ -1,4 +1,7 @@
 from abc import ABC, abstractmethod
+from collections.abc import Awaitable, Callable
+
+AfterCommit = Callable[[], Awaitable[None]]
 
 
 class UnitOfWork(ABC):
@@ -9,3 +12,6 @@ class UnitOfWork(ABC):
 
     @abstractmethod
     async def rollback(self) -> None: ...
+
+    @abstractmethod
+    def after_commit(self, callback: AfterCommit) -> None: ...

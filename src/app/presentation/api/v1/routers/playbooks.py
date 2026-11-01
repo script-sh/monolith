@@ -2,7 +2,7 @@ from typing import Annotated
 from uuid import UUID
 
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
-from fastapi import APIRouter, BackgroundTasks, Query, Request, status
+from fastapi import APIRouter, Query, status
 
 from src.app.application.catalog.use_cases import ManageListing
 from src.app.application.playbooks.dto.commands import (
@@ -47,7 +47,6 @@ from src.app.domain.playbooks.value_objects.ip_rule import IpRuleMode
 from src.app.domain.playbooks.value_objects.os_target import Visibility
 from src.app.domain.playbooks.value_objects.tag import MAX_TAG_LENGTH
 from src.app.domain.workspaces.value_objects import WorkspaceId
-from src.app.presentation.api.v1.background import analyze_later
 from src.app.presentation.api.v1.dependencies.auth import CurrentPrincipal
 from src.app.presentation.api.v1.dependencies.scope import WorkspaceFilter, workspace_scope
 from src.app.presentation.api.v1.responses import (
@@ -199,8 +198,6 @@ def detail_response(detail: PlaybookDetailDTO) -> PlaybookResponse:
     summary="Create a playbook and its first version",
 )
 async def create_playbook(
-    request: Request,
-    background: BackgroundTasks,
     actor: CurrentPrincipal,
     payload: NewPlaybookRequest,
     create: FromDishka[CreatePlaybook],
@@ -217,7 +214,6 @@ async def create_playbook(
             workspace_id=workspace_scope(payload.workspace_id),
         ),
     )
-    background.add_task(analyze_later, request.app, detail.current_version.id)
     return detail_response(detail)
 
 
@@ -228,8 +224,6 @@ async def create_playbook(
     summary="Create a playbook from a version you can read",
 )
 async def fork_playbook(
-    request: Request,
-    background: BackgroundTasks,
     actor: CurrentPrincipal,
     payload: ForkPlaybookRequest,
     fork: FromDishka[ForkPlaybook],
@@ -245,7 +239,6 @@ async def fork_playbook(
             title=payload.title,
         ),
     )
-    background.add_task(analyze_later, request.app, detail.current_version.id)
     return detail_response(detail)
 
 
@@ -538,8 +531,6 @@ async def list_versions(
     summary="Mint a new version",
 )
 async def mint_version(
-    request: Request,
-    background: BackgroundTasks,
     playbook_id: UUID,
     actor: CurrentPrincipal,
     payload: NewVersionRequest,
@@ -556,7 +547,6 @@ async def mint_version(
             steps=to_commands(payload.steps),
         ),
     )
-    background.add_task(analyze_later, request.app, minted.id)
     return version_response(minted)
 
 
@@ -567,8 +557,6 @@ async def mint_version(
     summary="Restore an earlier version as a new one",
 )
 async def restore_version(
-    request: Request,
-    background: BackgroundTasks,
     playbook_id: UUID,
     actor: CurrentPrincipal,
     payload: RestoreRequest,
@@ -578,5 +566,4 @@ async def restore_version(
     `version_id`, through the same gate, policy and approval as any edit. 404 for a version of
     another playbook, 409 `version_revoked` or `version_unchanged`."""
     restored = await restore.execute(actor, PlaybookId(playbook_id), VersionId(payload.version_id))
-    background.add_task(analyze_later, request.app, restored.id)
     return version_response(restored)

@@ -10,6 +10,9 @@ entrypoint a systemd timer, a compose profile or a Kubernetes CronJob invokes.
     python -m src.app.jobs prune-activity
     python -m src.app.jobs deliver-notifications
     python -m src.app.jobs scan-packages
+    python -m src.app.jobs prune-tasks
+    python -m src.app.jobs tasks-dead
+    python -m src.app.jobs tasks-retry <id>
 """
 
 from __future__ import annotations
@@ -17,10 +20,13 @@ from __future__ import annotations
 import argparse
 import asyncio
 import sys
+from datetime import timedelta
 from typing import Final
+from uuid import UUID
 
 from dishka import Scope
 
+from src.app.application.common.ports.task_queue import TaskStore
 from src.app.application.jobs.deliver_notifications import DeliverNotifications
 from src.app.application.jobs.prune_activity import PruneActivity
 from src.app.application.jobs.prune_pulls import PrunePullEvents
@@ -41,6 +47,33 @@ PRUNE_PULLS: Final = "prune-pulls"
 PRUNE_ACTIVITY: Final = "prune-activity"
 DELIVER: Final = "deliver-notifications"
 SCAN: Final = "scan-packages"
+PRUNE_TASKS: Final = "prune-tasks"
+TASKS_DEAD: Final = "tasks-dead"
+TASKS_RETRY: Final = "tasks-retry"
+DONE_KEPT: Final = timedelta(days=7)
+DEAD_KEPT: Final = timedelta(days=30)
+DEAD_LISTED: Final = 100
+
+
+async def _tasks(command: str, task_id: UUID | None) -> int:
+    container = make_container(get_settings())
+    try:
+        store = await container.get(TaskStore)
+        if command == PRUNE_TASKS:
+            pruned = await store.prune(DONE_KEPT, DEAD_KEPT)
+            logger.info("task prune finished: %s task(s)", pruned)
+            return 0
+        if command == TASKS_DEAD:
+            for dead in await store.dead(DEAD_LISTED):
+                print(dead.id, dead.kind, dead.attempts, dead.finished_at, dead.last_error)
+            return 0
+        if task_id is None or not await store.retry(task_id):
+            logger.error("no dead task %s", task_id)
+            return 1
+        logger.info("task %s requeued", task_id)
+        return 0
+    finally:
+        await container.close()
 
 
 async def _run(command: str) -> int:
@@ -76,11 +109,26 @@ async def _run(command: str) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m src.app.jobs")
     parser.add_argument(
-        "command", choices=[PURGE, PRUNE, ANALYZE, PRUNE_PULLS, PRUNE_ACTIVITY, DELIVER, SCAN]
+        "command",
+        choices=[
+            PURGE,
+            PRUNE,
+            ANALYZE,
+            PRUNE_PULLS,
+            PRUNE_ACTIVITY,
+            DELIVER,
+            SCAN,
+            PRUNE_TASKS,
+            TASKS_DEAD,
+            TASKS_RETRY,
+        ],
     )
+    parser.add_argument("task_id", nargs="?", type=UUID)
     arguments = parser.parse_args(argv)
 
     configure_logging()
+    if arguments.command in {PRUNE_TASKS, TASKS_DEAD, TASKS_RETRY}:
+        return asyncio.run(_tasks(arguments.command, arguments.task_id))
     return asyncio.run(_run(arguments.command))
 
 

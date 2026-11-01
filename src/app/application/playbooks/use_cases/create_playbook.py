@@ -12,6 +12,7 @@ from src.app.application.playbooks.services.step_assembly import (
     parse_targets,
 )
 from src.app.application.playbooks.services.version_holds import refuse_violations
+from src.app.application.playbooks.tasks import schedule_analysis
 from src.app.domain.playbooks.entities.playbook import Playbook
 from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
 from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
@@ -21,6 +22,7 @@ from src.app.domain.steps.payloads.context import StepContext
 
 if TYPE_CHECKING:
     from src.app.application.common.policies.access_policy import Principal
+    from src.app.application.common.ports.task_queue import TaskQueue
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.application.playbooks.dto.commands import NewPlaybookCommand
     from src.app.application.playbooks.dto.playbook_dto import PlaybookDetailDTO
@@ -50,8 +52,10 @@ class CreatePlaybook:
         unit_of_work: UnitOfWork,
         policies: WorkspacePolicyRepository,
         approvals: ApprovalRequests,
+        tasks: TaskQueue,
     ) -> None:
         self._approvals = approvals
+        self._tasks = tasks
         self._playbooks = playbooks
         self._steps = steps
         self._compiled = compiled
@@ -126,6 +130,7 @@ class CreatePlaybook:
                 by=actor.user_id,
                 at=datetime.now(UTC),
             )
+        await schedule_analysis(self._tasks, version.id, workspace_id)
         await self._unit_of_work.commit()
 
         # Assembled from what is already in memory: re-reading would cost a round trip to
