@@ -1,6 +1,6 @@
 # Speed and sight - the pull byte cache, PgBouncer, API workers, OpenTelemetry
 
-**Written:** 2026-11-02. **Status: part 1 built** (the cache, SS6, SS9, SS10); PgBouncer and OpenTelemetry follow, each in its own PR. Not reviewed by spec-critic. **Governs:** `AGENT_PLATFORM.md` A0.3.
+**Written:** 2026-11-02. **Status: parts 1 and 2 built** (the cache, SS6, SS9, SS10; PgBouncer SS5-SS8); OpenTelemetry follows in its own PR. Not reviewed by spec-critic. **Governs:** `AGENT_PLATFORM.md` A0.3.
 **Builds on:** `BLOB_STORE_SPEC.md` (scripts are blobs), `DEPLOY_SPEC.md`, `TASK_QUEUE_SPEC.md` (the
 worker). **Amends:** `AGENT_PLATFORM.md` A0.3 in two places - the cache key (SS1) and the Redis tier
 (SS3).
@@ -89,6 +89,17 @@ in one PR; PgBouncer in a second; OpenTelemetry in a third, each independently r
 - **Telemetry on, nothing private**: with an in-memory exporter, one request carrying an
   `Authorization` header and a query string, and one SQL statement with a parameter, produce spans
   that contain none of the three.
+
+## As built
+
+- PgBouncer is `edoburu/pgbouncer:v1.24.1-p1`, pinned by digest. Its entrypoint writes the config
+  from environment variables, so `/etc/pgbouncer` is a tmpfs owned by uid 70 and the password is read
+  from the secret file by a `sh -c` wrapper rather than passed in the environment of the compose file.
+  `api` and `worker` wait for its health check; `deploy.sh` pulls and starts it.
+- Verified on the local stack: twenty pulls of one version through PgBouncer answered 200 with
+  identical bytes, the API log held no prepared-statement error, and `prune-tokens` ran twice in a
+  row taking its advisory lock each time (`skipped_locked=False`), which it could not have done
+  through transaction pooling.
 
 ## Out of scope
 
