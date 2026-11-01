@@ -23,7 +23,7 @@ class CompiledScriptModel(Base):
         ForeignKey("playbook_versions.id", ondelete="CASCADE"),
         primary_key=True,
     )
-    script: Mapped[str] = mapped_column(Text, nullable=False)
+    script: Mapped[str] = mapped_column(Text, nullable=False, deferred=True)
     byte_size: Mapped[int] = mapped_column(Integer, nullable=False)
     # Also the ETag, so a caller can compare it without reading the body again.
     content_hash: Mapped[str] = mapped_column(String(64), nullable=False)

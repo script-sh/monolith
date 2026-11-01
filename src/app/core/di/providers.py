@@ -23,6 +23,7 @@ from src.app.application.catalog.use_cases import (
     ReadCatalogEntry,
 )
 from src.app.application.common.ports.advisory_lock import AdvisoryLock
+from src.app.application.common.ports.blob_store import BlobStore
 from src.app.application.common.ports.cache import Cache
 from src.app.application.common.ports.catalog_reader import CatalogReader
 from src.app.application.common.ports.email_sender import EmailSender
@@ -208,6 +209,7 @@ from src.app.domain.workspaces.machine_tokens import MachineTokenRepository
 from src.app.domain.workspaces.notifications import NotificationRepository
 from src.app.domain.workspaces.policy import WorkspacePolicyRepository
 from src.app.domain.workspaces.repositories import WorkspaceRepository
+from src.app.infrastructure.blobs.postgres_blob_store import PostgresBlobStore
 from src.app.infrastructure.cache.redis_cache import RedisCache
 from src.app.infrastructure.cache.redis_login_codes import RedisLoginCodes
 from src.app.infrastructure.cache.redis_mfa_challenges import RedisMfaChallenges
@@ -984,6 +986,10 @@ class RequestProvider(Provider):
         return SqlAlchemyTaskQueue(session, signals)
 
     @provide
+    def blob_store(self, session: AsyncSession) -> BlobStore:
+        return PostgresBlobStore(session)
+
+    @provide
     def approval_requests(
         self, approvals: ApprovalRepository, notifier: Notifier
     ) -> ApprovalRequests:
@@ -1395,9 +1401,10 @@ class RequestProvider(Provider):
         self,
         machines: MachineRepository,
         tokens: MachineTokenRepository,
+        blobs: BlobStore,
         unit_of_work: UnitOfWork,
     ) -> EnrolMachine:
-        return EnrolMachine(machines, tokens, unit_of_work)
+        return EnrolMachine(machines, tokens, blobs, unit_of_work)
 
     @provide
     def heartbeat(
@@ -1405,9 +1412,10 @@ class RequestProvider(Provider):
         machines: MachineRepository,
         tokens: MachineTokenRepository,
         throttle: HeartbeatThrottle,
+        blobs: BlobStore,
         unit_of_work: UnitOfWork,
     ) -> Heartbeat:
-        return Heartbeat(machines, tokens, throttle, unit_of_work)
+        return Heartbeat(machines, tokens, throttle, blobs, unit_of_work)
 
     @provide
     def fleet(self, machines: MachineRepository, unit_of_work: UnitOfWork) -> Fleet:

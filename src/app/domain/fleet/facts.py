@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
-from typing import Annotated, Final, Literal
+from typing import Annotated, Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -63,3 +64,22 @@ class Facts(_Strict):
     services: Annotated[list[ServiceFacts], Field(max_length=MAX_SERVICES)] = []
     uptime_seconds: Annotated[int, Field(ge=0)] = 0
     collected_at: datetime
+
+
+VOLATILE_KEYS: Final = frozenset({"collected_at", "uptime_seconds", "disks"})
+
+
+def stable_part(document: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in document.items() if key not in VOLATILE_KEYS}
+
+
+def volatile_part(document: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in document.items() if key in VOLATILE_KEYS}
+
+
+def canonical_bytes(stable: dict[str, Any]) -> bytes:
+    return json.dumps(stable, sort_keys=True, separators=(",", ":")).encode()
+
+
+def merged_document(stable: dict[str, Any], volatile: dict[str, Any]) -> dict[str, Any]:
+    return Facts.model_validate({**stable, **volatile}).model_dump(mode="json", by_alias=True)

@@ -101,8 +101,12 @@ class Machine:
     last_seen_at: datetime | None = None
     last_address: str | None = None
     agent_version: str | None = None
-    facts: dict[str, Any] | None = None
     facts_hash: str | None = None
+    facts_volatile: dict[str, Any] | None = None
+    facts_hostname: str | None = None
+    facts_os_id: str | None = None
+    facts_os_version_id: str | None = None
+    facts_arch: str | None = None
     facts_at: datetime | None = None
     revoked_at: datetime | None = None
 
@@ -121,6 +125,12 @@ class MachineListing:
 
 
 @dataclass(frozen=True, slots=True)
+class MachineDetail:
+    listing: MachineListing
+    facts: dict[str, Any] | None
+
+
+@dataclass(frozen=True, slots=True)
 class MachineQuery:
     selector: Selector = field(default_factory=Selector)
     text: str | None = None
@@ -131,7 +141,7 @@ class MachineQuery:
 
 class MachineRepository(ABC):
     @abstractmethod
-    async def add(self, machine: Machine) -> None: ...
+    async def add(self, machine: Machine, facts: dict[str, Any] | None) -> None: ...
 
     @abstractmethod
     async def get(self, machine_id: uuid.UUID) -> MachineListing | None: ...
@@ -148,7 +158,10 @@ class MachineRepository(ABC):
     ) -> tuple[list[MachineListing], int]: ...
 
     @abstractmethod
-    async def save(self, machine: Machine) -> None: ...
+    async def save(self, machine: Machine, facts: dict[str, Any] | None = None) -> None: ...
+
+    @abstractmethod
+    async def facts_of(self, machine: Machine) -> dict[str, Any] | None: ...
 
     @abstractmethod
     async def names(self, machine_ids: set[uuid.UUID]) -> dict[uuid.UUID, str]: ...

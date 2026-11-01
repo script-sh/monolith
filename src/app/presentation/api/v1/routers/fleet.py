@@ -13,6 +13,7 @@ from src.app.core.config.settings import Settings
 from src.app.domain.fleet.machine import (
     MAX_LABELS,
     MAX_NAME,
+    MachineDetail,
     MachineListing,
     MachineQuery,
     Selector,
@@ -94,15 +95,14 @@ class MachineUpdateRequest(BaseModel):
 
 def _summary_fields(listing: MachineListing) -> dict[str, Any]:
     machine = listing.machine
-    facts = machine.facts or {}
-    os = facts.get("os") or {}
     return {
         "id": machine.id,
         "workspace_id": machine.workspace_id.value,
         "name": machine.name,
         "labels": machine.labels,
-        "os": " ".join(part for part in (os.get("id"), os.get("version_id")) if part) or None,
-        "arch": facts.get("arch") or None,
+        "os": " ".join(part for part in (machine.facts_os_id, machine.facts_os_version_id) if part)
+        or None,
+        "arch": machine.facts_arch or None,
         "agent_version": machine.agent_version,
         "enrolled_at": machine.enrolled_at,
         "last_seen_at": machine.last_seen_at,
@@ -114,11 +114,11 @@ def _summary_fields(listing: MachineListing) -> dict[str, Any]:
     }
 
 
-def _detail(listing: MachineListing) -> MachineResponse:
-    machine = listing.machine
+def _detail(detail: MachineDetail) -> MachineResponse:
+    machine = detail.listing.machine
     return MachineResponse(
-        **_summary_fields(listing),
-        facts=machine.facts,
+        **_summary_fields(detail.listing),
+        facts=detail.facts,
         facts_at=machine.facts_at,
         last_address=machine.last_address,
     )

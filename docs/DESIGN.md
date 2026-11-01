@@ -227,6 +227,15 @@ CREATE TABLE compiled_scripts (
     created_at       timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT ck_compiled_scripts_byte_size_non_negative CHECK (byte_size >= 0)
 );
+-- The script's bytes are also in `blobs` under content_hash (BLOB_STORE_SPEC.md): R1 writes
+-- both and reads the blob first; R2 adds the foreign key and stops writing `script`.
+CREATE TABLE blobs (
+    hash        varchar(64) PRIMARY KEY,           -- sha256 of data
+    size        int         NOT NULL CHECK (size = octet_length(data)),
+    data        bytea       NOT NULL,              -- COMPRESSION lz4
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    touched_at  timestamptz NOT NULL DEFAULT now()  -- moved by every put; the sweep's grace
+);
 -- NOT deferrable, unlike fk_current_version above: this reference is not circular, so the
 -- compiled row is simply inserted after the version row it points at.
 
