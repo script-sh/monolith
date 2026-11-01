@@ -103,6 +103,7 @@ class EnrolMachine:
             credential_prefix=credential[:12],
             token_id=token.id,
             enrolled_at=now,
+            last_seen_at=now,
             agent_version=None if agent_version is None else agent_version[:MAX_AGENT_VERSION],
             facts=document,
             facts_hash=digest,

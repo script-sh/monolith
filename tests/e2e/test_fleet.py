@@ -71,6 +71,8 @@ async def test_enrolment_needs_a_live_machine_token(
         migrated_url, f"SELECT credential_hash FROM machines WHERE id = '{enrolled['machine_id']}'"
     )
 
+    listed = await client.get(f"{WORKSPACES}/{workspace}/machines", headers=owner)
+    assert [m["online"] for m in listed.json()["items"]] == [True]
     assert enrolled["credential"].startswith("ssmc_")
     assert enrolled["credential"] not in str(stored)
     assert refused.status_code == 401
