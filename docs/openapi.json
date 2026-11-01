@@ -2799,10 +2799,16 @@
                 "type": "null"
               }
             ]
+          },
+          "workspace_id": {
+            "format": "uuid",
+            "title": "Workspace Id",
+            "type": "string"
           }
         },
         "required": [
           "id",
+          "workspace_id",
           "name",
           "labels",
           "os",
@@ -5918,10 +5924,16 @@
                 "type": "null"
               }
             ]
+          },
+          "workspace_id": {
+            "format": "uuid",
+            "title": "Workspace Id",
+            "type": "string"
           }
         },
         "required": [
           "id",
+          "workspace_id",
           "name",
           "labels",
           "os",

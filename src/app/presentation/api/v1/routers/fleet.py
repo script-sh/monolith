@@ -63,6 +63,7 @@ class MachineTokenRef(BaseModel):
 
 class MachineSummaryResponse(BaseModel):
     id: UUID
+    workspace_id: UUID
     name: str
     labels: dict[str, str]
     os: str | None
@@ -97,6 +98,7 @@ def _summary_fields(listing: MachineListing) -> dict[str, Any]:
     os = facts.get("os") or {}
     return {
         "id": machine.id,
+        "workspace_id": machine.workspace_id.value,
         "name": machine.name,
         "labels": machine.labels,
         "os": " ".join(part for part in (os.get("id"), os.get("version_id")) if part) or None,

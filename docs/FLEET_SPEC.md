@@ -51,7 +51,7 @@ it is alive, and **facts** that say what it is.
 | `PATCH` | `/api/v1/machines/{id}` `{name?, labels?}` | manage | `Machine` |
 | `DELETE` | `/api/v1/machines/{id}` | manage | `204` - revokes; the row and its history stay |
 
-`MachineSummary = {id, name, labels, os, arch, agent_version, enrolled_at, last_seen_at, online,
+`MachineSummary = {id, workspace_id, name, labels, os, arch, agent_version, enrolled_at, last_seen_at, online,
 revoked_at, token: {id, name} | null}`; `Machine = MachineSummary + {facts, facts_at, last_address}`.
 
 ### Clients
