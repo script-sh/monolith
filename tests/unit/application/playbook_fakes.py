@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from datetime import datetime
 
+    from src.app.application.common.ports.unit_of_work import AfterCommit
     from src.app.domain.playbooks.entities.playbook import Playbook
     from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
     from src.app.domain.playbooks.projections import PullStats, TagCount
@@ -36,12 +37,19 @@ if TYPE_CHECKING:
 
 class FakeUnitOfWork(UnitOfWork):
     def __init__(self) -> None:
+        self.callbacks: list[AfterCommit] = []
         self.commits = 0
 
     async def commit(self) -> None:
         self.commits += 1
+        callbacks, self.callbacks = self.callbacks, []
+        for callback in callbacks:
+            await callback()
 
     async def rollback(self) -> None: ...
+
+    def after_commit(self, callback: AfterCommit) -> None:
+        self.callbacks.append(callback)
 
 
 class FakeStepRepository(StepRepository):

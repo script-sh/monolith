@@ -5,6 +5,9 @@
 programs and passes shellcheck. It cannot say whether the script *means* harm — deletes what it
 should not, sends data out, hides what it runs. That needs judgement, and judgement is advisory.
 
+**Amended by** `TASK_QUEUE_SPEC.md` TQ13: a publish enqueues the task `analysis.analyze` in its own
+transaction, run by the worker, instead of a `BackgroundTasks` call after the response.
+
 ## D — decisions
 
 | # | Decision |

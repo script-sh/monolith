@@ -348,4 +348,13 @@ credential pulls and reports **as the enrolling token** (its scope read live) an
 machine or its token closes it (`live_machine`). Its pulls are keyed `host:<id>`, so each server is
 its own row on the Machines tab. Labels `key=value`, selectors `role=web,env=prod` (AND, JSONB `@>`).
 
+Task queue (`docs/TASK_QUEUE_SPEC.md`, A0.1 of `docs/AGENT_PLATFORM.md`): durable work goes into `tasks`
+**in the transaction of the change** (`TaskQueue.enqueue`) and runs in `python -m src.app.worker`:
+claimed by **lease** (`lease_token`, database clock), at least once, so every handler is idempotent;
+a kind is a typed `Task` that may only gain optional fields; a worker claims only kinds it has
+handlers for. `EventBus` signals (Redis pub/sub) are **hints** published after the commit
+(`UnitOfWork.after_commit`); without them the worker polls. Analysis is the task `analysis.analyze`;
+notifications keep their own outbox and the worker drives it. import-linter (`make lint`) keeps
+`domain` and `application` free of frameworks and outer layers.
+
 The MVP build-out follows `DESIGN.md` §5–§8.

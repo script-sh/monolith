@@ -111,7 +111,7 @@ services:
       - /tmp:size=16m,mode=1777
     ports:
       - "${BACKEND_BIND:-127.0.0.1}:${BACKEND_PORT:-8000}:8000"
-    environment:
+    environment: &api_env
       <<: *db_env
       BACKEND_PORT: 8000
       REDIS_HOST: redis
@@ -150,7 +150,7 @@ services:
       # are public; the secrets are the two files below.
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
-    secrets:
+    secrets: &api_secrets
       - source: postgres_app_password
         target: POSTGRES_PASSWORD
       - source: jwt_secret_key
@@ -180,6 +180,35 @@ services:
         condition: service_completed_successfully
     mem_limit: 512m
     cpus: ${API_CPUS:-2}
+    pids_limit: 256
+
+  worker:
+    <<: *hardening
+    image: monolith-api:latest
+    build: .
+    entrypoint: [python, -m, src.app.worker]
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    environment:
+      <<: *api_env
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}
+    secrets: *api_secrets
+    healthcheck:
+      test: [CMD, python, -m, src.app.worker, --check]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrator:
+        condition: service_completed_successfully
+    mem_limit: 512m
     pids_limit: 256
 
   # Not started with the stack: an in-process scheduler would run in every replica and

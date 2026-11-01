@@ -9,8 +9,12 @@ import pytest
 from redis import Redis
 from sqlalchemy import create_engine, text
 
+from src.app.application.common.ports.event_bus import EventBus
+from src.app.application.common.ports.task_queue import TaskStore
 from src.app.bootstrap import create_app
 from src.app.core.config.settings import GenerationSettings
+from src.app.worker.registry import task_registry
+from src.app.worker.runner import Worker, WorkerConfig
 from tests.conftest import seed_system_rows, settings_for
 
 if TYPE_CHECKING:
@@ -27,6 +31,7 @@ def app(migrated_url: str, redis_endpoint: tuple[str, int]) -> FastAPI:
     try:
         with engine.begin() as connection:
             connection.execute(text("TRUNCATE refresh_tokens, users RESTART IDENTITY CASCADE"))
+            connection.execute(text("TRUNCATE tasks"))
             # CASCADE reaches playbooks, and the truncate takes the migration-seeded ghost
             # with it; without this the purge job aborts in any test that reaches it.
             seed_system_rows(connection)
@@ -156,13 +161,10 @@ GENERATING_DAILY_LIMIT = 3
 
 
 @pytest.fixture
-async def generating(
-    app: FastAPI, migrated_url: str, redis_endpoint: tuple[str, int]
-) -> AsyncIterator[httpx.AsyncClient]:
-    """Depends on `app` for its truncation and flush, then builds one with the fake provider."""
+def generating_app(app: FastAPI, migrated_url: str, redis_endpoint: tuple[str, int]) -> FastAPI:
     host, port = redis_endpoint
     settings = settings_for(migrated_url, redis_host=host, redis_port=port)
-    configured = create_app(
+    return create_app(
         settings.model_copy(
             update={
                 "generation": GenerationSettings(
@@ -173,6 +175,11 @@ async def generating(
             }
         )
     )
+
+
+@pytest.fixture
+async def generating(generating_app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
+    configured = generating_app
     async with (
         configured.router.lifespan_context(configured),
         httpx.AsyncClient(
@@ -180,3 +187,15 @@ async def generating(
         ) as opened,
     ):
         yield opened
+
+
+async def run_queued(app: FastAPI) -> int:
+    container = app.state.dishka_container
+    worker = Worker(
+        container,
+        await container.get(TaskStore),
+        await container.get(EventBus),
+        task_registry(),
+        WorkerConfig(),
+    )
+    return await worker.drain()

@@ -54,6 +54,9 @@ services:
   migrator:
     image: ${API_IMAGE:?API_IMAGE is required}
 
+  worker:
+    image: ${API_IMAGE:?API_IMAGE is required}
+
   jobs:
     image: ${API_IMAGE:?API_IMAGE is required}
 

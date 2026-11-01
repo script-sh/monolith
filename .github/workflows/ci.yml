@@ -20,6 +20,9 @@ jobs:
       - name: Lint
         run: uv run ruff check .
 
+      - name: Layer contracts
+        run: uv run lint-imports
+
       - name: Format check
         run: uv run ruff format --check .
 

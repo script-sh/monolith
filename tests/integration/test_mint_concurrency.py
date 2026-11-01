@@ -38,7 +38,7 @@ from src.app.infrastructure.persistence.sqlalchemy.repositories.version_reposito
     SqlAlchemyVersionRepository,
 )
 from src.app.infrastructure.persistence.sqlalchemy.unit_of_work import SqlAlchemyUnitOfWork
-from tests._doubles import NoApprovals, NoPolicy, principal, stub_gate
+from tests._doubles import NoApprovals, NoPolicy, RecordingTasks, principal, stub_gate
 from tests.integration._playbook_factory import insert_user
 
 if TYPE_CHECKING:
@@ -63,6 +63,7 @@ def _mint_for(session: AsyncSession) -> MintVersion:
         SqlAlchemyUnitOfWork(session),
         NoPolicy(),
         NoApprovals(),
+        RecordingTasks(),
     )
 
 
@@ -75,6 +76,7 @@ async def _create(session: AsyncSession, owner: UserId) -> PlaybookId:
         SqlAlchemyUnitOfWork(session),
         NoPolicy(),
         NoApprovals(),
+        RecordingTasks(),
     ).execute(
         principal(owner),
         NewPlaybookCommand(title="Nginx", targets=("ubuntu",), steps=[_step("nginx")]),

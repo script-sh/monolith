@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 from src.app.application.common.policies.access_policy import Principal
 from src.app.application.common.ports.script_checker import ScriptChecker, ScriptFinding
+from src.app.application.common.ports.task_queue import TaskQueue
 from src.app.application.playbooks.services.approval_requests import ApprovalRequests
 from src.app.application.playbooks.services.gate import PublishGate
 from src.app.domain.playbooks.repositories.compiled_script_repository import (
@@ -30,6 +31,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from datetime import datetime
 
+    from src.app.application.common.ports.task_queue import Task
     from src.app.domain.playbooks.entities.compiled_script import CompiledScript
     from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
     from src.app.domain.playbooks.value_objects.identifiers import VersionId
@@ -111,3 +113,18 @@ class NoApprovals(ApprovalRequests):
         at: datetime,
     ) -> None:
         raise AssertionError("four-eyes is off under NoPolicy")
+
+
+class RecordingTasks(TaskQueue):
+    def __init__(self) -> None:
+        self.enqueued: list[tuple[Task, str | None]] = []
+
+    async def enqueue(
+        self,
+        task: Task,
+        *,
+        dedupe_key: str | None = None,
+        run_at: datetime | None = None,
+        workspace_id: WorkspaceId | None = None,
+    ) -> None:
+        self.enqueued.append((task, dedupe_key))

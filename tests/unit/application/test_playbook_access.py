@@ -44,6 +44,7 @@ from tests._doubles import (
     InMemoryCompiledScripts,
     NoApprovals,
     NoPolicy,
+    RecordingTasks,
     personal_workspace,
     principal,
     stub_gate,
@@ -106,6 +107,7 @@ async def _seeded() -> tuple[_World, PlaybookId, VersionId]:
         world.unit_of_work,
         NoPolicy(),
         NoApprovals(),
+        RecordingTasks(),
     ).execute(
         _in_team(OWNER, Role.OWNER),
         NewPlaybookCommand(
@@ -167,6 +169,7 @@ def _calls(
             world.unit_of_work,
             NoPolicy(),
             NoApprovals(),
+            RecordingTasks(),
         ).execute(
             actor,
             playbook_id,
@@ -311,6 +314,7 @@ async def test_creating_without_a_workspace_lands_in_the_personal_one() -> None:
         world.unit_of_work,
         NoPolicy(),
         NoApprovals(),
+        RecordingTasks(),
     ).execute(
         principal(OWNER),
         NewPlaybookCommand(

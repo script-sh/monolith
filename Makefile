@@ -22,8 +22,9 @@ test: ## Run the test suite, minus the slow shell layer
 test-shell: ## Run compiled scripts on real Ubuntu, Debian and Alpine images
 	uv run pytest -m shell
 
-lint: ## Lint the codebase with ruff
+lint: ## Lint the codebase with ruff and check the layer contracts
 	uv run ruff check .
+	uv run lint-imports
 
 format: ## Autoformat and apply ruff autofixes
 	uv run ruff format .

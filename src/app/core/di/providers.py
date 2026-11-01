@@ -26,6 +26,7 @@ from src.app.application.common.ports.advisory_lock import AdvisoryLock
 from src.app.application.common.ports.cache import Cache
 from src.app.application.common.ports.catalog_reader import CatalogReader
 from src.app.application.common.ports.email_sender import EmailSender
+from src.app.application.common.ports.event_bus import EventBus
 from src.app.application.common.ports.identity_provider import (
     IdentityProvider,
     IdentityProviders,
@@ -44,6 +45,7 @@ from src.app.application.common.ports.script_explainer import ScriptExplainer
 from src.app.application.common.ports.script_signer import NoSigner, ScriptSigner
 from src.app.application.common.ports.secret_box import NoSecretBox, SecretBox
 from src.app.application.common.ports.step_generator import StepGenerator
+from src.app.application.common.ports.task_queue import TaskQueue, TaskStore
 from src.app.application.common.ports.token_denylist import TokenDenylist
 from src.app.application.common.ports.token_service import TokenService
 from src.app.application.common.ports.token_usage import TokenUsage
@@ -51,6 +53,7 @@ from src.app.application.common.ports.unit_of_work import UnitOfWork
 from src.app.application.common.ports.version_analyzer import VersionAnalyzer
 from src.app.application.common.ports.vulnerability_database import VulnerabilityDatabase
 from src.app.application.common.ports.webhook_sender import WebhookSender
+from src.app.application.common.signals import CommitSignals
 from src.app.application.fleet.use_cases import EnrolMachine, Fleet, Heartbeat
 from src.app.application.jobs.deliver_notifications import DeliverNotifications
 from src.app.application.jobs.prune_activity import PruneActivity
@@ -73,6 +76,7 @@ from src.app.application.playbooks.services.pull_throttle import (
 )
 from src.app.application.playbooks.services.validate_throttle import ValidateThrottle
 from src.app.application.playbooks.services.version_holds import VersionHolds
+from src.app.application.playbooks.task_handlers import AnalyzeVersionHandler
 from src.app.application.playbooks.use_cases.analyze_version import (
     AnalyzePending,
     AnalyzeVersion,
@@ -230,6 +234,7 @@ from src.app.infrastructure.generation.fake_generator import FakeStepGenerator
 from src.app.infrastructure.generation.openai_analyzer import OpenAiVersionAnalyzer
 from src.app.infrastructure.generation.openai_explainer import OpenAiScriptExplainer
 from src.app.infrastructure.generation.openai_generator import OpenAiClient, OpenAiStepGenerator
+from src.app.infrastructure.messaging.redis_event_bus import RedisEventBus
 from src.app.infrastructure.persistence.sqlalchemy.advisory_lock import PostgresAdvisoryLock
 from src.app.infrastructure.persistence.sqlalchemy.repositories.analysis_repository import (
     SqlAlchemyAnalysisRepository,
@@ -304,6 +309,8 @@ from src.app.infrastructure.persistence.sqlalchemy.repositories.version_reposito
     SqlAlchemyVersionRepository,
 )
 from src.app.infrastructure.persistence.sqlalchemy.unit_of_work import SqlAlchemyUnitOfWork
+from src.app.infrastructure.queue.sqlalchemy_task_queue import SqlAlchemyTaskQueue
+from src.app.infrastructure.queue.task_store import SqlAlchemyTaskStore
 from src.app.infrastructure.security.aes_secret_box import AesSecretBox
 from src.app.infrastructure.security.jwt_provider import JwtTokenService
 from src.app.infrastructure.security.minisign import MinisignSigner
@@ -404,6 +411,16 @@ class AppProvider(Provider):
         if settings.generation.provider == "fake":
             return FakeVersionAnalyzer()
         return DisabledVersionAnalyzer()
+
+    @provide
+    async def event_bus(self, client: Redis) -> AsyncIterator[EventBus]:
+        bus = RedisEventBus(client)
+        yield bus
+        await bus.close()
+
+    @provide
+    def task_store(self, session_factory: async_sessionmaker[AsyncSession]) -> TaskStore:
+        return SqlAlchemyTaskStore(session_factory)
 
     @provide
     def cache(self, client: Redis) -> Cache:
@@ -752,8 +769,13 @@ class RequestProvider(Provider):
         analyses: AnalysisRepository,
         analyzer: VersionAnalyzer,
         unit_of_work: UnitOfWork,
+        tasks: TaskQueue,
     ) -> RetryAnalysis:
-        return RetryAnalysis(versions, analyses, analyzer, unit_of_work)
+        return RetryAnalysis(versions, analyses, analyzer, unit_of_work, tasks)
+
+    @provide
+    def analyze_version_handler(self, analyze: AnalyzeVersion) -> AnalyzeVersionHandler:
+        return AnalyzeVersionHandler(analyze)
 
     @provide
     def analyze_pending(
@@ -950,8 +972,16 @@ class RequestProvider(Provider):
         return SqlAlchemyNotificationRepository(session)
 
     @provide
-    def notifier(self, notifications: NotificationRepository) -> Notifier:
-        return Notifier(notifications)
+    def notifier(self, notifications: NotificationRepository, signals: CommitSignals) -> Notifier:
+        return Notifier(notifications, signals)
+
+    @provide
+    def commit_signals(self, unit_of_work: UnitOfWork, bus: EventBus) -> CommitSignals:
+        return CommitSignals(unit_of_work, bus)
+
+    @provide
+    def task_queue(self, session: AsyncSession, signals: CommitSignals) -> TaskQueue:
+        return SqlAlchemyTaskQueue(session, signals)
 
     @provide
     def approval_requests(
@@ -1245,8 +1275,11 @@ class RequestProvider(Provider):
         unit_of_work: UnitOfWork,
         policies: WorkspacePolicyRepository,
         approvals: ApprovalRequests,
+        tasks: TaskQueue,
     ) -> CreatePlaybook:
-        return CreatePlaybook(playbooks, steps, compiled, gate, unit_of_work, policies, approvals)
+        return CreatePlaybook(
+            playbooks, steps, compiled, gate, unit_of_work, policies, approvals, tasks
+        )
 
     @provide
     def fork_playbook(
@@ -1271,9 +1304,10 @@ class RequestProvider(Provider):
         unit_of_work: UnitOfWork,
         policies: WorkspacePolicyRepository,
         approvals: ApprovalRequests,
+        tasks: TaskQueue,
     ) -> MintVersion:
         return MintVersion(
-            playbooks, versions, steps, compiled, gate, unit_of_work, policies, approvals
+            playbooks, versions, steps, compiled, gate, unit_of_work, policies, approvals, tasks
         )
 
     @provide

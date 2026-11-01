@@ -5,9 +5,9 @@ REPO=/opt/script.sh/monolith
 COMPOSE="docker compose -f docker-compose.yml -f deploy/compose.prod.yml --env-file deploy/.env.prod"
 
 */10 * * * * cd "$REPO" && $COMPOSE run --rm jobs analyze-pending >> /var/log/scriptsh-jobs.log 2>&1
-* * * * *    cd "$REPO" && $COMPOSE run --rm jobs deliver-notifications >> /var/log/scriptsh-jobs.log 2>&1
 */15 * * * * cd "$REPO" && $COMPOSE run --rm jobs scan-packages   >> /var/log/scriptsh-jobs.log 2>&1
 17 3 * * *   cd "$REPO" && $COMPOSE run --rm jobs purge-accounts  >> /var/log/scriptsh-jobs.log 2>&1
 47 3 * * *   cd "$REPO" && $COMPOSE run --rm jobs prune-tokens    >> /var/log/scriptsh-jobs.log 2>&1
 57 3 * * *   cd "$REPO" && $COMPOSE run --rm jobs prune-pulls     >> /var/log/scriptsh-jobs.log 2>&1
 7 4 * * 0    cd "$REPO" && $COMPOSE run --rm jobs prune-activity  >> /var/log/scriptsh-jobs.log 2>&1
+27 4 * * *   cd "$REPO" && $COMPOSE run --rm jobs prune-tasks     >> /var/log/scriptsh-jobs.log 2>&1

@@ -17,7 +17,14 @@ from src.app.domain.playbooks.value_objects.os_target import OsTarget
 from src.app.domain.steps.payloads.context import StepContext
 from src.app.domain.steps.payloads.modules import PackagePayload
 from src.app.domain.users.value_objects.user_id import UserId
-from tests._doubles import InMemoryCompiledScripts, NoApprovals, NoPolicy, principal, stub_gate
+from tests._doubles import (
+    InMemoryCompiledScripts,
+    NoApprovals,
+    NoPolicy,
+    RecordingTasks,
+    principal,
+    stub_gate,
+)
 from tests.unit.application.playbook_fakes import (
     FakePlaybookRepository,
     FakeStepRepository,
@@ -47,6 +54,7 @@ class _World:
             self.unit_of_work,
             NoPolicy(),
             NoApprovals(),
+            RecordingTasks(),
         )
         self.mint = MintVersion(
             self.playbooks,
@@ -57,6 +65,7 @@ class _World:
             self.unit_of_work,
             NoPolicy(),
             NoApprovals(),
+            RecordingTasks(),
         )
 
 

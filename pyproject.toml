@@ -28,6 +28,7 @@ dependencies = [
 [dependency-groups]
 dev = [
     "httpx>=0.28.1",
+    "import-linter>=2.15",
     "mypy>=2.2.0",
     "pre-commit>=4.6.0",
     "pytest>=9.1.1",
@@ -82,6 +83,7 @@ runtime-evaluated-base-classes = [
     "pydantic_settings.BaseSettings",
     "sqlalchemy.orm.DeclarativeBase",
     "src.app.infrastructure.persistence.sqlalchemy.database.Base",
+    "src.app.application.common.ports.task_queue.Task",
 ]
 # dishka resolves provider signatures when building the container, so the same applies.
 runtime-evaluated-decorators = ["dishka.provide"]
@@ -114,4 +116,53 @@ markers = [
 ]
 filterwarnings = [
     "ignore:Using `httpx` with `starlette.testclient` is deprecated:UserWarning",
+]
+
+[tool.importlinter]
+root_packages = ["src"]
+include_external_packages = true
+exclude_type_checking_imports = true
+
+[[tool.importlinter.contracts]]
+name = "The domain depends on nothing outside itself"
+type = "forbidden"
+source_modules = ["src.app.domain"]
+forbidden_modules = [
+    "src.app.application",
+    "src.app.infrastructure",
+    "src.app.presentation",
+    "src.app.worker",
+    "src.app.jobs",
+    "src.app.core.di",
+    "src.app.core.config",
+]
+
+[[tool.importlinter.contracts]]
+name = "The application layer depends only on the domain and its own ports"
+type = "forbidden"
+source_modules = ["src.app.application"]
+forbidden_modules = [
+    "src.app.infrastructure",
+    "src.app.presentation",
+    "src.app.worker",
+    "src.app.jobs",
+    "src.app.core.di",
+    "src.app.core.config",
+]
+
+[[tool.importlinter.contracts]]
+name = "The inner layers import no framework or driver"
+type = "forbidden"
+source_modules = ["src.app.domain", "src.app.application"]
+forbidden_modules = [
+    "sqlalchemy",
+    "alembic",
+    "psycopg",
+    "redis",
+    "httpx",
+    "openai",
+    "fastapi",
+    "starlette",
+    "dishka",
+    "pydantic_settings",
 ]

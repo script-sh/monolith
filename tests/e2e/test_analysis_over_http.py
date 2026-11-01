@@ -6,10 +6,12 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from tests.e2e.conftest import run_queued
 from tests.e2e.test_pull import PLAYBOOKS, publish, sign_in
 
 if TYPE_CHECKING:
     import httpx
+    from fastapi import FastAPI
 
 pytestmark = pytest.mark.integration
 
@@ -18,8 +20,8 @@ def analysis_path(version_id: str) -> str:
     return f"/api/v1/versions/{version_id}/analysis"
 
 
-async def test_a_publish_is_analysed_without_being_asked(
-    generating: httpx.AsyncClient,
+async def test_a_publish_is_analysed_by_the_worker_without_being_asked(
+    generating: httpx.AsyncClient, generating_app: FastAPI
 ) -> None:
     headers = await sign_in(generating)
     created = await generating.post(
@@ -32,10 +34,13 @@ async def test_a_publish_is_analysed_without_being_asked(
         },
     )
     version_id = created.json()["current_version"]["id"]
+    before = (await generating.get(analysis_path(version_id), headers=headers)).json()
 
+    assert await run_queued(generating_app) == 1
     analysis = (await generating.get(analysis_path(version_id), headers=headers)).json()
     again = await generating.post(analysis_path(version_id), headers=headers)
 
+    assert before["status"] in {"none", "pending"}
     assert analysis["status"] == "completed"
     assert analysis["verdict"] == "high"
     assert [(f["step_index"], f["category"]) for f in analysis["findings"]] == [(0, "network")]

@@ -117,7 +117,7 @@ microservices - without a second contract: the MCP process calls the same use ca
 | **G21** | Work is enqueued **in the transaction of the change** and run by **`python -m app.worker`**: version analysis (replacing `BackgroundTasks` and, once drained, the `analyze-pending` sweep), notification delivery, A3 job dispatch, planner wake-ups. Retries with backoff, a dead-letter state, idempotency keys. `app.jobs` keeps only cron sweeps | "The version exists but its analysis was lost" becomes impossible |
 | **G22** | Rules for **every new table**: UUIDv7 primary keys; `workspace_id` on every tenant row and no foreign key across workspaces; append-only logs (`operator_events`, job results, `ai_usage`) **partitioned by month**, so pruning drops a partition and old months can be shipped elsewhere; JSONB documents carry `schema: N`; migrations go **expand -> backfill -> contract**, never breaking the running code. Existing `bigserial` tables stay as they are | Merge, shard (Citus) or move one large tenant to its own database without key collisions or a rewrite |
 | **G23** | **BlobStore, content-addressed**: machine **facts** become a blob keyed by `facts_hash` (the machine row keeps the hash and a short summary - os, arch, kernel - for filtering); **compiled scripts** become a blob keyed by their existing `content_hash`; later, A3 job logs. Moving to S3 is copying by hash and switching the adapter, and the hash verifies every copy | Identical servers share one facts document and a heartbeat stops rewriting 2 MiB of TOAST; identical scripts are stored once |
-| **G24** | Speed now: (1) a **byte cache for `/pull`** - a version is immutable, so its script is cached forever (in-process LRU, then Redis); access, approval, holds and limits are still evaluated live on every request; (2) **PgBouncer** (transaction pooling, psycopg `prepare_threshold=None`) and several uvicorn workers; (3) the A3 **long-poll holds no database connection** - it waits on `EventBus` with a timeout, then runs one indexed query; (4) a **read/write seam** in the session factory (`ReadUnitOfWork`, `WriteUnitOfWork`), both on the primary until a replica exists | The hot path is the pull and the poll; six processes without a pooler exhaust `max_connections` |
+| **G24** | Speed now: (1) a **byte cache for `/pull`** - a version is immutable, so its script is cached forever (in-process LRU, then Redis); access, approval, holds and limits are still evaluated live on every request; (2) **PgBouncer** (transaction pooling, psycopg `prepare_threshold=None`) and several uvicorn workers; (3) the A3 **long-poll holds no database connection** - it waits on `EventBus` with a timeout, then runs one indexed query; (4) a **read/write seam** in the session factory - **moved out of A0** to ship with the first read replica (`TASK_QUEUE_SPEC.md` TQ19) | The hot path is the pull and the poll; six processes without a pooler exhaust `max_connections` |
 | **G25** | **OpenTelemetry** traces and metrics in every Python process, OTLP exporter chosen by settings; one trace id from an MCP call through the use case, the queue and the job a machine reports. LangSmith stays the LLM-level view inside the planner | Five processes without a shared trace id cannot be debugged |
 | **G26** | **Not now**: Kafka/NATS, S3, ClickHouse, Kubernetes, sharding. Only their seams (G20, G22). An adapter is added when a measured limit is reached | Seams are cheap, running infrastructure is not |
 | **G27** | **A0, the foundation, ships before A3** - see the build order | A3 is the first consumer of the bus, the queue and the poll |
@@ -183,9 +183,10 @@ Nothing user-visible; everything after it relies on it. Three PRs.
   kind, like capabilities.
 - `python -m app.worker` with a health endpoint and graceful shutdown (finish or release the lease).
 - Version analysis moves from `BackgroundTasks` to the queue; `analyze-pending` stays one release
-  as a safety net, then goes. Notification delivery moves too.
+  as a safety net, then goes. Notification delivery keeps its own outbox and is driven by the worker
+  instead of cron.
 - import-linter contracts (G7, G20) and a CI step.
-- `ReadUnitOfWork` / `WriteUnitOfWork` seam (G24.4).
+- Specified in `TASK_QUEUE_SPEC.md`.
 
 **A0.2 Blobs.**
 - `BlobStore` - `put(bytes) -> sha256`, `get(hash)`, `exists(hash)`; `blobs(hash pk, size, bytes,
@@ -301,7 +302,7 @@ its own spec.
 
 | # | PR | Repos |
 |---|---|---|
-| 1 | **A0.1** ports `EventBus` / `TaskQueue`, `app.worker`, analysis and notifications on the queue, import-linter, read/write seam | monolith |
+| 1 | **A0.1** ports `EventBus` / `TaskQueue`, `app.worker`, analysis on the queue, notifications driven by the worker, import-linter (`TASK_QUEUE_SPEC.md`) | monolith |
 | 2 | **A0.2** `BlobStore`, facts and compiled scripts moved to blobs | monolith |
 | 3 | **A0.3** `/pull` byte cache, PgBouncer, uvicorn workers, OpenTelemetry | monolith |
 | 4 | **A3.1** jobs, dispatch, the agent protocol, per-step status line (compiler bump), person path | monolith |

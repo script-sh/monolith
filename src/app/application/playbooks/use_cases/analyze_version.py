@@ -1,6 +1,6 @@
 """The advisory review of a published version (`ANALYSIS_SPEC.md`).
 
-Run after the response, by the background task a publish schedules and by the sweep that repairs
+Run by the worker, from the task a publish enqueues, and by the sweep that repairs
 what a restart dropped. Nothing here is on the path of a publish or a pull.
 """
 
@@ -14,6 +14,7 @@ from src.app.application.common.policies.access_policy import Permission, assert
 from src.app.application.common.ports.rate_limiter import RateLimiterUnavailableError
 from src.app.application.common.ports.step_generator import GeneratorUnavailableError
 from src.app.application.common.ports.version_analyzer import AnalysisRequest
+from src.app.application.playbooks.tasks import schedule_analysis
 from src.app.core.logging.logger import get_logger
 from src.app.domain.playbooks.errors.generation_errors import AnalysisNotRetryableError
 from src.app.domain.playbooks.errors.playbook_errors import VersionNotFoundError
@@ -30,6 +31,7 @@ from src.app.domain.workspaces.notifications import NotificationEvent
 if TYPE_CHECKING:
     from src.app.application.common.policies.access_policy import Principal
     from src.app.application.common.ports.rate_limiter import RateLimiter
+    from src.app.application.common.ports.task_queue import TaskQueue
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.application.common.ports.version_analyzer import (
         AnalysisAnswer,
@@ -254,7 +256,9 @@ class RetryAnalysis:
         analyses: AnalysisRepository,
         analyzer: VersionAnalyzer,
         unit_of_work: UnitOfWork,
+        tasks: TaskQueue,
     ) -> None:
+        self._tasks = tasks
         self._versions = versions
         self._analyses = analyses
         self._analyzer = analyzer
@@ -277,6 +281,7 @@ class RetryAnalysis:
         else:
             raise AnalysisNotRetryableError
         await self._analyses.save(analysis)
+        await schedule_analysis(self._tasks, version_id, playbook.workspace_id)
         await self._unit_of_work.commit()
         return _dto(analysis)
 

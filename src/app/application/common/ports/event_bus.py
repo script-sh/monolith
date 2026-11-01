@@ -1,0 +1,21 @@
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from enum import StrEnum
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Collection
+
+
+class Signal(StrEnum):
+    TASKS = "tasks"
+    NOTIFICATIONS = "notifications"
+
+
+class EventBus(ABC):
+    @abstractmethod
+    async def publish(self, signal: Signal) -> None: ...
+
+    @abstractmethod
+    async def wait(self, signals: Collection[Signal], timeout: float) -> bool: ...
