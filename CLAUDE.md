@@ -209,7 +209,8 @@ version carries `required_variables`.
 AI generation (`docs/GENERATION_SPEC.md`): `POST /playbooks/generate` returns a **draft**, never a
 version - produce, check with the whole gate, repair, at most three attempts. The provider is the
 `StepGenerator` port: `disabled` by default, `fake` (offline, deterministic) for local runs and
-tests, `openai` for any OpenAI-compatible endpoint. The daily quota **fails closed** - the only
+tests, `openai` for any OpenAI-compatible endpoint (OpenRouter included; the key is the secret file
+`secrets/generation_api_key`, `docs/GENERATION_SETUP.md`). The daily quota **fails closed** - the only
 throttle that does, because the endpoint costs money per call. A refining chat sends its earlier
 turns as `history` (`docs/REFINE_CHAT_SPEC.md`); the client keeps the conversation, the server
 stores nothing.

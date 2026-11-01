@@ -22,6 +22,8 @@ secrets:
     file: ./secrets/github_client_secret
   google_client_secret:
     file: ./secrets/google_client_secret
+  generation_api_key:
+    file: ./secrets/generation_api_key
 
 services:
   db:
@@ -137,8 +139,8 @@ services:
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8000}
       # docs/GENERATION_SPEC.md. Off by default; `fake` needs no key, `openai` refuses to
       # start without one.
+      # The key is the file secrets/generation_api_key (docs/GENERATION_SETUP.md).
       GENERATION_PROVIDER: ${GENERATION_PROVIDER:-disabled}
-      GENERATION_API_KEY: ${GENERATION_API_KEY:-}
       GENERATION_BASE_URL: ${GENERATION_BASE_URL:-}
       GENERATION_MODEL: ${GENERATION_MODEL:-gpt-4o-mini}
       GENERATION_TIMEOUT_SECONDS: ${GENERATION_TIMEOUT_SECONDS:-30}
@@ -167,6 +169,8 @@ services:
         target: GITHUB_CLIENT_SECRET
       - source: google_client_secret
         target: GOOGLE_CLIENT_SECRET
+      - source: generation_api_key
+        target: GENERATION_API_KEY
     depends_on:
       db:
         condition: service_healthy
