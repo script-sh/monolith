@@ -231,7 +231,7 @@ def _payload_findings(index: int, payload: StepPayload, targets: Targets) -> lis
                         message=f"({target.value}) {name!r} is not a valid package name there.",
                     )
                 )
-        for listed in payload.names or {}:
+        for listed in [] if payload.names is None else payload.names.listed():
             if Family(listed) not in targets.families:
                 findings.append(
                     FieldError(

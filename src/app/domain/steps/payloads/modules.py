@@ -69,6 +69,31 @@ class _Payload(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+class PackageNames(_Payload):
+    """UNIVERSAL_SPEC U4: the name in one family when it is not `name`. An object with named
+    fields, not a map: a map's JSON schema needs `propertyNames`, which Anthropic's structured
+    outputs refuse, and every OpenRouter route to Claude with it."""
+
+    apt: Annotated[str, Field(min_length=1, max_length=128)] | None = None
+    apk: Annotated[str, Field(min_length=1, max_length=128)] | None = None
+
+    @field_validator("apt", "apk")
+    @classmethod
+    def _check_name(cls, value: str | None) -> str | None:
+        if value is not None and not _PACKAGE_NAME.match(value):
+            raise ValueError("A package name must start alphanumeric and use [a-z0-9+._-].")
+        return value
+
+    @model_validator(mode="after")
+    def _at_least_one(self) -> Self:
+        if self.apt is None and self.apk is None:
+            raise ValueError("names lists at least one family, or is left out.")
+        return self
+
+    def listed(self) -> list[str]:
+        return [family for family in ("apt", "apk") if getattr(self, family) is not None]
+
+
 class PackagePayload(_Payload):
     module: Literal["package"]
     name: Annotated[str, Field(min_length=1, max_length=128)]
@@ -84,38 +109,28 @@ class PackagePayload(_Payload):
             raise ValueError("A package name must start alphanumeric and use [a-z0-9+._-].")
         return value
 
-    names: (
-        dict[Literal["apt", "apk"], Annotated[str, Field(min_length=1, max_length=128)]] | None
-    ) = None
-
-    @field_validator("names")
-    @classmethod
-    def _check_names(
-        cls, value: dict[Literal["apt", "apk"], str] | None
-    ) -> dict[Literal["apt", "apk"], str] | None:
-        """UNIVERSAL_SPEC U4: the name in one family when it is not `name`."""
-        if value is None:
-            return None
-        if not value:
-            raise ValueError("names lists at least one family, or is left out.")
-        for name in value.values():
-            if not _PACKAGE_NAME.match(name):
-                raise ValueError("A package name must start alphanumeric and use [a-z0-9+._-].")
-        return value
+    names: PackageNames | None = None
 
     @model_serializer(mode="wrap")
     def _without_absent_names(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         """A package written before `names` existed reads back exactly as it was written: every
-        draft and response that echoes a payload would otherwise grow `names: null`."""
+        draft and response that echoes a payload would otherwise grow `names: null`, and a family
+        left out would echo as `null` too."""
         document: dict[str, Any] = handler(self)
-        if document.get("names") is None:
+        names = document.get("names")
+        if isinstance(names, dict):
+            names = {family: name for family, name in names.items() if name is not None}
+        if names:
+            document["names"] = names
+        else:
             document.pop("names", None)
         return document
 
     def name_for(self, family: str) -> str:
-        for listed, name in (self.names or {}).items():
-            if listed == family:
-                return name
+        if self.names is not None:
+            named = getattr(self.names, family, None)
+            if isinstance(named, str):
+                return named
         return self.name
 
 
