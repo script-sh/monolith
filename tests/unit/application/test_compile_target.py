@@ -40,6 +40,7 @@ class StubVersions(GetVersion):
             targets=("debian",),
             context={},
             revoked_at=None,
+            restored_from_version_id=None,
             created_at=datetime(2026, 1, 1, tzinfo=UTC),
             pullable=True,
             pulls=PullsDTO.never(),

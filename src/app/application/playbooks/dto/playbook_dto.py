@@ -42,6 +42,7 @@ class VersionDTO:
     targets: tuple[str, ...]
     context: Mapping[str, Any]
     revoked_at: datetime | None
+    restored_from_version_id: UUID | None
     created_at: datetime
     pullable: bool
     pulls: PullsDTO
@@ -56,6 +57,7 @@ class VersionSummaryDTO:
     targets: tuple[str, ...]
     step_count: int
     revoked_at: datetime | None
+    restored_from_version_id: UUID | None
     created_at: datetime
     pullable: bool
     pulls: PullsDTO

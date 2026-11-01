@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from src.app.domain.playbooks.value_objects.identifiers import VersionId
     from src.app.domain.steps.payloads.context import StepContext
     from src.app.domain.steps.payloads.modules import StepPayload
     from src.app.domain.workspaces.value_objects import WorkspaceId
@@ -40,3 +41,4 @@ class NewVersionCommand:
     steps: Sequence[NewStepCommand]
     targets: Sequence[str] | None = None
     context: StepContext | None = None
+    restored_from: VersionId | None = None

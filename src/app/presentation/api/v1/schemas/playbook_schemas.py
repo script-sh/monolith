@@ -80,6 +80,10 @@ class NewVersionRequest(_TargetsRequest):
     steps: Annotated[list[StepRequest], Field(min_length=1, max_length=MAX_STEPS_PER_VERSION)]
 
 
+class RestoreRequest(BaseModel):
+    version_id: UUID
+
+
 class RenamePlaybookRequest(BaseModel):
     title: Annotated[str, Field(min_length=1, max_length=MAX_TITLE_LENGTH)]
 
@@ -136,6 +140,8 @@ class VersionResponse(BaseModel):
     os_target: Annotated[str | None, Field(json_schema_extra={"deprecated": True})]
     context: dict[str, Any]
     revoked_at: datetime | None
+    # ROLLBACK_SPEC B5: the version this one restores, if it is a rollback.
+    restored_from_version_id: UUID | None
     created_at: datetime
     pullable: bool
     pulls: PullsResponse
@@ -153,6 +159,8 @@ class VersionSummaryResponse(BaseModel):
     os_target: Annotated[str | None, Field(json_schema_extra={"deprecated": True})]
     step_count: int
     revoked_at: datetime | None
+    # ROLLBACK_SPEC B5: the version this one restores, if it is a rollback.
+    restored_from_version_id: UUID | None
     created_at: datetime
     # Whether /pull serves it. False for a version minted before the gate existed; the owner
     # republishes to make it servable, and this is how they learn that rather than from a

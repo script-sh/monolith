@@ -96,6 +96,7 @@ class MintVersion:
             targets=targets,
             context=context,
             steps=version_steps,
+            restored_from=command.restored_from,
         )
         # The gate runs before any write: a version that cannot be served must not reach a
         # table of immutable facts, and a failure here has to leave version_number unmoved.

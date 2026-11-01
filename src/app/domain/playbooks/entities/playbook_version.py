@@ -36,6 +36,7 @@ class PlaybookVersion(Entity[VersionId]):
     steps: tuple[VersionStep, ...] = field(default_factory=tuple)
     created_at: datetime
     revoked_at: datetime | None = None
+    restored_from: VersionId | None = None
 
     @classmethod
     def mint(
@@ -48,6 +49,7 @@ class PlaybookVersion(Entity[VersionId]):
         context: StepContext,
         steps: Sequence[VersionStep],
         at: datetime | None = None,
+        restored_from: VersionId | None = None,
     ) -> Self:
         """`id` is supplied, never generated here.
 
@@ -77,6 +79,7 @@ class PlaybookVersion(Entity[VersionId]):
             context=context,
             steps=tuple(steps),
             created_at=at or datetime.now(UTC),
+            restored_from=restored_from,
         )
 
     @property
