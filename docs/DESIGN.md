@@ -219,17 +219,15 @@ CREATE TABLE playbook_version_steps (
 -- how versions minted before the gate existed stay unexecutable without a backfill.
 CREATE TABLE compiled_scripts (
     version_id       uuid PRIMARY KEY REFERENCES playbook_versions(id) ON DELETE CASCADE,
-    script           text        NOT NULL,
     byte_size        int         NOT NULL,
-    content_hash     char(64)    NOT NULL,          -- sha256 of script; also the ETag
+    content_hash     varchar(64) NOT NULL REFERENCES blobs(hash) ON DELETE RESTRICT,
+                                                     -- sha256 of the script; also the ETag
     compiler_version int         NOT NULL,
     gate_version     varchar(200) NOT NULL,         -- shellcheck + severity + suppressions + allowlist
     created_at       timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT ck_compiled_scripts_byte_size_non_negative CHECK (byte_size >= 0)
 );
--- The script's bytes are in `blobs` under content_hash (BLOB_STORE_SPEC.md). Since R2,
--- content_hash REFERENCES blobs(hash) ON DELETE RESTRICT and `script` is NULL for new rows;
--- R3 drops the column.
+-- The script's bytes are the blob named by content_hash (BLOB_STORE_SPEC.md).
 CREATE TABLE blobs (
     hash        varchar(64) PRIMARY KEY,           -- sha256 of data
     size        int         NOT NULL CHECK (size = octet_length(data)),

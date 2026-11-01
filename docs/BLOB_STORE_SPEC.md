@@ -1,6 +1,6 @@
 # Blob store - facts and compiled scripts by hash
 
-**Written:** 2026-11-01, revised after spec-critic rounds 1 and 2. **Status: R1 built** (migration `1e6670ac5b57`), **R2 built** (`41ba4460fb4a`, to be merged only after R1 is deployed); R3 to follow after R2 is deployed. **Governs:**
+**Written:** 2026-11-01, revised after spec-critic rounds 1 and 2. **Status: built** - R1 `1e6670ac5b57`, R2 `41ba4460fb4a`, R3 `dec6a62bff22`. **Governs:**
 `AGENT_PLATFORM.md` A0.2. **Builds on:** `FLEET_SPEC.md` (E7, E10), `PIPELINE_SPEC.md` (stored
 scripts), `DEPLOY_SPEC.md` (P7, rollback), `TASK_QUEUE_SPEC.md` (the caller's unit of work).
 **Amends:** `AGENT_PLATFORM.md` A0.2 in three places - "nothing deletes" (BS6), `exists(hash)` on the
@@ -225,6 +225,9 @@ the refill.
   subquery already re-evaluates `touched_at` on a row a writer changed after the snapshot, so the
   outer check is a second guard; the interleaving that would separate them is not deterministic
   enough to test.
+- **R3**: drops `compiled_scripts.script` and `machines.facts`; its downgrade re-adds both, nullable,
+  and refills them from the blobs. The three releases went out one after another on a deployment
+  that was only the developer's own stack; a fresh server applies all three at once.
 
 
 

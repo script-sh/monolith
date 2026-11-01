@@ -135,15 +135,11 @@ async def test_a_script_is_served_from_its_blob_with_the_same_bytes_and_etag(
     pulled = await client.get(f"/pull/{version_id}")
     digest = pulled.headers["etag"].strip('"')
     unchanged = await client.get(f"/pull/{version_id}", headers={"If-None-Match": f'"{digest}"'})
-    [(column,)] = await sql(
-        migrated_url, f"SELECT script FROM compiled_scripts WHERE version_id = '{version_id}'"
-    )
 
     assert GREETING in pulled.text
     assert await blob(migrated_url, digest) == pulled.content
     assert hashlib.sha256(pulled.content).hexdigest() == digest
     assert unchanged.status_code == 304
-    assert column is None
 
 
 async def test_volatile_changes_write_no_blob_and_still_reach_the_reader(
