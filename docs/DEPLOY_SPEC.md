@@ -35,9 +35,13 @@ this repository; the rest needs a server, a domain and an e-mail address that on
 8. Optional: sign-in with GitHub and Google, `OAUTH_SETUP.md` - the client ids in
    `deploy/.env.prod`, each secret in its file under `secrets/`.
 
-**Rollback:** `deploy/deploy.sh API_IMAGE=ghcr.io/…:sha-<previous>` (or `FRONTEND_IMAGE=`). A
-migration is not rolled back by this; a release that changes the schema is rolled back with
-`alembic downgrade` first.
+**Rollback:** `deploy/deploy.sh API_IMAGE=ghcr.io/…:sha-<previous>` (or `FRONTEND_IMAGE=`), for a
+release that did not change the schema. One that did cannot go through `deploy.sh`: the previous
+image's migrator does not know the newer revision and fails, holding `api` and `worker` behind it.
+Roll the image back with `up -d --no-deps api worker` and the previous `API_IMAGE`, then, only if
+wanted, downgrade with the newer image's migrator (`run --rm migrator alembic downgrade <rev>`).
+Each schema change must therefore be safe under the previous release's code
+(`BLOB_STORE_SPEC.md`, BS15).
 
 ## Verified locally
 
