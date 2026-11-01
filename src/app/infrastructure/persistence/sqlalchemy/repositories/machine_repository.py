@@ -18,6 +18,11 @@ from src.app.infrastructure.persistence.sqlalchemy.models.blob_model import Blob
 from src.app.infrastructure.persistence.sqlalchemy.models.fleet_model import MachineModel
 from src.app.infrastructure.persistence.sqlalchemy.models.machine_model import MachineTokenModel
 
+
+class MissingFactsBlobError(RuntimeError):
+    pass
+
+
 if TYPE_CHECKING:
     from datetime import datetime
     from uuid import UUID
@@ -53,7 +58,7 @@ class SqlAlchemyMachineRepository(MachineRepository):
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def add(self, machine: Machine, facts: dict[str, Any] | None) -> None:
+    async def add(self, machine: Machine) -> None:
         self._session.add(
             MachineModel(
                 id=machine.id,
@@ -65,7 +70,6 @@ class SqlAlchemyMachineRepository(MachineRepository):
                 credential_prefix=machine.credential_prefix,
                 enrolled_at=machine.enrolled_at,
                 last_seen_at=machine.last_seen_at,
-                facts=facts,
                 facts_hash=machine.facts_hash,
                 facts_volatile=machine.facts_volatile,
                 facts_hostname=machine.facts_hostname,
@@ -152,7 +156,7 @@ class SqlAlchemyMachineRepository(MachineRepository):
         )
         return [MachineListing(_entity(model), token) for model, token in rows.tuples()], total
 
-    async def save(self, machine: Machine, facts: dict[str, Any] | None = None) -> None:
+    async def save(self, machine: Machine) -> None:
         model = await self._session.get(MachineModel, machine.id)
         if model is None:
             return
@@ -161,8 +165,6 @@ class SqlAlchemyMachineRepository(MachineRepository):
         model.last_seen_at = machine.last_seen_at
         model.last_address = machine.last_address
         model.agent_version = machine.agent_version
-        if facts is not None:
-            model.facts = facts
         model.facts_hash = machine.facts_hash
         model.facts_volatile = machine.facts_volatile
         model.facts_hostname = machine.facts_hostname
@@ -174,15 +176,14 @@ class SqlAlchemyMachineRepository(MachineRepository):
         await self._session.flush()
 
     async def facts_of(self, machine: Machine) -> dict[str, Any] | None:
-        if machine.facts_hash is not None and machine.facts_volatile is not None:
-            stable = await self._session.scalar(
-                select(BlobModel.data).where(BlobModel.hash == machine.facts_hash)
-            )
-            if stable is not None:
-                return merged_document(json.loads(stable), machine.facts_volatile)
-        return await self._session.scalar(
-            select(MachineModel.facts).where(MachineModel.id == machine.id)
+        if machine.facts_hash is None or machine.facts_volatile is None:
+            return None
+        stable = await self._session.scalar(
+            select(BlobModel.data).where(BlobModel.hash == machine.facts_hash)
         )
+        if stable is None:
+            raise MissingFactsBlobError(machine.facts_hash)
+        return merged_document(json.loads(stable), machine.facts_volatile)
 
     async def names(self, machine_ids: set[UUID]) -> dict[UUID, str]:
         if not machine_ids:

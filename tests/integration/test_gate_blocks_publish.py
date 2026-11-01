@@ -153,7 +153,9 @@ class TestAPassedPublish:
 
         stored = await session.execute(
             text(
-                "select script, byte_size, content_hash from compiled_scripts where version_id = :v"
+                "select convert_from(b.data, 'UTF8'), c.byte_size, c.content_hash "
+                "from compiled_scripts c join blobs b on b.hash = c.content_hash "
+                "where c.version_id = :v"
             ),
             {"v": created.current_version.id},
         )
@@ -188,7 +190,10 @@ class TestAPassedPublish:
         rows = await session.execute(text("select count(*) from compiled_scripts"))
         assert rows.scalar_one() == 2
         second = await session.execute(
-            text("select script from compiled_scripts where version_id = :v"),
+            text(
+                "select convert_from(b.data, 'UTF8') from compiled_scripts c "
+                "join blobs b on b.hash = c.content_hash where c.version_id = :v"
+            ),
             {"v": minted.id},
         )
         assert "apt-get install -y -- curl" in second.scalar_one()

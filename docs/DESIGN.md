@@ -227,8 +227,9 @@ CREATE TABLE compiled_scripts (
     created_at       timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT ck_compiled_scripts_byte_size_non_negative CHECK (byte_size >= 0)
 );
--- The script's bytes are also in `blobs` under content_hash (BLOB_STORE_SPEC.md): R1 writes
--- both and reads the blob first; R2 adds the foreign key and stops writing `script`.
+-- The script's bytes are in `blobs` under content_hash (BLOB_STORE_SPEC.md). Since R2,
+-- content_hash REFERENCES blobs(hash) ON DELETE RESTRICT and `script` is NULL for new rows;
+-- R3 drops the column.
 CREATE TABLE blobs (
     hash        varchar(64) PRIMARY KEY,           -- sha256 of data
     size        int         NOT NULL CHECK (size = octet_length(data)),

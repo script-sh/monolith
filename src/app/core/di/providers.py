@@ -23,7 +23,7 @@ from src.app.application.catalog.use_cases import (
     ReadCatalogEntry,
 )
 from src.app.application.common.ports.advisory_lock import AdvisoryLock
-from src.app.application.common.ports.blob_store import BlobStore
+from src.app.application.common.ports.blob_store import BlobStore, BlobSweep
 from src.app.application.common.ports.cache import Cache
 from src.app.application.common.ports.catalog_reader import CatalogReader
 from src.app.application.common.ports.email_sender import EmailSender
@@ -210,6 +210,7 @@ from src.app.domain.workspaces.notifications import NotificationRepository
 from src.app.domain.workspaces.policy import WorkspacePolicyRepository
 from src.app.domain.workspaces.repositories import WorkspaceRepository
 from src.app.infrastructure.blobs.postgres_blob_store import PostgresBlobStore
+from src.app.infrastructure.blobs.postgres_blob_sweep import PostgresBlobSweep
 from src.app.infrastructure.cache.redis_cache import RedisCache
 from src.app.infrastructure.cache.redis_login_codes import RedisLoginCodes
 from src.app.infrastructure.cache.redis_mfa_challenges import RedisMfaChallenges
@@ -423,6 +424,10 @@ class AppProvider(Provider):
     @provide
     def task_store(self, session_factory: async_sessionmaker[AsyncSession]) -> TaskStore:
         return SqlAlchemyTaskStore(session_factory)
+
+    @provide
+    def blob_sweep(self, session_factory: async_sessionmaker[AsyncSession]) -> BlobSweep:
+        return PostgresBlobSweep(session_factory)
 
     @provide
     def cache(self, client: Redis) -> Cache:

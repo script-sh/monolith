@@ -152,7 +152,7 @@ class EnrolMachine:
         if checked is not None:
             await self._blobs.put(checked.stable)
             checked.record_on(machine, now)
-        await self._machines.add(machine, None if checked is None else checked.document)
+        await self._machines.add(machine)
         await self._unit_of_work.commit()
         return Enrolled(machine.id, credential)
 
@@ -187,10 +187,9 @@ class Heartbeat:
         machine.last_address = client_ip
         if agent_version is not None:
             machine.agent_version = agent_version[:MAX_AGENT_VERSION]
-        document = None
         if facts is not None:
-            document = (await store_facts(self._blobs, machine, facts, now)).document
-        await self._machines.save(machine, document)
+            await store_facts(self._blobs, machine, facts, now)
+        await self._machines.save(machine)
         await self._unit_of_work.commit()
 
 

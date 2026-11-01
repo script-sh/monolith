@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Integer, String, Text, Uuid, func
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Integer, String, Uuid, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.app.infrastructure.persistence.sqlalchemy.database import Base
@@ -23,10 +23,11 @@ class CompiledScriptModel(Base):
         ForeignKey("playbook_versions.id", ondelete="CASCADE"),
         primary_key=True,
     )
-    script: Mapped[str] = mapped_column(Text, nullable=False, deferred=True)
     byte_size: Mapped[int] = mapped_column(Integer, nullable=False)
     # Also the ETag, so a caller can compare it without reading the body again.
-    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    content_hash: Mapped[str] = mapped_column(
+        String(64), ForeignKey("blobs.hash", ondelete="RESTRICT"), nullable=False, index=True
+    )
     compiler_version: Mapped[int] = mapped_column(Integer, nullable=False)
     gate_version: Mapped[str] = mapped_column(String(200), nullable=False)
     created_at: Mapped[datetime] = mapped_column(

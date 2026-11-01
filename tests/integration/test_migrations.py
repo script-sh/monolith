@@ -18,6 +18,8 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.integration
 
+RETIRING = {("compiled_scripts", "script"), ("machines", "facts")}
+
 EXPECTED_USER_COLUMNS = {
     "id": False,
     "email": False,
@@ -187,7 +189,11 @@ def test_the_migration_matches_the_models(engine: Engine) -> None:
     production against a column the ORM believes exists."""
     with engine.connect() as connection:
         context = MigrationContext.configure(connection)
-        difference = compare_metadata(context, Base.metadata)
+        difference = [
+            change
+            for change in compare_metadata(context, Base.metadata)
+            if not (change[0] == "remove_column" and (change[2], change[3].name) in RETIRING)
+        ]
 
     assert difference == [], difference
 

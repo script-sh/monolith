@@ -1,6 +1,6 @@
 # Blob store - facts and compiled scripts by hash
 
-**Written:** 2026-11-01, revised after spec-critic rounds 1 and 2. **Status: R1 built** (migration `1e6670ac5b57`); R2 and R3 to follow, each after a deploy. **Governs:**
+**Written:** 2026-11-01, revised after spec-critic rounds 1 and 2. **Status: R1 built** (migration `1e6670ac5b57`), **R2 built** (`41ba4460fb4a`, to be merged only after R1 is deployed); R3 to follow after R2 is deployed. **Governs:**
 `AGENT_PLATFORM.md` A0.2. **Builds on:** `FLEET_SPEC.md` (E7, E10), `PIPELINE_SPEC.md` (stored
 scripts), `DEPLOY_SPEC.md` (P7, rollback), `TASK_QUEUE_SPEC.md` (the caller's unit of work).
 **Amends:** `AGENT_PLATFORM.md` A0.2 in three places - "nothing deletes" (BS6), `exists(hash)` on the
@@ -208,7 +208,25 @@ referenced and fresh, and deletes what is neither (BS6); the sweep names every f
 both lock orderings of the race leave every reference valid (BS7); R2 downgrades and reapplies with
 the refill.
 
-## Out of scope
+## As built
+
+- **R1**: `PostgresBlobStore` (`infrastructure/blobs/`), `CompiledScriptRepository` puts through it
+  in `add`, the fleet use cases through the `BlobStore` port; `facts_of` and the script read fall
+  back with explicit selects.
+- **R2**: the migration backfills scripts in SQL behind the hash and size guard and facts in Python
+  (stdlib only, keyset batches of 500), rewrites every summary row, then adds the indexes and keys
+  and makes `script` nullable. The ORM no longer maps `compiled_scripts.script` or `machines.facts`;
+  `test_the_migration_matches_the_models` names those two as retiring until R3 drops them.
+  `PostgresBlobSweep` (`prune-blobs`, `deploy/crontab.example` at 04:37) builds its `NOT EXISTS`
+  clauses from `REFERENCES`, which a test compares with the catalog's foreign keys.
+- Mutation-checked: hashing the whole document instead of the stable part, facts not deferred, the
+  missing column fallback (R1); the sweep without one reference, the backfill without its guard
+  (R2). Not caught by a test: the outer `touched_at` re-check of the sweep. The `FOR UPDATE` in its
+  subquery already re-evaluates `touched_at` on a row a writer changed after the snapshot, so the
+  outer check is a second guard; the interleaving that would separate them is not deterministic
+  enough to test.
+
+
 
 An object-store adapter (S3, GCS). The `/pull` byte cache, PgBouncer and OpenTelemetry (A0.3); the
 extra primary-key read `/pull` gains here is what that cache removes. Job output and change-request
