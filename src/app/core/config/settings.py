@@ -327,6 +327,7 @@ class PlatformSettings(BaseSettings):
     enable_api_docs: bool = Field(default=False, alias="ENABLE_API_DOCS")
     enable_hsts: bool = Field(default=True, alias="ENABLE_HSTS")
     max_request_bytes: int = Field(default=1_048_576, alias="MAX_REQUEST_BYTES", gt=0)
+    pull_cache_bytes: int = Field(default=64 * 1024 * 1024, alias="PULL_CACHE_BYTES", ge=0)
     trusted_proxy_hops: int = Field(default=0, alias="TRUSTED_PROXY_HOPS", ge=0)
     # NOTIFICATIONS_SPEC N7: webhooks to loopback, private and link-local addresses, and over
     # plain http, are refused. Local development against a receiver on this machine only.

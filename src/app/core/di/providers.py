@@ -209,6 +209,8 @@ from src.app.domain.workspaces.machine_tokens import MachineTokenRepository
 from src.app.domain.workspaces.notifications import NotificationRepository
 from src.app.domain.workspaces.policy import WorkspacePolicyRepository
 from src.app.domain.workspaces.repositories import WorkspaceRepository
+from src.app.infrastructure.blobs.blob_lru import BlobLru
+from src.app.infrastructure.blobs.cached_blob_store import CachedBlobStore
 from src.app.infrastructure.blobs.postgres_blob_store import PostgresBlobStore
 from src.app.infrastructure.blobs.postgres_blob_sweep import PostgresBlobSweep
 from src.app.infrastructure.cache.redis_cache import RedisCache
@@ -342,7 +344,11 @@ class AppProvider(Provider):
 
     @provide
     async def engine(self, settings: Settings) -> AsyncIterator[AsyncEngine]:
-        created = create_async_engine(settings.database.url, pool_pre_ping=True)
+        created = create_async_engine(
+            settings.database.url,
+            pool_pre_ping=True,
+            connect_args={"prepare_threshold": None},
+        )
         yield created
         await created.dispose()
 
@@ -424,6 +430,10 @@ class AppProvider(Provider):
     @provide
     def task_store(self, session_factory: async_sessionmaker[AsyncSession]) -> TaskStore:
         return SqlAlchemyTaskStore(session_factory)
+
+    @provide
+    def blob_lru(self, settings: Settings) -> BlobLru:
+        return BlobLru(settings.platform.pull_cache_bytes)
 
     @provide
     def blob_sweep(self, session_factory: async_sessionmaker[AsyncSession]) -> BlobSweep:
@@ -924,8 +934,8 @@ class RequestProvider(Provider):
         return RemoveIpRule(playbooks, rules, unit_of_work)
 
     @provide
-    def compiled_scripts(self, session: AsyncSession) -> CompiledScriptRepository:
-        return SqlAlchemyCompiledScriptRepository(session)
+    def compiled_scripts(self, session: AsyncSession, blobs: BlobStore) -> CompiledScriptRepository:
+        return SqlAlchemyCompiledScriptRepository(session, blobs)
 
     @provide
     def publish_gate(self, checker: ScriptChecker) -> PublishGate:
@@ -991,8 +1001,8 @@ class RequestProvider(Provider):
         return SqlAlchemyTaskQueue(session, signals)
 
     @provide
-    def blob_store(self, session: AsyncSession) -> BlobStore:
-        return PostgresBlobStore(session)
+    def blob_store(self, session: AsyncSession, lru: BlobLru) -> BlobStore:
+        return CachedBlobStore(PostgresBlobStore(session), lru)
 
     @provide
     def approval_requests(

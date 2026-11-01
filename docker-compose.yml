@@ -114,6 +114,7 @@ services:
     environment: &api_env
       <<: *db_env
       BACKEND_PORT: 8000
+      WEB_CONCURRENCY: ${WEB_CONCURRENCY:-2}
       REDIS_HOST: redis
       REDIS_PORT: 6379
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1}
@@ -178,7 +179,7 @@ services:
         condition: service_healthy
       migrator:
         condition: service_completed_successfully
-    mem_limit: 512m
+    mem_limit: 768m
     cpus: ${API_CPUS:-2}
     pids_limit: 256
 
