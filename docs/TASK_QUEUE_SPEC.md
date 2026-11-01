@@ -168,9 +168,6 @@ delivery need (generation key, SMTP, webhook settings), `restart: unless-stopped
   application modules name `core.config` settings types only for annotations.
 - Mutation-checked: the lease token on settling, the attempt given back on shutdown, the reap
   boundary.
-- Local runs: a developer `.env` with OAuth or a model provider configured makes the settings refuse
-  to load in tests; CI has none. Run the suite from `tests/` (`uv run --project .. pytest -c
-  ../pyproject.toml --rootdir .. ..`) to keep it out.
 
 ## Tests that must exist
 
