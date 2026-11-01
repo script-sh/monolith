@@ -9,6 +9,8 @@ from src.app.domain.playbooks.repositories.compiled_script_repository import (
     CompiledScriptRepository,
 )
 from src.app.domain.playbooks.value_objects.identifiers import VersionId
+from src.app.infrastructure.blobs.postgres_blob_store import PostgresBlobStore
+from src.app.infrastructure.persistence.sqlalchemy.models.blob_model import BlobModel
 from src.app.infrastructure.persistence.sqlalchemy.models.compiled_script_model import (
     CompiledScriptModel,
 )
@@ -23,8 +25,10 @@ class SqlAlchemyCompiledScriptRepository(CompiledScriptRepository):
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
+        self._blobs = PostgresBlobStore(session)
 
     async def add(self, compiled: CompiledScript) -> None:
+        await self._blobs.put(compiled.script.encode())
         self._session.add(
             CompiledScriptModel(
                 version_id=compiled.version_id.value,
@@ -42,12 +46,30 @@ class SqlAlchemyCompiledScriptRepository(CompiledScriptRepository):
         await self._session.flush()
 
     async def get(self, version_id: VersionId) -> CompiledScript | None:
-        model = await self._session.get(CompiledScriptModel, version_id.value)
-        if model is None:
+        row = (
+            await self._session.execute(
+                select(CompiledScriptModel, BlobModel.data)
+                .outerjoin(BlobModel, BlobModel.hash == CompiledScriptModel.content_hash)
+                .where(CompiledScriptModel.version_id == version_id.value)
+            )
+        ).first()
+        if row is None:
+            return None
+        model, data = row
+        script = (
+            data.decode()
+            if data is not None
+            else await self._session.scalar(
+                select(CompiledScriptModel.script).where(
+                    CompiledScriptModel.version_id == version_id.value
+                )
+            )
+        )
+        if script is None:
             return None
         return CompiledScript(
             version_id=VersionId(model.version_id),
-            script=model.script,
+            script=script,
             byte_size=model.byte_size,
             content_hash=model.content_hash,
             compiler_version=model.compiler_version,

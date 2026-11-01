@@ -54,7 +54,7 @@ async def _summary(
     return playbook_summary(
         playbook,
         version,
-        pullable=await compiled.get(version.id) is not None,
+        pullable=version.id in await compiled.exists_for([version.id]),
         insight=await insights.for_playbook(playbook.id),
         current_pulls=await insights.for_version(version.id),
     )

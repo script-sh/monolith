@@ -18,10 +18,17 @@ from src.app.domain.fleet.errors import (
     MachineLimitError,
     MachineNotFoundError,
 )
-from src.app.domain.fleet.facts import MAX_FACTS_BYTES, Facts
+from src.app.domain.fleet.facts import (
+    MAX_FACTS_BYTES,
+    Facts,
+    canonical_bytes,
+    stable_part,
+    volatile_part,
+)
 from src.app.domain.fleet.machine import (
     MAX_MACHINES,
     Machine,
+    MachineDetail,
     MachineListing,
     MachineQuery,
     labels_from,
@@ -36,6 +43,7 @@ if TYPE_CHECKING:
     import uuid
 
     from src.app.application.common.policies.access_policy import Principal
+    from src.app.application.common.ports.blob_store import BlobStore
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.application.playbooks.services.pull_throttle import HeartbeatThrottle
     from src.app.domain.fleet.machine import MachineRepository
@@ -45,8 +53,26 @@ if TYPE_CHECKING:
 MAX_AGENT_VERSION = 64
 
 
-def facts_document(raw: dict[str, Any]) -> tuple[dict[str, Any], str]:
-    """E10: validated, bounded, and hashed canonically so an unchanged machine hashes alike."""
+@dataclass(frozen=True, slots=True)
+class FactsDocument:
+    document: dict[str, Any]
+    stable: bytes
+    digest: str
+    volatile: dict[str, Any]
+
+    def record_on(self, machine: Machine, at: datetime) -> None:
+        os = self.document["os"]
+        machine.facts_hash = self.digest
+        machine.facts_volatile = self.volatile
+        machine.facts_hostname = self.document["hostname"]
+        machine.facts_os_id = os["id"]
+        machine.facts_os_version_id = os["version_id"]
+        machine.facts_arch = self.document["arch"]
+        machine.facts_at = at
+
+
+def facts_document(raw: dict[str, Any]) -> FactsDocument:
+    """E10: validated and bounded; BS8: the stable part is the blob, hashed canonically."""
     if len(json.dumps(raw).encode()) > MAX_FACTS_BYTES:
         raise InvalidFactsError("Facts are larger than 2 MiB.")
     try:
@@ -55,8 +81,23 @@ def facts_document(raw: dict[str, Any]) -> tuple[dict[str, Any], str]:
         first = invalid.errors()[0]
         where = ".".join(str(part) for part in first["loc"])
         raise InvalidFactsError(f"facts.{where}: {first['msg']}") from invalid
-    canonical = json.dumps(document, sort_keys=True, separators=(",", ":")).encode()
-    return document, hashlib.sha256(canonical).hexdigest()
+    stable = canonical_bytes(stable_part(document))
+    return FactsDocument(
+        document=document,
+        stable=stable,
+        digest=hashlib.sha256(stable).hexdigest(),
+        volatile=volatile_part(document),
+    )
+
+
+async def store_facts(
+    blobs: BlobStore, machine: Machine, raw: dict[str, Any], at: datetime
+) -> FactsDocument:
+    facts = facts_document(raw)
+    if facts.digest != machine.facts_hash:
+        await blobs.put(facts.stable)
+    facts.record_on(machine, at)
+    return facts
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,10 +111,12 @@ class EnrolMachine:
         self,
         machines: MachineRepository,
         tokens: MachineTokenRepository,
+        blobs: BlobStore,
         unit_of_work: UnitOfWork,
     ) -> None:
         self._machines = machines
         self._tokens = tokens
+        self._blobs = blobs
         self._unit_of_work = unit_of_work
 
     async def execute(
@@ -91,7 +134,7 @@ class EnrolMachine:
         token = await self._tokens.find(hash_secret(bearer))
         if token is None or token.id is None or not token.is_live(now):
             raise EnrolmentRefusedError
-        document, digest = (None, None) if facts is None else facts_document(facts)
+        checked = None if facts is None else facts_document(facts)
         if await self._machines.count_live(token.workspace_id) >= MAX_MACHINES:
             raise MachineLimitError(MAX_MACHINES)
         credential = new_machine_credential()
@@ -105,11 +148,11 @@ class EnrolMachine:
             enrolled_at=now,
             last_seen_at=now,
             agent_version=None if agent_version is None else agent_version[:MAX_AGENT_VERSION],
-            facts=document,
-            facts_hash=digest,
-            facts_at=None if document is None else now,
         )
-        await self._machines.add(machine)
+        if checked is not None:
+            await self._blobs.put(checked.stable)
+            checked.record_on(machine, now)
+        await self._machines.add(machine, None if checked is None else checked.document)
         await self._unit_of_work.commit()
         return Enrolled(machine.id, credential)
 
@@ -120,11 +163,13 @@ class Heartbeat:
         machines: MachineRepository,
         tokens: MachineTokenRepository,
         throttle: HeartbeatThrottle,
+        blobs: BlobStore,
         unit_of_work: UnitOfWork,
     ) -> None:
         self._machines = machines
         self._tokens = tokens
         self._throttle = throttle
+        self._blobs = blobs
         self._unit_of_work = unit_of_work
 
     async def execute(
@@ -142,10 +187,10 @@ class Heartbeat:
         machine.last_address = client_ip
         if agent_version is not None:
             machine.agent_version = agent_version[:MAX_AGENT_VERSION]
+        document = None
         if facts is not None:
-            machine.facts, machine.facts_hash = facts_document(facts)
-            machine.facts_at = now
-        await self._machines.save(machine)
+            document = (await store_facts(self._blobs, machine, facts, now)).document
+        await self._machines.save(machine, document)
         await self._unit_of_work.commit()
 
 
@@ -177,12 +222,8 @@ class Fleet:
         assert_can(actor, workspace_id, Permission.VIEW)
         return await self._machines.browse(workspace_id, query, datetime.now(UTC))
 
-    async def get(self, actor: Principal, machine_id: uuid.UUID) -> MachineListing:
-        found = await self._machines.get(machine_id)
-        if found is None:
-            raise MachineNotFoundError
-        assert_can(actor, found.machine.workspace_id, Permission.VIEW)
-        return found
+    async def get(self, actor: Principal, machine_id: uuid.UUID) -> MachineDetail:
+        return await self._detail(await self._find(actor, machine_id))
 
     async def update(
         self,
@@ -191,8 +232,8 @@ class Fleet:
         *,
         name: str | None,
         labels: list[str] | None,
-    ) -> MachineListing:
-        found = await self.get(actor, machine_id)
+    ) -> MachineDetail:
+        found = await self._find(actor, machine_id)
         assert_can(actor, found.machine.workspace_id, Permission.MANAGE)
         if name is not None:
             found.machine.name = machine_name(name)
@@ -200,12 +241,22 @@ class Fleet:
             found.machine.labels = labels_from(labels)
         await self._machines.save(found.machine)
         await self._unit_of_work.commit()
-        return found
+        return await self._detail(found)
 
     async def revoke(self, actor: Principal, machine_id: uuid.UUID) -> None:
-        found = await self.get(actor, machine_id)
+        found = await self._find(actor, machine_id)
         assert_can(actor, found.machine.workspace_id, Permission.MANAGE)
         if found.machine.revoked_at is None:
             found.machine.revoked_at = datetime.now(UTC)
             await self._machines.save(found.machine)
             await self._unit_of_work.commit()
+
+    async def _find(self, actor: Principal, machine_id: uuid.UUID) -> MachineListing:
+        found = await self._machines.get(machine_id)
+        if found is None:
+            raise MachineNotFoundError
+        assert_can(actor, found.machine.workspace_id, Permission.VIEW)
+        return found
+
+    async def _detail(self, listing: MachineListing) -> MachineDetail:
+        return MachineDetail(listing, await self._machines.facts_of(listing.machine))

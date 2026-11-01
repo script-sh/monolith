@@ -72,6 +72,10 @@ revoked_at, token: {id, name} | null}`; `Machine = MachineSummary + {facts, fact
   `Heartbeat`, `Fleet`, `live_machine`), `routers/fleet.py`; `PullIdentity._host` resolves a
   credential to its machine and its token; `Origin.machine(..., machine_id)` keys `host:<id>`.
 - Labels are stored as a JSONB object, so a selector is one `@>` on a GIN index.
+- Facts are stored by `BLOB_STORE_SPEC.md`: the stable part (all but `collected_at`,
+  `uptime_seconds`, `disks`) is a blob named by `facts_hash`, the rest is `facts_volatile`, and the
+  list reads only the summary columns `facts_hostname`, `facts_os_id`, `facts_os_version_id`,
+  `facts_arch`.
 - Mutation-checked: the revoked machine, the token's scope and liveness, the `host:` key, unknown
   facts fields, the selector, the heartbeat throttle.
 

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import json
+from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import Text, cast, func, or_, select
+from sqlalchemy import func, or_, select
 
+from src.app.domain.fleet.facts import merged_document
 from src.app.domain.fleet.machine import (
     ONLINE_WINDOW,
     Machine,
@@ -12,6 +14,7 @@ from src.app.domain.fleet.machine import (
     MachineRepository,
 )
 from src.app.domain.workspaces.value_objects import WorkspaceId
+from src.app.infrastructure.persistence.sqlalchemy.models.blob_model import BlobModel
 from src.app.infrastructure.persistence.sqlalchemy.models.fleet_model import MachineModel
 from src.app.infrastructure.persistence.sqlalchemy.models.machine_model import MachineTokenModel
 
@@ -35,8 +38,12 @@ def _entity(model: MachineModel) -> Machine:
         last_seen_at=model.last_seen_at,
         last_address=None if model.last_address is None else str(model.last_address),
         agent_version=model.agent_version,
-        facts=model.facts,
         facts_hash=model.facts_hash,
+        facts_volatile=model.facts_volatile,
+        facts_hostname=model.facts_hostname,
+        facts_os_id=model.facts_os_id,
+        facts_os_version_id=model.facts_os_version_id,
+        facts_arch=model.facts_arch,
         facts_at=model.facts_at,
         revoked_at=model.revoked_at,
     )
@@ -46,7 +53,7 @@ class SqlAlchemyMachineRepository(MachineRepository):
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def add(self, machine: Machine) -> None:
+    async def add(self, machine: Machine, facts: dict[str, Any] | None) -> None:
         self._session.add(
             MachineModel(
                 id=machine.id,
@@ -58,8 +65,13 @@ class SqlAlchemyMachineRepository(MachineRepository):
                 credential_prefix=machine.credential_prefix,
                 enrolled_at=machine.enrolled_at,
                 last_seen_at=machine.last_seen_at,
-                facts=machine.facts,
+                facts=facts,
                 facts_hash=machine.facts_hash,
+                facts_volatile=machine.facts_volatile,
+                facts_hostname=machine.facts_hostname,
+                facts_os_id=machine.facts_os_id,
+                facts_os_version_id=machine.facts_os_version_id,
+                facts_arch=machine.facts_arch,
                 facts_at=machine.facts_at,
                 agent_version=machine.agent_version,
             )
@@ -108,7 +120,7 @@ class SqlAlchemyMachineRepository(MachineRepository):
             conditions.append(
                 or_(
                     MachineModel.name.ilike(pattern, escape="\\"),
-                    cast(MachineModel.facts["hostname"], Text).ilike(pattern, escape="\\"),
+                    MachineModel.facts_hostname.ilike(pattern, escape="\\"),
                 )
             )
         if query.status == "revoked":
@@ -140,7 +152,7 @@ class SqlAlchemyMachineRepository(MachineRepository):
         )
         return [MachineListing(_entity(model), token) for model, token in rows.tuples()], total
 
-    async def save(self, machine: Machine) -> None:
+    async def save(self, machine: Machine, facts: dict[str, Any] | None = None) -> None:
         model = await self._session.get(MachineModel, machine.id)
         if model is None:
             return
@@ -149,11 +161,28 @@ class SqlAlchemyMachineRepository(MachineRepository):
         model.last_seen_at = machine.last_seen_at
         model.last_address = machine.last_address
         model.agent_version = machine.agent_version
-        model.facts = machine.facts
+        if facts is not None:
+            model.facts = facts
         model.facts_hash = machine.facts_hash
+        model.facts_volatile = machine.facts_volatile
+        model.facts_hostname = machine.facts_hostname
+        model.facts_os_id = machine.facts_os_id
+        model.facts_os_version_id = machine.facts_os_version_id
+        model.facts_arch = machine.facts_arch
         model.facts_at = machine.facts_at
         model.revoked_at = machine.revoked_at
         await self._session.flush()
+
+    async def facts_of(self, machine: Machine) -> dict[str, Any] | None:
+        if machine.facts_hash is not None and machine.facts_volatile is not None:
+            stable = await self._session.scalar(
+                select(BlobModel.data).where(BlobModel.hash == machine.facts_hash)
+            )
+            if stable is not None:
+                return merged_document(json.loads(stable), machine.facts_volatile)
+        return await self._session.scalar(
+            select(MachineModel.facts).where(MachineModel.id == machine.id)
+        )
 
     async def names(self, machine_ids: set[UUID]) -> dict[UUID, str]:
         if not machine_ids:

@@ -127,7 +127,7 @@ class GetPlaybook:
             version,
             await _payloads(self._steps, version),
             # One row by primary key, not a query per row: there is exactly one.
-            pullable=await self._compiled.get(version.id) is not None,
+            pullable=version.id in await self._compiled.exists_for([version.id]),
             insight=await self._insights.for_playbook(playbook_id),
             current_pulls=await self._insights.for_version(version.id),
         )
@@ -192,7 +192,7 @@ class GetVersion:
         return version_to_dto(
             version,
             await _payloads(self._steps, version),
-            pullable=await self._compiled.get(version.id) is not None,
+            pullable=version.id in await self._compiled.exists_for([version.id]),
             pulls=await self._insights.for_version(version.id),
         )
 
