@@ -1,6 +1,6 @@
 # Agent wave - a control plane for AI agents on servers
 
-**Written:** 2026-11-01. **Status:** plan; A1 in progress.
+**Written:** 2026-11-01. **Status:** A1 and A2 built; A3 next.
 
 ## Why
 
