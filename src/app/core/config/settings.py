@@ -393,6 +393,16 @@ class GenerationSettings(BaseSettings):
     def _blank_base_url_means_unset(cls, value: str | None) -> str | None:
         return value.strip() or None if value is not None else None
 
+    @field_validator("api_key", mode="after")
+    @classmethod
+    def _key_without_its_newline(cls, value: SecretStr | None) -> SecretStr | None:
+        """A key written to its secret file with `echo` ends in a newline, which would otherwise
+        travel into the `Authorization` header and fail every call."""
+        if value is None:
+            return None
+        key = value.get_secret_value().strip()
+        return SecretStr(key) if key else None
+
     @model_validator(mode="after")
     def _a_provider_needs_its_key(self) -> Self:
         if self.provider == "openai" and (
