@@ -55,6 +55,9 @@ def version_to_dto(
         targets=tuple(target.value for target in version.targets.values),
         context=version.context.to_json(),
         revoked_at=version.revoked_at,
+        restored_from_version_id=None
+        if version.restored_from is None
+        else version.restored_from.value,
         created_at=version.created_at,
         pullable=pullable,
         pulls=pulls,
@@ -83,6 +86,9 @@ def version_summary(
         targets=tuple(target.value for target in version.targets.values),
         step_count=len(version.steps),
         revoked_at=version.revoked_at,
+        restored_from_version_id=None
+        if version.restored_from is None
+        else version.restored_from.value,
         created_at=version.created_at,
         pullable=pullable,
         pulls=pulls,
@@ -96,6 +102,7 @@ def listing_to_summary(listing: VersionListing, *, pulls: PullsDTO) -> VersionSu
         targets=listing.targets,
         step_count=listing.step_count,
         revoked_at=listing.revoked_at,
+        restored_from_version_id=listing.restored_from_version_id,
         created_at=listing.created_at,
         pullable=listing.pullable,
         pulls=pulls,

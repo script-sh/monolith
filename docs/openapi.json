@@ -4058,6 +4058,20 @@
         "title": "RenamePlaybookRequest",
         "type": "object"
       },
+      "RestoreRequest": {
+        "properties": {
+          "version_id": {
+            "format": "uuid",
+            "title": "Version Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version_id"
+        ],
+        "title": "RestoreRequest",
+        "type": "object"
+      },
       "RoleRequest": {
         "properties": {
           "role": {
@@ -5282,6 +5296,18 @@
             "title": "Required Variables",
             "type": "array"
           },
+          "restored_from_version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restored From Version Id"
+          },
           "revoked_at": {
             "anyOf": [
               {
@@ -5321,6 +5347,7 @@
           "os_target",
           "context",
           "revoked_at",
+          "restored_from_version_id",
           "created_at",
           "pullable",
           "pulls",
@@ -5361,6 +5388,18 @@
           "pulls": {
             "$ref": "#/components/schemas/PullsResponse"
           },
+          "restored_from_version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restored From Version Id"
+          },
           "revoked_at": {
             "anyOf": [
               {
@@ -5396,6 +5435,7 @@
           "os_target",
           "step_count",
           "revoked_at",
+          "restored_from_version_id",
           "created_at",
           "pullable",
           "pulls"
@@ -9929,6 +9969,115 @@
           }
         ],
         "summary": "Move a playbook to another workspace",
+        "tags": [
+          "playbooks"
+        ]
+      }
+    },
+    "/api/v1/playbooks/{playbook_id}/restore": {
+      "post": {
+        "description": "`ROLLBACK_SPEC.md`: mints the next version with the steps, contexts and targets of\n`version_id`, through the same gate, policy and approval as any edit. 404 for a version of\nanother playbook, 409 `version_revoked` or `version_unchanged`.",
+        "operationId": "restore_version_api_v1_playbooks__playbook_id__restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "playbook_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Playbook Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired access token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such resource."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "A field is already taken."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Restore an earlier version as a new one",
         "tags": [
           "playbooks"
         ]

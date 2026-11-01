@@ -22,6 +22,7 @@ class VersionListing:
     step_count: int
     revoked_at: datetime | None
     created_at: datetime
+    restored_from_version_id: UUID | None
     # Whether /pull would serve it. False for a version minted before the gate existed: it was
     # never checked, so it is never served, and the owner republishes. Without this the first
     # sign of that is a stranger's curl answering 409.

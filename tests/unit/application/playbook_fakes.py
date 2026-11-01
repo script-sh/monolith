@@ -103,6 +103,7 @@ class FakePlaybookRepository(PlaybookRepository):
                     step_count=0,
                     pullable=True,
                     revoked_at=None,
+                    restored_from_version_id=None,
                     created_at=row.created_at,
                 ),
                 created_at=row.created_at,
@@ -209,6 +210,7 @@ class FakeVersionRepository(VersionRepository):
                 step_count=len(version.steps),
                 pullable=True,
                 revoked_at=version.revoked_at,
+                restored_from_version_id=None,
                 created_at=version.created_at,
             )
             for version in versions[offset : offset + limit]

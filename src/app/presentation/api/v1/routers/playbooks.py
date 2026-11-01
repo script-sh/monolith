@@ -38,6 +38,7 @@ from src.app.application.playbooks.use_cases.read_playbooks import (
     ListPlaybooks,
     ListVersions,
 )
+from src.app.application.playbooks.use_cases.restore_version import RestoreVersion
 from src.app.application.playbooks.use_cases.run_history import MAX_LISTED_RUNS, ListRuns
 from src.app.application.playbooks.use_cases.validate_steps import ValidateSteps
 from src.app.domain.playbooks.repositories.playbook_repository import PlaybookFilter
@@ -78,6 +79,7 @@ from src.app.presentation.api.v1.schemas.playbook_schemas import (
     PlaybookTagsRequest,
     PullsResponse,
     RenamePlaybookRequest,
+    RestoreRequest,
     RunListResponse,
     RunResponse,
     StepRequest,
@@ -118,6 +120,7 @@ def version_response(version: VersionDTO) -> VersionResponse:
         os_target=_single(version.targets),
         context=dict(version.context),
         revoked_at=version.revoked_at,
+        restored_from_version_id=version.restored_from_version_id,
         created_at=version.created_at,
         pullable=version.pullable,
         pulls=pulls_response(version.pulls),
@@ -146,6 +149,7 @@ def version_summary_response(version: VersionSummaryDTO) -> VersionSummaryRespon
         os_target=_single(version.targets),
         step_count=version.step_count,
         revoked_at=version.revoked_at,
+        restored_from_version_id=version.restored_from_version_id,
         created_at=version.created_at,
         pullable=version.pullable,
         pulls=pulls_response(version.pulls),
@@ -554,3 +558,25 @@ async def mint_version(
     )
     background.add_task(analyze_later, request.app, minted.id)
     return version_response(minted)
+
+
+@router.post(
+    "/{playbook_id}/restore",
+    responses=OWNED | CONFLICTS,
+    status_code=status.HTTP_201_CREATED,
+    summary="Restore an earlier version as a new one",
+)
+async def restore_version(
+    request: Request,
+    background: BackgroundTasks,
+    playbook_id: UUID,
+    actor: CurrentPrincipal,
+    payload: RestoreRequest,
+    restore: FromDishka[RestoreVersion],
+) -> VersionResponse:
+    """`ROLLBACK_SPEC.md`: mints the next version with the steps, contexts and targets of
+    `version_id`, through the same gate, policy and approval as any edit. 404 for a version of
+    another playbook, 409 `version_revoked` or `version_unchanged`."""
+    restored = await restore.execute(actor, PlaybookId(playbook_id), VersionId(payload.version_id))
+    background.add_task(analyze_later, request.app, restored.id)
+    return version_response(restored)

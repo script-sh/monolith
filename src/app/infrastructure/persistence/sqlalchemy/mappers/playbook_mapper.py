@@ -82,6 +82,11 @@ def version_to_domain(
         ),
         created_at=model.created_at,
         revoked_at=model.revoked_at,
+        restored_from=(
+            None
+            if model.restored_from_version_id is None
+            else VersionId(model.restored_from_version_id)
+        ),
     )
 
 
@@ -95,6 +100,9 @@ def version_to_model(version: PlaybookVersion) -> PlaybookVersionModel:
         context=version.context.to_json(),
         created_at=version.created_at,
         revoked_at=version.revoked_at,
+        restored_from_version_id=None
+        if version.restored_from is None
+        else version.restored_from.value,
     )
 
 

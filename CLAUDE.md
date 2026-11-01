@@ -334,4 +334,10 @@ other machine. `package.names: {apk?, apt?}` names a package that differs; absen
 canonicalisation drops it, so old hashes hold. `os_target` survives as a deprecated shorthand in
 requests and a nullable echo in responses.
 
+Rollback (`docs/ROLLBACK_SPEC.md`, first item of `docs/AGENT_WAVE.md`): `POST
+/playbooks/{id}/restore {version_id}` restores **forward** - the next version gets the old one's steps,
+contexts and targets through the unchanged mint path (gate, denylist, four-eyes), and records
+`restored_from_version_id`. The latest link follows the newest servable version, so a pointer back
+would have done nothing. A revoked version is refused (`409 version_revoked`).
+
 The MVP build-out follows `DESIGN.md` §5–§8.

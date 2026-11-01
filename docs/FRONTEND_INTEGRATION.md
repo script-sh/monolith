@@ -281,6 +281,14 @@ step on one it was not made for. A `package` step whose name differs on Alpine c
 one target (both at once is `422`), and still **answered**, deprecated: the target when there
 is exactly one, `null` otherwise. Read `targets`; `os_target` will be removed.
 
+**Rolling back** (`ROLLBACK_SPEC.md`): `POST /api/v1/playbooks/{id}/restore {version_id}`
+mints the **next** version with that version's steps, contexts and targets - through the same
+gate, denylist and four-eyes approval as any edit - and answers it like a mint (`201`, a version).
+It names what it restores in `restored_from_version_id`, which every version and version summary
+carries (`null` otherwise). `404 version_not_found` for a version of another playbook, `409
+version_revoked`, `409 version_unchanged` when the current version already is that content;
+editors and up only.
+
 **Payloads come back as stored, not as sent.** They are returned post-canonicalisation, with
 defaults materialised and strings NFC-normalised, because that is what was hashed. Send
 `{"module":"package","name":"nginx"}` and the response carries

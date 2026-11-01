@@ -131,6 +131,10 @@ class PlaybookVersionModel(Base):
         JSONB, nullable=False, server_default=text("'{}'::jsonb")
     )
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # ROLLBACK_SPEC B5: history only. SET NULL, like a fork's source, so no purge waits on it.
+    restored_from_version_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("playbook_versions.id", ondelete="SET NULL")
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

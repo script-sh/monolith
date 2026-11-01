@@ -107,6 +107,15 @@ class VersionNotCompiledError(ConflictError):
         super().__init__("This version predates the safety checks; republish it to compile it.")
 
 
+class VersionRevokedError(ConflictError):
+    """ROLLBACK_SPEC B3: revoking is a kill switch, and one click must not undo it."""
+
+    code = "version_revoked"
+
+    def __init__(self) -> None:
+        super().__init__("That version was revoked; copy its steps into a new edit instead.")
+
+
 class InvalidTagError(ValidationError):
     code = "invalid_tag"
     field = "tags"

@@ -117,6 +117,7 @@ from src.app.application.playbooks.use_cases.read_playbooks import (
     ListTags,
     ListVersions,
 )
+from src.app.application.playbooks.use_cases.restore_version import RestoreVersion
 from src.app.application.playbooks.use_cases.run_history import ListRuns, RecordRun
 from src.app.application.playbooks.use_cases.sign_script import SignScript
 from src.app.application.playbooks.use_cases.validate_steps import ValidateSteps
@@ -1267,6 +1268,16 @@ class RequestProvider(Provider):
         return MintVersion(
             playbooks, versions, steps, compiled, gate, unit_of_work, policies, approvals
         )
+
+    @provide
+    def restore_version(
+        self,
+        playbooks: PlaybookRepository,
+        versions: VersionRepository,
+        steps: StepRepository,
+        mint: MintVersion,
+    ) -> RestoreVersion:
+        return RestoreVersion(playbooks, versions, steps, mint)
 
     @provide
     def tags(self, session: AsyncSession) -> TagRepository:

@@ -160,6 +160,7 @@ class SqlAlchemyPlaybookRepository(PlaybookRepository):
                     step_count=step_count,
                     pullable=pullable,
                     revoked_at=version.revoked_at,
+                    restored_from_version_id=version.restored_from_version_id,
                     created_at=version.created_at,
                 ),
                 created_at=playbook.created_at,
