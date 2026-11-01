@@ -57,6 +57,7 @@ class SqlAlchemyMachineRepository(MachineRepository):
                 credential_hash=machine.credential_hash,
                 credential_prefix=machine.credential_prefix,
                 enrolled_at=machine.enrolled_at,
+                last_seen_at=machine.last_seen_at,
                 facts=machine.facts,
                 facts_hash=machine.facts_hash,
                 facts_at=machine.facts_at,
