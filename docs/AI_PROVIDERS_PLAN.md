@@ -4,6 +4,8 @@
 is written from this plan when the work starts. **Builds on:** `GENERATION_SPEC.md`, `EXPLAIN_SPEC.md`,
 `ANALYSIS_SPEC.md`, `GENERATION_SETUP.md`, `NOTIFICATIONS_SPEC.md` (outbound URL safety),
 `MFA_SPEC.md` (sealing secrets at rest), `AGENT_WAVE.md` (the agent will be the biggest consumer).
+**Amended by** `AGENT_PLATFORM.md` ("Providers"): P6 is built on LangChain, P7 is dropped, a `funding`
+notion and a balance check are added, and the planner runs on a workspace's own key only.
 
 ## Why
 
