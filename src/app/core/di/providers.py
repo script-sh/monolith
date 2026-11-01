@@ -51,6 +51,7 @@ from src.app.application.common.ports.unit_of_work import UnitOfWork
 from src.app.application.common.ports.version_analyzer import VersionAnalyzer
 from src.app.application.common.ports.vulnerability_database import VulnerabilityDatabase
 from src.app.application.common.ports.webhook_sender import WebhookSender
+from src.app.application.fleet.use_cases import EnrolMachine, Fleet, Heartbeat
 from src.app.application.jobs.deliver_notifications import DeliverNotifications
 from src.app.application.jobs.prune_activity import PruneActivity
 from src.app.application.jobs.prune_pulls import PrunePullEvents
@@ -65,7 +66,11 @@ from src.app.application.playbooks.services.gate import PublishGate
 from src.app.application.playbooks.services.generation_quota import GenerationQuota
 from src.app.application.playbooks.services.insights import PlaybookInsights
 from src.app.application.playbooks.services.pull_identity import PullIdentity
-from src.app.application.playbooks.services.pull_throttle import CatalogThrottle, PullThrottle
+from src.app.application.playbooks.services.pull_throttle import (
+    CatalogThrottle,
+    HeartbeatThrottle,
+    PullThrottle,
+)
 from src.app.application.playbooks.services.validate_throttle import ValidateThrottle
 from src.app.application.playbooks.services.version_holds import VersionHolds
 from src.app.application.playbooks.use_cases.analyze_version import (
@@ -170,6 +175,7 @@ from src.app.application.users.use_cases.verify_email import (
 from src.app.application.workspaces.notifications import Notifier, NotifyingActivityLog
 from src.app.core.config.settings import Settings
 from src.app.domain.catalog.listing import ListingRepository
+from src.app.domain.fleet.machine import HEARTBEAT_EVERY_SECONDS, MachineRepository
 from src.app.domain.packages.advisories import PackageScanRepository
 from src.app.domain.playbooks.repositories.analysis_repository import AnalysisRepository
 from src.app.domain.playbooks.repositories.approval_repository import ApprovalRepository
@@ -194,6 +200,7 @@ from src.app.domain.users.repositories.api_token_repository import ApiTokenRepos
 from src.app.domain.users.repositories.refresh_token_repository import RefreshTokenRepository
 from src.app.domain.users.repositories.user_repository import UserRepository
 from src.app.domain.workspaces.activity import ActivityLog
+from src.app.domain.workspaces.machine_tokens import MachineTokenRepository
 from src.app.domain.workspaces.notifications import NotificationRepository
 from src.app.domain.workspaces.policy import WorkspacePolicyRepository
 from src.app.domain.workspaces.repositories import WorkspaceRepository
@@ -1344,6 +1351,33 @@ class RequestProvider(Provider):
     @provide
     def catalog_reader(self, session: AsyncSession) -> CatalogReader:
         return SqlAlchemyCatalogReader(session)
+
+    @provide
+    def heartbeat_throttle(self, limiter: RateLimiter) -> HeartbeatThrottle:
+        return HeartbeatThrottle(limiter, limit=1, window_seconds=HEARTBEAT_EVERY_SECONDS)
+
+    @provide
+    def enrol_machine(
+        self,
+        machines: MachineRepository,
+        tokens: MachineTokenRepository,
+        unit_of_work: UnitOfWork,
+    ) -> EnrolMachine:
+        return EnrolMachine(machines, tokens, unit_of_work)
+
+    @provide
+    def heartbeat(
+        self,
+        machines: MachineRepository,
+        tokens: MachineTokenRepository,
+        throttle: HeartbeatThrottle,
+        unit_of_work: UnitOfWork,
+    ) -> Heartbeat:
+        return Heartbeat(machines, tokens, throttle, unit_of_work)
+
+    @provide
+    def fleet(self, machines: MachineRepository, unit_of_work: UnitOfWork) -> Fleet:
+        return Fleet(machines, unit_of_work)
 
     @provide
     def catalog_throttle(self, limiter: RateLimiter, settings: Settings) -> CatalogThrottle:

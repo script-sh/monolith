@@ -8,11 +8,13 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from src.app.application.common.policies.access_policy import Permission, allows
+from src.app.domain.fleet.machine import looks_like_a_machine_credential
 from src.app.domain.playbooks.value_objects.origin import Origin
 from src.app.domain.users.entities.api_token import hash_secret, looks_like_a_token
 from src.app.domain.workspaces.machine_tokens import looks_like_a_machine_token
 
 if TYPE_CHECKING:
+    from src.app.domain.fleet.machine import MachineRepository
     from src.app.domain.playbooks.entities.playbook import Playbook
     from src.app.domain.users.repositories.api_token_repository import ApiTokenRepository
     from src.app.domain.workspaces.machine_tokens import MachineTokenRepository
@@ -39,10 +41,12 @@ class PullIdentity:
         tokens: ApiTokenRepository,
         machine_tokens: MachineTokenRepository,
         workspaces: WorkspaceRepository,
+        machines: MachineRepository,
     ) -> None:
         self._tokens = tokens
         self._machine_tokens = machine_tokens
         self._workspaces = workspaces
+        self._machines = machines
 
     async def resolve(
         self, bearer: str | None, playbook: Playbook, client_ip: str | None
@@ -55,6 +59,8 @@ class PullIdentity:
             return PresentedToken(origin=nobody)
         if looks_like_a_machine_token(bearer):
             return await self._machine(bearer, playbook, client_ip, nobody)
+        if looks_like_a_machine_credential(bearer):
+            return await self._host(bearer, playbook, client_ip, nobody)
         if not looks_like_a_token(bearer):
             return PresentedToken(origin=nobody)
 
@@ -69,6 +75,25 @@ class PullIdentity:
             else nobody
         )
         return PresentedToken(origin=origin, token_hash=token_hash, role=role)
+
+    async def _host(
+        self, bearer: str, playbook: Playbook, client_ip: str | None, nobody: Origin
+    ) -> PresentedToken:
+        """`FLEET_SPEC.md` E3-E4: an enrolled server pulls with its own credential, as the token
+        it enrolled with - that token's scope, read now, so revoking either closes the door."""
+        machine = await self._machines.by_credential(hash_secret(bearer))
+        if machine is None or machine.revoked_at is not None or machine.token_id is None:
+            return PresentedToken(origin=nobody)
+        token = await self._machine_tokens.get(machine.token_id)
+        if (
+            token is None
+            or token.id is None
+            or not token.opens(playbook.workspace_id, playbook.id, datetime.now(UTC))
+        ):
+            return PresentedToken(origin=nobody)
+        return PresentedToken(
+            origin=Origin.machine(client_ip, token.id, str(machine.id)), machine=True
+        )
 
     async def _machine(
         self, bearer: str, playbook: Playbook, client_ip: str | None, nobody: Origin

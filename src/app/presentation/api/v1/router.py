@@ -4,6 +4,7 @@ from src.app.presentation.api.pull.router import router as pull_router
 from src.app.presentation.api.v1.routers.api_tokens import router as api_tokens_router
 from src.app.presentation.api.v1.routers.auth import router as auth_router
 from src.app.presentation.api.v1.routers.catalog import router as catalog_router
+from src.app.presentation.api.v1.routers.fleet import router as fleet_router
 from src.app.presentation.api.v1.routers.generation import router as generation_router
 from src.app.presentation.api.v1.routers.health import router as health_router
 from src.app.presentation.api.v1.routers.machines import router as machines_router
@@ -41,6 +42,7 @@ v1_router.include_router(overview_router)
 v1_router.include_router(workspaces_router)
 v1_router.include_router(invitations_router)
 v1_router.include_router(machines_router)
+v1_router.include_router(fleet_router)
 v1_router.include_router(catalog_router)
 v1_router.include_router(policies_router)
 router.include_router(v1_router)

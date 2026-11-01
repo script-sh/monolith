@@ -340,4 +340,11 @@ contexts and targets through the unchanged mint path (gate, denylist, four-eyes)
 `restored_from_version_id`. The latest link follows the newest servable version, so a pointer back
 would have done nothing. A revoked version is refused (`409 version_revoked`).
 
+Fleet (`docs/FLEET_SPEC.md`, A2 of `docs/AGENT_WAVE.md`): a server **enrols** with a machine token
+(`POST /agent/enroll`) and gets its own credential (`ssmc_…`, shown once, sha256 stored). The
+credential pulls and reports **as the enrolling token** (its scope read live) and checks in at `POST
+/agent/heartbeat` (one per 20 s, failing open) with bounded, schema-checked **facts**; revoking the
+machine or its token closes it (`live_machine`). Its pulls are keyed `host:<id>`, so each server is
+its own row on the Machines tab. Labels `key=value`, selectors `role=web,env=prod` (AND, JSONB `@>`).
+
 The MVP build-out follows `DESIGN.md` §5–§8.

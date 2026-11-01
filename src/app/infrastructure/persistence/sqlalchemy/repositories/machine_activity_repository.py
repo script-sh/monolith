@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
+from uuid import UUID
 
 from sqlalchemy import delete, func, select
 
@@ -18,6 +19,7 @@ from src.app.domain.playbooks.value_objects.identifiers import VersionId
 from src.app.domain.playbooks.value_objects.origin import OriginKind
 from src.app.domain.playbooks.value_objects.run_report import RunStatus
 from src.app.infrastructure.persistence.sqlalchemy.models.api_token_model import ApiTokenModel
+from src.app.infrastructure.persistence.sqlalchemy.models.fleet_model import MachineModel
 from src.app.infrastructure.persistence.sqlalchemy.models.machine_model import (
     MachineTokenModel,
     PullEventModel,
@@ -100,6 +102,11 @@ class SqlAlchemyMachineActivityRepository(MachineActivityRepository):
             MachineTokenModel.name,
             {row["machine_token_id"] for row in identities.values()},
         )
+        host_names = await self._names(
+            MachineModel.id,
+            MachineModel.name,
+            {UUID(key.removeprefix("host:")) for key in identities if key.startswith("host:")},
+        )
 
         machines = []
         for key, row in identities.items():
@@ -113,7 +120,9 @@ class SqlAlchemyMachineActivityRepository(MachineActivityRepository):
                     address=_address(row["client_ip"]),
                     username=usernames.get(row["user_id"]),
                     token_name=(
-                        machine_names.get(row["machine_token_id"])
+                        host_names.get(UUID(key.removeprefix("host:")))
+                        if key.startswith("host:")
+                        else machine_names.get(row["machine_token_id"])
                         if kind is OriginKind.MACHINE
                         else token_names.get(row["api_token_id"])
                     ),
@@ -200,8 +209,8 @@ class SqlAlchemyMachineActivityRepository(MachineActivityRepository):
         }
 
     async def _names(
-        self, id_column: Any, name_column: Any, ids: Collection[int | None]
-    ) -> dict[int, str]:
+        self, id_column: Any, name_column: Any, ids: Collection[Any]
+    ) -> dict[Any, str]:
         wanted = [identifier for identifier in ids if identifier is not None]
         if not wanted:
             return {}

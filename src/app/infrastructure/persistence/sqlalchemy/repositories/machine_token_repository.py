@@ -126,6 +126,12 @@ class SqlAlchemyMachineTokenRepository(MachineTokenRepository):
         model = await self._session.scalar(
             select(MachineTokenModel).where(MachineTokenModel.token_hash == token_hash)
         )
+        return await self._with_scope(model)
+
+    async def get(self, token_id: int) -> MachineToken | None:
+        return await self._with_scope(await self._session.get(MachineTokenModel, token_id))
+
+    async def _with_scope(self, model: MachineTokenModel | None) -> MachineToken | None:
         if model is None:
             return None
         chosen = await self._session.scalars(
