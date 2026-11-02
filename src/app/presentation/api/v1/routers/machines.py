@@ -13,6 +13,7 @@ from src.app.application.playbooks.use_cases.machines import (
     ListVulnerabilities,
     MachineTimeline,
 )
+from src.app.application.playbooks.use_cases.playbook_stats import MAX_DAYS, GetPlaybookStats
 from src.app.application.workspaces.machine_tokens import (
     CreateMachineToken,
     ListMachineTokens,
@@ -376,4 +377,75 @@ async def list_vulnerabilities(
             )
             for machine in found
         ]
+    )
+
+
+class RunCounts(BaseModel):
+    ok: int
+    clean: int
+    drift: int
+    failed: int
+
+
+class DayStatsResponse(BaseModel):
+    day: str
+    fetches: int
+    identities: int
+    runs: RunCounts
+    seconds_median: float | None
+    seconds_p95: float | None
+
+
+class PeriodTotalsResponse(BaseModel):
+    fetches: int
+    identities: int
+    runs: int
+    finished: int
+
+
+class PlaybookStatsResponse(BaseModel):
+    days: list[DayStatsResponse]
+    current: PeriodTotalsResponse
+    previous: PeriodTotalsResponse
+
+
+@router.get(
+    "/playbooks/{playbook_id}/stats",
+    responses=SCOPED,
+    summary="Fetches and runs per day, and the totals against the period before",
+)
+async def playbook_stats(
+    playbook_id: UUID,
+    actor: CurrentPrincipal,
+    stats: FromDishka[GetPlaybookStats],
+    days: Annotated[int, Query(ge=1, le=MAX_DAYS)] = 30,
+    tz: Annotated[str, Query(min_length=1, max_length=64)] = "UTC",
+) -> PlaybookStatsResponse:
+    """View. One entry per day of the window in `tz`, zeros included; run counts are counts of
+    the kept reports (100 per version)."""
+    found = await stats.execute(actor, PlaybookId(playbook_id), days=days, zone=tz)
+    return PlaybookStatsResponse(
+        days=[
+            DayStatsResponse(
+                day=entry.day.isoformat(),
+                fetches=entry.fetches,
+                identities=entry.identities,
+                runs=RunCounts(**entry.runs),
+                seconds_median=entry.seconds_median,
+                seconds_p95=entry.seconds_p95,
+            )
+            for entry in found.days
+        ],
+        current=PeriodTotalsResponse(
+            fetches=found.current.fetches,
+            identities=found.current.identities,
+            runs=found.current.runs,
+            finished=found.current.finished,
+        ),
+        previous=PeriodTotalsResponse(
+            fetches=found.previous.fetches,
+            identities=found.previous.identities,
+            runs=found.previous.runs,
+            finished=found.previous.finished,
+        ),
     )

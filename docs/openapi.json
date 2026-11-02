@@ -1155,6 +1155,57 @@
         "title": "CronPayload",
         "type": "object"
       },
+      "DayStatsResponse": {
+        "properties": {
+          "day": {
+            "title": "Day",
+            "type": "string"
+          },
+          "fetches": {
+            "title": "Fetches",
+            "type": "integer"
+          },
+          "identities": {
+            "title": "Identities",
+            "type": "integer"
+          },
+          "runs": {
+            "$ref": "#/components/schemas/RunCounts"
+          },
+          "seconds_median": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seconds Median"
+          },
+          "seconds_p95": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seconds P95"
+          }
+        },
+        "required": [
+          "day",
+          "fetches",
+          "identities",
+          "runs",
+          "seconds_median",
+          "seconds_p95"
+        ],
+        "title": "DayStatsResponse",
+        "type": "object"
+      },
       "DeactivateRequest": {
         "description": "The password is re-checked, so losing an account needs more than a stolen token.",
         "properties": {
@@ -3788,6 +3839,34 @@
         "title": "PendingVersionResponse",
         "type": "object"
       },
+      "PeriodTotalsResponse": {
+        "properties": {
+          "fetches": {
+            "title": "Fetches",
+            "type": "integer"
+          },
+          "finished": {
+            "title": "Finished",
+            "type": "integer"
+          },
+          "identities": {
+            "title": "Identities",
+            "type": "integer"
+          },
+          "runs": {
+            "title": "Runs",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "fetches",
+          "identities",
+          "runs",
+          "finished"
+        ],
+        "title": "PeriodTotalsResponse",
+        "type": "object"
+      },
       "PlaybookAccessRequest": {
         "description": "Both optional, and omitting one leaves it alone rather than resetting it: these are two\nindependent access decisions and a client that only wants to change one must not have to\nrestate the other.",
         "properties": {
@@ -3976,6 +4055,30 @@
           "updated_at"
         ],
         "title": "PlaybookResponse",
+        "type": "object"
+      },
+      "PlaybookStatsResponse": {
+        "properties": {
+          "current": {
+            "$ref": "#/components/schemas/PeriodTotalsResponse"
+          },
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/DayStatsResponse"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "previous": {
+            "$ref": "#/components/schemas/PeriodTotalsResponse"
+          }
+        },
+        "required": [
+          "days",
+          "current",
+          "previous"
+        ],
+        "title": "PlaybookStatsResponse",
         "type": "object"
       },
       "PlaybookSummaryResponse": {
@@ -4307,6 +4410,34 @@
           "role"
         ],
         "title": "RoleRequest",
+        "type": "object"
+      },
+      "RunCounts": {
+        "properties": {
+          "clean": {
+            "title": "Clean",
+            "type": "integer"
+          },
+          "drift": {
+            "title": "Drift",
+            "type": "integer"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ok",
+          "clean",
+          "drift",
+          "failed"
+        ],
+        "title": "RunCounts",
         "type": "object"
       },
       "RunListResponse": {
@@ -11008,6 +11139,119 @@
         "summary": "What its runs reported back",
         "tags": [
           "playbooks"
+        ]
+      }
+    },
+    "/api/v1/playbooks/{playbook_id}/stats": {
+      "get": {
+        "description": "View. One entry per day of the window in `tz`, zeros included; run counts are counts of\nthe kept reports (100 per version).",
+        "operationId": "playbook_stats_api_v1_playbooks__playbook_id__stats_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "playbook_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Playbook Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 90,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tz",
+            "required": false,
+            "schema": {
+              "default": "UTC",
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Tz",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaybookStatsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired access token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such resource."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Fetches and runs per day, and the totals against the period before",
+        "tags": [
+          "machines"
         ]
       }
     },
