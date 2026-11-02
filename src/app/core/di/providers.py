@@ -118,6 +118,7 @@ from src.app.application.playbooks.use_cases.machines import (
     MachineTimeline,
 )
 from src.app.application.playbooks.use_cases.mint_version import MintVersion
+from src.app.application.playbooks.use_cases.playbook_stats import GetPlaybookStats
 from src.app.application.playbooks.use_cases.pull_script import PullScript
 from src.app.application.playbooks.use_cases.read_playbooks import (
     GetPlaybook,
@@ -193,6 +194,9 @@ from src.app.domain.playbooks.repositories.machine_activity_repository import (
 )
 from src.app.domain.playbooks.repositories.overview_repository import OverviewRepository
 from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRepository
+from src.app.domain.playbooks.repositories.playbook_stats_repository import (
+    PlaybookStatsRepository,
+)
 from src.app.domain.playbooks.repositories.pull_stats_repository import PullStatsRepository
 from src.app.domain.playbooks.repositories.run_repository import RunRepository
 from src.app.domain.playbooks.repositories.tag_repository import TagRepository
@@ -284,6 +288,9 @@ from src.app.infrastructure.persistence.sqlalchemy.repositories.package_scan_rep
 )
 from src.app.infrastructure.persistence.sqlalchemy.repositories.playbook_repository import (
     SqlAlchemyPlaybookRepository,
+)
+from src.app.infrastructure.persistence.sqlalchemy.repositories.playbook_stats_repository import (
+    SqlAlchemyPlaybookStatsRepository,
 )
 from src.app.infrastructure.persistence.sqlalchemy.repositories.policy_repository import (
     SqlAlchemyActivityLog,
@@ -910,6 +917,16 @@ class RequestProvider(Provider):
         self, playbooks: PlaybookRepository, activity: MachineActivityRepository
     ) -> ListMachines:
         return ListMachines(playbooks, activity)
+
+    @provide
+    def playbook_stats_repository(self, session: AsyncSession) -> PlaybookStatsRepository:
+        return SqlAlchemyPlaybookStatsRepository(session)
+
+    @provide
+    def get_playbook_stats(
+        self, playbooks: PlaybookRepository, stats: PlaybookStatsRepository
+    ) -> GetPlaybookStats:
+        return GetPlaybookStats(playbooks, stats)
 
     @provide
     def machine_timeline(
