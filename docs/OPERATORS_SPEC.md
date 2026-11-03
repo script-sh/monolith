@@ -1,6 +1,6 @@
 # Operators - AI agents as principals, the capability registry
 
-**Written:** 2026-11-03. **Status: approved** by spec-critic on round 2, 2026-11-03 (round 1 rejected: who commits a refused
+**Written:** 2026-11-03. **Status: built** 2026-11-03 (migration `b5d2e8f1c7a9`), approved by spec-critic on round 2 (round 1 rejected: who commits a refused
 call, partitions under the runtime role, partitions against the metadata test, how a capability gets
 its dependencies). **Governs:** `AGENT_PLATFORM.md` A4.1 (build order line 7: operators, keys,
 `OperatorPrincipal`, `assert_operator_can`, the registry and its pipeline, freeze). **Builds on:**
@@ -141,6 +141,19 @@ transport calls `InvokeCapability` and nothing else.
 - Downgrade drops the tables, the function and the column: lossy.
 - `deploy/crontab.example` gains `operator-events`; `docs/openapi.json` and `FRONTEND_INTEGRATION.md`
   are updated.
+
+## As built
+
+- `domain/operators/` (the operator, keys, limits, events, the two ports, `OperatorRefusedError`),
+  `application/capabilities/` (`base.py`, `reads.py`, `pipeline.py`, the explicit `CAPABILITIES`),
+  `application/operators/use_cases.py` (`ManageOperators`), `routers/operators.py`,
+  `core/di/operator_providers.py` (with `ContainerCapabilityResolver` over the request container),
+  `persistence/sqlalchemy/partitions.py` (`include_object`).
+- The migration grants `EXECUTE` on the function to the role named by `POSTGRES_USER` when that role
+  exists and is not the migrating user; the tests create such a role and grant it the same way.
+- Mutation-checked: recording a refusal without rolling back first, a limiter outage letting a
+  proposal through, a pause ignored, an input selector overriding the operator's (caught only once a
+  machine carrying the overriding label existed), `can()` accepting an operator.
 
 ## Out of scope
 

@@ -1,0 +1,31 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any, Final
+
+from src.app.application.capabilities.reads import (
+    GetMachine,
+    GetPlaybook,
+    ListMachines,
+    ListPlaybooks,
+)
+
+if TYPE_CHECKING:
+    from src.app.application.capabilities.base import Capability
+
+
+class DuplicateCapabilityError(RuntimeError):
+    pass
+
+
+def registry(
+    classes: tuple[type[Capability[Any, Any]], ...],
+) -> dict[str, type[Capability[Any, Any]]]:
+    named: dict[str, type[Capability[Any, Any]]] = {}
+    for cls in classes:
+        if cls.name in named:
+            raise DuplicateCapabilityError(cls.name)
+        named[cls.name] = cls
+    return named
+
+
+CAPABILITIES: Final = registry((ListMachines, GetMachine, ListPlaybooks, GetPlaybook))

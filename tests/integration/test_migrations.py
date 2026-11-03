@@ -11,6 +11,7 @@ from sqlalchemy import DateTime, inspect, text
 from sqlalchemy.exc import IntegrityError
 
 from src.app.infrastructure.persistence.sqlalchemy.database import Base
+from src.app.infrastructure.persistence.sqlalchemy.partitions import include_object
 from tests.conftest import alembic_config
 
 if TYPE_CHECKING:
@@ -186,7 +187,7 @@ def test_the_migration_matches_the_models(engine: Engine) -> None:
     it is supposed to create - and the drift would only show up as a query failing in
     production against a column the ORM believes exists."""
     with engine.connect() as connection:
-        context = MigrationContext.configure(connection)
+        context = MigrationContext.configure(connection, opts={"include_object": include_object})
         difference = compare_metadata(context, Base.metadata)
 
     assert difference == [], difference

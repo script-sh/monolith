@@ -6,6 +6,7 @@ from dishka import make_async_container
 
 from src.app.core.config.settings import Settings
 from src.app.core.di.job_providers import JobProvider
+from src.app.core.di.operator_providers import OperatorProvider
 from src.app.core.di.providers import AppProvider, RequestProvider
 from src.app.core.di.workspace_providers import WorkspaceProvider
 
@@ -21,5 +22,6 @@ def make_container(settings: Settings) -> AsyncContainer:
         RequestProvider(),
         WorkspaceProvider(),
         JobProvider(),
+        OperatorProvider(),
         context={Settings: settings},
     )

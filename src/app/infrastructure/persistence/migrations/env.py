@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 import src.app.infrastructure.persistence.sqlalchemy.models  # noqa: F401
 from src.app.core.config.settings import DatabaseSettings
 from src.app.infrastructure.persistence.sqlalchemy.database import Base
+from src.app.infrastructure.persistence.sqlalchemy.partitions import include_object
 
 config = context.config
 # Only derive the URL when a caller has not supplied one, so tests can migrate a
@@ -31,6 +32,7 @@ def run_migrations_offline() -> None:
     context.configure(
         url=config.get_main_option("sqlalchemy.url"),
         target_metadata=target_metadata,
+        include_object=include_object,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
     )
@@ -42,6 +44,7 @@ def do_run_migrations(connection: Connection) -> None:
     context.configure(
         connection=connection,
         target_metadata=target_metadata,
+        include_object=include_object,
         compare_type=True,
     )
     with context.begin_transaction():
