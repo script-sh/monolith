@@ -121,7 +121,7 @@ class SqlAlchemyJobRepository(JobRepository):
         machine_ids: frozenset[uuid.UUID] | None,
     ) -> list[Candidate]:
         base = (
-            "SELECT id, name, revoked_at IS NOT NULL AS revoked, token_id, "
+            "SELECT id, name, revoked_at IS NOT NULL AS revoked, token_id, labels, "
             "jobs_polled_at IS NOT NULL AS polled FROM machines WHERE workspace_id = :workspace "
         )
         if machine_ids is not None:
@@ -135,7 +135,14 @@ class SqlAlchemyJobRepository(JobRepository):
             parameters = {"workspace": workspace_id.value, "labels": pairs}
         rows = (await self._session.execute(statement, parameters)).mappings()
         return [
-            Candidate(row["id"], row["name"], row["revoked"], row["token_id"], row["polled"])
+            Candidate(
+                row["id"],
+                row["name"],
+                row["revoked"],
+                row["token_id"],
+                row["polled"],
+                dict(row["labels"]),
+            )
             for row in rows
         ]
 
@@ -168,9 +175,10 @@ class SqlAlchemyJobRepository(JobRepository):
         await self._session.execute(
             text(
                 "INSERT INTO jobs (id, workspace_id, machine_id, playbook_id, version_id, "
-                "dispatch_id, requested_by_user_id, kind, state, created_at, expires_at) "
+                "dispatch_id, requested_by_user_id, requested_by_operator_id, "
+                "change_request_id, kind, state, created_at, expires_at) "
                 "VALUES (:id, :workspace, :machine, :playbook, :version, :dispatch, :user, "
-                ":kind, 'queued', now(), now() + :ttl)"
+                ":operator, :change_request, :kind, 'queued', now(), now() + :ttl)"
             ),
             [
                 {
@@ -181,12 +189,26 @@ class SqlAlchemyJobRepository(JobRepository):
                     "version": job.version_id,
                     "dispatch": job.dispatch_id,
                     "user": job.requested_by_user_id,
+                    "operator": job.requested_by_operator_id,
+                    "change_request": job.change_request_id,
                     "kind": job.kind.value,
                     "ttl": JOB_TTL,
                 }
                 for job in jobs
             ],
         )
+
+    async def queued_on(
+        self, machine_ids: Sequence[uuid.UUID], playbook_id: uuid.UUID, kind: JobKind
+    ) -> set[uuid.UUID]:
+        rows = await self._session.execute(
+            text(
+                "SELECT machine_id FROM jobs WHERE state = 'queued' AND playbook_id = :playbook "
+                "AND kind = :kind AND machine_id = ANY(:ids)"
+            ).bindparams(_IDS),
+            {"playbook": playbook_id, "kind": kind.value, "ids": list(machine_ids)},
+        )
+        return {row[0] for row in rows}
 
     async def claim(self, machine_id: uuid.UUID) -> ClaimedJob | None:
         lease = uuid.uuid4()

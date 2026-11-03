@@ -1,6 +1,6 @@
 # Change requests - an agent proposes, a person decides
 
-**Written:** 2026-11-03. **Status: spec**, round 3 (round 2 rejected: the freeze lock on an optional row, no re-check after
+**Written:** 2026-11-03. **Status: approved** by spec-critic on round 3 (round 2 rejected: the freeze lock on an optional row, no re-check after
 the gate; round 1 rejected: lock order, dispatching inside
 the approval transaction, the deferred rollout's failure modes, freeze not re-checked, the rollback
 contract, refusal codes, missing tests). **Governs:** `AGENT_PLATFORM.md` A4.2 (build order line 8) and
