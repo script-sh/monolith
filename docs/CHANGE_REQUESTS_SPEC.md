@@ -1,10 +1,11 @@
 # Change requests - an agent proposes, a person decides
 
-**Written:** 2026-11-03. **Status: spec**, before review. **Governs:** `AGENT_PLATFORM.md` A4.2 (build
-order line 8: change requests, approval -> mint -> dispatch, notifications) and the propose
-capabilities of the A5 table. **Builds on:** `OPERATORS_SPEC.md` (operators, the pipeline, scope),
-`MCP_SPEC.md` (the transport - built on its branch), `COMMAND_CHANNEL_SPEC.md` (jobs, dispatch),
-`FOUR_EYES_SPEC.md`, `ROLLBACK_SPEC.md`, `GROUNDWORK_SPEC.md` (validate), `NOTIFICATIONS_SPEC.md`.
+**Written:** 2026-11-03. **Status: spec**, round 2 (round 1 rejected: lock order, dispatching inside
+the approval transaction, the deferred rollout's failure modes, freeze not re-checked, the rollback
+contract, refusal codes, missing tests). **Governs:** `AGENT_PLATFORM.md` A4.2 (build order line 8) and
+the propose capabilities of the A5 table. **Builds on:** `OPERATORS_SPEC.md`, `MCP_SPEC.md` (on its
+branch), `COMMAND_CHANNEL_SPEC.md`, `TASK_QUEUE_SPEC.md`, `FOUR_EYES_SPEC.md`, `ROLLBACK_SPEC.md`,
+`GROUNDWORK_SPEC.md`, `NOTIFICATIONS_SPEC.md`.
 
 An operator can read the fleet. This spec lets it **propose**: new steps for a playbook, optionally
 with the machines to apply them to. Nothing it proposes becomes a version or touches a server until a
@@ -15,30 +16,38 @@ denylist, four-eyes, the analysis, the jobs.
 
 | Plan | Here | Why |
 |---|---|---|
-| a request may create a playbook (`new_playbook jsonb`) | changes to **existing** playbooks only | A new playbook has no admin-chosen scope yet; the plan left it open, and creating is the rarer act. A later spec adds it |
-| `revise_change_request` | `open_change_request` with `supersedes` | One capability, one path; the old request becomes `superseded` in the same transaction |
-| `retry_failed`, `cancel_jobs` (act) | not here | They act without a new approval and need their own bounds; nothing in A4.2 needs `act` |
-| `targets` and `expanded_machines` | `rollout`: a machine list or selector **expanded at open** and stored as ids | `COMMAND_CHANNEL_SPEC.md` C8 - an address that silently grows is a change nobody approved; the person approves the exact machines |
-| four-eyes and requests (open question) | the person who approves a request **is the publisher**; under four-eyes the minted version still waits for a second admin, and the rollout waits with it | The operator is not a pair of eyes (G9: an operator never approves); four-eyes stays "two people" |
+| a request may create a playbook | changes to **existing** playbooks only | The plan left it open; a new playbook has no admin-chosen scope yet |
+| `revise_change_request` | `open_change_request` with `supersedes` | One capability, one path |
+| `retry_failed`, `cancel_jobs` (act) | not here | They act without a new approval; nothing in A4.2 needs `act` |
+| `targets`, `expanded_machines` | `rollout`: machines expanded **at open**, stored as ids | `COMMAND_CHANNEL_SPEC.md` C8: the person approves the exact machines |
+| steps manifest as CAS hashes | the proposed steps inline (`jsonb`), hashed when minted | Nothing is stored in the CAS for a proposal that may never be approved |
+| `gate_result jsonb` | not stored: a request that fails the gate is refused (R2) | A person never reviews steps the platform would refuse |
+| `decided_by` polymorphic (G13) | `decided_by_user_id`; a policy column arrives with auto-approval | Only people decide now |
+| "jobs per day" limit (G12) | `checks_per_day` for drift checks; rollouts are bounded by `max_machines` and need a person each | Every rollout already passes a person |
+| `change_request.finished` | not here | Needs per-machine completion tracking; the operator reads it with `get_change_request` |
+| four-eyes and requests (open question) | the approver **is the publisher**; under four-eyes the version waits for a second admin, and the rollout waits with it | An operator is not a pair of eyes (G9) |
 
 ## Facts (verified in the code, 2026-11-03)
 
-- `MintVersion.execute(actor: Principal, playbook_id, command)` (`use_cases/mint_version.py:65`)
-  locks the playbook, checks `EDIT`, the denylist and `VersionUnchangedError`, runs the gate, stores
-  the version, requests four-eyes approval `by=actor.user_id` when the policy says so, schedules the
-  analysis - and **commits itself** (`:118`).
-- `DecideApproval` (`use_cases/approvals.py:87-127`) needs `MANAGE`, refuses the requester
-  (`OwnVersionError`), records the decision and commits.
-- `DispatchJobs.execute(actor: Principal, version_id, kind, target)` (`machine_jobs/use_cases.py`)
-  checks the version can run, expands the target, skips machines (revoked, out of scope, no job
-  channel), supersedes, records `jobs.dispatched` and commits; `jobs.requested_by_user_id` is the only
-  requester column (`job_model.py`).
-- `ValidateSteps.run(targets, context, steps)` (`use_cases/validate_steps.py:52`) runs the whole
-  gate, stores nothing, and answers `{ok, findings, script, required_variables}`.
-- `InvokeCapability` owns the transaction of a capability (`OPERATORS_SPEC.md` O15); capabilities
-  must not commit.
-- `Notifier.emit(workspace_id, event, data)` writes the outbox in the caller's transaction;
-  `NotificationEvent` is a closed enum (`domain/workspaces/notifications.py:35`).
+- `MintVersion.execute(actor, playbook_id, command)` (`mint_version.py:65`) locks the playbook
+  (`:74`, "playbook-first on every write path", `:72-73`), checks `EDIT`, the denylist and
+  `VersionUnchangedError`, runs the gate, accepts `restored_from` (`:103`), requests four-eyes `by` the
+  actor, schedules the analysis, and **commits** (`:130`).
+- `DecideApproval` (`approvals.py:87-126`): `MANAGE`, `OwnVersionError` for the requester, a
+  conditional decision, commit. Turning four-eyes off serves pending versions at once
+  (`FOUR_EYES_SPEC.md` F7).
+- `DispatchJobs` (`machine_jobs/use_cases.py`): `execute` retries a lost dispatch race with a **full
+  rollback** (`:160-164`), refuses when every machine is skipped (`NoMachinesError`, `:210-211`), and
+  refuses a revoked version (`:169-170`); the supersede `UPDATE` runs outside the insert's savepoint
+  (`job_repository.py:146-164`). `jobs.requested_by_user_id` is the only requester column.
+- `RestoreVersion` refuses a revoked version and another playbook's (`restore_version.py:51-55`) and
+  passes `restored_from` (`:70`) - `ROLLBACK_SPEC.md` B3, B5.
+- `ValidateSteps.run` is unthrottled, "for a caller that meters itself" (`validate_steps.py:52-59`).
+- `InvokeCapability` owns the transaction; refusal codes are the closed list of `OPERATORS_SPEC.md`
+  O16, and `CallResult.refused` carries `bound`, `reason`, `retry_after`, `errors` (`pipeline.py:55`).
+  O10 promised that A4.2's writes re-check inside their own transaction.
+- `Limits.parse` fills missing keys with defaults (`operator.py:71-79`); `PATCH` replaces the whole
+  limits document (`operators/use_cases.py:280`).
 
 ## Decisions
 
@@ -46,89 +55,118 @@ denylist, four-eyes, the analysis, the jobs.
 
 | # | Decision | Reason |
 |---|---|---|
-| **R1** | `change_requests(id uuid v7, workspace_id CASCADE, operator_id → operators CASCADE, playbook_id → playbooks CASCADE, base_version_id → playbook_versions, steps jsonb {schema: 1, targets, context, items: [{payload, context}]}, rollout jsonb null {kind: apply, machine_ids: [...]}, rationale ≤ 2000, state pending\|approved\|rejected\|withdrawn\|superseded, superseded_by → change_requests null, decided_by_user_id → users SET NULL, decided_at, reason ≤ 500, version_id → playbook_versions null, rollout_state none\|waiting\|dispatched\|cancelled, dispatch_id null, created_at)`; index `(workspace_id, state, created_at desc)`, `(operator_id, state)` | One row is what a person reviews and what an operator asks about |
-| **R2** | Opening runs the **whole gate** (`ValidateSteps.run`) and the **workspace denylist**; a failure is refused `gate_failed` with the findings (and `policy_violation` likewise) and stores nothing | A person should never review steps the platform would refuse to publish; the model fixes and retries |
-| **R3** | `base_version_id` is the playbook's current version **at open**. A person approving a request whose base is no longer current gets `409 change_request_stale`; the operator then opens a fresh one | The person must judge the change against what is live, not against what was live when the agent looked |
-| **R4** | Scope at open, through `assert_operator_can`: the playbook within the operator's list; the rollout's machines within its selector, all live machines of the workspace, at most `limits.max_machines` (default 20, 1-500). At most `limits.open_change_requests` (default 5, 1-50) **pending** requests per operator (`409 conflict` with `reason: open_change_requests`). Both new keys join `limits`; existing operators read the defaults | G12's "how much"; enforced now, so stored now |
-| **R5** | `supersedes` (a pending request of the **same operator and playbook**) marks the old one `superseded` with `superseded_by` in the same transaction; anything else is refused | Revising is opening again; one live proposal per thought |
-| **R6** | `withdraw` moves a pending request of the operator to `withdrawn`; a decided one is `conflict` | |
+| **R1** | `change_requests(id uuid v7, workspace_id CASCADE, operator_id → operators CASCADE, playbook_id → playbooks CASCADE, base_version_id → playbook_versions, restored_from_version_id → playbook_versions SET NULL, steps jsonb {schema: 1, targets, context, items: [{payload, context}]}, rollout jsonb null {kind: apply, machine_ids, skipped: [{machine_id, reason}]}, rationale ≤ 2000, state pending\|approved\|rejected\|withdrawn\|superseded, superseded_by → change_requests SET NULL, decided_by_user_id → users SET NULL, decided_at, reason ≤ 500, version_id → playbook_versions SET NULL, rollout_state none\|waiting\|dispatched\|cancelled\|failed, rollout_reason ≤ 200, dispatch_id null, created_at)`; indexes `(workspace_id, state, created_at desc)`, `(operator_id, state)`, `(version_id) WHERE rollout_state = 'waiting'` | One row is what a person reviews and what an operator asks about |
+| **R2** | Opening runs the **workspace denylist** and the **whole gate** on the steps, after rolling back the pipeline's read transaction (nothing written yet), so no server connection is held through the checker. A failure is refused `invalid_input` with `reason: gate_failed` or `reason: policy_violation` and the findings as `errors: [{loc, msg}]`; nothing is stored. Steps equal to the base (`VersionUnchangedError`) are refused `conflict`, `reason: unchanged` | A person never reviews what cannot be published; a request that can never be approved must not take a slot |
+| **R3** | `base_version_id` is the playbook's current version at open; approval compares it **under the playbook lock** (R7) | The person judges the change against what is live |
+| **R4** | Scope at open, through `assert_operator_can`: the playbook within the operator's list (`out_of_scope`, `bound: playbook_ids`); the rollout's machines live machines of the workspace within the selector (`out_of_scope`, `bound: selector …`); at most `limits.max_machines` (`conflict`, `bound: max_machines`); at most `limits.open_change_requests` **pending** requests of the operator on live playbooks (`conflict`, `bound: open_change_requests`), counted with the **operator row locked** | G12: a typed refusal naming the bound; a locked count does not overshoot |
+| **R5** | `supersedes`: a conditional `UPDATE … WHERE id = :old AND state = 'pending' AND operator_id = :operator AND playbook_id = :playbook` to `superseded`, `superseded_by` set; no row is `conflict`, `reason: not_supersedable` | Revising is opening again, atomically |
+| **R6** | `withdraw` is the same conditional update to `withdrawn` (`conflict`, `reason: decided` otherwise). **Revoking an operator withdraws its pending requests** and cancels its waiting rollouts in the revoke's transaction; **deleting a playbook** withdraws its pending requests | A request nobody can stand behind must not wait for a decision |
+| **R7** | `propose_rollback(playbook_id, to_version_id, …)`: the version must be the playbook's (`not_found`) and not revoked (`conflict`, `reason: version_revoked`); the request carries that version's steps, targets and context and `restored_from_version_id`, which the mint passes on (`ROLLBACK_SPEC.md` B3, B5) | The forward rollback, contract included |
 
 ### The decision
 
 | # | Decision | Reason |
 |---|---|---|
-| **R7** | `POST /change-requests/{id}/approve {reason?}` and `/reject {reason?}`, **admins only** (`MANAGE`, `assert_can` with a person `Principal`; an operator key is `401` there as on every person endpoint). Both are conditional on `state = 'pending'` (`409 change_request_decided` otherwise) | G9: nothing an agent proposes runs until a person says so |
-| **R8** | Approval runs **one transaction**: the conditional update to `approved`; the mint through `MintVersion`'s path with the approver as the actor (gate, denylist, four-eyes request by the approver, analysis); `version_id` set; then the rollout (R10). `MintVersion` gains `mint(...)` without the commit, which `execute` and approval both call | A request is never approved without its version, and a version is never minted for a request that is not approved |
-| **R9** | A mint refused at approval (`VersionUnchangedError`, a gate or policy failure that appeared since open) rolls everything back and answers the error; the request stays `pending` | The person sees why; the operator can revise |
+| **R8** | `POST /change-requests/{id}/approve {reason?}`, **admins only** through `assert_can` (`MANAGE`; another workspace's member `403`, unknown `404 change_request_not_found`, an operator key `401` like every person endpoint). One transaction, **in this order**: lock the playbook; compare its current version with `base_version_id` (`409 change_request_stale`); the conditional `UPDATE … WHERE state = 'pending'` to `approved` (`409 change_request_decided` on no row); `MintVersion.mint(...)` - the commit-less core `execute` now calls - with the approver as actor and `restored_from`; set `version_id`; a rollout gets `rollout_state = waiting` and the task `change_requests.rollout {id}` is **enqueued**; `workspace_events` `change_request.approved`; the notification; commit | Playbook first, as every write path; the request is never approved without its version; the rollout is decided by the worker (G21), outside the person's transaction |
+| **R9** | `reject {reason?}`: the conditional update to `rejected` alone; no version. A mint refused at approval (unchanged, a gate or policy failure that appeared since open) rolls back and answers that error; the request stays `pending` | "A rejected request leaves no version" |
+| **R10** | The person's bounds are not the operator's: approval does **not** re-check the operator's scope - a person chose to publish this. The rollout re-checks it (R12) | The machines are the operator's reach; the steps are the person's decision |
 
 ### The rollout
 
 | # | Decision | Reason |
 |---|---|---|
-| **R10** | A request with a rollout: when the minted version is servable at once (no four-eyes), its jobs are dispatched **in the approval transaction** (`rollout_state = dispatched`, `dispatch_id`); under four-eyes `rollout_state = waiting`, and **`DecideApproval`** dispatches the waiting rollouts of that version in its own transaction when it approves, or cancels them when it rejects | The person approved specific machines; four-eyes stays two people before anything runs |
-| **R11** | `DispatchJobs` gains an internal `dispatch(version, kind, machine_ids, requester)` without the commit and the permission check, shared by the person path and the rollout; `requester` is a person or an operator (with its change request). `jobs` gains `requested_by_operator_id → operators SET NULL` and `change_request_id → change_requests SET NULL`, with `CHECK (num_nonnulls(requested_by_user_id, requested_by_operator_id) <= 1)` | `COMMAND_CHANNEL_SPEC.md` C5's second column; one dispatch path |
-| **R12** | Freezing a workspace's operators (`OPERATORS_SPEC.md` O7) now also **cancels their queued jobs** (`error = 'operators frozen'`) and the waiting rollouts of their requests | G12's freeze, completed now that operator jobs exist |
+| **R11** | The handler of `change_requests.rollout` (idempotent, `dedupe_key` = the request id) runs in its own transaction: policy row `FOR SHARE`, operator row `FOR SHARE`, then the request with `rollout_state = 'waiting'` (nothing to do otherwise). It decides, in order: the version revoked or rejected → `cancelled` (`version revoked` / `version rejected`); the version waiting for four-eyes while four-eyes is on → nothing (stays `waiting`); operators frozen → `cancelled` (`operators frozen`); the operator paused or revoked → `cancelled` (`operator paused` / `operator revoked`); else dispatch | One place decides every case, after every check, on the database's state at that moment |
+| **R12** | The dispatch re-expands nothing: the stored `machine_ids`, each skipped when revoked, out of its token's scope, without a job channel, **or outside the operator's current selector** (`out_of_scope`); skipped machines are written to `rollout.skipped`. Nothing left → `failed` (`no machine could take it`); else `dispatched` with `dispatch_id`. The state update is conditional on `rollout_state = 'waiting'` | A failed rollout never fails anything else; the operator's narrowed reach still holds |
+| **R13** | The task is enqueued by: approval (R8); `DecideApproval` when it approves **or rejects** a version that has waiting rollouts; the policy change that turns four-eyes **off** (F7 serves waiting versions); and the worker's reaper, every 30 s, for any request `waiting` longer than a minute (a lost enqueue costs a minute, never a rollout) | Every event that can unblock or end a rollout reaches the one handler |
+| **R14** | `DispatchJobs` gains `dispatch(version, kind, machine_ids, requester, *, supersede)` without commit or permission check, its race retried **inside a savepoint** and never rolling back the outer transaction; `execute` keeps its behaviour on top of it. `jobs` gains `requested_by_operator_id → operators SET NULL` and `change_request_id → change_requests SET NULL`, `CHECK (num_nonnulls(requested_by_user_id, requested_by_operator_id) <= 1)` (`<=` because both are `SET NULL`). `jobs.dispatched` rows of an operator carry actor `null` and `operator_id`, `change_request_id` in their details; the `Job` response gains `requested_by_operator: {id, name} \| null` and `change_request_id` | One dispatch path, safe inside another transaction |
+| **R15** | **Freeze, completed** (G12, O7): `set_frozen(true)` locks the policy row `FOR UPDATE`, then cancels the queued jobs requested by the workspace's operators (`operators frozen`) and their waiting rollouts. Every operator-attributed dispatch (R11, `request_drift_check`) holds the policy row `FOR SHARE`, so a freeze and a dispatch serialise | O10's promise kept; nothing slips between a freeze and a dispatch |
+
+**Lock order, everywhere:** playbook → policy row → operator row → change requests → jobs. Approval
+takes playbook then request; open takes operator then request; the rollout handler and drift checks
+take policy, operator, request (or none), jobs; freeze takes policy then jobs then requests;
+`DecideApproval` decides the approval row and only enqueues.
 
 ### Capabilities
 
 | Name | Risk | Input | Does |
 |---|---|---|---|
-| `validate_steps` | read | `targets?`, `context?`, `steps` | the gate on proposed steps: `{ok, findings, script, required_variables}`; stores nothing |
-| `open_change_request` | propose | `playbook_id`, `steps`, `targets?`, `context?`, `rationale`, `rollout?: {machine_ids \| selector}`, `supersedes?` | R1-R5; answers the request |
-| `propose_rollback` | propose | `playbook_id`, `to_version_id`, `rationale`, `rollout?` | an `open_change_request` whose steps, targets and context are that version's (`ROLLBACK_SPEC.md`: forward) |
-| `get_change_request` | read | `change_request_id` | the request, its state, version, and per machine its job's state, outcome and steps |
-| `list_change_requests` | read | `state?`, `limit` | the operator's own requests, newest first |
+| `validate_steps` | propose | `targets?`, `context?`, `steps` | the gate on proposed steps (R2's checks, nothing stored): `{ok, findings, script, required_variables}` |
+| `open_change_request` | propose | `playbook_id`, `steps`, `targets?`, `context?`, `rationale`, `rollout?: {machine_ids \| selector}`, `supersedes?` | R1-R5 |
+| `propose_rollback` | propose | `playbook_id`, `to_version_id`, `rationale`, `rollout?`, `supersedes?` | R7 |
+| `get_change_request` | read | `change_request_id` | the request, its state, version, rollout state, skipped machines, and per machine its job's state, outcome and steps |
+| `list_change_requests` | read | `state?`, `limit` (1-100) | the operator's own requests, newest first |
 | `withdraw_change_request` | propose | `change_request_id` | R6 |
-| `request_drift_check` | propose | `version_id`, `machine_ids \| selector` | dispatches **check** jobs at once, no approval (G9: a check changes nothing), scoped and capped like a rollout, at most `limits.checks_per_day` (default 50) jobs a day per operator |
+| `request_drift_check` | propose | `version_id`, `machine_ids \| selector` | **check** jobs at once, no approval (G9), scoped and capped like a rollout, **never superseding** a queued check (a machine with one is skipped `already_queued`), at most `limits.checks_per_day` check jobs a day (`rate_limited`, `bound: checks_per_day`, `retry_after` to the oldest's expiry), counted on `jobs (requested_by_operator_id, created_at)` with the operator row locked |
 
-An operator sees only its own requests; another operator's is `not_found`.
+`validate_steps` and the openers are `propose`, so the pipeline's limit fails **closed** for them: each
+runs the shell checker. An operator sees only its own requests; another's is `not_found`.
+
+### Limits
+
+`limits` gains `max_machines` (default 20, 1-500), `open_change_requests` (default 5, 1-50) and
+`checks_per_day` (default 50, 0-1000); existing rows read the defaults. The admin API's `limits`
+object gains the three fields; a `PATCH` sends the **whole** object, a field left out returns to its
+default.
 
 ### What people use
 
 | Method | Path | Needs | Answers |
 |---|---|---|---|
-| `GET` | `/api/v1/workspaces/{id}/change-requests?state=&limit=&offset=` | view | `{items: [ChangeRequest], total}` |
-| `GET` | `/api/v1/change-requests/{id}` | view | `ChangeRequest` with `base_steps` and `proposed_steps` for a diff, and its jobs |
-| `POST` | `/api/v1/change-requests/{id}/approve` · `/reject` `{reason?}` | manage | `ChangeRequest`; `409 change_request_stale`, `change_request_decided`; the mint's own errors |
+| `GET` | `/api/v1/workspaces/{id}/change-requests?state=&limit=&offset=` | view | `{items: [ChangeRequest], total}`, newest first |
+| `GET` | `/api/v1/change-requests/{id}` | view | `ChangeRequest` + `base_steps`, `proposed_steps`, and its jobs |
+| `POST` | `/api/v1/change-requests/{id}/approve` · `/reject` `{reason?}` | manage | `ChangeRequest` |
+
+Errors: `404 change_request_not_found`, `403` outside the workspace, `409 change_request_stale`,
+`409 change_request_decided`, and the mint's own (`version_unchanged`, `gate_failed`,
+`policy_violation`).
 
 ### Notifications and audit
 
-- `NotificationEvent` gains `change_request.opened` and `change_request.decided` (approved or rejected,
-  with the version); both through the outbox in their transaction.
-- `workspace_events`: `change_request.approved`, `change_request.rejected` (person); opening and
-  withdrawing are in `operator_events` already.
+`NotificationEvent` gains `change_request.opened` `{change_request_id, playbook_id, title, operator,
+rationale}` and `change_request.decided` `{change_request_id, decision, version_id, by}`;
+`workspace_events` gains `change_request.approved` and `.rejected`.
 
 ## Rollout and rollback
 
 - One migration, additive: `change_requests`, the two `jobs` columns and their check. The previous
-  release ignores them. `MintVersion.execute` and `DispatchJobs.execute` keep their behaviour.
-- Rolling back is image first. Pending requests stay; approved ones already minted their versions.
-- Downgrade drops the table and the columns: lossy.
-- `docs/openapi.json`, `FRONTEND_INTEGRATION.md`, `MCP_SETUP.md` (proposing) updated.
+  release ignores them; `MintVersion.execute`, `DispatchJobs.execute` and `DecideApproval` keep their
+  answers.
+- The task kind `change_requests.rollout` is new; an older worker never claims it (TQ9), so a rolled
+  back worker leaves rollouts `waiting` until the roll forward.
+- Rollback is image first; downgrade drops the table and the columns: lossy.
+- `docs/openapi.json`, `FRONTEND_INTEGRATION.md`, `MCP_SETUP.md` updated.
 
 ## Out of scope
 
-Requests that create a playbook; `act` capabilities (retry, cancel); auto-approval policies (G13's
-column is `decided_by_user_id` now, a policy column later); the inbox page (A4.3); `change_request.
-finished` notifications; editing a request in place.
+Requests that create a playbook; `act` capabilities; auto-approval; the inbox page (A4.3);
+`change_request.finished`; editing a request in place.
 
 ## Tests that must exist
 
-- **R2** steps the gate refuses are refused `gate_failed` with findings and store nothing.
-- **R4** a rollout machine outside the selector refuses the whole request; the sixth pending request
-  is refused; more machines than `max_machines` is refused.
-- **R3** approving after the playbook moved on is `409 change_request_stale` and mints nothing.
-- **R8 / R9** approval mints exactly one version with the request's steps, the approver as publisher,
-  and `version_id` set; a gate failure at approval leaves the request `pending` and no version.
-- **R7** an operator key cannot approve (`401`); a viewer gets `403`; approving twice is `409`.
-- **R10** without four-eyes the rollout's jobs exist after approval, requested by the operator with
-  the request's id; with four-eyes they do not until a **second** admin approves the version, and a
-  rejected version cancels the rollout.
-- **R5 / R6** superseding marks the old request and refuses another operator's; withdrawing a decided
-  request is refused.
-- **R12** freezing cancels the operator's queued jobs and waiting rollouts.
-- **Capabilities** `request_drift_check` dispatches check jobs without approval and respects
-  `checks_per_day`; `propose_rollback` proposes the older version's steps; another operator's request
-  is `not_found`.
-- **Live** an MCP client opens a request; a person approves it over HTTP; the agent's
-  `get_change_request` shows the jobs.
+- **R2** gate-refused steps: `invalid_input`, `reason: gate_failed`, findings in `errors`, nothing
+  stored; steps equal to the base: `conflict`, `reason: unchanged`.
+- **R4** a rollout machine outside the selector refuses the whole request naming the selector; the
+  sixth pending request and too many machines are refused naming `open_change_requests` and
+  `max_machines`; two opens at once cannot both take the last slot.
+- **R3 / R8** approving after the playbook moved on is `409 change_request_stale`, mints nothing; an
+  approval and a supersede of the same request at once: exactly one wins.
+- **R8 / R9** approval mints one version with the steps, the approver as publisher and `version_id`;
+  a gate failure at approval leaves it `pending` with no version; **a rejected request leaves no
+  version**.
+- **R7 / R8** an operator key cannot approve (`401`); a viewer gets `403`; approving twice is `409`.
+- **R11 / R13** without four-eyes the rollout is dispatched by the worker with jobs requested by the
+  operator and the request's id; with four-eyes nothing runs until a **second** admin approves, a
+  rejected version cancels it, and turning four-eyes off dispatches it; a revoked version, a paused or
+  revoked operator, and a frozen workspace each cancel it with their reason.
+- **R12** every rollout machine revoked between open and approval: `failed` with the skipped list,
+  and the approval itself succeeded; a machine outside the operator's narrowed selector is skipped.
+- **R14** a dispatch race inside the rollout handler keeps the handler's transaction.
+- **R15** a freeze cancels the operator's queued jobs and waiting rollouts; a drift check after a
+  freeze is refused.
+- **R5 / R6** superseding another operator's request is refused; withdrawing a decided one is
+  refused; revoking the operator withdraws its pending requests.
+- **R7** `propose_rollback` of another playbook's version is `not_found`, of a revoked one `conflict`;
+  approved, the version records `restored_from_version_id`.
+- **Capabilities** `request_drift_check` skips a machine with a queued check and respects
+  `checks_per_day` naming it; another operator's request is `not_found`.
+- **Live** an MCP client opens a request; a person approves it; `get_change_request` shows the jobs.
