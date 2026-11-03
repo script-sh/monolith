@@ -21,8 +21,8 @@ this repository; the rest needs a server, a domain and an e-mail address that on
 
 ## First deploy (once per server)
 
-1. A VPS with Docker Engine and the Compose plugin; ports 80 and 443 open. DNS: `app.$DOMAIN` and
-   `api.$DOMAIN` → the server.
+1. A VPS with Docker Engine and the Compose plugin; ports 80 and 443 open. DNS: `app.$DOMAIN`,
+   `api.$DOMAIN` and `mcp.$DOMAIN` (`MCP_SPEC.md`) → the server.
 2. `git clone` this repository to `$DEPLOY_PATH`, then `make secrets`.
 3. `cp deploy/.env.prod.example deploy/.env.prod` and fill it: `DOMAIN`, `ACME_EMAIL`, the two image
    tags, and the values that follow from the domain.

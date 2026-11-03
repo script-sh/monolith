@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.domain.operators.operator import (
         KeyHolder,
+        Operator,
         OperatorEventLog,
         OperatorRepository,
     )
@@ -76,6 +77,50 @@ def principal(holder: KeyHolder) -> OperatorPrincipal:
     )
 
 
+async def authenticate(
+    operators: OperatorRepository, workspaces: WorkspaceRepository, bearer: str | None
+) -> KeyHolder | None:
+    if bearer is None or not looks_like_a_key(bearer):
+        return None
+    holder = await operators.by_key(hash_secret(bearer))
+    if (
+        holder is None
+        or holder.key_revoked
+        or holder.operator.state is OperatorState.REVOKED
+        or await workspaces.get(holder.operator.workspace_id) is None
+    ):
+        return None
+    return holder
+
+
+def refusal(
+    operator: Operator, frozen: bool, name: str, cls: type[Capability[Any, Any]] | None
+) -> OperatorRefusedError | None:
+    if frozen:
+        return OperatorRefusedError(
+            "workspace_frozen", "Every operator of this workspace is frozen by an admin."
+        )
+    if operator.state is OperatorState.PAUSED:
+        return OperatorRefusedError("operator_paused", "This operator is paused by an admin.")
+    if cls is None:
+        return OperatorRefusedError(
+            "unknown_capability", f"There is no capability named {name[:100]!r}."
+        )
+    if not cls.risk.within(operator.risk_ceiling):
+        return OperatorRefusedError(
+            "risk_exceeded",
+            f"{name} is a {cls.risk} capability; this operator may only {operator.risk_ceiling}.",
+            bound=f"risk ceiling {operator.risk_ceiling}",
+        )
+    if operator.capabilities is not None and name not in operator.capabilities:
+        return OperatorRefusedError(
+            "not_allowed",
+            f"{name} is not among the capabilities this operator is allowed.",
+            bound="capabilities",
+        )
+    return None
+
+
 class InvokeCapability:
     def __init__(
         self,
@@ -97,7 +142,7 @@ class InvokeCapability:
 
     async def execute(self, bearer: str | None, name: str, raw: object) -> CallResult:
         started = time.monotonic()
-        holder = await self._authenticate(bearer)
+        holder = await authenticate(self._operators, self._workspaces, bearer)
         if holder is None:
             await self._unit_of_work.rollback()
             return CallResult.refused(UNAUTHENTICATED)
@@ -120,19 +165,6 @@ class InvokeCapability:
             return CallResult.refused(FAILED)
         return CallResult(ok=True, output=output)
 
-    async def _authenticate(self, bearer: str | None) -> KeyHolder | None:
-        if bearer is None or not looks_like_a_key(bearer):
-            return None
-        holder = await self._operators.by_key(hash_secret(bearer))
-        if (
-            holder is None
-            or holder.key_revoked
-            or holder.operator.state is OperatorState.REVOKED
-            or await self._workspaces.get(holder.operator.workspace_id) is None
-        ):
-            return None
-        return holder
-
     async def _run(
         self,
         caller: OperatorPrincipal,
@@ -141,28 +173,13 @@ class InvokeCapability:
         name: str,
         raw: object,
     ) -> dict[str, Any]:
-        if await self._operators.frozen(caller.workspace_id):
-            raise OperatorRefusedError(
-                "workspace_frozen", "Every operator of this workspace is frozen by an admin."
-            )
-        if holder.operator.state is OperatorState.PAUSED:
-            raise OperatorRefusedError("operator_paused", "This operator is paused by an admin.")
+        refused = refusal(
+            holder.operator, await self._operators.frozen(caller.workspace_id), name, cls
+        )
+        if refused is not None:
+            raise refused
         if cls is None:
-            raise OperatorRefusedError(
-                "unknown_capability", f"There is no capability named {name[:100]!r}."
-            )
-        if not cls.risk.within(caller.risk_ceiling):
-            raise OperatorRefusedError(
-                "risk_exceeded",
-                f"{name} is a {cls.risk} capability; this operator may only {caller.risk_ceiling}.",
-                bound=f"risk ceiling {caller.risk_ceiling}",
-            )
-        if caller.capabilities is not None and name not in caller.capabilities:
-            raise OperatorRefusedError(
-                "not_allowed",
-                f"{name} is not among the capabilities this operator is allowed.",
-                bound="capabilities",
-            )
+            raise FAILED
         await self._limit(caller, cls.risk, holder.operator.limits.calls_per_minute)
         try:
             request = cls.input_model.model_validate(raw)

@@ -1,6 +1,7 @@
 from dishka import AsyncContainer, Provider, Scope, provide
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.app.application.capabilities.gate import CapabilityGate
 from src.app.application.capabilities.pipeline import InvokeCapability
 from src.app.application.capabilities.reads import (
     GetMachine,
@@ -70,6 +71,16 @@ class OperatorProvider(Provider):
         unit_of_work: UnitOfWork,
     ) -> InvokeCapability:
         return InvokeCapability(operators, events, workspaces, resolver, limiter, unit_of_work)
+
+    @provide
+    def gate(
+        self,
+        operators: OperatorRepository,
+        workspaces: WorkspaceRepository,
+        limiter: RateLimiter,
+        unit_of_work: UnitOfWork,
+    ) -> CapabilityGate:
+        return CapabilityGate(operators, workspaces, limiter, unit_of_work)
 
     @provide
     def list_machines(self, machines: MachineRepository) -> ListMachines:

@@ -1,6 +1,6 @@
 # MCP - the transport agents use
 
-**Written:** 2026-11-03. **Status: approved** by spec-critic on round 2, 2026-11-03 (round 1 rejected: a false import-linter
+**Written:** 2026-11-03. **Status: built** 2026-11-03, approved by spec-critic on round 2 (round 1 rejected: a false import-linter
 fact, M9 against M3-M5, tool listing as a second policy, an incomplete production deploy, tests on one
 protocol era). **Governs:** `AGENT_PLATFORM.md` A5 (build order line 10). **Builds on:** `OPERATORS_SPEC.md`,
 `SPEED_AND_SIGHT_SPEC.md`, `DEPLOY_SPEC.md`. **Moved ahead of** A4.2 by the owner on 2026-11-03.
@@ -80,6 +80,18 @@ client connects with an operator key and gets the capabilities as tools - and no
   `MCP_ALLOWED_HOSTS: mcp.${DOMAIN}`.
 - `deploy/deploy.sh:36-37` pull and start `mcp` too. The DNS record `mcp.${DOMAIN}` joins `DEPLOY_SPEC.md`.
 - Rolling back: stop `mcp` or roll `API_IMAGE` back; nothing else changes.
+
+## As built
+
+- `application/capabilities/gate.py` (`CapabilityGate`, `Admission`, `ToolView`, `input_schema`);
+  `pipeline.py` gained the public `authenticate` and `refusal`, which `_run` now calls; `src/app/mcp/app.py`
+  (`create`, `BearerGate`, the handlers), `src/app/mcp/__main__.py` (uvicorn factory, `MCP_WORKERS`);
+  `McpSettings`; `telemetry.MCP` and `instrument_asgi`.
+- The tests run a real uvicorn server in a thread and the SDK `Client` with `mode="legacy"` and
+  `mode="auto"`; 401, 421 and 429 are asserted with raw HTTP. The ceiling × allowlist test runs the
+  real `InvokeCapability` against doubles.
+- Mutation-checked: listing ignoring the predicate (13 tests fail), the transport limit failing
+  closed, the host check off, a missing key let through.
 
 ## Out of scope
 
