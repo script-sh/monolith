@@ -44,6 +44,15 @@ class Action(StrEnum):
     PLAYBOOK_MOVED_OUT = "playbook.moved_out"
     JOBS_DISPATCHED = "jobs.dispatched"
     JOBS_CANCELLED = "jobs.cancelled"
+    OPERATOR_CREATED = "operator.created"
+    OPERATOR_CHANGED = "operator.changed"
+    OPERATOR_PAUSED = "operator.paused"
+    OPERATOR_RESUMED = "operator.resumed"
+    OPERATOR_REVOKED = "operator.revoked"
+    OPERATOR_KEY_CREATED = "operator_key.created"
+    OPERATOR_KEY_REVOKED = "operator_key.revoked"
+    OPERATORS_FROZEN = "operators.frozen"
+    OPERATORS_UNFROZEN = "operators.unfrozen"
 
 
 @dataclass(frozen=True, slots=True)

@@ -38,6 +38,9 @@ class WorkspacePolicyModel(Base):
     )
     analysis_gate: Mapped[str] = mapped_column(String(10), nullable=False)
     four_eyes: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    operators_frozen: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

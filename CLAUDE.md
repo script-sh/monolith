@@ -390,4 +390,17 @@ races, and the worker's reaper requeues a lapsed lease once. Compiler v9: with
 <status> <seconds>` line per step - dormant without it, so the served bytes stay one. `jobs.log_hash`
 is in `REFERENCES`; its foreign key ships one release later.
 
+Operators (`docs/OPERATORS_SPEC.md`, A4.1): an AI agent is an **operator** of a workspace with its own
+keys (`ssok_…`, shown once, sha256 stored) and bounds an admin sets - a risk ceiling (`read` <
+`propose` < `act`), a capability allowlist, a machine selector, a playbook list, calls per minute -
+plus pause, revoke and a workspace-wide freeze (`workspace_policies.operators_frozen`, written only by
+its own upsert). `OperatorPrincipal` is **not** a `Principal`: `can()` refuses it, so an operator
+satisfies no person permission. A feature for agents is a **capability** (`application/capabilities/`,
+an explicit `CAPABILITIES` list, resolved through the `CapabilityResolver` port), run only by
+`InvokeCapability`, which **owns the transaction**: a refusal or failure rolls the capability's work back
+and still commits its `operator_events` row. Scope goes through `assert_operator_can` beside
+`assert_can`. `operator_events` is partitioned by month; `operator_events_maintain()` (SECURITY
+DEFINER, the runtime role may only execute it) keeps three months ahead and drops a year back, and
+`env.py`'s `include_object` hides the partitions from the metadata comparison.
+
 The MVP build-out follows `DESIGN.md` §5–§8.

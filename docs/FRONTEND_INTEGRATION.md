@@ -890,6 +890,34 @@ Specified in [`COMMAND_CHANNEL_SPEC.md`](./COMMAND_CHANNEL_SPEC.md).
   job_not_queued` once it started.
 - The agent's side (`/api/v1/agent/jobs/*`) takes a machine credential, never a session.
 
+### Operators: AI agents with their own keys `A`
+
+Specified in [`OPERATORS_SPEC.md`](./OPERATORS_SPEC.md). Admin+ only (`403` otherwise; hide the
+section by `role`).
+
+- `GET /api/v1/workspaces/{id}/operators` → `{items: [Operator], frozen}`. `POST` the same path with
+  `{name, risk_ceiling?, capabilities?, selector?, playbook_ids?, limits?: {calls_per_minute}}` →
+  `201 {operator, secret}`: the first key, **shown once** (`ssok_…`). `risk_ceiling` is `read`
+  (default), `propose` or `act`; `capabilities` is an allowlist of names from `GET
+  /api/v1/capabilities` (`[{name, summary, risk}]`), null for all up to the ceiling; `selector`
+  (`role=web,env=prod`) and `playbook_ids` narrow where it may look, null for everything in the
+  workspace.
+- `PATCH /api/v1/operators/{id}` takes the same fields; **an explicit `null` clears one** (widening the
+  bound), a missing field is left alone. `POST …/pause`, `POST …/resume` (`409 operator_not_paused`),
+  `DELETE /api/v1/operators/{id}` revokes it and every key. `POST …/keys` → `201 {key, secret}`, at
+  most 5 live; `DELETE …/keys/{key_id}`. `PUT /api/v1/workspaces/{id}/operators/frozen {frozen}`
+  freezes every operator of the workspace.
+- `GET /api/v1/operators/{id}/events?limit=&offset=` → `{items: [{id, created_at, capability, risk,
+  outcome: ok|refused|failed, code, duration_ms}], total}`, newest first, a year. Inputs and outputs
+  are never stored.
+- Errors: `409 operator_limit` (20 live), `key_limit`, `operator_name_taken` (case-insensitive),
+  `operator_revoked`; `422 invalid_operator` with `fields` naming `name`, `selector`, `playbook_ids`,
+  `capabilities` or `limits`.
+- `Operator = {id, name, state: active|paused|revoked, risk_ceiling, capabilities, selector,
+  playbook_ids, limits, created_by: {id, username} | null, created_at, revoked_at, keys: [{id, prefix,
+  created_at, last_used_at, revoked_at}]}`. Nothing in the web app calls a capability: agents do,
+  over MCP (A5).
+
 ## 4. Errors — one shape
 
 Every failure, whatever produced it, arrives in the same envelope:

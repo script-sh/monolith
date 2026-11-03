@@ -86,6 +86,7 @@ known-first-party = ["src", "tests"]
 # into a type-checking block: doing so raises NameError when the class is created.
 runtime-evaluated-base-classes = [
     "pydantic.BaseModel",
+    "src.app.application.capabilities.base.CapabilityModel",
     "pydantic_settings.BaseSettings",
     "sqlalchemy.orm.DeclarativeBase",
     "src.app.infrastructure.persistence.sqlalchemy.database.Base",

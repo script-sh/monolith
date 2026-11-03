@@ -13,6 +13,7 @@ entrypoint a systemd timer, a compose profile or a Kubernetes CronJob invokes.
     python -m src.app.jobs prune-tasks
     python -m src.app.jobs prune-blobs
     python -m src.app.jobs prune-jobs
+    python -m src.app.jobs operator-events
     python -m src.app.jobs tasks-dead
     python -m src.app.jobs tasks-retry <id>
 """
@@ -30,6 +31,7 @@ from dishka import Scope
 
 from src.app.application.common.ports.blob_store import BlobSweep
 from src.app.application.common.ports.task_queue import TaskStore
+from src.app.application.common.ports.unit_of_work import UnitOfWork
 from src.app.application.jobs.deliver_notifications import DeliverNotifications
 from src.app.application.jobs.prune_activity import PruneActivity
 from src.app.application.jobs.prune_pulls import PrunePullEvents
@@ -42,6 +44,7 @@ from src.app.core import telemetry
 from src.app.core.config.settings import get_settings
 from src.app.core.di.container import make_container
 from src.app.core.logging.logger import configure_logging, get_logger
+from src.app.domain.operators.operator import OperatorEventLog
 
 logger = get_logger(__name__)
 
@@ -57,6 +60,7 @@ TASKS_DEAD: Final = "tasks-dead"
 TASKS_RETRY: Final = "tasks-retry"
 PRUNE_BLOBS: Final = "prune-blobs"
 PRUNE_JOBS: Final = "prune-jobs"
+OPERATOR_EVENTS: Final = "operator-events"
 BLOB_GRACE: Final = timedelta(days=1)
 DONE_KEPT: Final = timedelta(days=7)
 DEAD_KEPT: Final = timedelta(days=30)
@@ -113,6 +117,10 @@ async def _run(command: str) -> int:
             elif command == SCAN:
                 scanned = await (await scope.get(ScanPackages)).execute()
                 logger.info("package scan finished: %s", scanned)
+            elif command == OPERATOR_EVENTS:
+                await (await scope.get(OperatorEventLog)).maintain()
+                await (await scope.get(UnitOfWork)).commit()
+                logger.info("operator event partitions maintained")
             elif command == PRUNE_JOBS:
                 pruned_jobs = await (await scope.get(PruneJobs)).execute()
                 logger.info("job prune finished: %s job(s)", pruned_jobs)
@@ -144,6 +152,7 @@ def main(argv: list[str] | None = None) -> int:
             TASKS_RETRY,
             PRUNE_BLOBS,
             PRUNE_JOBS,
+            OPERATOR_EVENTS,
         ],
     )
     parser.add_argument("task_id", nargs="?", type=UUID)

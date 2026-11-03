@@ -12,12 +12,15 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Final, Protocol, runtime_checkable
 
 from src.app.core.errors.base import ForbiddenError, NotFoundError
+from src.app.domain.operators.errors import OperatorRefusedError
 from src.app.domain.playbooks.value_objects.ip_rule import ip_denied, ip_rules_allow
 from src.app.domain.workspaces.value_objects import Role
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
+    from uuid import UUID
 
+    from src.app.domain.operators.operator import RiskClass
     from src.app.domain.playbooks.value_objects.ip_rule import NetworkRule
     from src.app.domain.users.value_objects.user_id import UserId
     from src.app.domain.workspaces.value_objects import WorkspaceId
@@ -57,12 +60,68 @@ def allows(role: Role | None, permission: Permission) -> bool:
 
 
 def can(actor: Principal, workspace_id: WorkspaceId, permission: Permission) -> bool:
+    if not isinstance(actor, Principal):
+        return False
     return allows(actor.role_in(workspace_id), permission)
 
 
 def assert_can(actor: Principal, workspace_id: WorkspaceId, permission: Permission) -> None:
     if not can(actor, workspace_id, permission):
         raise ForbiddenError("You do not have access to this resource.")
+
+
+@dataclass(frozen=True, slots=True)
+class OperatorPrincipal:
+    operator_id: UUID
+    workspace_id: WorkspaceId
+    key_id: UUID
+    risk_ceiling: RiskClass
+    capabilities: frozenset[str] | None
+    selector: Mapping[str, str] | None
+    playbook_ids: frozenset[UUID] | None
+
+    def covers_labels(self, labels: Mapping[str, str]) -> bool:
+        return self.selector is None or all(
+            labels.get(key) == value for key, value in self.selector.items()
+        )
+
+    def covers_playbook(self, playbook_id: UUID) -> bool:
+        return self.playbook_ids is None or playbook_id in self.playbook_ids
+
+
+@dataclass(frozen=True, slots=True)
+class ScopedMachine:
+    workspace_id: WorkspaceId
+    labels: Mapping[str, str]
+
+
+def assert_operator_can(
+    caller: OperatorPrincipal,
+    *,
+    workspace_id: WorkspaceId,
+    playbook_id: UUID | None = None,
+    machines: Sequence[ScopedMachine] = (),
+) -> None:
+    if workspace_id != caller.workspace_id or any(
+        machine.workspace_id != caller.workspace_id for machine in machines
+    ):
+        raise OperatorRefusedError("not_found", "Nothing by that id in this operator's workspace.")
+    if playbook_id is not None and not caller.covers_playbook(playbook_id):
+        raise OperatorRefusedError(
+            "out_of_scope",
+            "That playbook is outside the playbooks this operator may use.",
+            bound="playbook_ids",
+        )
+    if not all(caller.covers_labels(machine.labels) for machine in machines):
+        selector = ",".join(
+            f"{key}={value}" for key, value in sorted((caller.selector or {}).items())
+        )
+        raise OperatorRefusedError(
+            "out_of_scope",
+            f"Every machine must carry the operator's selector {selector}; "
+            "the whole call was refused.",
+            bound=f"selector {selector}",
+        )
 
 
 @runtime_checkable
