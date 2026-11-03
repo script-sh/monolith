@@ -48,9 +48,17 @@ APT_UPDATE = (
 # (`SCRIPTSH_CHECK` set) it leaves the step's subshell with 3, "would change", before anything is
 # touched; otherwise it does nothing. Inline rather than a function, so a fragment stays whole on
 # its own in a Dockerfile or an Ansible task.
-DRIFT = '[ -z "${SCRIPTSH_CHECK:-}" ] || exit 3'
+DRIFT = (
+    '[ -z "${SCRIPTSH_CHECK:-}" ] || exit 3; '
+    '[ -z "${SCRIPTSH_STATUS_FILE:-}" ] || '
+    'printf \'mark %s changed\\n\' "${_step:-0}" >> "$SCRIPTSH_STATUS_FILE"'
+)
 # D3: a step that cannot be checked without being run is not run at all in a check: 4.
-UNCHECKED = '[ -z "${SCRIPTSH_CHECK:-}" ] || exit 4'
+UNCHECKED = (
+    '[ -z "${SCRIPTSH_CHECK:-}" ] || exit 4; '
+    '[ -z "${SCRIPTSH_STATUS_FILE:-}" ] || '
+    'printf \'mark %s ran\\n\' "${_step:-0}" >> "$SCRIPTSH_STATUS_FILE"'
+)
 
 
 def uses_apt(family: Family) -> bool:
