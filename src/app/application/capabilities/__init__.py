@@ -2,6 +2,15 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Final
 
+from src.app.application.capabilities.proposals import (
+    GetChangeRequest,
+    ListChangeRequests,
+    OpenChangeRequest,
+    ProposeRollback,
+    RequestDriftCheck,
+    ValidateStepsCapability,
+    WithdrawChangeRequest,
+)
 from src.app.application.capabilities.reads import (
     GetMachine,
     GetPlaybook,
@@ -28,4 +37,18 @@ def registry(
     return named
 
 
-CAPABILITIES: Final = registry((ListMachines, GetMachine, ListPlaybooks, GetPlaybook))
+CAPABILITIES: Final = registry(
+    (
+        ListMachines,
+        GetMachine,
+        ListPlaybooks,
+        GetPlaybook,
+        ValidateStepsCapability,
+        OpenChangeRequest,
+        ProposeRollback,
+        GetChangeRequest,
+        ListChangeRequests,
+        WithdrawChangeRequest,
+        RequestDriftCheck,
+    )
+)

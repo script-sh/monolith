@@ -246,6 +246,16 @@ class SqlAlchemyChangeRequestRepository(ChangeRequestRepository):
         )
         return [row[0] for row in rows]
 
+    async def waiting_in(self, workspace_id: WorkspaceId) -> list[uuid.UUID]:
+        rows = await self._session.execute(
+            text(
+                "SELECT id FROM change_requests WHERE workspace_id = :workspace "
+                "AND rollout_state = 'waiting' ORDER BY id"
+            ),
+            {"workspace": workspace_id.value},
+        )
+        return [row[0] for row in rows]
+
     async def withdraw_pending(
         self, *, operator_id: uuid.UUID | None = None, playbook_id: uuid.UUID | None = None
     ) -> int:

@@ -37,6 +37,7 @@ from src.app.domain.users.value_objects.user_id import UserId
 from tests._doubles import (
     InMemoryCompiledScripts,
     NoApprovals,
+    NoChangeRequests,
     NoPolicy,
     RecordingTasks,
     principal,
@@ -131,7 +132,9 @@ async def test_deleting_takes_the_same_row_lock(
 ) -> None:
     playbooks, _, _, unit_of_work, playbook_id = world
 
-    await DeletePlaybook(playbooks, unit_of_work).execute(OWNER, playbook_id, "Nginx")
+    await DeletePlaybook(playbooks, NoChangeRequests(), unit_of_work).execute(
+        OWNER, playbook_id, "Nginx"
+    )
 
     assert playbooks.locked == [str(playbook_id)]
     assert playbooks.read_unlocked == []

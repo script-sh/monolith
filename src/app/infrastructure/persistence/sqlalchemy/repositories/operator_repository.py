@@ -230,6 +230,16 @@ class SqlAlchemyOperatorRepository(OperatorRepository):
             {"id": key_id, "older": older_than},
         )
 
+    async def key_live(self, key_id: uuid.UUID) -> bool:
+        return (
+            await self._session.scalar(
+                select(OperatorKeyModel.id).where(
+                    OperatorKeyModel.id == key_id, OperatorKeyModel.revoked_at.is_(None)
+                )
+            )
+            is not None
+        )
+
     async def frozen(self, workspace_id: WorkspaceId) -> bool:
         return bool(
             await self._session.scalar(

@@ -136,6 +136,9 @@ class ChangeRequestRepository(ABC):
     async def waiting_overdue(self) -> list[uuid.UUID]: ...
 
     @abstractmethod
+    async def waiting_in(self, workspace_id: WorkspaceId) -> list[uuid.UUID]: ...
+
+    @abstractmethod
     async def withdraw_pending(
         self, *, operator_id: uuid.UUID | None = None, playbook_id: uuid.UUID | None = None
     ) -> int: ...

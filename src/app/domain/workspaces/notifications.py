@@ -40,6 +40,8 @@ class NotificationEvent(StrEnum):
     MEMBER_JOINED = "member.joined"
     MEMBER_REMOVED = "member.removed"
     MACHINE_TOKEN_CREATED = "machine_token.created"
+    CHANGE_REQUEST_OPENED = "change_request.opened"
+    CHANGE_REQUEST_DECIDED = "change_request.decided"
     TEST = "test"
 
 

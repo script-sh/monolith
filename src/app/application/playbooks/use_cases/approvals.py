@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Final
 
+from src.app.application.change_requests.use_cases import wake_rollouts
 from src.app.application.common.policies.access_policy import Permission, allows, assert_can
 from src.app.domain.playbooks.errors.playbook_errors import VersionNotFoundError
 from src.app.domain.playbooks.repositories.approval_repository import (
@@ -17,7 +18,9 @@ from src.app.domain.workspaces.activity import Action
 
 if TYPE_CHECKING:
     from src.app.application.common.policies.access_policy import Principal
+    from src.app.application.common.ports.task_queue import TaskQueue
     from src.app.application.common.ports.unit_of_work import UnitOfWork
+    from src.app.domain.change_requests.request import ChangeRequestRepository
     from src.app.domain.playbooks.entities.playbook import Playbook
     from src.app.domain.playbooks.repositories.approval_repository import (
         ApprovalRepository,
@@ -91,11 +94,15 @@ class DecideApproval:
         approvals: ApprovalRepository,
         unit_of_work: UnitOfWork,
         activity: ActivityLog,
+        requests: ChangeRequestRepository,
+        tasks: TaskQueue,
     ) -> None:
         self._versions = versions
         self._approvals = approvals
         self._unit_of_work = unit_of_work
         self._activity = activity
+        self._requests = requests
+        self._tasks = tasks
 
     async def execute(
         self, actor: Principal, version_id: VersionId, *, approve: bool, reason: str | None
@@ -123,6 +130,7 @@ class DecideApproval:
             },
             now,
         )
+        await wake_rollouts(self._requests, self._tasks, version_id.value)
         await self._unit_of_work.commit()
 
 

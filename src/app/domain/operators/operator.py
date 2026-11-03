@@ -210,6 +210,9 @@ class OperatorRepository(ABC):
     async def touch_key(self, key_id: uuid.UUID, older_than: timedelta) -> None: ...
 
     @abstractmethod
+    async def key_live(self, key_id: uuid.UUID) -> bool: ...
+
+    @abstractmethod
     async def frozen(self, workspace_id: WorkspaceId) -> bool: ...
 
     @abstractmethod

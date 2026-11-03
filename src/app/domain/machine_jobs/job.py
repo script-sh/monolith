@@ -191,6 +191,9 @@ class Job:
     compiler_version: int | None
     step_count: int
     log_hash: str | None
+    requested_by_operator_id: uuid.UUID | None = None
+    requested_by_operator_name: str | None = None
+    change_request_id: uuid.UUID | None = None
     lease_token: uuid.UUID | None = field(default=None, repr=False)
 
     @property
@@ -268,6 +271,18 @@ class JobRepository(ABC):
 
     @abstractmethod
     async def machines_of_token(self, token_id: int) -> list[uuid.UUID]: ...
+
+    @abstractmethod
+    async def cancel_operator_jobs(
+        self,
+        *,
+        workspace_id: WorkspaceId | None = None,
+        operator_id: uuid.UUID | None = None,
+        error: str,
+    ) -> list[uuid.UUID]: ...
+
+    @abstractmethod
+    async def count_operator_checks(self, operator_id: uuid.UUID) -> int: ...
 
     @abstractmethod
     async def reap(self) -> Reaped: ...

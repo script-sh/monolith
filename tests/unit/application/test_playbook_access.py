@@ -43,6 +43,7 @@ from src.app.domain.workspaces.value_objects import Role, WorkspaceId
 from tests._doubles import (
     InMemoryCompiledScripts,
     NoApprovals,
+    NoChangeRequests,
     NoPolicy,
     RecordingTasks,
     personal_workspace,
@@ -177,9 +178,9 @@ def _calls(
                 steps=[NewStepCommand(payload=PackagePayload(module="package", name="curl"))]
             ),
         ),
-        "delete": lambda actor: DeletePlaybook(world.playbooks, world.unit_of_work).execute(
-            actor, playbook_id, "Nginx"
-        ),
+        "delete": lambda actor: DeletePlaybook(
+            world.playbooks, NoChangeRequests(), world.unit_of_work
+        ).execute(actor, playbook_id, "Nginx"),
         "move_out": lambda actor: MovePlaybook(
             world.playbooks,
             world.versions,
@@ -190,6 +191,7 @@ def _calls(
             NoPolicy(),
             NoVersionPolicy(),
             RecordingActivityLog(),
+            NoChangeRequests(),
         ).execute(actor, playbook_id, actor.personal_workspace_id),
         "list_versions": lambda actor: ListVersions(
             world.playbooks, world.versions, no_insights()
@@ -262,6 +264,7 @@ async def test_moving_in_needs_edit_in_the_target() -> None:
             NoPolicy(),
             NoVersionPolicy(),
             RecordingActivityLog(),
+            NoChangeRequests(),
         ).execute(actor, playbook_id, elsewhere)
 
     assert world.playbooks.rows[str(playbook_id)].workspace_id == TEAM

@@ -10,6 +10,7 @@ from dishka import Scope
 from opentelemetry import trace
 from pydantic import ValidationError
 
+from src.app.application.change_requests.use_cases import SweepRollouts
 from src.app.application.common.ports.event_bus import Signal
 from src.app.application.common.ports.task_queue import PermanentTaskError
 from src.app.application.common.tasks import TaskPolicy
@@ -95,12 +96,21 @@ class Worker:
             reap = await scope.get(ReapJobs)
             return await reap.execute()
 
+    async def sweep_rollouts(self) -> int:
+        async with self._container(scope=Scope.REQUEST) as scope:
+            sweep = await scope.get(SweepRollouts)
+            return await sweep.execute()
+
     async def _reap_jobs_loop(self, stop: asyncio.Event) -> None:
         while not stop.is_set():
             try:
                 await self.reap_jobs()
             except Exception:
                 logger.exception("Reaping jobs failed")
+            try:
+                await self.sweep_rollouts()
+            except Exception:
+                logger.exception("Sweeping rollouts failed")
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(stop.wait(), self._config.reap_jobs_seconds)
 

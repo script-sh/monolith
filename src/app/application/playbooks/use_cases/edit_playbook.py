@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from src.app.application.playbooks.dto.playbook_dto import PlaybookSummaryDTO
     from src.app.application.playbooks.services.insights import PlaybookInsights
     from src.app.domain.catalog.listing import ListingRepository
+    from src.app.domain.change_requests.request import ChangeRequestRepository
     from src.app.domain.playbooks.entities.playbook import Playbook
     from src.app.domain.playbooks.repositories.compiled_script_repository import (
         CompiledScriptRepository,
@@ -197,8 +198,14 @@ class DeletePlaybook:
     to honour. There is no undo, which is why it takes the title back as confirmation.
     """
 
-    def __init__(self, playbooks: PlaybookRepository, unit_of_work: UnitOfWork) -> None:
+    def __init__(
+        self,
+        playbooks: PlaybookRepository,
+        requests: ChangeRequestRepository,
+        unit_of_work: UnitOfWork,
+    ) -> None:
         self._playbooks = playbooks
+        self._requests = requests
         self._unit_of_work = unit_of_work
 
     async def execute(self, actor: Principal, playbook_id: PlaybookId, confirm_title: str) -> None:
@@ -216,6 +223,7 @@ class DeletePlaybook:
         playbook.soft_delete(now)
         await self._playbooks.update(playbook)
         await self._playbooks.revoke_all_versions(playbook_id, now)
+        await self._requests.withdraw_pending(playbook_id=playbook_id.value)
         await self._unit_of_work.commit()
 
 
@@ -239,7 +247,9 @@ class MovePlaybook:
         policies: WorkspacePolicyRepository,
         version_policy: VersionPolicyRepository,
         activity: ActivityLog,
+        requests: ChangeRequestRepository,
     ) -> None:
+        self._requests = requests
         self._policies = policies
         self._version_policy = version_policy
         self._activity = activity
@@ -277,6 +287,7 @@ class MovePlaybook:
             # The source's tokens lose it now; moving it back must not quietly hand it to
             # them again (MACHINES_SPEC M5).
             await self._machine_tokens.unscope(playbook_id)
+            await self._requests.withdraw_pending(playbook_id=playbook_id.value)
             await self._unit_of_work.commit()
             playbook.move_to(target, now)
         return await _summary(self._versions, self._compiled, self._insights, playbook)

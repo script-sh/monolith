@@ -72,6 +72,11 @@ class MachineRef(BaseModel):
     name: str
 
 
+class RequestingOperator(BaseModel):
+    id: UUID
+    name: str
+
+
 class Requester(BaseModel):
     id: int
     username: str | None
@@ -101,6 +106,8 @@ class JobResponse(BaseModel):
     started_at: datetime | None
     finished_at: datetime | None
     requested_by: Requester | None
+    requested_by_operator: RequestingOperator | None
+    change_request_id: UUID | None
     steps: list[StepResultModel] | None
     steps_rejected: int
     steps_reported: bool
@@ -171,6 +178,12 @@ async def _response(job: Job, read: ReadJobs) -> JobResponse:
         requested_by=None
         if job.requested_by_user_id is None
         else Requester(id=job.requested_by_user_id, username=job.requested_by_username),
+        requested_by_operator=None
+        if job.requested_by_operator_id is None
+        else RequestingOperator(
+            id=job.requested_by_operator_id, name=job.requested_by_operator_name or ""
+        ),
+        change_request_id=job.change_request_id,
         steps=None
         if job.steps is None
         else [

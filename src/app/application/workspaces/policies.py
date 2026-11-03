@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from src.app.application.change_requests.use_cases import wake_workspace_rollouts
 from src.app.application.common.policies.access_policy import Permission, assert_can
 from src.app.domain.playbooks.errors.playbook_errors import IpRuleLimitError, IpRuleNotFoundError
 from src.app.domain.playbooks.value_objects.ip_rule import parse_cidr
@@ -27,7 +28,9 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from src.app.application.common.policies.access_policy import Principal
+    from src.app.application.common.ports.task_queue import TaskQueue
     from src.app.application.common.ports.unit_of_work import UnitOfWork
+    from src.app.domain.change_requests.request import ChangeRequestRepository
     from src.app.domain.playbooks.value_objects.ip_rule import IpRuleMode
     from src.app.domain.workspaces.activity import ActivityEntry, ActivityLog
     from src.app.domain.workspaces.policy import WorkspacePolicyRepository
@@ -91,11 +94,15 @@ class UpdatePolicy:
         workspaces: WorkspaceRepository,
         unit_of_work: UnitOfWork,
         activity: ActivityLog,
+        requests: ChangeRequestRepository,
+        tasks: TaskQueue,
     ) -> None:
         self._policies = policies
         self._workspaces = workspaces
         self._unit_of_work = unit_of_work
         self._activity = activity
+        self._requests = requests
+        self._tasks = tasks
 
     async def execute(
         self,
@@ -128,6 +135,8 @@ class UpdatePolicy:
             },
             datetime.now(UTC),
         )
+        if before.four_eyes and not policy.four_eyes:
+            await wake_workspace_rollouts(self._requests, self._tasks, workspace_id)
         await self._unit_of_work.commit()
         return _policy_dto(policy)
 

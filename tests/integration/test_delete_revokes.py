@@ -25,6 +25,9 @@ from src.app.application.playbooks.use_cases.mint_version import MintVersion
 from src.app.domain.playbooks.errors.playbook_errors import PlaybookNotFoundError
 from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
 from src.app.domain.steps.payloads.modules import PackagePayload
+from src.app.infrastructure.persistence.sqlalchemy.repositories.change_request_repository import (
+    SqlAlchemyChangeRequestRepository,
+)
 from src.app.infrastructure.persistence.sqlalchemy.repositories.compiled_script_repository import (
     SqlAlchemyCompiledScriptRepository,
 )
@@ -107,7 +110,9 @@ async def test_deleting_revokes_every_version(
 
         async with factory() as opened:
             await DeletePlaybook(
-                SqlAlchemyPlaybookRepository(opened), SqlAlchemyUnitOfWork(opened)
+                SqlAlchemyPlaybookRepository(opened),
+                SqlAlchemyChangeRequestRepository(opened),
+                SqlAlchemyUnitOfWork(opened),
             ).execute(principal(owner), playbook_id, "Nginx")
 
         assert await _live_versions(engine, playbook_id) == 0
@@ -128,7 +133,9 @@ async def test_minting_on_a_deleted_playbook_is_refused(
     try:
         async with factory() as opened:
             await DeletePlaybook(
-                SqlAlchemyPlaybookRepository(opened), SqlAlchemyUnitOfWork(opened)
+                SqlAlchemyPlaybookRepository(opened),
+                SqlAlchemyChangeRequestRepository(opened),
+                SqlAlchemyUnitOfWork(opened),
             ).execute(principal(owner), playbook_id, "Nginx")
 
         async with factory() as opened:
@@ -183,7 +190,9 @@ async def test_concurrent_mint_and_delete_leave_nothing_live(
     async def delete() -> None:
         async with factory() as opened:
             await DeletePlaybook(
-                SqlAlchemyPlaybookRepository(opened), SqlAlchemyUnitOfWork(opened)
+                SqlAlchemyPlaybookRepository(opened),
+                SqlAlchemyChangeRequestRepository(opened),
+                SqlAlchemyUnitOfWork(opened),
             ).execute(principal(owner), playbook_id, "Nginx")
 
     try:
