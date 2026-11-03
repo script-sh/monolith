@@ -11,11 +11,14 @@ if TYPE_CHECKING:
 class Signal(StrEnum):
     TASKS = "tasks"
     NOTIFICATIONS = "notifications"
+    JOBS = "jobs"
 
 
 class EventBus(ABC):
     @abstractmethod
-    async def publish(self, signal: Signal) -> None: ...
+    async def publish(self, signal: Signal, key: str | None = None) -> None: ...
 
     @abstractmethod
-    async def wait(self, signals: Collection[Signal], timeout: float) -> bool: ...
+    async def wait(
+        self, signals: Collection[Signal], timeout: float, key: str | None = None
+    ) -> bool: ...
