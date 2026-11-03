@@ -801,12 +801,23 @@
       },
       "ChangeRequestDetail": {
         "properties": {
+          "base_context": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Context"
+          },
           "base_steps": {
             "anyOf": [
               {
                 "items": {
-                  "additionalProperties": true,
-                  "type": "object"
+                  "$ref": "#/components/schemas/RequestStep"
                 },
                 "type": "array"
               },
@@ -815,6 +826,20 @@
               }
             ],
             "title": "Base Steps"
+          },
+          "base_targets": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Targets"
           },
           "base_version_id": {
             "format": "uuid",
@@ -898,8 +923,7 @@
           },
           "proposed_steps": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/RequestStep"
             },
             "title": "Proposed Steps",
             "type": "array"
@@ -1033,6 +1057,8 @@
           "dispatch_id",
           "created_at",
           "context",
+          "base_targets",
+          "base_context",
           "base_steps",
           "proposed_steps",
           "jobs"
@@ -6002,6 +6028,43 @@
           "steps"
         ],
         "title": "RequestJob",
+        "type": "object"
+      },
+      "RequestStep": {
+        "properties": {
+          "context": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context"
+          },
+          "hash_id": {
+            "title": "Hash Id",
+            "type": "string"
+          },
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "title": "Payload",
+            "type": "object"
+          }
+        },
+        "required": [
+          "index",
+          "hash_id",
+          "payload",
+          "context"
+        ],
+        "title": "RequestStep",
         "type": "object"
       },
       "Requester": {

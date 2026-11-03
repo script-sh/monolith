@@ -952,3 +952,26 @@ async def test_a_machine_outside_the_narrowed_selector_is_skipped_at_rollout(
     assert after["rollout"]["skipped"] == [
         {"machine_id": db["machine_id"], "reason": "out_of_scope"}
     ]
+
+
+async def test_a_proposed_step_left_unchanged_reads_exactly_like_its_base_step(
+    app: FastAPI, client: httpx.AsyncClient, mailbox: Mailbox
+) -> None:
+    owner, workspace = await team(client, mailbox)
+    playbook, _ = await team_playbook(client, owner, workspace, private=True)
+    made = await proposer(client, owner, workspace)
+    loose = {"payload": {"name": "nginx", "module": "package"}, "context": {}}
+
+    request_id = opened(
+        await open_request(
+            app, made["secret"], playbook, loose, package("curl"), targets=["alpine", "ubuntu"]
+        )
+    )
+    detail = await request_row(client, owner, request_id)
+
+    assert detail["proposed_steps"][0] == detail["base_steps"][0]
+    assert [step["index"] for step in detail["proposed_steps"]] == [0, 1]
+    assert detail["proposed_steps"][1]["hash_id"] != detail["base_steps"][0]["hash_id"]
+    assert detail["targets"] == ["ubuntu", "alpine"]
+    assert detail["base_targets"] == ["ubuntu"]
+    assert detail["context"] is None

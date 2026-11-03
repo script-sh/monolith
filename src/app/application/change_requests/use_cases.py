@@ -68,7 +68,10 @@ if TYPE_CHECKING:
     from src.app.domain.playbooks.repositories.approval_repository import ApprovalRepository
     from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRepository
     from src.app.domain.playbooks.repositories.version_repository import VersionRepository
+    from src.app.domain.playbooks.value_objects.os_target import Targets
+    from src.app.domain.playbooks.value_objects.version_step import VersionStep
     from src.app.domain.steps.repositories.step_repository import StepRepository
+    from src.app.domain.steps.services.step_factory import CanonicalStep
     from src.app.domain.workspaces.activity import ActivityLog
     from src.app.domain.workspaces.policy import WorkspacePolicyRepository
     from src.app.domain.workspaces.value_objects import WorkspaceId
@@ -104,15 +107,29 @@ def step_commands(items: Sequence[dict[str, Any]]) -> list[NewStepCommand]:
     return commands
 
 
+def _context_json(context: StepContext | None) -> dict[str, Any] | None:
+    return None if context is None else context.model_dump(mode="json", exclude_none=True) or None
+
+
 def _document(
-    targets: Sequence[str], context: dict[str, Any] | None, items: Sequence[dict[str, Any]]
+    targets: Targets,
+    context: StepContext | None,
+    canonical: Sequence[CanonicalStep],
+    version_steps: Sequence[VersionStep],
 ) -> dict[str, Any]:
+    documents = {step.hash_id: step.document for step in canonical}
     return {
         "schema": STEPS_SCHEMA,
-        "targets": list(targets),
-        "context": context,
+        "targets": [target.value for target in targets.values],
+        "context": _context_json(context),
         "items": [
-            {"payload": item.get("payload"), "context": item.get("context")} for item in items
+            {
+                "index": step.index,
+                "hash_id": step.step_hash.value,
+                "payload": dict(documents[step.step_hash]),
+                "context": _context_json(step.context),
+            }
+            for step in version_steps
         ],
     }
 
@@ -218,7 +235,12 @@ class ProposeChanges:
                 playbook_id=playbook.id.value,
                 base_version_id=current.id.value,
                 restored_from_version_id=proposal.restored_from,
-                steps=_document(targets, proposal.context, proposal.steps),
+                steps=_document(
+                    parsed_targets,
+                    None if proposal.context is None else context,
+                    canonical,
+                    version_steps,
+                ),
                 rollout=None
                 if machines is None
                 else {
@@ -454,6 +476,8 @@ class ChangeRequestView:
     request: ChangeRequest
     base_steps: list[dict[str, Any]] | None
     jobs: list[dict[str, Any]]
+    base_targets: list[str] | None = None
+    base_context: dict[str, Any] | None = None
 
 
 class ReadChangeRequests:
@@ -505,17 +529,27 @@ class ReadChangeRequests:
 
     async def view(self, request: ChangeRequest) -> ChangeRequestView:
         base = await self._versions.get_with_playbook(VersionId(request.base_version_id))
-        base_steps = None
-        if base is not None:
-            stored = await self._steps.get_many([step.step_hash for step in base[0].steps])
-            base_steps = [
-                {
-                    "payload": dict(stored[step.step_hash].payload),
-                    "context": step.context.model_dump(mode="json", exclude_none=True) or None,
-                }
-                for step in sorted(base[0].steps, key=lambda each: each.index)
-            ]
-        return ChangeRequestView(request, base_steps, await self._requests.jobs_of(request.id))
+        jobs = await self._requests.jobs_of(request.id)
+        if base is None:
+            return ChangeRequestView(request, None, jobs)
+        version = base[0]
+        stored = await self._steps.get_many([step.step_hash for step in version.steps])
+        base_steps = [
+            {
+                "index": step.index,
+                "hash_id": step.step_hash.value,
+                "payload": dict(stored[step.step_hash].payload),
+                "context": _context_json(step.context),
+            }
+            for step in sorted(version.steps, key=lambda each: each.index)
+        ]
+        return ChangeRequestView(
+            request,
+            base_steps,
+            jobs,
+            [target.value for target in version.targets.values],
+            _context_json(version.context),
+        )
 
 
 class RolloutTask(Task):

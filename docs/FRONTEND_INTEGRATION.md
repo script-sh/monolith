@@ -935,9 +935,12 @@ approving. The page is the inbox of A4.3.
 - `GET /api/v1/workspaces/{id}/change-requests?state=&limit=&offset=` (viewer+) → `{items:
   [ChangeRequest], total}`, newest first; `state` is `pending`, `approved`, `rejected`, `withdrawn` or
   `superseded`.
-- `GET /api/v1/change-requests/{id}` (viewer+) → `ChangeRequest` plus `context`, `base_steps` (the
-  steps of the version it was opened against, for the diff), `proposed_steps` (`[{payload,
-  context}]`) and `jobs: [{job_id, machine_id, machine_name, state, outcome, error, steps}]`.
+- `GET /api/v1/change-requests/{id}` (viewer+) → `ChangeRequest` plus `context` (the proposed
+  playbook context, `null` to keep the playbook's), `base_targets` and `base_context` (of the version
+  it was opened against), `base_steps` and `proposed_steps` - both `[{index, hash_id, payload,
+  context}]` in the **stored, canonical** form, so a step the agent left alone has the base step's
+  `hash_id`, payload and context and diffs like two versions do; `base_steps` is `null` when that
+  version is gone - and `jobs: [{job_id, machine_id, machine_name, state, outcome, error, steps}]`.
 - `POST /api/v1/change-requests/{id}/approve` · `/reject` `{reason?}` (admin+) → the same detail.
   Approval publishes the proposed steps as the playbook's next version **with the approver as its
   publisher** (gate, denylist and four-eyes as any publish), then the rollout, if any, runs in the

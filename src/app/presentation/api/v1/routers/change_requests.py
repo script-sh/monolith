@@ -91,10 +91,19 @@ class RequestJob(BaseModel):
     steps: list[dict[str, Any]] | None
 
 
+class RequestStep(BaseModel):
+    index: int
+    hash_id: str
+    payload: dict[str, Any]
+    context: dict[str, Any] | None
+
+
 class ChangeRequestDetail(ChangeRequestResponse):
     context: dict[str, Any] | None
-    base_steps: list[dict[str, Any]] | None
-    proposed_steps: list[dict[str, Any]]
+    base_targets: list[str] | None
+    base_context: dict[str, Any] | None
+    base_steps: list[RequestStep] | None
+    proposed_steps: list[RequestStep]
     jobs: list[RequestJob]
 
 
@@ -143,8 +152,14 @@ def _detail(view: ChangeRequestView) -> ChangeRequestDetail:
     return ChangeRequestDetail(
         **_fields(view.request),
         context=view.request.steps.get("context"),
-        base_steps=view.base_steps,
-        proposed_steps=view.request.steps.get("items", []),
+        base_targets=view.base_targets,
+        base_context=view.base_context,
+        base_steps=None
+        if view.base_steps is None
+        else [RequestStep.model_validate(step) for step in view.base_steps],
+        proposed_steps=[
+            RequestStep.model_validate(step) for step in view.request.steps.get("items", [])
+        ],
         jobs=[RequestJob.model_validate(job) for job in view.jobs],
     )
 
