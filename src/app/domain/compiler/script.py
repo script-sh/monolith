@@ -42,7 +42,7 @@ if TYPE_CHECKING:
 # Bumped by hand when the emitted text changes in any way. Stored beside every compiled script, so
 # a row can always say which compiler produced it; a bump reaches new versions only, because an
 # already-stored script is never rewritten.
-COMPILER_VERSION: Final = 8
+COMPILER_VERSION: Final = 9
 
 _INDENT: Final = "  "
 
@@ -299,6 +299,7 @@ def _report_prologue(version_id: VersionId, total: int) -> str:
             "# Each step's status, read with errexit off around the step and never through",
             "# `||`, which would switch errexit off inside the step itself.",
             "_settle() {",
+            '  _record "$1"',
             '  if [ "$1" -eq 0 ]; then',
             "    set -e",
             '  elif [ -n "${SCRIPTSH_CHECK:-}" ] && [ "$1" -eq 3 ]; then',
@@ -313,6 +314,19 @@ def _report_prologue(version_id: VersionId, total: int) -> str:
             "  else",
             '    exit "$1"',
             "  fi",
+            "}",
+            "",
+            "_record() {",
+            '  [ -n "${SCRIPTSH_STATUS_FILE:-}" ] || return 0',
+            '  if [ "$1" -eq 0 ]; then',
+            '    if grep -q "^mark $_step changed$" "$SCRIPTSH_STATUS_FILE"; then _outcome=changed',
+            '    elif grep -q "^mark $_step ran$" "$SCRIPTSH_STATUS_FILE"; then _outcome=ran',
+            "    else _outcome=ok; fi",
+            '  elif [ -n "${SCRIPTSH_CHECK:-}" ] && [ "$1" -eq 3 ]; then _outcome=drift',
+            '  elif [ -n "${SCRIPTSH_CHECK:-}" ] && [ "$1" -eq 4 ]; then _outcome=unchecked',
+            "  else _outcome=failed; fi",
+            '  printf \'step %s %s %s\\n\' "$_step" "$_outcome" '
+            '"$(expr "$SECONDS" - "${_started:-0}")" >> "$SCRIPTSH_STATUS_FILE"',
             "}",
         ]
     )
@@ -336,6 +350,7 @@ def _check_summary(total: int) -> str:
 def _announce(index: int, total: int, payload: StepPayload) -> str:
     return (
         f"_step={index}\n"
+        "_started=$SECONDS\n"
         f"printf 'script.sh: [%s/%s] %s\\n' {index} {total} {literal(label_of(payload))} >&2"
     )
 
@@ -382,6 +397,7 @@ def compile_version(
         _packages_function(targets, payloads),
         _report_prologue(version_id, total),
         _machine_check(targets),
+        '[ -z "${SCRIPTSH_STATUS_FILE:-}" ] || : > "$SCRIPTSH_STATUS_FILE"',
         *refresh,
         *blocks,
         _check_summary(total),

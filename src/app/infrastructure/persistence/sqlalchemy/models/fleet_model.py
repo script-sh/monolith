@@ -47,3 +47,4 @@ class MachineModel(Base):
     facts_arch: Mapped[str | None] = mapped_column(String(32))
     facts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    jobs_polled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

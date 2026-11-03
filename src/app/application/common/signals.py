@@ -12,8 +12,8 @@ class CommitSignals:
         self._unit_of_work = unit_of_work
         self._bus = bus
 
-    def after_commit(self, signal: Signal) -> None:
+    def after_commit(self, signal: Signal, key: str | None = None) -> None:
         async def publish() -> None:
-            await self._bus.publish(signal)
+            await self._bus.publish(signal, key)
 
         self._unit_of_work.after_commit(publish)

@@ -852,6 +852,44 @@ Specified in [`MACHINES_SPEC.md`](./MACHINES_SPEC.md).
   status, step, total, exit_code, seconds, os}]}`, newest first, at most 200; pull fields are
   null on a run and the other way round. `cached` is true for a 304.
 
+### Jobs: apply or check a version on machines `A`
+
+Specified in [`COMMAND_CHANNEL_SPEC.md`](./COMMAND_CHANNEL_SPEC.md).
+
+- **Dispatch.** `POST /api/v1/versions/{id}/jobs {kind: "apply" | "check", machine_ids? |
+  selector?}` - exactly one of the two. **Apply needs admin+, check editor+** (`403` otherwise;
+  hide the button by `role`). `201 {dispatch_id, jobs: [{id, machine_id, machine_name}], skipped:
+  [{machine_id, machine_name, reason}]}`; `reason` is `revoked`, `out_of_scope` (its machine token
+  does not open this playbook) or `no_job_channel` (its agent has never polled for jobs - an agent
+  older than the job poll). Show the skipped list beside the result. `422 no_machines` when nothing
+  is left to run on (its message names the skipped machines), `422 unknown_machines` for an id that
+  is not a machine of this workspace (nothing is dispatched), `409 version_revoked`,
+  `version_rejected`, `awaiting_approval`, `version_not_compiled`, and for a check
+  `check_unsupported` (compiled before drift checks).
+- **Say it beside Apply:** a machine that follows the playbook's latest link applies the newest
+  version again within one interval, so applying an older version is momentary; **Restore** is the
+  durable way back.
+- **Read.** `GET /api/v1/playbooks/{id}/jobs?dispatch_id=&machine_id=&limit=&offset=` and `GET
+  /api/v1/machines/{id}/jobs` (viewer+) → `{items: [Job], total}`, newest first; `GET
+  /api/v1/jobs/{id}` → `Job`. `Job = {id, dispatch_id, machine: {id, name}, playbook_id,
+  version_id, version_number, kind, state, outcome, error, attempt, exit_code, created_at,
+  expires_at, started_at, finished_at, requested_by: {id, username} | null, steps: [{index,
+  status, seconds}] | null, steps_rejected, steps_reported, has_log}`.
+  - `state`: `queued` → `running` → `finished`, or `cancelled` / `expired` (not taken within an
+    hour). `outcome` on `finished` only: `ok` / `failed` (apply), `clean` / `drift` / `failed`
+    (check). `error` says why when there is one: `superseded`, `machine revoked`, `the machine
+    stopped reporting`, or the pull's refusal (`pull answered 410 …`).
+  - Step `status`: `ok` (already so), `changed`, `ran` (a command - whether it changed anything is
+    unknowable), `drift`, `unchecked`, `failed`. `steps_reported: false` means the version was
+    compiled before per-step status (compiler < 9): show the outcome only.
+  - Poll a dispatch's jobs while any is `queued` or `running`; a job is never longer than its run.
+- **Log.** `GET /api/v1/jobs/{id}/log` (admin+) → `text/plain`, the last 256 KiB of what the run
+  printed - it may hold anything a step echoed, hence admin only. `404 job_log_not_found` when
+  there is none (`has_log` false).
+- **Cancel.** `POST /api/v1/jobs/{id}/cancel` (the role its kind needed) → `204`; `409
+  job_not_queued` once it started.
+- The agent's side (`/api/v1/agent/jobs/*`) takes a machine credential, never a session.
+
 ## 4. Errors — one shape
 
 Every failure, whatever produced it, arrives in the same envelope:

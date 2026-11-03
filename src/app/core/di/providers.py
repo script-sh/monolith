@@ -182,6 +182,7 @@ from src.app.application.workspaces.notifications import Notifier, NotifyingActi
 from src.app.core.config.settings import Settings
 from src.app.domain.catalog.listing import ListingRepository
 from src.app.domain.fleet.machine import HEARTBEAT_EVERY_SECONDS, MachineRepository
+from src.app.domain.machine_jobs.job import JobRepository
 from src.app.domain.packages.advisories import PackageScanRepository
 from src.app.domain.playbooks.repositories.analysis_repository import AnalysisRepository
 from src.app.domain.playbooks.repositories.approval_repository import ApprovalRepository
@@ -1450,8 +1451,10 @@ class RequestProvider(Provider):
         return Heartbeat(machines, tokens, throttle, blobs, unit_of_work)
 
     @provide
-    def fleet(self, machines: MachineRepository, unit_of_work: UnitOfWork) -> Fleet:
-        return Fleet(machines, unit_of_work)
+    def fleet(
+        self, machines: MachineRepository, jobs: JobRepository, unit_of_work: UnitOfWork
+    ) -> Fleet:
+        return Fleet(machines, jobs, unit_of_work)
 
     @provide
     def catalog_throttle(self, limiter: RateLimiter, settings: Settings) -> CatalogThrottle:

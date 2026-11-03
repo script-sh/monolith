@@ -1,0 +1,89 @@
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    SmallInteger,
+    String,
+    Uuid,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column
+
+from src.app.infrastructure.persistence.sqlalchemy.database import Base
+
+
+class JobModel(Base):
+    __tablename__ = "jobs"
+    __table_args__ = (
+        CheckConstraint("kind IN ('apply', 'check')", name="kind"),
+        CheckConstraint(
+            "state IN ('queued', 'running', 'finished', 'cancelled', 'expired')", name="state"
+        ),
+        CheckConstraint("outcome IN ('ok', 'failed', 'clean', 'drift')", name="outcome"),
+        CheckConstraint("attempt BETWEEN 0 AND 2", name="attempt"),
+        CheckConstraint("exit_code BETWEEN 0 AND 255", name="exit_code"),
+        CheckConstraint(
+            "(state = 'finished') = (outcome IS NOT NULL)", name="outcome_when_finished"
+        ),
+        Index(
+            "uq_jobs_running", "machine_id", unique=True, postgresql_where=text("state = 'running'")
+        ),
+        Index(
+            "uq_jobs_queued",
+            "machine_id",
+            "playbook_id",
+            "kind",
+            unique=True,
+            postgresql_where=text("state = 'queued'"),
+        ),
+        Index(
+            "ix_jobs_claim", "machine_id", "created_at", postgresql_where=text("state = 'queued'")
+        ),
+        Index("ix_jobs_lease", "lease_until", postgresql_where=text("state = 'running'")),
+        Index("ix_jobs_expiry", "expires_at", postgresql_where=text("state = 'queued'")),
+        Index("ix_jobs_playbook", "playbook_id", text("created_at DESC")),
+        Index("ix_jobs_machine", "machine_id", text("created_at DESC")),
+        Index("ix_jobs_dispatch", "dispatch_id"),
+        Index("ix_jobs_created", "created_at"),
+        Index("ix_jobs_log_hash", "log_hash"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    workspace_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    machine_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("machines.id", ondelete="CASCADE"), nullable=False
+    )
+    playbook_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("playbooks.id", ondelete="CASCADE"), nullable=False
+    )
+    version_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("playbook_versions.id", ondelete="CASCADE"), nullable=False
+    )
+    dispatch_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    requested_by_user_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="SET NULL")
+    )
+    kind: Mapped[str] = mapped_column(String(8), nullable=False)
+    state: Mapped[str] = mapped_column(String(16), nullable=False)
+    outcome: Mapped[str | None] = mapped_column(String(8))
+    attempt: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="0")
+    lease_token: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    exit_code: Mapped[int | None] = mapped_column(SmallInteger)
+    error: Mapped[str | None] = mapped_column(String(500))
+    steps: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    steps_rejected: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="0")
+    log_hash: Mapped[str | None] = mapped_column(String(64))

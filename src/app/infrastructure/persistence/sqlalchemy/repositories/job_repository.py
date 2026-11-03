@@ -1,0 +1,406 @@
+from __future__ import annotations
+
+import uuid
+from typing import TYPE_CHECKING, Any, Final
+
+from sqlalchemy import bindparam, text
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.types import Uuid
+
+from src.app.domain.machine_jobs.errors import ConcurrentDispatchError
+from src.app.domain.machine_jobs.job import (
+    JOB_TTL,
+    LEASE,
+    MACHINE_REVOKED,
+    STEPS_SCHEMA,
+    STOPPED_REPORTING,
+    SUPERSEDED,
+    Candidate,
+    ClaimedJob,
+    Job,
+    JobKind,
+    JobRepository,
+    JobState,
+    Outcome,
+    Reaped,
+    StepResult,
+    StepStatus,
+)
+from src.app.domain.workspaces.value_objects import WorkspaceId
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from datetime import datetime, timedelta
+
+    from sqlalchemy.engine import RowMapping
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from src.app.domain.fleet.machine import Selector
+    from src.app.domain.machine_jobs.job import Accepted, Finish, JobQuery, NewJob
+
+REAP_BATCH: Final = 500
+
+_IDS = bindparam("ids", type_=ARRAY(Uuid(as_uuid=True)))
+
+_SUCCESSOR: Final = (
+    "EXISTS (SELECT 1 FROM jobs s WHERE s.machine_id = jobs.machine_id "
+    "AND s.playbook_id = jobs.playbook_id AND s.kind = jobs.kind AND s.state = 'queued')"
+)
+
+_SELECT: Final = (
+    "SELECT j.*, m.name AS machine_name, v.version_number, u.username, "
+    "c.compiler_version, (SELECT count(*) FROM playbook_version_steps s "
+    "WHERE s.version_id = j.version_id) AS step_count FROM jobs j "
+    "JOIN machines m ON m.id = j.machine_id "
+    "JOIN playbook_versions v ON v.id = j.version_id "
+    "LEFT JOIN users u ON u.id = j.requested_by_user_id "
+    "LEFT JOIN compiled_scripts c ON c.version_id = j.version_id "
+)
+
+
+def _steps_document(steps: Sequence[StepResult]) -> dict[str, Any]:
+    return {
+        "schema": STEPS_SCHEMA,
+        "items": [
+            {"index": step.index, "status": step.status.value, "seconds": step.seconds}
+            for step in steps
+        ],
+    }
+
+
+def _steps_of(document: dict[str, Any] | None) -> tuple[StepResult, ...] | None:
+    if document is None:
+        return None
+    return tuple(
+        StepResult(int(item["index"]), StepStatus(item["status"]), int(item["seconds"]))
+        for item in document.get("items", [])
+    )
+
+
+def _job(row: RowMapping) -> Job:
+    return Job(
+        id=row["id"],
+        workspace_id=WorkspaceId(row["workspace_id"]),
+        dispatch_id=row["dispatch_id"],
+        machine_id=row["machine_id"],
+        machine_name=row["machine_name"],
+        playbook_id=row["playbook_id"],
+        version_id=row["version_id"],
+        version_number=row["version_number"],
+        kind=JobKind(row["kind"]),
+        state=JobState(row["state"]),
+        outcome=None if row["outcome"] is None else Outcome(row["outcome"]),
+        error=row["error"],
+        attempt=row["attempt"],
+        exit_code=row["exit_code"],
+        created_at=row["created_at"],
+        expires_at=row["expires_at"],
+        started_at=row["started_at"],
+        finished_at=row["finished_at"],
+        requested_by_user_id=row["requested_by_user_id"],
+        requested_by_username=row["username"],
+        steps=_steps_of(row["steps"]),
+        steps_rejected=row["steps_rejected"],
+        compiler_version=row["compiler_version"],
+        step_count=row["step_count"],
+        log_hash=row["log_hash"],
+        lease_token=row["lease_token"],
+    )
+
+
+class SqlAlchemyJobRepository(JobRepository):
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def candidates(
+        self,
+        workspace_id: WorkspaceId,
+        *,
+        selector: Selector | None,
+        machine_ids: frozenset[uuid.UUID] | None,
+    ) -> list[Candidate]:
+        base = (
+            "SELECT id, name, revoked_at IS NOT NULL AS revoked, token_id, "
+            "jobs_polled_at IS NOT NULL AS polled FROM machines WHERE workspace_id = :workspace "
+        )
+        if machine_ids is not None:
+            statement = text(base + "AND id = ANY(:ids) ORDER BY name").bindparams(_IDS)
+            parameters: dict[str, Any] = {"workspace": workspace_id.value, "ids": list(machine_ids)}
+        else:
+            statement = text(
+                base + "AND revoked_at IS NULL AND labels @> :labels ORDER BY name"
+            ).bindparams(bindparam("labels", type_=JSONB))
+            pairs = {} if selector is None else selector.pairs
+            parameters = {"workspace": workspace_id.value, "labels": pairs}
+        rows = (await self._session.execute(statement, parameters)).mappings()
+        return [
+            Candidate(row["id"], row["name"], row["revoked"], row["token_id"], row["polled"])
+            for row in rows
+        ]
+
+    async def dispatch(self, jobs: Sequence[NewJob]) -> list[uuid.UUID]:
+        if not jobs:
+            return []
+        first = jobs[0]
+        replaced = await self._session.execute(
+            text(
+                "UPDATE jobs SET state = 'cancelled', error = :error, finished_at = now() "
+                "WHERE state = 'queued' AND playbook_id = :playbook AND kind = :kind "
+                "AND machine_id = ANY(:ids) RETURNING id"
+            ).bindparams(_IDS),
+            {
+                "error": SUPERSEDED,
+                "playbook": first.playbook_id,
+                "kind": first.kind.value,
+                "ids": [job.machine_id for job in jobs],
+            },
+        )
+        cancelled = [row[0] for row in replaced]
+        try:
+            async with self._session.begin_nested():
+                await self._insert(jobs)
+        except IntegrityError as conflict:
+            raise ConcurrentDispatchError from conflict
+        return cancelled
+
+    async def _insert(self, jobs: Sequence[NewJob]) -> None:
+        await self._session.execute(
+            text(
+                "INSERT INTO jobs (id, workspace_id, machine_id, playbook_id, version_id, "
+                "dispatch_id, requested_by_user_id, kind, state, created_at, expires_at) "
+                "VALUES (:id, :workspace, :machine, :playbook, :version, :dispatch, :user, "
+                ":kind, 'queued', now(), now() + :ttl)"
+            ),
+            [
+                {
+                    "id": job.id,
+                    "workspace": job.workspace_id.value,
+                    "machine": job.machine_id,
+                    "playbook": job.playbook_id,
+                    "version": job.version_id,
+                    "dispatch": job.dispatch_id,
+                    "user": job.requested_by_user_id,
+                    "kind": job.kind.value,
+                    "ttl": JOB_TTL,
+                }
+                for job in jobs
+            ],
+        )
+
+    async def claim(self, machine_id: uuid.UUID) -> ClaimedJob | None:
+        lease = uuid.uuid4()
+        try:
+            async with self._session.begin_nested():
+                row = (
+                    await self._session.execute(
+                        text(
+                            "UPDATE jobs SET state = 'running', attempt = attempt + 1, "
+                            "lease_token = :lease, lease_until = now() + :lease_for, "
+                            "started_at = now(), steps = NULL, exit_code = NULL, error = NULL, "
+                            "log_hash = NULL, steps_rejected = 0 "
+                            "WHERE id = (SELECT id FROM jobs WHERE machine_id = :machine "
+                            "AND state = 'queued' AND expires_at > now() "
+                            "AND NOT EXISTS (SELECT 1 FROM jobs r WHERE r.machine_id = :machine "
+                            "AND r.state = 'running') "
+                            "ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED) "
+                            "AND state = 'queued' "
+                            "RETURNING id, kind, version_id, playbook_id"
+                        ),
+                        {"lease": lease, "lease_for": LEASE, "machine": machine_id},
+                    )
+                ).first()
+        except IntegrityError:
+            return None
+        if row is None:
+            return None
+        return ClaimedJob(row[0], JobKind(row[1]), row[2], row[3], lease)
+
+    async def stamp_polled(self, machine_id: uuid.UUID, older_than: timedelta) -> None:
+        await self._session.execute(
+            text(
+                "UPDATE machines SET jobs_polled_at = now() WHERE id = :machine "
+                "AND (jobs_polled_at IS NULL OR jobs_polled_at < now() - :older)"
+            ),
+            {"machine": machine_id, "older": older_than},
+        )
+
+    async def get(self, job_id: uuid.UUID) -> Job | None:
+        row = (
+            (await self._session.execute(text(_SELECT + "WHERE j.id = :id"), {"id": job_id}))
+            .mappings()
+            .first()
+        )
+        return None if row is None else _job(row)
+
+    async def page(self, query: JobQuery) -> tuple[list[Job], int]:
+        conditions = ["j.workspace_id = :workspace"]
+        parameters: dict[str, Any] = {"workspace": query.workspace_id.value}
+        for column, value in (
+            ("playbook_id", query.playbook_id),
+            ("machine_id", query.machine_id),
+            ("dispatch_id", query.dispatch_id),
+        ):
+            if value is not None:
+                conditions.append(f"j.{column} = :{column}")
+                parameters[column] = value
+        where = "WHERE " + " AND ".join(conditions) + " "
+        total = await self._session.scalar(text("SELECT count(*) FROM jobs j " + where), parameters)
+        rows = (
+            await self._session.execute(
+                text(
+                    _SELECT + where + "ORDER BY j.created_at DESC, j.id LIMIT :limit OFFSET :offset"
+                ),
+                {**parameters, "limit": query.limit, "offset": query.offset},
+            )
+        ).mappings()
+        return [_job(row) for row in rows], int(total or 0)
+
+    async def record_steps(self, job_id: uuid.UUID, lease: uuid.UUID, steps: Accepted) -> bool:
+        row = (
+            await self._session.execute(
+                text(
+                    "UPDATE jobs SET steps = :steps, steps_rejected = steps_rejected + :rejected, "
+                    "lease_until = now() + :lease_for "
+                    "WHERE id = :id AND state = 'running' AND lease_token = :lease RETURNING id"
+                ).bindparams(bindparam("steps", type_=JSONB)),
+                {
+                    "steps": _steps_document(steps.steps),
+                    "rejected": steps.rejected,
+                    "lease_for": LEASE,
+                    "id": job_id,
+                    "lease": lease,
+                },
+            )
+        ).first()
+        return row is not None
+
+    async def finish(self, job_id: uuid.UUID, lease: uuid.UUID, finish: Finish) -> bool:
+        row = (
+            await self._session.execute(
+                text(
+                    "UPDATE jobs SET state = 'finished', outcome = :outcome, "
+                    "exit_code = :exit_code, error = :error, steps = :steps, "
+                    "steps_rejected = steps_rejected + :rejected, log_hash = :log_hash, "
+                    "finished_at = now(), lease_token = NULL, lease_until = NULL "
+                    "WHERE id = :id AND state = 'running' AND lease_token = :lease RETURNING id"
+                ).bindparams(bindparam("steps", type_=JSONB)),
+                {
+                    "outcome": finish.outcome.value,
+                    "exit_code": finish.exit_code,
+                    "error": finish.error,
+                    "steps": _steps_document(finish.steps.steps),
+                    "rejected": finish.steps.rejected,
+                    "log_hash": finish.log_hash,
+                    "id": job_id,
+                    "lease": lease,
+                },
+            )
+        ).first()
+        return row is not None
+
+    async def cancel(self, job_id: uuid.UUID, error: str | None) -> bool:
+        row = (
+            await self._session.execute(
+                text(
+                    "UPDATE jobs SET state = 'cancelled', error = :error, finished_at = now() "
+                    "WHERE id = :id AND state = 'queued' RETURNING id"
+                ),
+                {"id": job_id, "error": error},
+            )
+        ).first()
+        return row is not None
+
+    async def close_for_machines(self, machine_ids: Sequence[uuid.UUID]) -> list[uuid.UUID]:
+        if not machine_ids:
+            return []
+        parameters = {"ids": list(machine_ids), "error": MACHINE_REVOKED}
+        cancelled = await self._session.execute(
+            text(
+                "UPDATE jobs SET state = 'cancelled', error = :error, finished_at = now() "
+                "WHERE machine_id = ANY(:ids) AND state = 'queued' RETURNING id"
+            ).bindparams(_IDS),
+            parameters,
+        )
+        ids = [row[0] for row in cancelled]
+        await self._session.execute(
+            text(
+                "UPDATE jobs SET state = 'finished', outcome = 'failed', error = :error, "
+                "finished_at = now(), lease_token = NULL, lease_until = NULL "
+                "WHERE machine_id = ANY(:ids) AND state = 'running'"
+            ).bindparams(_IDS),
+            parameters,
+        )
+        return ids
+
+    async def machines_of_token(self, token_id: int) -> list[uuid.UUID]:
+        rows = await self._session.execute(
+            text("SELECT id FROM machines WHERE token_id = :token"), {"token": token_id}
+        )
+        return [row[0] for row in rows]
+
+    async def reap(self) -> Reaped:
+        expired = await self._session.execute(
+            text(
+                "UPDATE jobs SET state = 'expired', finished_at = now() "
+                "WHERE state = 'queued' AND expires_at < now() RETURNING id"
+            )
+        )
+        expired_count = len(expired.all())
+        lapsed = await self._session.execute(
+            text(
+                "SELECT id FROM jobs WHERE state = 'running' AND lease_until < now() "
+                "ORDER BY lease_until LIMIT :limit"
+            ),
+            {"limit": REAP_BATCH},
+        )
+        requeued: list[uuid.UUID] = []
+        failed = 0
+        for (job_id,) in lapsed.all():
+            requeued_on, closed = await self._settle_lapsed(job_id)
+            if requeued_on is not None:
+                requeued.append(requeued_on)
+            failed += closed
+        return Reaped(expired=expired_count, requeued=tuple(requeued), failed=failed)
+
+    async def _settle_lapsed(self, job_id: uuid.UUID) -> tuple[uuid.UUID | None, int]:
+        try:
+            async with self._session.begin_nested():
+                requeued = (
+                    await self._session.execute(
+                        text(
+                            "UPDATE jobs SET state = 'queued', lease_token = NULL, "
+                            "lease_until = NULL WHERE id = :id AND state = 'running' "
+                            "AND lease_until < now() AND attempt = 1 AND expires_at > now() "
+                            f"AND NOT {_SUCCESSOR} RETURNING machine_id"
+                        ),
+                        {"id": job_id},
+                    )
+                ).first()
+                if requeued is not None:
+                    return requeued[0], 0
+                closed = (
+                    await self._session.execute(
+                        text(
+                            "UPDATE jobs SET state = 'finished', outcome = 'failed', "
+                            f"error = CASE WHEN {_SUCCESSOR} THEN :superseded "
+                            "ELSE :stopped END, finished_at = now(), lease_token = NULL, "
+                            "lease_until = NULL WHERE id = :id AND state = 'running' "
+                            "AND lease_until < now() RETURNING id"
+                        ),
+                        {"id": job_id, "superseded": SUPERSEDED, "stopped": STOPPED_REPORTING},
+                    )
+                ).first()
+        except IntegrityError:
+            return None, 0
+        return None, 0 if closed is None else 1
+
+    async def delete_before(self, cutoff: datetime, limit: int) -> int:
+        deleted = await self._session.execute(
+            text(
+                "DELETE FROM jobs WHERE id IN (SELECT id FROM jobs WHERE created_at < :cutoff "
+                "AND state IN ('finished', 'cancelled', 'expired') LIMIT :limit) RETURNING id"
+            ),
+            {"cutoff": cutoff, "limit": limit},
+        )
+        return len(deleted.all())

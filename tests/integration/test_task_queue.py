@@ -112,10 +112,12 @@ REGISTRY = TaskRegistry(
 
 
 class DroppingBus(EventBus):
-    async def publish(self, signal: Signal) -> None:
+    async def publish(self, signal: Signal, key: str | None = None) -> None:
         return None
 
-    async def wait(self, signals: Collection[Signal], timeout: float) -> bool:
+    async def wait(
+        self, signals: Collection[Signal], timeout: float, key: str | None = None
+    ) -> bool:
         await asyncio.sleep(timeout)
         return False
 
@@ -123,6 +125,9 @@ class DroppingBus(EventBus):
 class QuietWorker(Worker):
     async def deliver_notifications(self) -> None:
         return None
+
+    async def reap_jobs(self) -> int:
+        return 0
 
 
 @pytest.fixture
