@@ -34,6 +34,7 @@ if TYPE_CHECKING:
 
     from src.app.application.common.policies.access_policy import Principal
     from src.app.application.common.ports.unit_of_work import UnitOfWork
+    from src.app.domain.machine_jobs.job import JobRepository
     from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRepository
     from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
     from src.app.domain.workspaces.activity import ActivityLog
@@ -184,9 +185,14 @@ class ListMachineTokens:
 
 class RevokeMachineToken:
     def __init__(
-        self, tokens: MachineTokenRepository, unit_of_work: UnitOfWork, activity: ActivityLog
+        self,
+        tokens: MachineTokenRepository,
+        unit_of_work: UnitOfWork,
+        activity: ActivityLog,
+        jobs: JobRepository,
     ) -> None:
         self._tokens = tokens
+        self._jobs = jobs
         self._unit_of_work = unit_of_work
         self._activity = activity
 
@@ -195,6 +201,7 @@ class RevokeMachineToken:
         now = datetime.now(UTC)
         if not await self._tokens.revoke(workspace_id, token_id, now):
             raise MachineTokenNotFoundError
+        await self._jobs.close_for_machines(await self._jobs.machines_of_token(token_id))
         await self._activity.record(
             workspace_id, actor.user_id, Action.MACHINE_TOKEN_REVOKED, {"token_id": token_id}, now
         )

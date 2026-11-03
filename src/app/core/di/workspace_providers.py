@@ -50,6 +50,7 @@ from src.app.application.workspaces.use_cases import (
 )
 from src.app.core.config.settings import Settings
 from src.app.domain.fleet.machine import MachineRepository
+from src.app.domain.machine_jobs.job import JobRepository
 from src.app.domain.playbooks.repositories.compiled_script_repository import (
     CompiledScriptRepository,
 )
@@ -124,9 +125,13 @@ class WorkspaceProvider(Provider):
 
     @provide
     def revoke_machine_token(
-        self, tokens: MachineTokenRepository, unit_of_work: UnitOfWork, activity: ActivityLog
+        self,
+        tokens: MachineTokenRepository,
+        unit_of_work: UnitOfWork,
+        activity: ActivityLog,
+        jobs: JobRepository,
     ) -> RevokeMachineToken:
-        return RevokeMachineToken(tokens, unit_of_work, activity)
+        return RevokeMachineToken(tokens, unit_of_work, activity, jobs)
 
     @provide
     def load_principal(self, workspaces: WorkspaceRepository) -> LoadPrincipal:

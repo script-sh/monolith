@@ -15,7 +15,11 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from src.app.application.fleet.use_cases import facts_document
 from src.app.domain.fleet.facts import canonical_bytes, stable_part
-from src.app.infrastructure.blobs.postgres_blob_sweep import REFERENCES, PostgresBlobSweep
+from src.app.infrastructure.blobs.postgres_blob_sweep import (
+    KEY_PENDING,
+    REFERENCES,
+    PostgresBlobSweep,
+)
 from tests.conftest import alembic_config
 from tests.e2e.test_access_tokens import bearer, sql
 from tests.e2e.test_fleet import ENROL, HEARTBEAT, facts, team
@@ -312,7 +316,7 @@ async def test_the_sweep_names_every_foreign_key_to_blobs(migrated_url: str) -> 
         "WHERE c.contype = 'f' AND c.confrelid = 'blobs'::regclass",
     )
 
-    assert {(str(table), str(column)) for table, column in rows} == set(REFERENCES)
+    assert {(str(table), str(column)) for table, column in rows} == set(REFERENCES) - KEY_PENDING
 
 
 async def test_a_put_before_the_sweep_keeps_its_blob(

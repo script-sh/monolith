@@ -1,6 +1,6 @@
 # Command channel - jobs for machines
 
-**Written:** 2026-11-03. **Status: approved** by spec-critic on round 3, 2026-11-03; implementation next. **Governs:**
+**Written:** 2026-11-03. **Status: built** 2026-11-03 (migration `a3c1d7e9b2f4`, compiler v9), approved by spec-critic on round 3. **Governs:**
 `AGENT_PLATFORM.md` A3.1 (the monolith half of A3; A3.2 is the CLI, A3.3 the frontend). **Builds
 on:** `FLEET_SPEC.md`, `TASK_QUEUE_SPEC.md`, `DRIFT_SPEC.md`, `RUN_REPORT_SPEC.md`,
 `BLOB_STORE_SPEC.md`, `DEPLOY_SPEC.md`, `script-sh/cli` `CLI_SPEC.md` (phase 2).
@@ -244,6 +244,27 @@ updated with the endpoints.
 - **Downgrade** of the migration drops `jobs` and the column: **lossy**, job history is gone.
 - **Compiler.** Rolling the image back to v8 compiles new versions with v8 again; stored v9 scripts
   keep serving byte for byte, and a dispatch of a v8 version reports `steps_reported: false`.
+
+## As built
+
+- `domain/machine_jobs/` (the job, its states, `outcome_of`, `accept_steps`, the repository port),
+  `application/machine_jobs/use_cases.py` (`DispatchJobs`, `NextJob`, `ReportProgress`, `FinishJob`,
+  `ReadJobs`, `CancelJob`, `ReapJobs`, `PruneJobs`), `routers/jobs.py`, `core/di/job_providers.py`,
+  `SqlAlchemyJobRepository` (plain SQL, every transition conditional), the worker's reaper loop.
+- Error codes reuse what exists: `version_revoked` and `version_not_compiled` (C10's `not_compiled`).
+  A dispatch that loses `uq_jobs_queued` to a concurrent one is retried once, then answers `409
+  concurrent_dispatch`.
+- The step count comes from `playbook_version_steps` in the job's own query: the pull's version read
+  deliberately loads no steps.
+- `DRIFT` / `UNCHECKED` gained the mark after their check exit; `_record` (called by `_settle`) derives
+  the step's status and appends its line. `$SECONDS` arithmetic is `expr`, because the gate's parser
+  does not read `$(( ))`. The prototype and the shell tests ran on Debian 12 and Alpine.
+- The `log_hash` foreign key and its migration are the next release's; this release lists the
+  column in `REFERENCES` and the catalog test allows that one pending key (`KEY_PENDING`). The
+  Rollout test for the key's migration ships with it.
+- Mutation-checked: supersede ignoring kind, requeue ignoring a successor, claim ignoring expiry, the
+  `DRIFT` mark - each caught by exactly one test. `finish` without its lease condition is caught by
+  neither alone: the use case checks the lease before the conditional update, and either holds.
 
 ## Out of scope
 

@@ -126,6 +126,9 @@ class QuietWorker(Worker):
     async def deliver_notifications(self) -> None:
         return None
 
+    async def reap_jobs(self) -> int:
+        return 0
+
 
 @pytest.fixture
 async def factory(

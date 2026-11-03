@@ -14,6 +14,7 @@ from src.app.application.common.ports.event_bus import Signal
 from src.app.application.common.ports.task_queue import PermanentTaskError
 from src.app.application.common.tasks import TaskPolicy
 from src.app.application.jobs.deliver_notifications import DeliverNotifications
+from src.app.application.machine_jobs.use_cases import ReapJobs
 from src.app.core.logging.logger import get_logger
 
 if TYPE_CHECKING:
@@ -36,6 +37,7 @@ class WorkerConfig:
     concurrency: int = 4
     poll_seconds: float = 5.0
     notifications_seconds: float = 15.0
+    reap_jobs_seconds: float = 30.0
     shutdown_seconds: float = 30.0
     health_file: Path | None = None
 
@@ -59,13 +61,18 @@ class Worker:
         self._freed = asyncio.Event()
 
     async def run(self, stop: asyncio.Event) -> None:
-        notifications = asyncio.create_task(self._deliver_loop(stop))
+        loops = [
+            asyncio.create_task(self._deliver_loop(stop)),
+            asyncio.create_task(self._reap_jobs_loop(stop)),
+        ]
         try:
             await self._task_loop(stop)
         finally:
-            notifications.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await notifications
+            for loop in loops:
+                loop.cancel()
+            for loop in loops:
+                with contextlib.suppress(asyncio.CancelledError):
+                    await loop
             await self._shut_down()
 
     async def drain(self) -> int:
@@ -82,6 +89,20 @@ class Worker:
         async with self._container(scope=Scope.REQUEST) as scope:
             deliver = await scope.get(DeliverNotifications)
             await deliver.execute()
+
+    async def reap_jobs(self) -> int:
+        async with self._container(scope=Scope.REQUEST) as scope:
+            reap = await scope.get(ReapJobs)
+            return await reap.execute()
+
+    async def _reap_jobs_loop(self, stop: asyncio.Event) -> None:
+        while not stop.is_set():
+            try:
+                await self.reap_jobs()
+            except Exception:
+                logger.exception("Reaping jobs failed")
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(stop.wait(), self._config.reap_jobs_seconds)
 
     async def _task_loop(self, stop: asyncio.Event) -> None:
         while not stop.is_set():

@@ -42,6 +42,8 @@ class Action(StrEnum):
     CHANNEL_REMOVED = "channel.removed"
     PLAYBOOK_MOVED_IN = "playbook.moved_in"
     PLAYBOOK_MOVED_OUT = "playbook.moved_out"
+    JOBS_DISPATCHED = "jobs.dispatched"
+    JOBS_CANCELLED = "jobs.cancelled"
 
 
 @dataclass(frozen=True, slots=True)

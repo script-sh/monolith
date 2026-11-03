@@ -15,7 +15,12 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
-REFERENCES: Final = (("machines", "facts_hash"), ("compiled_scripts", "content_hash"))
+REFERENCES: Final = (
+    ("machines", "facts_hash"),
+    ("compiled_scripts", "content_hash"),
+    ("jobs", "log_hash"),
+)
+KEY_PENDING: Final = frozenset({("jobs", "log_hash")})
 BATCH: Final = 500
 
 _UNREFERENCED: Final = " ".join(

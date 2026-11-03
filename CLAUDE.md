@@ -379,4 +379,15 @@ OpenTelemetry traces (`core/telemetry.py`) are on only when `OTEL_EXPORTER_OTLP_
 hook strips the query from incoming URLs and everything but the origin from outgoing ones, and no
 header, body, SQL parameter or Redis argument is recorded.
 
+Command channel (`docs/COMMAND_CHANNEL_SPEC.md`, A3.1): a person addresses a **version** to machines -
+`apply` (manage) or `check` (edit) - and each becomes a **job** row; a selector is expanded once, and a
+machine is skipped when revoked, out of its token's scope or never polled. The agent long-polls
+`GET /agent/jobs/next`, which **holds no database connection while it waits** on the keyed
+`Signal.JOBS`; every transition is a conditional update on the database clock, `uq_jobs_running` (one
+running job per machine) and `uq_jobs_queued` (one queued per machine, playbook and kind) settle the
+races, and the worker's reaper requeues a lapsed lease once. Compiler v9: with
+`SCRIPTSH_STATUS_FILE` set, the guards mark `changed` / `ran` and `_settle` writes one `step <i>
+<status> <seconds>` line per step - dormant without it, so the served bytes stay one. `jobs.log_hash`
+is in `REFERENCES`; its foreign key ships one release later.
+
 The MVP build-out follows `DESIGN.md` §5–§8.

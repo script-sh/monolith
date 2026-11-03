@@ -47,6 +47,7 @@ if TYPE_CHECKING:
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.application.playbooks.services.pull_throttle import HeartbeatThrottle
     from src.app.domain.fleet.machine import MachineRepository
+    from src.app.domain.machine_jobs.job import JobRepository
     from src.app.domain.workspaces.machine_tokens import MachineTokenRepository
     from src.app.domain.workspaces.value_objects import WorkspaceId
 
@@ -211,8 +212,11 @@ async def live_machine(
 class Fleet:
     """What members read and change: view to read, manage to change (E8)."""
 
-    def __init__(self, machines: MachineRepository, unit_of_work: UnitOfWork) -> None:
+    def __init__(
+        self, machines: MachineRepository, jobs: JobRepository, unit_of_work: UnitOfWork
+    ) -> None:
         self._machines = machines
+        self._jobs = jobs
         self._unit_of_work = unit_of_work
 
     async def browse(
@@ -248,6 +252,7 @@ class Fleet:
         if found.machine.revoked_at is None:
             found.machine.revoked_at = datetime.now(UTC)
             await self._machines.save(found.machine)
+            await self._jobs.close_for_machines([found.machine.id])
             await self._unit_of_work.commit()
 
     async def _find(self, actor: Principal, machine_id: uuid.UUID) -> MachineListing:
