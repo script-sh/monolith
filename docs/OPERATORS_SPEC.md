@@ -1,33 +1,49 @@
 # Operators - AI agents as principals, the capability registry
 
-**Written:** 2026-11-03. **Status: spec**, before review. **Governs:** `AGENT_PLATFORM.md` A4.1 (build
-order line 7: operators, keys, `OperatorPrincipal`, `assert_operator_can`, the registry and its
-pipeline, freeze). **Builds on:** `ACCESS_TOKENS_SPEC.md` (T1-T2: secrets shown once, sha256 stored),
-`MACHINES_SPEC.md` (machine tokens), `FLEET_SPEC.md` (selectors), `POLICIES_SPEC.md` (activity log),
-`COMMAND_CHANNEL_SPEC.md`. **Followed by:** A4.2 (change requests), A5 (the MCP transport).
+**Written:** 2026-11-03. **Status: approved** by spec-critic on round 2, 2026-11-03 (round 1 rejected: who commits a refused
+call, partitions under the runtime role, partitions against the metadata test, how a capability gets
+its dependencies). **Governs:** `AGENT_PLATFORM.md` A4.1 (build order line 7: operators, keys,
+`OperatorPrincipal`, `assert_operator_can`, the registry and its pipeline, freeze). **Builds on:**
+`ACCESS_TOKENS_SPEC.md` (T1-T2), `MACHINES_SPEC.md`, `FLEET_SPEC.md` (selectors), `POLICIES_SPEC.md`
+(activity log), `TASK_QUEUE_SPEC.md` (the explicit registry and its DI seam). **Followed by:** A4.2
+(change requests), A5 (the MCP transport).
 
 An AI agent that changes servers must never hold a shell, and must never borrow a person's rights.
 This spec gives it its own identity - an **operator**, with keys, bounds an admin sets and an audit of
 every call - and the one place a feature for agents is added: a **capability**, invoked only through
 one pipeline that authenticates, bounds, limits, validates and records. Nothing here lets an agent
-change anything yet: the first capabilities read. Proposing (change requests) is A4.2; the network
-surface an agent talks to (MCP) is A5.
+change anything yet: the first capabilities read. Proposing is A4.2; the network surface is A5.
+
+## Amendments to `AGENT_PLATFORM.md`
+
+| Plan | Here | Why |
+|---|---|---|
+| `operators(… kind external\|planner …)` | no `kind`; only external operators (O3) | Nothing produces a planner yet; the column is an additive default when it does |
+| `max_machines`, limits on open change requests and jobs per day | only `calls_per_minute` (O2) | Nothing counts requests or jobs before A4.2; a bound shown to an admin that nothing checks is a lie |
+| `Principal` becomes a union with `OperatorPrincipal` | a separate type, refused by `can()` (O13) | mypy then enforces G9 / G13 - an operator never satisfies a person permission - by construction |
+| freeze cancels the operators' unclaimed jobs | refuses calls; cancelling arrives with A4.2 (O7) | `jobs` has no operator column; no operator job can exist yet |
+| "the first capabilities" in A5 (build line 10) | four **read** capabilities here (O17) | The scope rules of O14 must be tested against real repositories, not doubles, before A4.2 builds proposals on them; A5 then adds only a transport |
+| `conflict{reason}` | `conflict` with a `reason` field when there is one (O16) | Same shape, named |
 
 ## Facts (verified in the code, 2026-11-03)
 
-- Person endpoints authenticate only a JWT access token (`presentation/api/v1/dependencies/auth.py`,
-  `get_current_user` decodes it with `TokenService.decode_access`); `Principal` (`access_policy.py`)
-  is a user with roles read per request, and `assert_can` is the one check every person path uses.
-- Secrets follow one pattern: a prefix plus `secrets.token_urlsafe(32)`, sha256 hex stored, the first
-  12 characters kept for display (`domain/users/entities/api_token.py`: `sspat_`; machine tokens
-  `ssmt_`, machine credentials `ssmc_`).
-- `workspace_policies` holds a workspace's policy (`denylist`, `analysis_gate`, `four_eyes`), read
-  through `WorkspacePolicyRepository.get`; admin changes land in `workspace_events` in the same
-  transaction through `ActivityLog.record` (P11), kept a year (`prune-activity`).
-- `RateLimiter.consume(key, limit, window_seconds)` is atomic in Redis and raises
-  `RateLimiterUnavailableError` when the cache is down; each caller decides open or closed.
-- No table is partitioned yet; `AGENT_PLATFORM.md` G22 requires append-only logs partitioned by month.
-- `Fleet.browse` filters machines by `Selector` (JSONB `@>`); `MachineQuery` carries it.
+- Person endpoints authenticate only a JWT access token (`dependencies/auth.py:38`); `assert_can`
+  (`access_policy.py:63`) is the one check; `can()` calls `actor.role_in` (`:59`).
+- Secrets: a prefix plus `secrets.token_urlsafe(32)`, sha256 stored, 12 characters shown
+  (`api_token.py:19-25`).
+- `workspace_policies` (`policy.py:79-83`) is saved by an upsert of the whole row
+  (`policy_repository.py:73-87`). Admin changes land in `workspace_events` through
+  `ActivityLog.record` in the same transaction (P11), kept 365 days.
+- The runtime role is **DML only** (`docker/postgres-init/10-app-role.sh`): `api`, `worker` and
+  `jobs` connect as `monolith_app`; only `migrator` connects as the schema owner, whose new tables
+  get the runtime role's DML by default privileges.
+- `test_the_migration_matches_the_models` compares the database with `Base.metadata`
+  (`tests/integration/test_migrations.py:184-192`); no `include_object` exists.
+- import-linter forbids `application` to import `dishka`, `core.di` or `infrastructure`
+  (`pyproject.toml:146-173`); the task queue keeps an **explicit** list of task types
+  (`worker/registry.py`) and the outer layer resolves handlers from the container.
+- `SqlAlchemyUnitOfWork` has `commit` and `rollback` (`unit_of_work.py:21-32`); `Fleet` methods take a
+  person `Principal` and commit themselves.
 
 ## Decisions
 
@@ -35,113 +51,129 @@ surface an agent talks to (MCP) is A5.
 
 | # | Decision | Reason |
 |---|---|---|
-| **O1** | `operators(id uuid v7, workspace_id, name, state active\|paused\|revoked, risk_ceiling read\|propose\|act, capabilities text[] null, selector jsonb null, playbook_ids uuid[] null, limits jsonb, created_by_user_id, created_at, updated_at, revoked_at)`. `name` 1-100 characters, unique among the workspace's live operators. At most **20** live operators per workspace (`409 operator_limit`) | G12's five axes, on the operator, where an admin sets them; `workspace_id` on the row (G22) |
-| **O2** | The axes in A4.1: **what** - `risk_ceiling` (default `read`) and an optional allowlist of capability names (null = every capability up to the ceiling); **where** - an optional `selector` (`role=web,env=prod`) and an optional list of playbooks (null = all of the workspace's); **how much** - `limits = {schema: 1, calls_per_minute}` (1-600, default 60); **stop** - pause, revoke, freeze (O7); **see** - `operator_events` (O10). Limits for change requests and jobs arrive with A4.2 as new keys of `limits` | Store only what something enforces; a bound shown to an admin that nothing checks is a lie |
-| **O3** | Only **external** operators are created in A4.1; the planner's kind arrives with the planner | A column whose second value nothing produces is a promise nobody keeps |
-| **O4** | Managed by **admins and owners** (`MANAGE`), viewers and editors see nothing (`403`). Every change is a `workspace_events` row in the same transaction: `operator.created`, `.changed` (the fields that changed), `.paused`, `.resumed`, `.revoked`, `operator_key.created`, `operator_key.revoked`, `operators.frozen`, `operators.unfrozen` | Who gave an agent which rights is the audit question this wave exists to answer |
+| **O1** | `operators(id uuid v7, workspace_id → workspaces ON DELETE CASCADE, name, state active\|paused\|revoked, risk_ceiling read\|propose\|act, capabilities text[] null, selector jsonb null, playbook_ids uuid[] null, limits jsonb, created_by_user_id → users ON DELETE SET NULL, created_at, updated_at, revoked_at)`, `CHECK ((state = 'revoked') = (revoked_at IS NOT NULL))`. `name` 1-100 characters, unique among live operators **case-insensitively** (`uq_operators_live_name (workspace_id, lower(name)) WHERE revoked_at IS NULL`). At most **20** live operators per workspace | G12's five axes on the operator; `workspace_id` on the row (G22) |
+| **O2** | Axes in A4.1: **what** - `risk_ceiling` (default `read`) and an optional allowlist of capability names (null = all up to the ceiling); **where** - an optional `selector` and an optional list of playbooks (null = all of the workspace's); **how much** - `limits = {schema: 1, calls_per_minute}` (1-600, default 60); **stop** - pause, revoke, freeze; **see** - `operator_events` | Store only what something enforces |
+| **O3** | Only external operators exist | See Amendments |
+| **O4** | Managed by admins and owners (`MANAGE`). Every change is a `workspace_events` row in its transaction: `operator.created`, `operator.changed` (each field that changed, a cleared one as `null`), `.paused`, `.resumed`, `.revoked`, `operator_key.created`, `operator_key.revoked`, `operators.frozen`, `operators.unfrozen` | Who gave an agent which rights is the audit question of this wave |
+| **O5** | The 20-operator and 5-key caps are checked **after locking the workspace's row** (`SELECT … FOR UPDATE` on `workspaces`) in the creating transaction | A count-then-insert lets two concurrent creates both pass; the lock is one row, held for one insert |
 
 ### Keys
 
 | # | Decision | Reason |
 |---|---|---|
-| **O5** | `operator_keys(id uuid v7, operator_id ON DELETE CASCADE, hash char(64) unique, prefix, created_at, last_used_at, revoked_at)`. A key is `ssok_` + 43 url-safe characters, **shown once**, sha256 stored. At most **5** live keys per operator (`409 key_limit`); rotation is a new key, then revoking the old | `ACCESS_TOKENS_SPEC.md` T1-T2; two live keys make a rotation without downtime |
-| **O6** | `last_used_at` is written at most once a minute per key (a conditional update) | A busy agent must not turn every read into a write |
+| **O6** | `operator_keys(id uuid v7, operator_id → operators ON DELETE CASCADE, hash char(64) unique, prefix, created_at, last_used_at, revoked_at)`. `ssok_` + 43 url-safe characters, **shown once**, sha256 stored. At most **5** live keys per operator; a key for a paused operator may be made, for a revoked one is `409 operator_revoked`. Rotation is a new key, then revoking the old | `ACCESS_TOKENS_SPEC.md` T1-T2 |
+| **O7** | `last_used_at` is written at most once a minute per key (`… WHERE last_used_at IS NULL OR last_used_at < now() - interval '1 minute'`) | A busy agent must not turn every read into a write |
 
 ### Stopping
 
 | # | Decision | Reason |
 |---|---|---|
-| **O7** | `workspace_policies.operators_frozen` (boolean, default false), set by `PUT /workspaces/{id}/operators/frozen {frozen}` (manage). While frozen, every call of every operator of the workspace is refused `workspace_frozen`. A4.2 adds the cancelling of operator-requested queued jobs to it, when such jobs exist | G12's "freeze every operator" as one switch; jobs come from change requests, which do not exist yet |
-| **O8** | `paused` refuses calls (`operator_paused`) and can be resumed; `revoked` is final, revokes every key, and frees the name. The operator row and its events stay | Pause is for "stop while I look", revoke for "this agent is gone" |
-| **O9** | The operator and its key are **read live on every call**: no cache of either | G12: a paused operator's key is refused on the very next call, not after a cache expiry |
+| **O8** | `workspace_policies.operators_frozen` (boolean, default false) is written **only** by its own upsert (`INSERT … ON CONFLICT (workspace_id) DO UPDATE SET operators_frozen = :frozen`), never by the policy's `save`, which neither reads nor writes it. The insert also sets `analysis_gate = 'off'`, the column without a server default, so a workspace with no policy row can be frozen | The policy's whole-row upsert would otherwise write a stale `false` back and silently unfreeze every operator |
+| **O9** | `paused` refuses calls and can be resumed (`409 operator_not_paused` when it is not); `revoked` is final (`409 operator_revoked` on pause, resume, change or a new key), revokes every key and frees the name. The row and its events stay | Pause is "stop while I look", revoke "this agent is gone" |
+| **O10** | The key, the operator and the freeze are **read live on every call**, no cache. A call that has passed the checks when a pause, revoke or freeze commits **finishes**; the next call is refused | G12: the next call, not after a cache expiry; a read in flight is harmless, and A4.2's writes re-check inside their own transaction |
 
 ### The audit
 
 | # | Decision | Reason |
 |---|---|---|
-| **O10** | `operator_events(id uuid v7, created_at, workspace_id, operator_id, key_id, capability, risk, outcome ok\|refused\|failed, code, duration_ms)`, **partitioned by month on `created_at`** (primary key `(id, created_at)`). Every call that authenticated is a row - including refusals; a call with no valid key writes nothing. **No input or output is stored** | G22's rule for append-only logs, first used here; inputs may carry fleet facts and steps (P15) - who called what, when, and how it ended is the audit |
-| **O11** | `python -m src.app.jobs operator-events` (daily): creates the partitions of the current and the next two months, drops those whose whole month is older than **365 days**. The migration creates the current and the next two months | A missing partition would refuse the insert; a year, like `workspace_events` |
+| **O11** | `operator_events(id uuid v7, created_at, workspace_id, operator_id, key_id, capability varchar(100), risk null, outcome ok\|refused\|failed, code varchar(40) null, duration_ms)`, `PARTITION BY RANGE (created_at)`, primary key `(id, created_at)`, index `(operator_id, created_at desc)`. **No foreign keys** (rows leave by partition, a deleted workspace's rows by the same drop) and **no input or output** is stored. Every call that authenticated is a row, refusals included; a capability name is truncated to 100 characters and `risk` is null for an unknown one | G22's rule for append-only logs; inputs may carry facts and steps (P15) |
+| **O12** | Partitions are monthly, bounds in **UTC** (`FROM ('2026-11-01 00:00+00') TO ('2026-12-01 00:00+00')`), named `operator_events_YYYY_MM`. They are made and dropped by **`operator_events_maintain()`**, a `SECURITY DEFINER` function the migration creates, owned by the schema owner, `SET search_path = public`, `EXECUTE` revoked from `PUBLIC` and granted to the runtime role: it creates the current and the next two months if missing and drops partitions whose whole month ended more than **365 days** ago (database clock). `python -m src.app.jobs operator-events` (daily) only calls it; the migration calls it once. New partitions belong to the owner, so the default privileges give the runtime role its DML | The runtime role cannot create or drop tables, and must not be able to; one narrow function can, and nothing else |
+| **O13** | There is **no default partition**. An event insert that finds no partition fails; the pipeline answers that call `failed` and rolls its work back (O15). With the job daily and two months ahead this needs two missed months | A default partition blocks creating the month it holds rows for; failing loudly beats silently piling rows nobody prunes |
+| **O14** | Migrations and the metadata test ignore the partitions: `env.py`'s `include_object` (also used by `test_the_migration_matches_the_models`) skips tables named `operator_events_\d{4}_\d{2}`. The parent is a model with `postgresql_partition_by`, so its own DDL is still compared | The children are rows of the job's making, not of the model's |
 
 ### The registry
 
 | # | Decision | Reason |
 |---|---|---|
-| **O12** | A **capability** is one class in `application/capabilities/`: `name`, `summary`, `risk` (`RiskClass`), `input_model`, `output_model` (Pydantic, `extra="forbid"`), and `async __call__(caller: OperatorPrincipal, request) -> output`. `@capability` registers it into `CAPABILITIES` at import; a duplicate name fails at import; names are `snake_case` | G3: a feature for agents is one class |
-| **O13** | `OperatorPrincipal(operator_id, workspace_id, key_id, risk_ceiling, capabilities, selector, playbook_ids)` - a type of its own, **not** a `Principal`. `assert_can` never accepts it, so an operator can satisfy no person permission, `MANAGE` and approval included | G9, G13: "an operator never approves anything" by construction, not by remembering a check |
-| **O14** | Scope checks that depend on the input go through **`assert_operator_can(caller, *, playbook_id=None, machines=())`** in `access_policy.py`, beside `assert_can`: a playbook outside the operator's list, or a machine not carrying its selector, refuses the whole call `out_of_scope` naming the bound. Lists are **filtered** to the scope instead of refused | The "one authorisation policy" invariant, extended (`CLAUDE.md`); a model told "outside selector `env=staging`" re-plans, a model shown a smaller list needs nothing |
-| **O15** | **One pipeline**, `InvokeCapability.execute(bearer, name, input) -> Result`, the only way a capability runs: (1) key - shape, hash lookup, key not revoked, operator not revoked, workspace live, else `unauthenticated` with no detail; (2) frozen; (3) paused; (4) capability exists (`unknown_capability`); (5) risk ceiling (`risk_exceeded{ceiling}`) and allowlist (`not_allowed`); (6) rate limit per operator per minute - **open for `read`, closed for `propose` / `act`** when the limiter is down; (7) input validation (`invalid_input{errors}`); (8) the capability, in the request's unit of work; (9) output validation (a failure is `failed`, logged, never shown); (10) the event row and the key's `last_used_at`, committed **also when the call was refused** | G3, G12, G19: the order is the contract - nothing reaches a capability unauthenticated, frozen, paused, above its ceiling, over its limit or with input its model refuses |
-| **O16** | `Result = {ok: true, output} \| {ok: false, error: {code, message, bound?, retry_after?, errors?}}`, codes: `unauthenticated`, `workspace_frozen`, `operator_paused`, `unknown_capability`, `risk_exceeded`, `not_allowed`, `rate_limited`, `invalid_input`, `out_of_scope`, `not_found`, `conflict`, `failed`. The message is a sentence a model can act on; `failed` never carries an exception's text | A model retries a bare 403 forever (G12); D10: internal errors are not shown |
+| **O15** | **The pipeline owns the transaction; a capability never commits.** `InvokeCapability.execute(bearer, name, input) -> Result`, in order: (1) key - shape, hash lookup, key and operator not revoked, workspace live, else `unauthenticated` and **nothing is written**; (2) frozen; (3) paused; (4) capability known; (5) ceiling and allowlist; (6) rate limit per operator per minute - **open for `read`, closed for `propose` / `act`** when the limiter is down (`rate_limited`, `retry_after` 10); (7) input validation; (8) the capability; (9) output validation. Then: on `ok`, the event and `last_used_at` are added and **one commit** makes the work and its record together; on any refusal or failure from step 2 on, **`rollback()` first**, then the event and `last_used_at`, then commit - so a capability that wrote rows and then refused leaves its record and none of its rows, and a database error inside it still leaves a `failed` event on a clean session. If recording the event itself fails (O13), the pipeline rolls back, logs it, and returns `failed` with no event row; it never retries the insert | One transaction per call that always ends with its audit row, never with half a capability's writes |
+| **O16** | `Result = {ok: true, output} \| {ok: false, error: {code, message, bound?, reason?, retry_after?, errors?}}`, codes: `unauthenticated`, `workspace_frozen`, `operator_paused`, `unknown_capability`, `risk_exceeded`, `not_allowed`, `rate_limited`, `invalid_input`, `out_of_scope`, `not_found`, `conflict`, `failed`. The message is a sentence a model can act on; `failed` never carries an exception's text | A model retries a bare 403 forever (G12); D10 |
+| **O17** | A capability is one class in `application/capabilities/`: `name`, `summary`, `risk`, `input_model`, `output_model` (Pydantic, `extra="forbid"`), `async __call__(caller, request) -> output`. **`CAPABILITIES` is an explicit list** in `application/capabilities/__init__.py` (no registration on import); a duplicate name fails at import. Capabilities call **repositories**, never the person-facing use cases (`Fleet` and the like take a `Principal`, check `assert_can` and commit) | The task queue's precedent: an explicit list cannot silently miss a module |
+| **O18** | `CapabilityResolver` is a port in `application/common/ports/` (`resolve(cls) -> instance`), implemented in `core/di` on the **request** scope, so a capability shares the pipeline's session and unit of work. A test resolves every entry of `CAPABILITIES` from the real container | `application` may not import `dishka` or `core.di` |
+| **O19** | `OperatorPrincipal(operator_id, workspace_id, key_id, risk_ceiling, capabilities, selector, playbook_ids)` is its own type. `can()` returns false for anything that is not a `Principal`, so `assert_can` given an operator raises `ForbiddenError`, never an `AttributeError` | G9, G13 by construction |
+| **O20** | Scope goes through **`assert_operator_can(caller, *, workspace_id, playbook_id=None, machines=())`** beside `assert_can`: anything of another workspace is `not_found`; a playbook in the workspace but outside the operator's list, or any machine not carrying its selector, refuses the **whole** call `out_of_scope` naming the bound. Lists are filtered to the scope instead. A caller's own selector is **added** to the operator's; a key present in both with different values matches nothing | The "one authorisation policy" invariant extended; a playbook moved out of the workspace leaves the scope at once; an input selector can only narrow |
+| **O21** | Refusals before the rate limit (frozen, paused, unknown, ceiling) are not throttled here; A5's per-key limit at the transport bounds them | The pipeline has no address to limit by; the transport does |
 
 ### First capabilities (read)
 
 | Name | Input | Output |
 |---|---|---|
-| `list_machines` | `selector?`, `status?` (`online`/`offline`), `limit` ≤ 200 | machines within the operator's selector: id, name, labels, os, arch, online, last seen |
-| `get_machine` | `machine_id` | the machine and its facts; `out_of_scope` outside the selector, `not_found` for none or another workspace's |
-| `list_playbooks` | `limit` ≤ 200 | playbooks within the operator's list: id, title, current version id and number, targets |
-| `get_playbook` | `playbook_id` | the playbook and its current version's steps; `out_of_scope` / `not_found` as above |
-
-A revoked machine is never listed. A5 exposes exactly what `CAPABILITIES` holds.
+| `list_machines` | `selector?`, `status?` (`online`/`offline`), `limit` ≤ 200 | the live machines within the scope: id, name, labels, os, arch, online, last seen |
+| `get_machine` | `machine_id` | the machine and its facts |
+| `list_playbooks` | `limit` ≤ 200 | the playbooks within the scope: id, title, current version id and number, targets |
+| `get_playbook` | `playbook_id` | the playbook and its current version's steps |
 
 ### What people use
 
 | Method | Path | Needs | Answers |
 |---|---|---|---|
 | `GET` | `/api/v1/workspaces/{id}/operators` | manage | `{items: [Operator], frozen}` |
-| `POST` | `/api/v1/workspaces/{id}/operators` `{name, risk_ceiling?, capabilities?, selector?, playbook_ids?, limits?}` | manage | `201 {operator: Operator, key}` - the first key, shown once |
-| `PATCH` | `/api/v1/operators/{id}` (the same fields) | manage | `Operator`; `409` when revoked |
+| `POST` | `/api/v1/workspaces/{id}/operators` `{name, risk_ceiling?, capabilities?, selector?, playbook_ids?, limits?}` | manage | `201 {operator, secret}` - the first key, shown once |
+| `PATCH` | `/api/v1/operators/{id}` (the same fields; an explicit `null` clears) | manage | `Operator` |
 | `POST` | `/api/v1/operators/{id}/pause` · `/resume` | manage | `Operator` |
 | `DELETE` | `/api/v1/operators/{id}` | manage | `204` - revokes it and every key |
-| `POST` | `/api/v1/operators/{id}/keys` | manage | `201 {key: OperatorKey, secret}` |
+| `POST` | `/api/v1/operators/{id}/keys` | manage | `201 {key, secret}` |
 | `DELETE` | `/api/v1/operators/{id}/keys/{key_id}` | manage | `204` |
-| `GET` | `/api/v1/operators/{id}/events?limit=&offset=` | manage | `{items: [OperatorEvent], total}`, newest first, the last 90 days |
+| `GET` | `/api/v1/operators/{id}/events?limit=&offset=` | manage | `{items: [OperatorEvent], total}`, newest first, the whole kept year |
 | `PUT` | `/api/v1/workspaces/{id}/operators/frozen` `{frozen}` | manage | `204` |
-| `GET` | `/api/v1/capabilities` | signed in | `[{name, summary, risk}]` - what an operator could be allowed |
+| `GET` | `/api/v1/capabilities` | signed in | `[{name, summary, risk}]` |
 
-`Operator = {id, name, state, risk_ceiling, capabilities, selector, playbook_ids, limits, created_by,
-created_at, revoked_at, keys: [{id, prefix, created_at, last_used_at, revoked_at}]}`. A non-member
-gets `403` (K7), an unknown id `404`. A playbook id outside the workspace in `playbook_ids` is `422`;
-a capability name not in the registry is `422`.
+| Answer | When |
+|---|---|
+| `403` | not an admin of the workspace (K7) |
+| `404` | unknown operator or workspace; a key of another operator |
+| `409 operator_limit` / `key_limit` | the 21st live operator / 6th live key |
+| `409 operator_name_taken` | a live operator already has the name, any case |
+| `409 operator_revoked` | pause, resume, change or a new key of a revoked operator |
+| `409 operator_not_paused` | resume of an active operator |
+| `422` | a playbook id outside the workspace, an unknown capability name, a bad selector, limits out of range |
 
-**No HTTP path invokes a capability in A4.1.** The pipeline is exercised by its tests and gains its
-transport in A5 (`python -m app.mcp`), which calls `InvokeCapability` and nothing else.
+Revoking a revoked key is `204` (idempotent). **No HTTP path invokes a capability in A4.1**: A5's
+transport calls `InvokeCapability` and nothing else.
 
 ## Rollout and rollback
 
-- One migration, additive: `operators`, `operator_keys`, `operator_events` (partitioned, three
-  partitions), `workspace_policies.operators_frozen` (default false). The previous release never reads
-  them.
-- Rolling back is image first (`DEPLOY_SPEC.md`); the schema stays. While rolled back nothing creates
-  partitions; the migration's three months cover a rollback of up to two months, and the job catches
-  up on the roll forward.
-- Downgrade drops the tables and the column: lossy (operators, keys and their audit are gone).
-- `deploy/crontab.example` gains the `operator-events` line; `docs/openapi.json` and
-  `FRONTEND_INTEGRATION.md` are updated.
+- One migration, additive: the tables, the function, `workspace_policies.operators_frozen`, and one
+  call of the function. The previous release never reads them.
+- `env.py` gains `include_object`; the metadata test uses it.
+- Rollback goes image first (`DEPLOY_SPEC.md`); the schema stays. The previous release has no
+  `operator-events` command, so its cron line fails harmlessly; the migration's three months cover two
+  months rolled back.
+- Downgrade drops the tables, the function and the column: lossy.
+- `deploy/crontab.example` gains `operator-events`; `docs/openapi.json` and `FRONTEND_INTEGRATION.md`
+  are updated.
 
 ## Out of scope
 
-Change requests, operator limits on requests and jobs, cancelling operator jobs on freeze (A4.2); the
-MCP transport and its rate limits per key (A5); the planner's kind and budget; OAuth for MCP;
-auto-approval policies; the frontend (A4.3).
+Change requests and their limits, cancelling operator jobs on freeze (A4.2); the MCP transport and
+its per-key limits (A5); the planner and its budget; OAuth for MCP; auto-approval policies; the
+frontend (A4.3).
 
 ## Tests that must exist
 
-- **O13** an `ssok_` key on a person endpoint - an approval, an operator's own management - is `401`;
-  `assert_can` given an `OperatorPrincipal` is a type error (mypy) and refuses at run time.
-- **O15 order** a paused operator calling an unknown capability gets `operator_paused`, not
-  `unknown_capability`; a frozen workspace's operator above its ceiling gets `workspace_frozen`; a
-  revoked key gets `unauthenticated` and writes no event.
-- **O9** pausing an operator refuses its very next call, with no cache to expire.
-- **O15 (5)** an operator with ceiling `read` calling a `propose` capability (a test double) gets
-  `risk_exceeded`, and one with an allowlist calling another capability gets `not_allowed`.
-- **O15 (6)** the limit refuses the call over `calls_per_minute` with `retry_after`; with the limiter
-  down a `read` passes and a `propose` is refused.
-- **O14** `list_machines` returns only machines carrying the operator's selector; `get_machine` of one
-  outside it is `out_of_scope` naming the selector; another workspace's machine is `not_found`.
-- **O10** a refused call writes an event with its code; no event row holds an input field.
-- **O11** the job creates next month's partition and drops one older than 365 days, and an insert into
-  a month with no partition is impossible to reach because the job runs ahead.
-- **O12** two capabilities with one name fail at import; every registered capability's models forbid
-  extra fields.
-- **O1 / O5** the 21st operator and the 6th live key are `409`; a key is shown once and only its hash
-  is stored.
+- **O19** an `ssok_` key on a person endpoint is `401`; `assert_can` given an `OperatorPrincipal` raises
+  `ForbiddenError`.
+- **O15 order** a paused operator calling an unknown capability gets `operator_paused`; a frozen
+  workspace's operator above its ceiling gets `workspace_frozen`; a revoked key gets
+  `unauthenticated` and writes no event.
+- **O15 transaction** a capability double that inserts a row and then raises `out_of_scope` leaves no
+  row and one `refused` event; one that raises a database error leaves a `failed` event.
+- **O10** pausing an operator refuses its very next call.
+- **O15 (5)** a `read` operator calling a `propose` double, and a `propose` operator calling an `act`
+  double, get `risk_exceeded`; an allowlisted operator calling another capability gets `not_allowed`.
+- **O15 (6)** the call over `calls_per_minute` gets `rate_limited` with `retry_after`; with the limiter
+  down a `read` passes and a `propose` double is refused.
+- **O20** `list_machines` returns only machines carrying the operator's selector, and an input selector
+  `env=staging` against the operator's `env=prod` returns nothing; `get_machine` outside the selector
+  is `out_of_scope` naming it; another workspace's machine is `not_found`; a playbook moved to another
+  workspace is unlisted and `not_found`; `assert_operator_can(machines=[inside, outside])` refuses
+  whole.
+- **O11** a refused call writes an event with its code; no event column holds input.
+- **O12, O13** a fixture applies `docker/postgres-init/10-app-role.sh`'s SQL to the test database and the job runs through a connection as that role, which a check shows cannot `CREATE TABLE`: the job leaves the current and next two months, a second run
+  changes nothing, a partition whose month ended over a year ago is dropped; an event at 23:59:59 UTC
+  on a month's last day and one at 00:00:00 UTC on the next land in their own partitions; with no partition for the current month a call returns `failed` and writes nothing.
+- **O14** the metadata test passes with partitions present.
+- **O17, O18** two capabilities with one name fail at import; every entry of `CAPABILITIES` resolves
+  from the real container, and its models forbid extra fields.
+- **O8** freezing a workspace with no policy row works; freezing, then saving the policy, leaves it frozen.
+- **O5, O6** the 21st operator and the 6th live key are `409`, also when two creates race; a key is
+  shown once and only its hash is stored.
