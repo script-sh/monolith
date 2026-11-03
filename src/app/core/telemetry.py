@@ -5,6 +5,7 @@ from urllib.parse import urlsplit
 
 from opentelemetry import trace
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.instrumentation.asgi import OpenTelemetryMiddleware
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 from opentelemetry.instrumentation.redis import RedisInstrumentor
@@ -16,10 +17,12 @@ from opentelemetry.sdk.trace.export import BatchSpanProcessor
 if TYPE_CHECKING:
     from fastapi import FastAPI
     from opentelemetry.trace import Span
+    from starlette.types import ASGIApp
 
 API: Final = "scriptsh-api"
 WORKER: Final = "scriptsh-worker"
 JOBS: Final = "scriptsh-jobs"
+MCP: Final = "scriptsh-mcp"
 
 _URL_ATTRIBUTES: Final = ("http.url", "url.full")
 _TARGET_ATTRIBUTES: Final = ("http.target",)
@@ -76,6 +79,12 @@ async def _async_origin_of_outbound(span: Span, request: Any) -> None:
 
 def instrument_app(app: FastAPI, provider: TracerProvider) -> None:
     FastAPIInstrumentor.instrument_app(
+        app, tracer_provider=provider, server_request_hook=_strip_server_query
+    )
+
+
+def instrument_asgi(app: ASGIApp, provider: TracerProvider) -> ASGIApp:
+    return OpenTelemetryMiddleware(
         app, tracer_provider=provider, server_request_hook=_strip_server_query
     )
 

@@ -500,6 +500,27 @@ class WorkerSettings(BaseSettings):
     health_file: str = Field(default="/tmp/worker-alive", alias="WORKER_HEALTH_FILE")
 
 
+class McpSettings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
+
+    port: int = Field(default=8001, alias="MCP_PORT", ge=1, le=65535)
+    workers: int = Field(default=2, alias="MCP_WORKERS", ge=1, le=32)
+    requests_per_minute: int = Field(default=1200, alias="MCP_REQUESTS_PER_MINUTE", ge=1)
+    allowed_hosts: Annotated[tuple[str, ...], NoDecode] = Field(
+        default=("localhost:*", "127.0.0.1:*"), alias="MCP_ALLOWED_HOSTS"
+    )
+    allowed_origins: Annotated[tuple[str, ...], NoDecode] = Field(
+        default=(), alias="MCP_ALLOWED_ORIGINS"
+    )
+
+    @field_validator("allowed_hosts", "allowed_origins", mode="before")
+    @classmethod
+    def _split_comma_separated(cls, value: object) -> object:
+        if isinstance(value, str):
+            return tuple(part.strip() for part in value.split(",") if part.strip())
+        return value
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
 
@@ -518,6 +539,7 @@ class Settings(BaseSettings):
     mfa: MfaSettings = Field(default_factory=MfaSettings)
     oauth: OAuthSettings = Field(default_factory=OAuthSettings)
     worker: WorkerSettings = Field(default_factory=WorkerSettings)
+    mcp: McpSettings = Field(default_factory=McpSettings)
 
 
 @lru_cache(maxsize=1)

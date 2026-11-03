@@ -403,4 +403,14 @@ and still commits its `operator_events` row. Scope goes through `assert_operator
 DEFINER, the runtime role may only execute it) keeps three months ahead and drops a year back, and
 `env.py`'s `include_object` hides the partitions from the metadata comparison.
 
+MCP (`docs/MCP_SPEC.md`, A5, setup in `docs/MCP_SETUP.md`): `python -m src.app.mcp` is its own process
+and compose service (`mcp`, port 8001, `mcp.$DOMAIN` in production): Starlette, the SDK's stateless
+JSON Streamable HTTP. A bearer middleware on `/mcp` admits an operator key through `CapabilityGate`
+(`application/capabilities/gate.py`) in its own request scope - else `401` with `WWW-Authenticate: Bearer`
+and no body - and applies a per-key transport limit failing open. `tools/list` is `CapabilityGate.listable`,
+decided by the same `refusal()` predicate `InvokeCapability` uses; `tools/call` is `InvokeCapability`, a
+refusal coming back as an `is_error` tool result. `src.app.mcp` reaches the core only through
+`application.capabilities` (an import-linter contract, with a test that it names every application
+package), and `mcp` is forbidden inside `domain` and `application`.
+
 The MVP build-out follows `DESIGN.md` §5–§8.

@@ -33,6 +33,6 @@ for name in github_client_secret google_client_secret generation_api_key; do
 done
 
 "${compose[@]}" config --quiet
-"${compose[@]}" pull --quiet traefik pgbouncer api worker frontend migrator
-"${compose[@]}" up -d --remove-orphans traefik pgbouncer api worker frontend
+"${compose[@]}" pull --quiet traefik pgbouncer api mcp worker frontend migrator
+"${compose[@]}" up -d --remove-orphans traefik pgbouncer api mcp worker frontend
 "${compose[@]}" ps
