@@ -32,6 +32,9 @@ Risk = Literal["read", "propose", "act"]
 
 class LimitsModel(BaseModel):
     calls_per_minute: Annotated[int, Field(ge=1, le=600)] = 60
+    max_machines: Annotated[int, Field(ge=1, le=500)] = 20
+    open_change_requests: Annotated[int, Field(ge=1, le=50)] = 5
+    checks_per_day: Annotated[int, Field(ge=0, le=1000)] = 50
 
 
 class OperatorSettingsRequest(BaseModel):
@@ -141,7 +144,12 @@ def _operator(operator: Operator) -> OperatorResponse:
         capabilities=None if operator.capabilities is None else list(operator.capabilities),
         selector=operator.selector,
         playbook_ids=None if operator.playbook_ids is None else list(operator.playbook_ids),
-        limits=LimitsModel(calls_per_minute=operator.limits.calls_per_minute),
+        limits=LimitsModel(
+            calls_per_minute=operator.limits.calls_per_minute,
+            max_machines=operator.limits.max_machines,
+            open_change_requests=operator.limits.open_change_requests,
+            checks_per_day=operator.limits.checks_per_day,
+        ),
         created_by=None
         if operator.created_by_user_id is None
         else CreatedBy(id=operator.created_by_user_id, username=operator.created_by_username),

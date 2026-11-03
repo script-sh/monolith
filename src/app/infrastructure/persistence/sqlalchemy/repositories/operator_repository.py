@@ -90,6 +90,17 @@ class SqlAlchemyOperatorRepository(OperatorRepository):
             text("SELECT 1 FROM workspaces WHERE id = :id FOR UPDATE"), {"id": workspace_id.value}
         )
 
+    async def share_workspace(self, workspace_id: WorkspaceId) -> None:
+        await self._session.execute(
+            text("SELECT 1 FROM workspaces WHERE id = :id FOR SHARE"), {"id": workspace_id.value}
+        )
+
+    async def lock_operator(self, operator_id: uuid.UUID, *, share: bool) -> None:
+        mode = "SHARE" if share else "UPDATE"
+        await self._session.execute(
+            text(f"SELECT 1 FROM operators WHERE id = :id FOR {mode}"), {"id": operator_id}
+        )
+
     async def count_live(self, workspace_id: WorkspaceId) -> int:
         return int(
             await self._session.scalar(
