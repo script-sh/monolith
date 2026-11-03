@@ -1,9 +1,9 @@
 # MCP - the transport agents use
 
-**Written:** 2026-11-03. **Status: spec**, before review. **Governs:** `AGENT_PLATFORM.md` A5 (build order
-line 10). **Builds on:** `OPERATORS_SPEC.md` (operators, keys, `InvokeCapability`, `CAPABILITIES`),
-`SPEED_AND_SIGHT_SPEC.md` (processes, PgBouncer, telemetry), `DEPLOY_SPEC.md`. **Moved ahead of** A4.2 by
-the owner on 2026-11-03: an agent should be able to read the fleet before it can propose anything.
+**Written:** 2026-11-03. **Status: approved** by spec-critic on round 2, 2026-11-03 (round 1 rejected: a false import-linter
+fact, M9 against M3-M5, tool listing as a second policy, an incomplete production deploy, tests on one
+protocol era). **Governs:** `AGENT_PLATFORM.md` A5 (build order line 10). **Builds on:** `OPERATORS_SPEC.md`,
+`SPEED_AND_SIGHT_SPEC.md`, `DEPLOY_SPEC.md`. **Moved ahead of** A4.2 by the owner on 2026-11-03.
 
 `OPERATORS_SPEC.md` built the operator and the one pipeline every capability runs through, and left
 it with no way in. This spec adds the way in: an MCP server, so Claude Desktop, Claude Code or any MCP
@@ -13,65 +13,101 @@ client connects with an operator key and gets the capabilities as tools - and no
 
 | Plan | Here | Why |
 |---|---|---|
-| A5 after A4.2 | before it | Reads are useful on their own and test the whole path; proposals then arrive on a working transport |
-| "the first capabilities" in A5 | none new: the four reads of A4.1 | `OPERATORS_SPEC.md` brought them forward |
-| `mcp.` host / `/mcp` behind Traefik | `/mcp` on its own process and port; the Traefik route and host are added to `deploy/compose.prod.yml` | One path for every environment; the host is deployment configuration |
+| A5 after A4.2 | before it | Reads are useful on their own and test the whole path |
+| "the first capabilities" in A5 | none new: A4.1's four reads | `OPERATORS_SPEC.md` brought them forward |
+| "the MCP process lists exactly what the registry holds" (`:147`) | it lists what **this operator may call now**, decided by the pipeline's own predicate (M5) | A model plans with what it sees; showing tools it will be refused invites loops. The decision stays in one place |
+| `mcp.` host | `mcp.${DOMAIN}` in production, `/mcp` on port 8001 locally | One path, the host is deployment |
 
 ## Facts (verified, 2026-11-03)
 
-- The official SDK `mcp` 2.3.0 provides a low-level `Server(name, on_list_tools=…, on_call_tool=…)`
-  and `StreamableHTTPSessionManager(app, stateless=True, json_response=…, security_settings=…)` whose
-  `handle_request` is an ASGI app run inside `manager.run()`. `TransportSecuritySettings` checks the
-  `Host` and `Origin` headers against allow-lists (DNS rebinding protection on by default). A tool is
-  `Tool(name, description, input_schema, output_schema, annotations)`; a result is
-  `CallToolResult(content, structured_content, is_error)`.
-- `InvokeCapability.execute(bearer, name, input) -> CallResult` (`application/capabilities/pipeline.py`)
-  authenticates on every call, owns the transaction, and records every authenticated call;
-  `CAPABILITIES` maps names to classes with `summary`, `risk`, `input_model`, `output_model`.
-- `OperatorRepository.by_key` reads a key with its operator; the workspace must be live
-  (`WorkspaceRepository.get`).
-- Processes are separate entrypoints of one image (`app`, `app.worker`, `app.jobs`); `api` and `worker`
-  use PgBouncer; OpenTelemetry is `core/telemetry.py`, on only with an endpoint.
-- import-linter forbids `domain` and `application` to import `mcp` (`pyproject.toml`).
+- The SDK `mcp` 2.3.0: a low-level `Server(name, on_list_tools=, on_call_tool=, get_tool_input_schema=)`
+  (`lowlevel/server.py:308-331`); `StreamableHTTPSessionManager(app, stateless=, json_response=,
+  security_settings=)` whose `handle_request` runs inside `run()` (`streamable_http_manager.py:86-97,
+  184`). The SDK routes on `MCP-Protocol-Version`: handshake versions (e.g. `2025-11-25`, `initialize`)
+  take the stateless path, `2026-07-28` (`server/discover`) the modern one (`:192-204`); its own client
+  probes `server/discover` first (`client/_probe.py`). Handlers get the Starlette `Request` as
+  `ctx.request` in both eras (`context.py:47`, `runner.py:314-336`).
+- `TransportSecuritySettings` checks `Host` / `Origin` only when settings are passed; `host:*` patterns
+  need a port (`transport_security.py:46-70`); a refused host is `421`. Bodies are capped at 4 MiB.
+- `InvokeCapability.execute` owns each call (`pipeline.py`); its key check `_authenticate` and the
+  ceiling and allowlist checks inside `_run` are **private** today.
+- import-linter's "inner layers import no framework or driver" contract does **not** list `mcp` or
+  `mcp_types` (`pyproject.toml:161-176`), though G20 asks for it.
+- The image's `HEALTHCHECK` probes `127.0.0.1:8000/health` (`Dockerfile:42-43`); `worker` overrides
+  it (`docker-compose.yml:244-249`). `deploy/deploy.sh:36-37` pulls and starts `traefik pgbouncer api
+  worker frontend`; `compose.prod.yml` routes `api` by labels.
+- `core/telemetry.py` instruments FastAPI apps only (`instrument_app`), with `API`, `WORKER`, `JOBS`
+  service names. PgBouncer allows 200 client connections; each process's pool is 5 + 10 (SS8).
 
 ## Decisions
 
+### The gate: what the transport may ask
+
 | # | Decision | Reason |
 |---|---|---|
-| **M1** | `python -m src.app.mcp` is its own process and compose service `mcp` (same image), uvicorn on `MCP_PORT` (default 8001), `MCP_WORKERS` processes, through PgBouncer like `api`. It serves `/mcp` (Streamable HTTP) and `/health` | G4: long-lived agent traffic never holds an API worker; replicas are independent |
-| **M2** | **Stateless** (`stateless=True`) and JSON responses: every HTTP request is one JSON-RPC exchange, any replica serves any request, nothing is kept between requests | G4; `SPEED_AND_SIGHT_SPEC.md`: no correctness state in process memory |
-| **M3** | Every request carries `Authorization: Bearer ssok_…`. An ASGI middleware checks it before the SDK sees the request - shape, key, operator not revoked, workspace live - and answers **`401` with no body detail** otherwise, for every method including `initialize` and `tools/list`. The checked key is handed to the handlers through a context variable; `tools/call` passes it to `InvokeCapability`, which authenticates again, live | Enumeration-blind like `/pull` tokens; the pipeline stays the one place that decides, the middleware only keeps strangers out of the protocol |
-| **M4** | A **per-key limit** of `MCP_REQUESTS_PER_MINUTE` (default 300) in the middleware, keyed by the key's hash, **failing open** when Redis is down; over it `429` with `Retry-After` | `OPERATORS_SPEC.md` O21: refusals before the pipeline's own limit must be bounded somewhere; failing open because the pipeline's limit still fails closed for proposals |
-| **M5** | `tools/list` returns exactly the capabilities this operator may call **now**: within its risk ceiling and allowlist. Each tool: `name`, `description` = the capability's summary and its risk class, `input_schema` / `output_schema` from the Pydantic models, `annotations.read_only_hint` true for `read`. A paused operator or a frozen workspace lists nothing | A model plans with what it sees; showing tools it will be refused invites loops. Calling a hidden one still goes through the pipeline and is refused there |
-| **M6** | `tools/call` → `InvokeCapability.execute(key, name, arguments)`. `ok` → `CallToolResult(structured_content=output, content=[the output as JSON text])`. A refusal → `CallToolResult(is_error=True, structured_content={error}, content=[code: message])`: a tool error the model can read and act on, never a protocol error | MCP's own guidance: tool failures are results, so the model sees `out_of_scope` and re-plans |
-| **M7** | Host and Origin checking from the SDK, with `MCP_ALLOWED_HOSTS` (default `localhost:*,127.0.0.1:*`) and `MCP_ALLOWED_ORIGINS` (default empty: browsers are not clients here) | DNS rebinding protection stays on in every environment |
-| **M8** | Requests are bounded by the SDK at 4 MiB. The MCP process gets its own telemetry service name; the hook that strips queries and headers applies, so no key or argument is recorded | One trace id from a tool call through the pipeline (G25) without leaking a secret |
-| **M9** | import-linter: `src.app.mcp` may import `src.app.application.capabilities` (the registry and the pipeline), `src.app.core` and the SDK, and **nothing** of `domain`, `infrastructure` or `presentation` directly | G4: the MCP surface reaches the core only through the registry, so it can move to its own repository later |
-| **M10** | `docs/MCP_SETUP.md`: creating an operator, and connecting Claude Code (`claude mcp add --transport http …`) and Claude Desktop, with the header | The point of A5 is that somebody connects |
+| **M1** | A public **`CapabilityGate`** in `application/capabilities/gate.py`: `admit(bearer) -> Admission \| None` (shape, key, operator not revoked, workspace live - the check `InvokeCapability` already makes, moved here and used by both), `listable(admission) -> list[ToolView]`, `throttle(admission) -> int \| None` (the seconds to wait, or none), and the static `input_schema(name)`. `Admission` and `ToolView` (`name`, `description`, `read_only`, `input_schema`, `output_schema`) are plain data with no domain types | G4: the transport reaches the core through the capability package only; a public surface instead of private methods |
+| **M2** | **One predicate decides** whether an operator may call a capability: `refusal(operator, frozen, cls) -> OperatorRefusedError \| None` (frozen, paused, unknown, ceiling, allowlist), in `pipeline.py`, used by `InvokeCapability._run` **and** `CapabilityGate.listable`. The transport renders `listable`'s answer and decides nothing | The "one pipeline / one policy" invariant: a listed tool is exactly a tool the pipeline would not refuse for those reasons |
+
+### The process
+
+| # | Decision | Reason |
+|---|---|---|
+| **M3** | `python -m src.app.mcp`: a **Starlette** app served by uvicorn on `MCP_PORT` (8001), `MCP_WORKERS` processes (default 2: 30 of PgBouncer's 200 clients), through PgBouncer. Routes: `/mcp` (Streamable HTTP) and `/health` (no auth). The dishka container is made in the lifespan around `manager.run()` and closed after it | G4: agent traffic never holds an API worker |
+| **M4** | **Stateless, JSON responses** (`stateless=True, json_response=True`): any replica serves any request, nothing kept between requests | G4; SS10 |
+| **M5** | A bearer middleware on `/mcp` only: `CapabilityGate.admit` in **its own request scope, closed before the request is forwarded** (no transaction held for the request). No admission → **`401`, `WWW-Authenticate: Bearer`, empty body**, the same answer for every failure and every method (`initialize`, `server/discover`, `tools/list`, `tools/call`). An admission is put in `scope["state"]["admission"]`; handlers read `ctx.request.state.admission` | Enumeration-blind like `/pull`; the SDK hands handlers the request in both eras, so no context variable is needed |
+| **M6** | After admission, `CapabilityGate.throttle`: `MCP_REQUESTS_PER_MINUTE` (default **1200**, above the operator maximum of 600 plus protocol overhead) per key, Redis key `rl:mcp:key:<sha256 of the key>`, **failing open**; over it `429` with `Retry-After`. Invalid keys are refused before, unthrottled | O21 bounds pre-pipeline refusals; the pipeline's own limit stays the one that fails closed for proposals |
+| **M7** | `tools/list` → `CapabilityGate.listable` in a request scope: `Tool(name, description = summary + risk class, input_schema, output_schema, annotations.read_only_hint)`. `get_tool_input_schema=` is the gate's static `input_schema(name)` | M2; the modern era validates call arguments against the schema, and a static lookup spares it an operator read per call |
+| **M8** | `tools/call` → `InvokeCapability.execute(key, name, arguments)` in a request scope. `ok` → `CallToolResult(structured_content=output, content=[output as JSON text])`; a refusal → `CallToolResult(is_error=True, structured_content={error}, content=["code: message"])` - a tool error the model reads, never a protocol error | MCP's guidance: tool failures are results |
+| **M9** | `TransportSecuritySettings` always passed: `MCP_ALLOWED_HOSTS` (default `localhost:*,127.0.0.1:*`; production sets the public host exactly, e.g. `mcp.example.com`) and `MCP_ALLOWED_ORIGINS` (default empty) | DNS rebinding protection on in every environment |
+| **M10** | Telemetry: service name `MCP = "scriptsh-mcp"`; the Starlette app wrapped in OpenTelemetry's ASGI middleware with the same query-stripping hook as the API (`opentelemetry-instrumentation-asgi` declared as a dependency). The SDK's own span middleware stays (it records method, tool name and request id only). No header or argument is recorded | G25 without leaking a secret |
+
+### Boundaries
+
+| # | Decision | Reason |
+|---|---|---|
+| **M11** | import-linter: `mcp` and `mcp_types` join the "inner layers import no framework or driver" contract; a new contract **"The MCP transport reaches the core through capabilities only"**: `type = "forbidden"`, `source_modules = ["src.app.mcp"]`, `forbidden_modules = ["src.app.domain", "src.app.infrastructure", "src.app.presentation", "src.app.application.common", "src.app.application.operators", "src.app.application.fleet", "src.app.application.playbooks", "src.app.application.workspaces", "src.app.application.users", "src.app.application.machine_jobs", "src.app.application.jobs", "src.app.application.catalog"]` - every application package but `capabilities`, which a test checks against the directory, `allow_indirect_imports = "True"`. `src.app.mcp` imports `src.app.application.capabilities` (`gate`, `pipeline`), `src.app.core.di.container`, `src.app.core.config`, `src.app.core.logging`, `src.app.core.telemetry` and the SDK | G4 and G20 as checks the build runs; indirect imports are allowed because the container necessarily reaches everything |
+| **M12** | `docs/MCP_SETUP.md`: create an operator, then connect Claude Code (`claude mcp add --transport http scriptsh <url>/mcp --header "Authorization: Bearer ssok_…"`) and Claude Desktop; that the per-key transport limit (M6) is above any operator's own | The point of A5 is that somebody connects |
 
 ## Rollout and rollback
 
-- No migration. A new compose service `mcp` (and its Traefik route in `deploy/compose.prod.yml`); the
-  API and the worker are unchanged. Rolling back is stopping the service or rolling its image back.
-- `deploy/deploy.sh` rolls `mcp` beside `api`.
+- No migration.
+- `docker-compose.yml`: service `mcp` - the API image, `entrypoint: [python, -m, src.app.mcp]`, the
+  API's environment and secrets, `POSTGRES_HOST: pgbouncer`, `MCP_PORT`, `MCP_WORKERS`,
+  `MCP_ALLOWED_HOSTS`, a `healthcheck` probing `http://127.0.0.1:8001/health` with an allowed Host, port
+  `127.0.0.1:8001:8001`, depends on `migrator` and `pgbouncer`.
+- `deploy/compose.prod.yml`: `mcp` with `image: ${API_IMAGE}`, `ports: !reset []`, the router
+  `Host(mcp.${DOMAIN})` on `websecure` with TLS, `loadbalancer.server.port=8001`, and
+  `MCP_ALLOWED_HOSTS: mcp.${DOMAIN}`.
+- `deploy/deploy.sh:36-37` pull and start `mcp` too. The DNS record `mcp.${DOMAIN}` joins `DEPLOY_SPEC.md`.
+- Rolling back: stop `mcp` or roll `API_IMAGE` back; nothing else changes.
 
 ## Out of scope
 
-Change requests and propose capabilities (A4.2); MCP resources and prompts (tools only); OAuth for MCP;
-stateful sessions, server-initiated notifications, sampling and elicitation; the operators page (A4.3).
+Change requests and propose capabilities (A4.2); MCP resources and prompts; OAuth for MCP; stateful
+sessions, server notifications, sampling and elicitation; a per-IP limit on failed keys; the operators
+page (A4.3).
 
 ## Tests that must exist
 
-- **M3** with the real SDK client over HTTP: no header, a malformed key, a revoked key and a key of a
-  deleted workspace each get `401` on `initialize`; a live key initializes.
-- **M5** `tools/list` for a `read` operator with an allowlist of `get_machine` lists only `get_machine`,
-  with its input schema and `read_only_hint`; a paused operator lists nothing.
-- **M6** `tools/call list_machines` returns the machines in `structured_content`; `get_machine` of a
-  machine outside the selector returns `is_error` with `out_of_scope` and the bound; an unlisted tool is
-  refused by the pipeline, not answered.
-- **M3** the key reaches the handler of the request that carried it: two keys calling at once each see
-  their own machines.
-- **M4** the request over the per-key limit gets `429` with `Retry-After`; with the limiter down requests
-  pass.
-- **M7** a request with a `Host` outside the allow-list is refused.
-- **M9** import-linter fails if `src.app.mcp` imports `src.app.domain`.
+Every test of the transport runs **twice** over real HTTP: with the SDK `Client(mode="legacy")` (the
+handshake era, `initialize`, the stateless path) and `Client(mode="auto")`, which probes
+`server/discover` and lands on `2026-07-28`.
+
+- **M5** no header, a malformed key, a revoked key and a key of a deleted workspace each get `401`
+  with `WWW-Authenticate: Bearer` and no body on the first request of the era; a live key connects.
+- **M2 / M7** for every combination of ceiling (`read`, `propose`, `act`) and allowlist (none, one
+  name), a tool is listed exactly when `execute` does not refuse it with `risk_exceeded` or
+  `not_allowed` (unit, against the gate and a double registry); over HTTP a `read` operator allowed
+  `get_machine` lists only it, with its input schema and `read_only_hint`; a paused operator lists
+  nothing.
+- **M8** `tools/call list_machines` returns the machines in `structured_content`; `get_machine` outside
+  the selector is `is_error` with `out_of_scope` and the bound; a tool not listed is refused by the
+  pipeline.
+- **M5** two keys of different operators calling at once each get their own machines.
+- **M6** the request over the per-key limit gets `429` with `Retry-After`; with the limiter down it
+  passes.
+- **M9** a `Host` outside the allow-list gets `421`.
+- **M10** with an in-memory span exporter, no span attribute contains the key or a call's arguments.
+- **M11** the forbidden list equals every package under `src/app/application/` but `capabilities`;
+  import-linter fails if `src.app.mcp` imports `src.app.domain` directly, and if anything in
+  `domain` or `application` imports `mcp`.
