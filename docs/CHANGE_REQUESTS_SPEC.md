@@ -138,6 +138,25 @@ rationale}` and `change_request.decided` `{change_request_id, decision, version_
 - Rollback is image first; downgrade drops the table and the columns: lossy.
 - `docs/openapi.json`, `FRONTEND_INTEGRATION.md`, `MCP_SETUP.md` updated.
 
+## As built
+
+- `domain/change_requests/` (the request, its two states, the port, three errors),
+  `application/change_requests/use_cases.py` (`ProposeChanges`, `DriftChecks`, `ReadChangeRequests`,
+  `DecideChangeRequest`, `RunRollout` behind the task `change_requests.rollout`, `SweepRollouts`,
+  `wake_rollouts`), `application/capabilities/proposals.py` (the seven capabilities),
+  `routers/change_requests.py`; the providers are in `core/di/operator_providers.py`.
+- Approval answers `change_request_decided` before `change_request_stale`: a request already decided
+  says so whatever the playbook did since.
+- The rollout also cancels with `playbook moved` when its playbook left the workspace; moving a
+  playbook withdraws its pending requests as deleting does.
+- The worker's reaper loop runs `SweepRollouts` beside `ReapJobs`.
+- Mutation-checked: the stale and decided checks, supersede by another operator, the rollout's
+  selector, the operator lock around the pending count (caught only once two opens met at the count),
+  the playbook list, a superseded or rejected version, the four-eyes wait, the sweep's pending
+  filter, the daily check count, a check superseding a queued one, the three wakes, the withdraw on
+  delete and revoke, the freeze's job cancel and lock, the gate. Survives: dropping the revoked-state
+  re-check at open, because revoking an operator also revokes its keys.
+
 ## Out of scope
 
 Requests that create a playbook; `act` capabilities; auto-approval; the inbox page (A4.3);

@@ -19,6 +19,17 @@ never in a repository. `risk_ceiling: read` lets the agent look and change nothi
 `playbook_ids` narrow what it can see; `limits.calls_per_minute` (default 60) bounds it. Pause,
 revoke or freeze every operator of the workspace at any time; the next call is refused.
 
+## What an agent can do
+
+- `risk_ceiling: read`: `list_machines`, `get_machine`, `list_playbooks`, `get_playbook`.
+- `risk_ceiling: propose` adds `validate_steps` (the publish gate on proposed steps, nothing stored),
+  `open_change_request` and `propose_rollback` (a person approves before anything is published or
+  run), `get_change_request`, `list_change_requests`, `withdraw_change_request`, and
+  `request_drift_check` (check jobs that change nothing, at once, no approval).
+- A proposal carries a `rollout` (`machine_ids` or a selector, within the operator's selector, at
+  most `limits.max_machines`); approved, it is applied as the operator. An operator keeps at most
+  `limits.open_change_requests` pending requests and starts at most `limits.checks_per_day` checks.
+
 ## 2. Claude Code
 
 ```

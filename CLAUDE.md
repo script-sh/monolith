@@ -413,4 +413,19 @@ refusal coming back as an `is_error` tool result. `src.app.mcp` reaches the core
 `application.capabilities` (an import-linter contract, with a test that it names every application
 package), and `mcp` is forbidden inside `domain` and `application`.
 
+Change requests (`docs/CHANGE_REQUESTS_SPEC.md`, A4.2): an operator **proposes** steps for an existing
+playbook (`open_change_request`, `propose_rollback`), optionally with machines to apply them to; the
+denylist and the whole gate run at open (after rolling back, so no connection is held through the
+checker), and the operator's state, key and the freeze are re-read under the **operator row lock**,
+which is also what bounds `open_change_requests`. An admin approves (`POST
+/change-requests/{id}/approve`): playbook lock, decided, stale (`base_version_id`), then
+`MintVersion.mint` - the commit-less core of `execute` - with the approver as publisher. A rollout is
+the task `change_requests.rollout`, whose handler (`RunRollout`) decides every outcome on the state at
+that moment and dispatches through `DispatchJobs.dispatch` (no commit, its race retried in a
+savepoint) as the operator, within its current selector; `DecideApproval` and turning four-eyes off
+wake it, and the reaper loop sweeps one lost for a minute. **Lock order: playbook → workspace row →
+operator row → change requests (id order) → jobs.** A freeze locks the workspace row and cancels
+operator jobs and waiting rollouts; revoking an operator or deleting or moving a playbook withdraws
+pending requests.
+
 The MVP build-out follows `DESIGN.md` §5–§8.
