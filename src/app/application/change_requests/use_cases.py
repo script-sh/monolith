@@ -555,13 +555,13 @@ class DecideChangeRequest:
         playbook = await self._playbooks.lock(PlaybookId(request.playbook_id))
         if playbook is None:
             raise ChangeRequestNotFoundError
+        if request.state is not RequestState.PENDING:
+            raise ChangeRequestDecidedError
         if (
             playbook.current_version_id is None
             or playbook.current_version_id.value != request.base_version_id
         ):
             raise ChangeRequestStaleError
-        if request.state is not RequestState.PENDING:
-            raise ChangeRequestDecidedError
         steps = request.steps
         minted = await self._mint.mint(
             actor,
