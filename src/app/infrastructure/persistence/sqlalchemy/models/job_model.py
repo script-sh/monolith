@@ -32,6 +32,11 @@ class JobModel(Base):
         CheckConstraint(
             "(state = 'finished') = (outcome IS NOT NULL)", name="outcome_when_finished"
         ),
+        CheckConstraint(
+            "num_nonnulls(requested_by_user_id, requested_by_operator_id) <= 1",
+            name="one_requester",
+        ),
+        Index("ix_jobs_operator", "requested_by_operator_id", "created_at"),
         Index(
             "uq_jobs_running", "machine_id", unique=True, postgresql_where=text("state = 'running'")
         ),
@@ -71,6 +76,12 @@ class JobModel(Base):
     dispatch_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     requested_by_user_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("users.id", ondelete="SET NULL")
+    )
+    requested_by_operator_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("operators.id", ondelete="SET NULL")
+    )
+    change_request_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("change_requests.id", ondelete="SET NULL")
     )
     kind: Mapped[str] = mapped_column(String(8), nullable=False)
     state: Mapped[str] = mapped_column(String(16), nullable=False)

@@ -63,23 +63,43 @@ def operator_name(value: str) -> str:
     return name
 
 
+_LIMIT_BOUNDS: Final = {
+    "calls_per_minute": (DEFAULT_CALLS_PER_MINUTE, 1, MAX_CALLS_PER_MINUTE),
+    "max_machines": (20, 1, 500),
+    "open_change_requests": (5, 1, 50),
+    "checks_per_day": (50, 0, 1000),
+}
+
+
+def _bounded(document: dict[str, Any], name: str) -> int:
+    default, low, high = _LIMIT_BOUNDS[name]
+    value = document.get(name, default)
+    if not isinstance(value, int) or isinstance(value, bool) or not low <= value <= high:
+        raise InvalidOperatorError("limits", f"{name} is a whole number from {low} to {high}.")
+    return value
+
+
 @dataclass(frozen=True, slots=True)
 class Limits:
     calls_per_minute: int = DEFAULT_CALLS_PER_MINUTE
+    max_machines: int = 20
+    open_change_requests: int = 5
+    checks_per_day: int = 50
 
     @classmethod
     def parse(cls, document: dict[str, Any] | None) -> Limits:
         if document is None:
             return cls()
-        calls = document.get("calls_per_minute", DEFAULT_CALLS_PER_MINUTE)
-        if not isinstance(calls, int) or not 1 <= calls <= MAX_CALLS_PER_MINUTE:
-            raise InvalidOperatorError(
-                "limits", f"calls_per_minute is a whole number from 1 to {MAX_CALLS_PER_MINUTE}."
-            )
-        return cls(calls_per_minute=calls)
+        return cls(**{name: _bounded(document, name) for name in _LIMIT_BOUNDS})
 
     def document(self) -> dict[str, Any]:
-        return {"schema": LIMITS_SCHEMA, "calls_per_minute": self.calls_per_minute}
+        return {
+            "schema": LIMITS_SCHEMA,
+            "calls_per_minute": self.calls_per_minute,
+            "max_machines": self.max_machines,
+            "open_change_requests": self.open_change_requests,
+            "checks_per_day": self.checks_per_day,
+        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,6 +169,12 @@ class OperatorRepository(ABC):
     async def lock_workspace(self, workspace_id: WorkspaceId) -> None: ...
 
     @abstractmethod
+    async def share_workspace(self, workspace_id: WorkspaceId) -> None: ...
+
+    @abstractmethod
+    async def lock_operator(self, operator_id: uuid.UUID, *, share: bool) -> None: ...
+
+    @abstractmethod
     async def count_live(self, workspace_id: WorkspaceId) -> int: ...
 
     @abstractmethod
@@ -182,6 +208,9 @@ class OperatorRepository(ABC):
 
     @abstractmethod
     async def touch_key(self, key_id: uuid.UUID, older_than: timedelta) -> None: ...
+
+    @abstractmethod
+    async def key_live(self, key_id: uuid.UUID) -> bool: ...
 
     @abstractmethod
     async def frozen(self, workspace_id: WorkspaceId) -> bool: ...

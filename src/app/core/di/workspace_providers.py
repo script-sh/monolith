@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.app.application.common.ports.email_sender import EmailSender
 from src.app.application.common.ports.rate_limiter import RateLimiter
+from src.app.application.common.ports.task_queue import TaskQueue
 from src.app.application.common.ports.unit_of_work import UnitOfWork
 from src.app.application.playbooks.services.insights import PlaybookInsights
 from src.app.application.playbooks.services.pull_identity import PullIdentity
@@ -49,6 +50,7 @@ from src.app.application.workspaces.use_cases import (
     RevokeInvitation,
 )
 from src.app.core.config.settings import Settings
+from src.app.domain.change_requests.request import ChangeRequestRepository
 from src.app.domain.fleet.machine import MachineRepository
 from src.app.domain.machine_jobs.job import JobRepository
 from src.app.domain.playbooks.repositories.compiled_script_repository import (
@@ -243,6 +245,7 @@ class WorkspaceProvider(Provider):
         policies: WorkspacePolicyRepository,
         version_policy: VersionPolicyRepository,
         activity: ActivityLog,
+        requests: ChangeRequestRepository,
     ) -> MovePlaybook:
         return MovePlaybook(
             playbooks,
@@ -254,6 +257,7 @@ class WorkspaceProvider(Provider):
             policies,
             version_policy,
             activity,
+            requests,
         )
 
     @provide
@@ -267,8 +271,10 @@ class WorkspaceProvider(Provider):
         workspaces: WorkspaceRepository,
         unit_of_work: UnitOfWork,
         activity: ActivityLog,
+        requests: ChangeRequestRepository,
+        tasks: TaskQueue,
     ) -> UpdatePolicy:
-        return UpdatePolicy(policies, workspaces, unit_of_work, activity)
+        return UpdatePolicy(policies, workspaces, unit_of_work, activity, requests, tasks)
 
     @provide
     def list_workspace_ip_rules(self, policies: WorkspacePolicyRepository) -> ListWorkspaceIpRules:

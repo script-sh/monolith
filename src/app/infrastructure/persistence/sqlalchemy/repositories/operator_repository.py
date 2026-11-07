@@ -90,6 +90,17 @@ class SqlAlchemyOperatorRepository(OperatorRepository):
             text("SELECT 1 FROM workspaces WHERE id = :id FOR UPDATE"), {"id": workspace_id.value}
         )
 
+    async def share_workspace(self, workspace_id: WorkspaceId) -> None:
+        await self._session.execute(
+            text("SELECT 1 FROM workspaces WHERE id = :id FOR SHARE"), {"id": workspace_id.value}
+        )
+
+    async def lock_operator(self, operator_id: uuid.UUID, *, share: bool) -> None:
+        mode = "SHARE" if share else "UPDATE"
+        await self._session.execute(
+            text(f"SELECT 1 FROM operators WHERE id = :id FOR {mode}"), {"id": operator_id}
+        )
+
     async def count_live(self, workspace_id: WorkspaceId) -> int:
         return int(
             await self._session.scalar(
@@ -217,6 +228,16 @@ class SqlAlchemyOperatorRepository(OperatorRepository):
                 "AND (last_used_at IS NULL OR last_used_at < now() - :older)"
             ),
             {"id": key_id, "older": older_than},
+        )
+
+    async def key_live(self, key_id: uuid.UUID) -> bool:
+        return (
+            await self._session.scalar(
+                select(OperatorKeyModel.id).where(
+                    OperatorKeyModel.id == key_id, OperatorKeyModel.revoked_at.is_(None)
+                )
+            )
+            is not None
         )
 
     async def frozen(self, workspace_id: WorkspaceId) -> bool:

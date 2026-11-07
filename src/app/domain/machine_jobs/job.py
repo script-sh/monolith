@@ -66,6 +66,7 @@ class SkipReason(StrEnum):
     REVOKED = "revoked"
     OUT_OF_SCOPE = "out_of_scope"
     NO_JOB_CHANNEL = "no_job_channel"
+    ALREADY_QUEUED = "already_queued"
 
 
 _ONLY_IN: Final = {
@@ -130,6 +131,14 @@ class Candidate:
     revoked: bool
     token_id: int | None
     polled: bool
+    labels: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class Requester:
+    user_id: int | None = None
+    operator_id: uuid.UUID | None = None
+    change_request_id: uuid.UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,6 +151,8 @@ class NewJob:
     dispatch_id: uuid.UUID
     kind: JobKind
     requested_by_user_id: int | None
+    requested_by_operator_id: uuid.UUID | None = None
+    change_request_id: uuid.UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -180,6 +191,9 @@ class Job:
     compiler_version: int | None
     step_count: int
     log_hash: str | None
+    requested_by_operator_id: uuid.UUID | None = None
+    requested_by_operator_name: str | None = None
+    change_request_id: uuid.UUID | None = None
     lease_token: uuid.UUID | None = field(default=None, repr=False)
 
     @property
@@ -227,6 +241,11 @@ class JobRepository(ABC):
     async def dispatch(self, jobs: Sequence[NewJob]) -> list[uuid.UUID]: ...
 
     @abstractmethod
+    async def queued_on(
+        self, machine_ids: Sequence[uuid.UUID], playbook_id: uuid.UUID, kind: JobKind
+    ) -> set[uuid.UUID]: ...
+
+    @abstractmethod
     async def claim(self, machine_id: uuid.UUID) -> ClaimedJob | None: ...
 
     @abstractmethod
@@ -252,6 +271,18 @@ class JobRepository(ABC):
 
     @abstractmethod
     async def machines_of_token(self, token_id: int) -> list[uuid.UUID]: ...
+
+    @abstractmethod
+    async def cancel_operator_jobs(
+        self,
+        *,
+        workspace_id: WorkspaceId | None = None,
+        operator_id: uuid.UUID | None = None,
+        error: str,
+    ) -> list[uuid.UUID]: ...
+
+    @abstractmethod
+    async def count_operator_checks(self, operator_id: uuid.UUID) -> int: ...
 
     @abstractmethod
     async def reap(self) -> Reaped: ...

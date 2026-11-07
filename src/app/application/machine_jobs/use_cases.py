@@ -43,6 +43,7 @@ from src.app.domain.machine_jobs.job import (
     JobState,
     NewJob,
     ReportedStep,
+    Requester,
     SkipReason,
     accept_steps,
     outcome_of,
@@ -55,10 +56,11 @@ from src.app.domain.playbooks.errors.playbook_errors import (
 )
 from src.app.domain.playbooks.repositories.approval_repository import ApprovalState
 from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
+from src.app.domain.users.value_objects.user_id import UserId
 from src.app.domain.workspaces.activity import Action
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
     from src.app.application.common.policies.access_policy import Principal
     from src.app.application.common.ports.blob_store import BlobStore
@@ -156,14 +158,14 @@ class DispatchJobs:
             raise VersionNotFoundError
         version, playbook = found
         assert_can(actor, playbook.workspace_id, _permission_for(kind))
-        await self._check_runnable(version, playbook, kind)
-        try:
-            return await self._dispatch(actor, version, playbook, kind, target)
-        except ConcurrentDispatchError:
-            await self._unit_of_work.rollback()
-            return await self._dispatch(actor, version, playbook, kind, target)
+        await self.check_runnable(version, playbook, kind)
+        dispatched = await self.dispatch(
+            Requester(user_id=actor.user_id.value), version, playbook, kind, target
+        )
+        await self._unit_of_work.commit()
+        return dispatched
 
-    async def _check_runnable(
+    async def check_runnable(
         self, version: PlaybookVersion, playbook: Playbook, kind: JobKind
     ) -> None:
         if version.revoked_at is not None:
@@ -181,13 +183,17 @@ class DispatchJobs:
         if kind is JobKind.CHECK and compiled.compiler_version < CHECK_SINCE:
             raise CheckUnsupportedError
 
-    async def _dispatch(
+    async def dispatch(
         self,
-        actor: Principal,
+        requester: Requester,
         version: PlaybookVersion,
         playbook: Playbook,
         kind: JobKind,
         target: Target,
+        *,
+        supersede: bool = True,
+        within: Mapping[str, str] | None = None,
+        require_any: bool = True,
     ) -> Dispatched:
         workspace_id = playbook.workspace_id
         candidates = await self._jobs.candidates(
@@ -201,14 +207,27 @@ class DispatchJobs:
         tokens: dict[int, MachineToken | None] = {}
         chosen: list[Candidate] = []
         skipped: list[SkippedMachine] = []
+        queued = (
+            set()
+            if supersede
+            else await self._jobs.queued_on(
+                [candidate.machine_id for candidate in candidates], playbook.id.value, kind
+            )
+        )
         for candidate in candidates:
             reason = await self._skip_reason(candidate, playbook, tokens, now)
+            if reason is None and within is not None and not _carries(candidate.labels, within):
+                reason = SkipReason.OUT_OF_SCOPE
+            if reason is None and candidate.machine_id in queued:
+                reason = SkipReason.ALREADY_QUEUED
             if reason is None:
                 chosen.append(candidate)
             else:
                 skipped.append(SkippedMachine(candidate.machine_id, candidate.name, reason))
         if not chosen:
-            raise NoMachinesError([(item.machine_name, item.reason.value) for item in skipped])
+            if require_any:
+                raise NoMachinesError([(item.machine_name, item.reason.value) for item in skipped])
+            return Dispatched(uuid.uuid7(), [], skipped)
         dispatch_id = uuid.uuid7()
         new_jobs = [
             NewJob(
@@ -219,23 +238,31 @@ class DispatchJobs:
                 version_id=version.id.value,
                 dispatch_id=dispatch_id,
                 kind=kind,
-                requested_by_user_id=actor.user_id.value,
+                requested_by_user_id=requester.user_id,
+                requested_by_operator_id=requester.operator_id,
+                change_request_id=requester.change_request_id,
             )
             for candidate in chosen
         ]
-        replaced = await self._jobs.dispatch(new_jobs)
-        await self._record(actor, workspace_id, version, kind, dispatch_id, new_jobs, skipped)
+        try:
+            replaced = await self._jobs.dispatch(new_jobs)
+        except ConcurrentDispatchError:
+            replaced = await self._jobs.dispatch(new_jobs)
+        actor = None if requester.user_id is None else UserId(requester.user_id)
+        details = _attribution(requester)
+        await self._record(
+            actor, details, workspace_id, version, kind, dispatch_id, new_jobs, skipped
+        )
         for job_id in replaced:
             await self._activity.record(
                 workspace_id,
-                actor.user_id,
+                actor,
                 Action.JOBS_CANCELLED,
-                {"job_id": str(job_id), "reason": SUPERSEDED},
+                {"job_id": str(job_id), "reason": SUPERSEDED, **details},
                 now,
             )
         for job in new_jobs:
             self._signals.after_commit(Signal.JOBS, str(job.machine_id))
-        await self._unit_of_work.commit()
         return Dispatched(
             dispatch_id,
             [
@@ -267,7 +294,8 @@ class DispatchJobs:
 
     async def _record(
         self,
-        actor: Principal,
+        actor: UserId | None,
+        details: dict[str, str],
         workspace_id: WorkspaceId,
         version: PlaybookVersion,
         kind: JobKind,
@@ -277,9 +305,10 @@ class DispatchJobs:
     ) -> None:
         await self._activity.record(
             workspace_id,
-            actor.user_id,
+            actor,
             Action.JOBS_DISPATCHED,
             {
+                **details,
                 "version_id": str(version.id.value),
                 "kind": kind.value,
                 "dispatch_id": str(dispatch_id),
@@ -291,6 +320,19 @@ class DispatchJobs:
             },
             datetime.now(UTC),
         )
+
+
+def _carries(labels: Mapping[str, str], selector: Mapping[str, str]) -> bool:
+    return all(labels.get(key) == value for key, value in selector.items())
+
+
+def _attribution(requester: Requester) -> dict[str, str]:
+    details: dict[str, str] = {}
+    if requester.operator_id is not None:
+        details["operator_id"] = str(requester.operator_id)
+    if requester.change_request_id is not None:
+        details["change_request_id"] = str(requester.change_request_id)
+    return details
 
 
 class NextJob:

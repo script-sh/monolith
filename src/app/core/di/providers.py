@@ -181,6 +181,7 @@ from src.app.application.users.use_cases.verify_email import (
 from src.app.application.workspaces.notifications import Notifier, NotifyingActivityLog
 from src.app.core.config.settings import Settings
 from src.app.domain.catalog.listing import ListingRepository
+from src.app.domain.change_requests.request import ChangeRequestRepository
 from src.app.domain.fleet.machine import HEARTBEAT_EVERY_SECONDS, MachineRepository
 from src.app.domain.machine_jobs.job import JobRepository
 from src.app.domain.packages.advisories import PackageScanRepository
@@ -661,8 +662,10 @@ class RequestProvider(Provider):
         approvals: ApprovalRepository,
         unit_of_work: UnitOfWork,
         activity: ActivityLog,
+        requests: ChangeRequestRepository,
+        tasks: TaskQueue,
     ) -> DecideApproval:
-        return DecideApproval(versions, approvals, unit_of_work, activity)
+        return DecideApproval(versions, approvals, unit_of_work, activity, requests, tasks)
 
     @provide
     def list_pending_approvals(self, approvals: ApprovalRepository) -> ListPendingApprovals:
@@ -1401,9 +1404,12 @@ class RequestProvider(Provider):
 
     @provide
     def delete_playbook(
-        self, playbooks: PlaybookRepository, unit_of_work: UnitOfWork
+        self,
+        playbooks: PlaybookRepository,
+        requests: ChangeRequestRepository,
+        unit_of_work: UnitOfWork,
     ) -> DeletePlaybook:
-        return DeletePlaybook(playbooks, unit_of_work)
+        return DeletePlaybook(playbooks, requests, unit_of_work)
 
     @provide
     def set_playbook_access(

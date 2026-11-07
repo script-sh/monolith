@@ -17,6 +17,7 @@ from src.app.application.common.ports.script_checker import ScriptChecker, Scrip
 from src.app.application.common.ports.task_queue import TaskQueue
 from src.app.application.playbooks.services.approval_requests import ApprovalRequests
 from src.app.application.playbooks.services.gate import PublishGate
+from src.app.domain.change_requests.request import ChangeRequestRepository
 from src.app.domain.playbooks.repositories.compiled_script_repository import (
     CompiledScriptRepository,
 )
@@ -30,8 +31,15 @@ from src.app.domain.workspaces.value_objects import Role, WorkspaceId
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from datetime import datetime
+    from typing import Any
 
     from src.app.application.common.ports.task_queue import Task
+    from src.app.domain.change_requests.request import (
+        ChangeRequest,
+        NewChangeRequest,
+        RequestState,
+        RolloutState,
+    )
     from src.app.domain.playbooks.entities.compiled_script import CompiledScript
     from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
     from src.app.domain.playbooks.value_objects.identifiers import VersionId
@@ -128,3 +136,90 @@ class RecordingTasks(TaskQueue):
         workspace_id: WorkspaceId | None = None,
     ) -> None:
         self.enqueued.append((task, dedupe_key))
+
+
+class NoChangeRequests(ChangeRequestRepository):
+    def __init__(self) -> None:
+        self.withdrawn: list[dict[str, uuid.UUID | None]] = []
+
+    async def add(self, request: NewChangeRequest) -> None:
+        raise AssertionError("no change requests here")
+
+    async def get(self, request_id: uuid.UUID) -> ChangeRequest | None:
+        return None
+
+    async def page(
+        self,
+        workspace_id: WorkspaceId,
+        *,
+        operator_id: uuid.UUID | None,
+        state: RequestState | None,
+        limit: int,
+        offset: int,
+    ) -> tuple[list[ChangeRequest], int]:
+        return [], 0
+
+    async def count_pending(self, operator_id: uuid.UUID) -> int:
+        return 0
+
+    async def move(
+        self,
+        request_id: uuid.UUID,
+        to: RequestState,
+        *,
+        operator_id: uuid.UUID | None = None,
+        playbook_id: uuid.UUID | None = None,
+        superseded_by: uuid.UUID | None = None,
+    ) -> bool:
+        return False
+
+    async def decide(
+        self,
+        request_id: uuid.UUID,
+        to: RequestState,
+        *,
+        by: int,
+        reason: str | None,
+        at: datetime,
+        version_id: uuid.UUID | None,
+        rollout_state: RolloutState,
+    ) -> bool:
+        return False
+
+    async def settle_rollout(
+        self,
+        request_id: uuid.UUID,
+        to: RolloutState,
+        *,
+        reason: str | None,
+        dispatch_id: uuid.UUID | None = None,
+        skipped: Sequence[dict[str, str]] = (),
+    ) -> bool:
+        return False
+
+    async def waiting_for(self, version_id: uuid.UUID) -> list[uuid.UUID]:
+        return []
+
+    async def waiting_overdue(self) -> list[uuid.UUID]:
+        return []
+
+    async def waiting_in(self, workspace_id: WorkspaceId) -> list[uuid.UUID]:
+        return []
+
+    async def withdraw_pending(
+        self, *, operator_id: uuid.UUID | None = None, playbook_id: uuid.UUID | None = None
+    ) -> int:
+        self.withdrawn.append({"operator_id": operator_id, "playbook_id": playbook_id})
+        return 0
+
+    async def cancel_waiting(
+        self,
+        *,
+        workspace_id: WorkspaceId | None = None,
+        operator_id: uuid.UUID | None = None,
+        reason: str,
+    ) -> int:
+        return 0
+
+    async def jobs_of(self, request_id: uuid.UUID) -> list[dict[str, Any]]:
+        return []

@@ -190,6 +190,7 @@ forbidden_modules = [
     "src.app.infrastructure",
     "src.app.presentation",
     "src.app.application.catalog",
+    "src.app.application.change_requests",
     "src.app.application.common",
     "src.app.application.fleet",
     "src.app.application.jobs",

@@ -50,11 +50,13 @@ _SUCCESSOR: Final = (
 
 _SELECT: Final = (
     "SELECT j.*, m.name AS machine_name, v.version_number, u.username, "
+    "o.name AS operator_name, "
     "c.compiler_version, (SELECT count(*) FROM playbook_version_steps s "
     "WHERE s.version_id = j.version_id) AS step_count FROM jobs j "
     "JOIN machines m ON m.id = j.machine_id "
     "JOIN playbook_versions v ON v.id = j.version_id "
     "LEFT JOIN users u ON u.id = j.requested_by_user_id "
+    "LEFT JOIN operators o ON o.id = j.requested_by_operator_id "
     "LEFT JOIN compiled_scripts c ON c.version_id = j.version_id "
 )
 
@@ -105,6 +107,9 @@ def _job(row: RowMapping) -> Job:
         compiler_version=row["compiler_version"],
         step_count=row["step_count"],
         log_hash=row["log_hash"],
+        requested_by_operator_id=row["requested_by_operator_id"],
+        requested_by_operator_name=row["operator_name"],
+        change_request_id=row["change_request_id"],
         lease_token=row["lease_token"],
     )
 
@@ -121,7 +126,7 @@ class SqlAlchemyJobRepository(JobRepository):
         machine_ids: frozenset[uuid.UUID] | None,
     ) -> list[Candidate]:
         base = (
-            "SELECT id, name, revoked_at IS NOT NULL AS revoked, token_id, "
+            "SELECT id, name, revoked_at IS NOT NULL AS revoked, token_id, labels, "
             "jobs_polled_at IS NOT NULL AS polled FROM machines WHERE workspace_id = :workspace "
         )
         if machine_ids is not None:
@@ -135,7 +140,14 @@ class SqlAlchemyJobRepository(JobRepository):
             parameters = {"workspace": workspace_id.value, "labels": pairs}
         rows = (await self._session.execute(statement, parameters)).mappings()
         return [
-            Candidate(row["id"], row["name"], row["revoked"], row["token_id"], row["polled"])
+            Candidate(
+                row["id"],
+                row["name"],
+                row["revoked"],
+                row["token_id"],
+                row["polled"],
+                dict(row["labels"]),
+            )
             for row in rows
         ]
 
@@ -168,9 +180,10 @@ class SqlAlchemyJobRepository(JobRepository):
         await self._session.execute(
             text(
                 "INSERT INTO jobs (id, workspace_id, machine_id, playbook_id, version_id, "
-                "dispatch_id, requested_by_user_id, kind, state, created_at, expires_at) "
+                "dispatch_id, requested_by_user_id, requested_by_operator_id, "
+                "change_request_id, kind, state, created_at, expires_at) "
                 "VALUES (:id, :workspace, :machine, :playbook, :version, :dispatch, :user, "
-                ":kind, 'queued', now(), now() + :ttl)"
+                ":operator, :change_request, :kind, 'queued', now(), now() + :ttl)"
             ),
             [
                 {
@@ -181,12 +194,26 @@ class SqlAlchemyJobRepository(JobRepository):
                     "version": job.version_id,
                     "dispatch": job.dispatch_id,
                     "user": job.requested_by_user_id,
+                    "operator": job.requested_by_operator_id,
+                    "change_request": job.change_request_id,
                     "kind": job.kind.value,
                     "ttl": JOB_TTL,
                 }
                 for job in jobs
             ],
         )
+
+    async def queued_on(
+        self, machine_ids: Sequence[uuid.UUID], playbook_id: uuid.UUID, kind: JobKind
+    ) -> set[uuid.UUID]:
+        rows = await self._session.execute(
+            text(
+                "SELECT machine_id FROM jobs WHERE state = 'queued' AND playbook_id = :playbook "
+                "AND kind = :kind AND machine_id = ANY(:ids)"
+            ).bindparams(_IDS),
+            {"playbook": playbook_id, "kind": kind.value, "ids": list(machine_ids)},
+        )
+        return {row[0] for row in rows}
 
     async def claim(self, machine_id: uuid.UUID) -> ClaimedJob | None:
         lease = uuid.uuid4()
@@ -332,6 +359,41 @@ class SqlAlchemyJobRepository(JobRepository):
             parameters,
         )
         return ids
+
+    async def cancel_operator_jobs(
+        self,
+        *,
+        workspace_id: WorkspaceId | None = None,
+        operator_id: uuid.UUID | None = None,
+        error: str,
+    ) -> list[uuid.UUID]:
+        value: uuid.UUID | None
+        if operator_id is not None:
+            condition, value = "requested_by_operator_id = :value", operator_id
+        else:
+            condition = "workspace_id = :value AND requested_by_operator_id IS NOT NULL"
+            value = None if workspace_id is None else workspace_id.value
+        rows = await self._session.execute(
+            text(
+                "UPDATE jobs SET state = 'cancelled', error = :error, finished_at = now() "
+                f"WHERE id IN (SELECT id FROM jobs WHERE {condition} AND state = 'queued' "
+                "ORDER BY id FOR UPDATE) RETURNING id"
+            ),
+            {"value": value, "error": error},
+        )
+        return [row[0] for row in rows]
+
+    async def count_operator_checks(self, operator_id: uuid.UUID) -> int:
+        return int(
+            await self._session.scalar(
+                text(
+                    "SELECT count(*) FROM jobs WHERE requested_by_operator_id = :operator "
+                    "AND kind = 'check' AND created_at > now() - interval '1 day'"
+                ),
+                {"operator": operator_id},
+            )
+            or 0
+        )
 
     async def machines_of_token(self, token_id: int) -> list[uuid.UUID]:
         rows = await self._session.execute(

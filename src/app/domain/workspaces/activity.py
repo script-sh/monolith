@@ -53,6 +53,8 @@ class Action(StrEnum):
     OPERATOR_KEY_REVOKED = "operator_key.revoked"
     OPERATORS_FROZEN = "operators.frozen"
     OPERATORS_UNFROZEN = "operators.unfrozen"
+    CHANGE_REQUEST_APPROVED = "change_request.approved"
+    CHANGE_REQUEST_REJECTED = "change_request.rejected"
 
 
 @dataclass(frozen=True, slots=True)

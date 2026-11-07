@@ -65,6 +65,13 @@ class MintVersion:
     async def execute(
         self, actor: Principal, playbook_id: PlaybookId, command: NewVersionCommand
     ) -> VersionDTO:
+        minted = await self.mint(actor, playbook_id, command)
+        await self._unit_of_work.commit()
+        return minted
+
+    async def mint(
+        self, actor: Principal, playbook_id: PlaybookId, command: NewVersionCommand
+    ) -> VersionDTO:
         # Canonicalised before the lock is taken: it is pure computation and touches no
         # database, so doing it under the lock would hold up every other writer for nothing.
         canonical, version_steps = assemble_steps(command.steps)
@@ -127,7 +134,6 @@ class MintVersion:
                 at=datetime.now(UTC),
             )
         await schedule_analysis(self._tasks, candidate.id, playbook.workspace_id)
-        await self._unit_of_work.commit()
 
         # Never pulled by construction: its id was generated in this transaction.
         return version_to_dto(

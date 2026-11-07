@@ -42,6 +42,8 @@ if TYPE_CHECKING:
 
     from src.app.application.common.policies.access_policy import Principal
     from src.app.application.common.ports.unit_of_work import UnitOfWork
+    from src.app.domain.change_requests.request import ChangeRequestRepository
+    from src.app.domain.machine_jobs.job import JobRepository
     from src.app.domain.operators.operator import (
         OperatorEvent,
         OperatorEventLog,
@@ -76,12 +78,16 @@ class ManageOperators:
         operators: OperatorRepository,
         events: OperatorEventLog,
         playbooks: PlaybookRepository,
+        requests: ChangeRequestRepository,
+        jobs: JobRepository,
         activity: ActivityLog,
         unit_of_work: UnitOfWork,
     ) -> None:
         self._operators = operators
         self._events = events
         self._playbooks = playbooks
+        self._requests = requests
+        self._jobs = jobs
         self._activity = activity
         self._unit_of_work = unit_of_work
 
@@ -175,11 +181,16 @@ class ManageOperators:
 
     async def revoke(self, actor: Principal, operator_id: uuid.UUID) -> None:
         operator = await self._find(actor, operator_id)
+        await self._operators.lock_operator(operator.id, share=False)
+        operator = await self._reloaded(operator.id)
         if operator.state is OperatorState.REVOKED:
             return
         operator.state = OperatorState.REVOKED
         operator.revoked_at = datetime.now(UTC)
         await self._operators.revoke_all_keys(operator.id)
+        await self._requests.withdraw_pending(operator_id=operator.id)
+        await self._requests.cancel_waiting(operator_id=operator.id, reason="operator revoked")
+        await self._jobs.cancel_operator_jobs(operator_id=operator.id, error="operator revoked")
         await self._changed_state(actor, operator, Action.OPERATOR_REVOKED)
 
     async def add_key(self, actor: Principal, operator_id: uuid.UUID) -> NewKey:
@@ -223,8 +234,16 @@ class ManageOperators:
 
     async def set_frozen(self, actor: Principal, workspace_id: WorkspaceId, frozen: bool) -> None:
         assert_can(actor, workspace_id, Permission.MANAGE)
+        await self._operators.lock_workspace(workspace_id)
         if await self._operators.frozen(workspace_id) != frozen:
             await self._operators.set_frozen(workspace_id, frozen)
+            if frozen:
+                await self._requests.cancel_waiting(
+                    workspace_id=workspace_id, reason="operators frozen"
+                )
+                await self._jobs.cancel_operator_jobs(
+                    workspace_id=workspace_id, error="operators frozen"
+                )
             await self._activity.record(
                 workspace_id,
                 actor.user_id,

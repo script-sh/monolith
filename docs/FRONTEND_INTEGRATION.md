@@ -873,8 +873,11 @@ Specified in [`COMMAND_CHANNEL_SPEC.md`](./COMMAND_CHANNEL_SPEC.md).
   /api/v1/machines/{id}/jobs` (viewer+) → `{items: [Job], total}`, newest first; `GET
   /api/v1/jobs/{id}` → `Job`. `Job = {id, dispatch_id, machine: {id, name}, playbook_id,
   version_id, version_number, kind, state, outcome, error, attempt, exit_code, created_at,
-  expires_at, started_at, finished_at, requested_by: {id, username} | null, steps: [{index,
-  status, seconds}] | null, steps_rejected, steps_reported, has_log}`.
+  expires_at, started_at, finished_at, requested_by: {id, username} | null,
+  requested_by_operator: {id, name} | null, change_request_id | null, steps: [{index, status,
+  seconds}] | null, steps_rejected, steps_reported, has_log}`. A job an operator started (a drift
+  check, or the rollout of an approved change request) has `requested_by: null` and names the
+  operator.
   - `state`: `queued` → `running` → `finished`, or `cancelled` / `expired` (not taken within an
     hour). `outcome` on `finished` only: `ok` / `failed` (apply), `clean` / `drift` / `failed`
     (check). `error` says why when there is one: `superseded`, `machine revoked`, `the machine
@@ -896,7 +899,8 @@ Specified in [`OPERATORS_SPEC.md`](./OPERATORS_SPEC.md). Admin+ only (`403` othe
 section by `role`).
 
 - `GET /api/v1/workspaces/{id}/operators` → `{items: [Operator], frozen}`. `POST` the same path with
-  `{name, risk_ceiling?, capabilities?, selector?, playbook_ids?, limits?: {calls_per_minute}}` →
+  `{name, risk_ceiling?, capabilities?, selector?, playbook_ids?, limits?: {calls_per_minute,
+  max_machines, open_change_requests, checks_per_day}}` →
   `201 {operator, secret}`: the first key, **shown once** (`ssok_…`). `risk_ceiling` is `read`
   (default), `propose` or `act`; `capabilities` is an allowlist of names from `GET
   /api/v1/capabilities` (`[{name, summary, risk}]`), null for all up to the ceiling; `selector`
@@ -917,6 +921,45 @@ section by `role`).
   playbook_ids, limits, created_by: {id, username} | null, created_at, revoked_at, keys: [{id, prefix,
   created_at, last_used_at, revoked_at}]}`. Nothing in the web app calls a capability: agents do,
   over MCP (A5).
+- `limits` is sent **whole** on a `PATCH`: a field left out returns to its default
+  (`calls_per_minute` 60, `max_machines` 20, `open_change_requests` 5, `checks_per_day` 50).
+- Freezing cancels the operators' queued jobs and waiting rollouts; revoking an operator withdraws
+  its pending change requests and cancels its waiting rollouts and queued jobs.
+
+### Change requests: what an operator proposes `A`
+
+Specified in [`CHANGE_REQUESTS_SPEC.md`](./CHANGE_REQUESTS_SPEC.md). An operator proposes new steps
+for a playbook (and optionally the machines to apply them to); **a person publishes them** by
+approving. The page is the inbox of A4.3.
+
+- `GET /api/v1/workspaces/{id}/change-requests?state=&limit=&offset=` (viewer+) → `{items:
+  [ChangeRequest], total}`, newest first; `state` is `pending`, `approved`, `rejected`, `withdrawn` or
+  `superseded`.
+- `GET /api/v1/change-requests/{id}` (viewer+) → `ChangeRequest` plus `context` (the proposed
+  playbook context, `null` to keep the playbook's), `base_targets` and `base_context` (of the version
+  it was opened against), `base_steps` and `proposed_steps` - both `[{index, hash_id, payload,
+  context}]` in the **stored, canonical** form, so a step the agent left alone has the base step's
+  `hash_id`, payload and context and diffs like two versions do; `base_steps` is `null` when that
+  version is gone - and `jobs: [{job_id, machine_id, machine_name, state, outcome, error, steps}]`.
+- `POST /api/v1/change-requests/{id}/approve` · `/reject` `{reason?}` (admin+) → the same detail.
+  Approval publishes the proposed steps as the playbook's next version **with the approver as its
+  publisher** (gate, denylist and four-eyes as any publish), then the rollout, if any, runs in the
+  background: poll while `rollout_state` is `waiting`.
+- `ChangeRequest = {id, workspace_id, operator: {id, name}, playbook_id, playbook_title,
+  base_version_id, restored_from_version_id, rationale, state, superseded_by, decided_by: {id,
+  username} | null, decided_at, reason, version_id, targets, rollout: {kind: "apply", machine_ids,
+  skipped: [{machine_id, reason}]} | null, rollout_state, rollout_reason, dispatch_id, created_at}`.
+- `rollout_state`: `none` (no machines asked for, or not approved), `waiting` (approved; under
+  four-eyes it waits for the second admin), `dispatched` (jobs created: show them), `cancelled` with
+  `rollout_reason` (`version revoked`, `version rejected`, `version superseded`, `operators frozen`,
+  `operator paused`, `operator revoked`, `out of scope`, `playbook moved`) or `failed` (`no machine
+  could take it`, every machine skipped).
+- Errors: `404 change_request_not_found`, `403` outside the workspace or below admin for a decision,
+  `409 change_request_decided`, `409 change_request_stale` (the playbook got a newer version since
+  the request was opened: reject it and let the agent propose again), and a publish's own (`422
+  gate_failed`, `policy_violation`, `409 version_unchanged`), which leave the request `pending`.
+- Notifications gain `change_request.opened` and `change_request.decided`; the activity log gains
+  `change_request.approved` and `change_request.rejected`.
 
 ## 4. Errors — one shape
 
