@@ -18,6 +18,7 @@ from src.app.application.capabilities.proposals import (
     GetChangeRequest,
     ListChangeRequests,
     OpenChangeRequest,
+    ProposePlaybook,
     ProposeRollback,
     RequestDriftCheck,
     ValidateStepsCapability,
@@ -45,6 +46,7 @@ from src.app.application.common.ports.unit_of_work import UnitOfWork
 from src.app.application.machine_jobs.use_cases import DispatchJobs
 from src.app.application.operators.use_cases import ManageOperators
 from src.app.application.playbooks.services.version_holds import VersionHolds
+from src.app.application.playbooks.use_cases.create_playbook import CreatePlaybook
 from src.app.application.playbooks.use_cases.mint_version import MintVersion
 from src.app.application.playbooks.use_cases.validate_steps import ValidateSteps
 from src.app.application.workspaces.notifications import Notifier
@@ -263,13 +265,14 @@ class OperatorProvider(Provider):
         requests: ChangeRequestRepository,
         playbooks: PlaybookRepository,
         mint: MintVersion,
+        create: CreatePlaybook,
         tasks: TaskQueue,
         activity: ActivityLog,
         notifier: Notifier,
         unit_of_work: UnitOfWork,
     ) -> DecideChangeRequest:
         return DecideChangeRequest(
-            requests, playbooks, mint, tasks, activity, notifier, unit_of_work
+            requests, playbooks, mint, create, tasks, activity, notifier, unit_of_work
         )
 
     @provide
@@ -306,6 +309,10 @@ class OperatorProvider(Provider):
     @provide
     def open_capability(self, propose: ProposeChanges) -> OpenChangeRequest:
         return OpenChangeRequest(propose)
+
+    @provide
+    def playbook_capability(self, propose: ProposeChanges) -> ProposePlaybook:
+        return ProposePlaybook(propose)
 
     @provide
     def rollback_capability(self, propose: ProposeChanges) -> ProposeRollback:

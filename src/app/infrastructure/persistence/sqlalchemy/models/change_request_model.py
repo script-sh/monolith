@@ -30,6 +30,11 @@ class ChangeRequestModel(Base):
             "rollout_state IN ('none', 'waiting', 'dispatched', 'cancelled', 'failed')",
             name="rollout_state",
         ),
+        CheckConstraint(
+            "(kind = 'change' AND playbook_id IS NOT NULL AND base_version_id IS NOT NULL) "
+            "OR (kind = 'create' AND base_version_id IS NULL AND title IS NOT NULL)",
+            name="kind_target",
+        ),
         Index("ix_change_requests_workspace", "workspace_id", "state", text("created_at DESC")),
         Index("ix_change_requests_operator", "operator_id", "state"),
         Index(
@@ -46,11 +51,13 @@ class ChangeRequestModel(Base):
     operator_id: Mapped[UUID] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("operators.id", ondelete="CASCADE"), nullable=False
     )
-    playbook_id: Mapped[UUID] = mapped_column(
-        Uuid(as_uuid=True), ForeignKey("playbooks.id", ondelete="CASCADE"), nullable=False
+    kind: Mapped[str] = mapped_column(String(8), nullable=False, server_default="change")
+    title: Mapped[str | None] = mapped_column(String(200))
+    playbook_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("playbooks.id", ondelete="CASCADE")
     )
-    base_version_id: Mapped[UUID] = mapped_column(
-        Uuid(as_uuid=True), ForeignKey("playbook_versions.id", ondelete="CASCADE"), nullable=False
+    base_version_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("playbook_versions.id", ondelete="CASCADE")
     )
     restored_from_version_id: Mapped[UUID | None] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("playbook_versions.id", ondelete="SET NULL")

@@ -437,4 +437,11 @@ only machines of the caller's workspace, not revoked, inside the selector, and n
 token. A capability wrapping a person read calls its scope-free core (`stats_of`, `vulnerabilities_of`),
 so both answers stay equal.
 
+Proposing a playbook (`docs/PROPOSE_PLAYBOOK_SPEC.md`, stage 3): a change request of `kind = 'create'`
+has a `title`, no `base_version_id`, and `playbook_id` null until approval writes the playbook it created
+(a CHECK ties kind to the columns). `propose_playbook` shares `open`'s pipeline (`ProposeChanges._submit`);
+an operator with a playbook list is refused (`assert_operator_can(creates_playbook=True)`). Approval calls
+`CreatePlaybook.create` - the commit-less core of `publish` - **private**, the approver as author, in the
+request's workspace. **Its migration is rolled back downgrade-first** (`DEPLOY_SPEC.md`).
+
 The MVP build-out follows `DESIGN.md` §5–§8.

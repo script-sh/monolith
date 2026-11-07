@@ -17,7 +17,11 @@ from src.app.application.common.policies.access_policy import (
 from src.app.application.common.ports.task_queue import PermanentTaskError, Task
 from src.app.application.common.tasks import Registration, TaskPolicy
 from src.app.application.machine_jobs.use_cases import Target
-from src.app.application.playbooks.dto.commands import NewStepCommand, NewVersionCommand
+from src.app.application.playbooks.dto.commands import (
+    NewPlaybookCommand,
+    NewStepCommand,
+    NewVersionCommand,
+)
 from src.app.application.playbooks.services.step_assembly import (
     assemble_steps,
     indexed_documents,
@@ -34,6 +38,7 @@ from src.app.domain.change_requests.request import (
     MAX_REASON,
     STEPS_SCHEMA,
     NewChangeRequest,
+    RequestKind,
     RequestState,
     RolloutState,
 )
@@ -44,6 +49,7 @@ from src.app.domain.operators.errors import OperatorRefusedError
 from src.app.domain.operators.operator import OperatorState
 from src.app.domain.playbooks.repositories.approval_repository import ApprovalState
 from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
+from src.app.domain.playbooks.value_objects.playbook_title import PlaybookTitle
 from src.app.domain.playbooks.value_objects.version_fingerprint import fingerprint_of
 from src.app.domain.steps.payloads.context import StepContext
 from src.app.domain.steps.payloads.modules import StepPayload
@@ -57,6 +63,7 @@ if TYPE_CHECKING:
     from src.app.application.common.ports.task_queue import TaskQueue
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.application.machine_jobs.use_cases import DispatchJobs
+    from src.app.application.playbooks.use_cases.create_playbook import CreatePlaybook
     from src.app.application.playbooks.use_cases.mint_version import MintVersion
     from src.app.application.playbooks.use_cases.validate_steps import ValidateSteps
     from src.app.application.workspaces.notifications import Notifier
@@ -135,8 +142,17 @@ def _document(
 
 
 @dataclass(frozen=True, slots=True)
+class Baseline:
+    playbook: Playbook
+    current: PlaybookVersion
+
+
+ALL_TARGETS: Final = ("ubuntu", "debian", "alpine")
+
+
+@dataclass(frozen=True, slots=True)
 class Proposal:
-    playbook_id: uuid.UUID
+    playbook_id: uuid.UUID | None
     steps: Sequence[dict[str, Any]]
     targets: Sequence[str] | None
     context: dict[str, Any] | None
@@ -173,35 +189,61 @@ class ProposeChanges:
         self._unit_of_work = unit_of_work
 
     async def open(self, caller: OperatorPrincipal, proposal: Proposal) -> uuid.UUID:
+        if proposal.playbook_id is None:
+            raise OperatorRefusedError("invalid_input", "A change names its playbook.")
         playbook = await self._scoped_playbook(caller, proposal.playbook_id)
         current = await self._versions.get_current(playbook.id)
         if current is None:
             raise OperatorRefusedError("not_found", "That playbook has no current version.")
+        return await self._submit(caller, proposal, Baseline(playbook, current))
+
+    async def create(self, caller: OperatorPrincipal, proposal: Proposal, title: str) -> uuid.UUID:
+        assert_operator_can(caller, workspace_id=caller.workspace_id, creates_playbook=True)
+        try:
+            named = PlaybookTitle(title).value
+        except AppError as invalid:
+            raise _invalid("invalid_title", [{"loc": "title", "msg": invalid.message}]) from invalid
+        return await self._submit(caller, proposal, None, named)
+
+    async def _submit(
+        self,
+        caller: OperatorPrincipal,
+        proposal: Proposal,
+        target: Baseline | None,
+        title: str | None = None,
+    ) -> uuid.UUID:
         commands = step_commands(proposal.steps)
         if not commands:
             raise _invalid("no_steps", [{"loc": "steps", "msg": "Propose at least one step."}])
+        playbook = None if target is None else target.playbook
         targets = (
             list(proposal.targets)
             if proposal.targets
             else [t.value for t in playbook.targets.values]
+            if playbook is not None
+            else list(ALL_TARGETS)
         )
         context = (
-            playbook.context
-            if proposal.context is None
-            else StepContext.model_validate(proposal.context)
+            StepContext.model_validate(proposal.context)
+            if proposal.context is not None
+            else playbook.context
+            if playbook is not None
+            else StepContext()
         )
         try:
             parsed_targets = parse_targets(targets)
             canonical, version_steps = assemble_steps(commands)
         except AppError as invalid:
             raise _invalid("invalid_step", [{"loc": "steps", "msg": invalid.message}]) from invalid
-        if current.fingerprint == fingerprint_of(parsed_targets, context, version_steps):
+        if target is not None and target.current.fingerprint == fingerprint_of(
+            parsed_targets, context, version_steps
+        ):
             raise OperatorRefusedError(
                 "conflict", "These steps are what the playbook already does.", reason="unchanged"
             )
         try:
             refuse_violations(
-                await self._policies.get(playbook.workspace_id),
+                await self._policies.get(caller.workspace_id),
                 indexed_documents(canonical, version_steps),
             )
         except AppError as denied:
@@ -227,13 +269,14 @@ class ProposeChanges:
                 bound="open_change_requests",
             )
         request_id = uuid.uuid7()
+        kind = RequestKind.CREATE if target is None else RequestKind.CHANGE
         await self._requests.add(
             NewChangeRequest(
                 id=request_id,
                 workspace_id=caller.workspace_id,
                 operator_id=caller.operator_id,
-                playbook_id=playbook.id.value,
-                base_version_id=current.id.value,
+                playbook_id=None if target is None else target.playbook.id.value,
+                base_version_id=None if target is None else target.current.id.value,
                 restored_from_version_id=proposal.restored_from,
                 steps=_document(
                     parsed_targets,
@@ -249,18 +292,22 @@ class ProposeChanges:
                     "skipped": [],
                 },
                 rationale=proposal.rationale,
+                kind=kind,
+                title=title,
             )
         )
         if proposal.supersedes is not None and not await self._requests.move(
             proposal.supersedes,
             RequestState.SUPERSEDED,
             operator_id=caller.operator_id,
-            playbook_id=playbook.id.value,
+            playbook_id=None if target is None else target.playbook.id.value,
             superseded_by=request_id,
+            kind=kind,
         ):
             raise OperatorRefusedError(
                 "conflict",
-                "Only this operator's own pending request on this playbook can be superseded.",
+                "Only this operator's own pending request of the same kind on the same playbook "
+                "can be superseded.",
                 reason="not_supersedable",
             )
         await self._notifier.emit(
@@ -268,8 +315,9 @@ class ProposeChanges:
             NotificationEvent.CHANGE_REQUEST_OPENED,
             {
                 "change_request_id": str(request_id),
-                "playbook_id": str(playbook.id.value),
-                "title": playbook.title.value,
+                "kind": kind.value,
+                "playbook_id": None if target is None else str(target.playbook.id.value),
+                "title": title if target is None else target.playbook.title.value,
                 "operator": operator.name,
                 "rationale": proposal.rationale,
             },
@@ -528,8 +576,10 @@ class ReadChangeRequests:
         return found
 
     async def view(self, request: ChangeRequest) -> ChangeRequestView:
-        base = await self._versions.get_with_playbook(VersionId(request.base_version_id))
         jobs = await self._requests.jobs_of(request.id)
+        if request.base_version_id is None:
+            return ChangeRequestView(request, None, jobs)
+        base = await self._versions.get_with_playbook(VersionId(request.base_version_id))
         if base is None:
             return ChangeRequestView(request, None, jobs)
         version = base[0]
@@ -571,6 +621,7 @@ class DecideChangeRequest:
         requests: ChangeRequestRepository,
         playbooks: PlaybookRepository,
         mint: MintVersion,
+        create: CreatePlaybook,
         tasks: TaskQueue,
         activity: ActivityLog,
         notifier: Notifier,
@@ -579,6 +630,7 @@ class DecideChangeRequest:
         self._requests = requests
         self._playbooks = playbooks
         self._mint = mint
+        self._create = create
         self._tasks = tasks
         self._activity = activity
         self._notifier = notifier
@@ -586,6 +638,54 @@ class DecideChangeRequest:
 
     async def approve(self, actor: Principal, request_id: uuid.UUID, reason: str | None) -> None:
         request = await self._found(actor, request_id)
+        if request.kind is RequestKind.CREATE:
+            playbook_id, version_id = await self._create_playbook(actor, request)
+        else:
+            playbook_id, version_id = await self._mint_version(actor, request)
+        now = datetime.now(UTC)
+        rollout = RolloutState.NONE if request.rollout is None else RolloutState.WAITING
+        if not await self._requests.decide(
+            request.id,
+            RequestState.APPROVED,
+            by=actor.user_id.value,
+            reason=_reason(reason),
+            at=now,
+            version_id=version_id,
+            rollout_state=rollout,
+            playbook_id=playbook_id,
+        ):
+            raise ChangeRequestDecidedError
+        if rollout is RolloutState.WAITING:
+            await enqueue_rollout(self._tasks, request.id, request.workspace_id)
+        await self._decided(actor, request, "approved", version_id, now, playbook_id)
+        await self._unit_of_work.commit()
+
+    async def _create_playbook(
+        self, actor: Principal, request: ChangeRequest
+    ) -> tuple[uuid.UUID, uuid.UUID]:
+        if request.state is not RequestState.PENDING:
+            raise ChangeRequestDecidedError
+        steps = request.steps
+        created = await self._create.create(
+            actor,
+            NewPlaybookCommand(
+                title=request.title or "",
+                targets=steps["targets"],
+                steps=step_commands(steps["items"]),
+                context=None
+                if steps["context"] is None
+                else StepContext.model_validate(steps["context"]),
+                workspace_id=request.workspace_id,
+            ),
+            private=True,
+        )
+        return created.playbook.id.value, created.version.id.value
+
+    async def _mint_version(
+        self, actor: Principal, request: ChangeRequest
+    ) -> tuple[uuid.UUID, uuid.UUID]:
+        if request.playbook_id is None:
+            raise ChangeRequestNotFoundError
         playbook = await self._playbooks.lock(PlaybookId(request.playbook_id))
         if playbook is None:
             raise ChangeRequestNotFoundError
@@ -611,22 +711,7 @@ class DecideChangeRequest:
                 else VersionId(request.restored_from_version_id),
             ),
         )
-        now = datetime.now(UTC)
-        rollout = RolloutState.NONE if request.rollout is None else RolloutState.WAITING
-        if not await self._requests.decide(
-            request.id,
-            RequestState.APPROVED,
-            by=actor.user_id.value,
-            reason=_reason(reason),
-            at=now,
-            version_id=minted.id,
-            rollout_state=rollout,
-        ):
-            raise ChangeRequestDecidedError
-        if rollout is RolloutState.WAITING:
-            await enqueue_rollout(self._tasks, request.id, request.workspace_id)
-        await self._decided(actor, request, "approved", minted.id, now)
-        await self._unit_of_work.commit()
+        return playbook.id.value, minted.id
 
     async def reject(self, actor: Principal, request_id: uuid.UUID, reason: str | None) -> None:
         request = await self._found(actor, request_id)
@@ -658,10 +743,13 @@ class DecideChangeRequest:
         decision: str,
         version_id: uuid.UUID | None,
         at: datetime,
+        playbook_id: uuid.UUID | None = None,
     ) -> None:
+        playbook = playbook_id or request.playbook_id
         details = {
             "change_request_id": str(request.id),
-            "playbook_id": str(request.playbook_id),
+            "kind": request.kind.value,
+            "playbook_id": None if playbook is None else str(playbook),
             "operator_id": str(request.operator_id),
             "version_id": None if version_id is None else str(version_id),
         }

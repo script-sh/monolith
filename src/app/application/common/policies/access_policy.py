@@ -101,11 +101,18 @@ def assert_operator_can(
     workspace_id: WorkspaceId,
     playbook_id: UUID | None = None,
     machines: Sequence[ScopedMachine] = (),
+    creates_playbook: bool = False,
 ) -> None:
     if workspace_id != caller.workspace_id or any(
         machine.workspace_id != caller.workspace_id for machine in machines
     ):
         raise OperatorRefusedError("not_found", "Nothing by that id in this operator's workspace.")
+    if creates_playbook and caller.playbook_ids is not None:
+        raise OperatorRefusedError(
+            "out_of_scope",
+            "An operator limited to chosen playbooks cannot propose a new one.",
+            bound="playbook_ids",
+        )
     if playbook_id is not None and not caller.covers_playbook(playbook_id):
         raise OperatorRefusedError(
             "out_of_scope",

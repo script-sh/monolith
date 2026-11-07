@@ -949,10 +949,15 @@ approving. The page is the inbox of A4.3.
   Approval publishes the proposed steps as the playbook's next version **with the approver as its
   publisher** (gate, denylist and four-eyes as any publish), then the rollout, if any, runs in the
   background: poll while `rollout_state` is `waiting`.
-- `ChangeRequest = {id, workspace_id, operator: {id, name}, playbook_id, playbook_title,
-  base_version_id, restored_from_version_id, rationale, state, superseded_by, decided_by: {id,
-  username} | null, decided_at, reason, version_id, targets, rollout: {kind: "apply", machine_ids,
-  skipped: [{machine_id, reason}]} | null, rollout_state, rollout_reason, dispatch_id, created_at}`.
+- `ChangeRequest = {id, workspace_id, kind: "change" | "create", title, operator: {id, name},
+  playbook_id, playbook_title, base_version_id, restored_from_version_id, rationale, state, superseded_by,
+  decided_by: {id, username} | null, decided_at, reason, version_id, targets, rollout: {kind: "apply",
+  machine_ids, skipped: [{machine_id, reason}]} | null, rollout_state, rollout_reason, dispatch_id,
+  created_at}`. A **create** (`PROPOSE_PLAYBOOK_SPEC.md`) proposes a new playbook: `title` is its name,
+  `playbook_id` is `null` until approval and then the new playbook, `base_version_id` and `base_steps`
+  are always `null` (show every proposed step as added). Approving it creates a **private** playbook with
+  the approver as author; its errors are the create path's (`gate_failed`, `policy_violation`,
+  `invalid_title`), never `change_request_stale`.
 - `rollout_state`: `none` (no machines asked for, or not approved), `waiting` (approved; under
   four-eyes it waits for the second admin), `dispatched` (jobs created: show them), `cancelled` with
   `rollout_reason` (`version revoked`, `version rejected`, `version superseded`, `operators frozen`,
@@ -962,7 +967,7 @@ approving. The page is the inbox of A4.3.
   `409 change_request_decided`, `409 change_request_stale` (the playbook got a newer version since
   the request was opened: reject it and let the agent propose again), and a publish's own (`422
   gate_failed`, `policy_violation`, `409 version_unchanged`), which leave the request `pending`.
-- Notifications gain `change_request.opened` and `change_request.decided`; the activity log gains
+- Notifications gain `change_request.opened` and `change_request.decided`, each carrying `kind`; for a create, `opened` has `playbook_id: null` and the proposed `title`, and `decided` the new playbook's id when approved or `null` when rejected; the activity log gains
   `change_request.approved` and `change_request.rejected`.
 
 ## 4. Errors — one shape

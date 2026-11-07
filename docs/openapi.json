@@ -842,9 +842,16 @@
             "title": "Base Targets"
           },
           "base_version_id": {
-            "format": "uuid",
-            "title": "Base Version Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Version Id"
           },
           "context": {
             "anyOf": [
@@ -909,13 +916,28 @@
             "title": "Jobs",
             "type": "array"
           },
+          "kind": {
+            "enum": [
+              "change",
+              "create"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
           "operator": {
             "$ref": "#/components/schemas/NamedOperator"
           },
           "playbook_id": {
-            "format": "uuid",
-            "title": "Playbook Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Playbook Id"
           },
           "playbook_title": {
             "title": "Playbook Title",
@@ -1017,6 +1039,17 @@
             "title": "Targets",
             "type": "array"
           },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
           "version_id": {
             "anyOf": [
               {
@@ -1038,6 +1071,8 @@
         "required": [
           "id",
           "workspace_id",
+          "kind",
+          "title",
           "operator",
           "playbook_id",
           "playbook_title",
@@ -1090,9 +1125,16 @@
       "ChangeRequestResponse": {
         "properties": {
           "base_version_id": {
-            "format": "uuid",
-            "title": "Base Version Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Version Id"
           },
           "created_at": {
             "format": "date-time",
@@ -1138,13 +1180,28 @@
             "title": "Id",
             "type": "string"
           },
+          "kind": {
+            "enum": [
+              "change",
+              "create"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
           "operator": {
             "$ref": "#/components/schemas/NamedOperator"
           },
           "playbook_id": {
-            "format": "uuid",
-            "title": "Playbook Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Playbook Id"
           },
           "playbook_title": {
             "title": "Playbook Title",
@@ -1239,6 +1296,17 @@
             "title": "Targets",
             "type": "array"
           },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
           "version_id": {
             "anyOf": [
               {
@@ -1260,6 +1328,8 @@
         "required": [
           "id",
           "workspace_id",
+          "kind",
+          "title",
           "operator",
           "playbook_id",
           "playbook_title",

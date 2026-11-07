@@ -8,6 +8,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from src.app.domain.change_requests.request import (
     ChangeRequest,
     ChangeRequestRepository,
+    RequestKind,
     RequestState,
     RolloutState,
 )
@@ -24,9 +25,9 @@ if TYPE_CHECKING:
     from src.app.domain.change_requests.request import NewChangeRequest
 
 _SELECT: Final = (
-    "SELECT r.*, o.name AS operator_name, p.title AS playbook_title, u.username "
-    "FROM change_requests r JOIN operators o ON o.id = r.operator_id "
-    "JOIN playbooks p ON p.id = r.playbook_id "
+    "SELECT r.*, o.name AS operator_name, coalesce(p.title, r.title) AS playbook_title, "
+    "u.username FROM change_requests r JOIN operators o ON o.id = r.operator_id "
+    "LEFT JOIN playbooks p ON p.id = r.playbook_id "
     "LEFT JOIN users u ON u.id = r.decided_by_user_id "
 )
 
@@ -55,6 +56,8 @@ def _request(row: RowMapping) -> ChangeRequest:
         rollout_reason=row["rollout_reason"],
         dispatch_id=row["dispatch_id"],
         created_at=row["created_at"],
+        kind=RequestKind(row["kind"]),
+        title=row["title"],
     )
 
 
@@ -67,8 +70,8 @@ class SqlAlchemyChangeRequestRepository(ChangeRequestRepository):
             text(
                 "INSERT INTO change_requests (id, workspace_id, operator_id, playbook_id, "
                 "base_version_id, restored_from_version_id, steps, rollout, rationale, state, "
-                "rollout_state) VALUES (:id, :workspace, :operator, :playbook, :base, :restored, "
-                ":steps, :rollout, :rationale, 'pending', 'none')"
+                "rollout_state, kind, title) VALUES (:id, :workspace, :operator, :playbook, "
+                ":base, :restored, :steps, :rollout, :rationale, 'pending', 'none', :kind, :title)"
             ).bindparams(bindparam("steps", type_=JSONB), bindparam("rollout", type_=JSONB)),
             {
                 "id": request.id,
@@ -80,6 +83,8 @@ class SqlAlchemyChangeRequestRepository(ChangeRequestRepository):
                 "steps": request.steps,
                 "rollout": request.rollout,
                 "rationale": request.rationale,
+                "kind": request.kind.value,
+                "title": request.title,
             },
         )
 
@@ -127,8 +132,8 @@ class SqlAlchemyChangeRequestRepository(ChangeRequestRepository):
             await self._session.scalar(
                 text(
                     "SELECT count(*) FROM change_requests r "
-                    "JOIN playbooks p ON p.id = r.playbook_id WHERE r.operator_id = :operator "
-                    "AND r.state = 'pending' AND p.deleted_at IS NULL"
+                    "LEFT JOIN playbooks p ON p.id = r.playbook_id WHERE r.operator_id = :operator "
+                    "AND r.state = 'pending' AND (r.kind = 'create' OR p.deleted_at IS NULL)"
                 ),
                 {"operator": operator_id},
             )
@@ -143,6 +148,7 @@ class SqlAlchemyChangeRequestRepository(ChangeRequestRepository):
         operator_id: uuid.UUID | None = None,
         playbook_id: uuid.UUID | None = None,
         superseded_by: uuid.UUID | None = None,
+        kind: RequestKind | None = None,
     ) -> bool:
         conditions = ["id = :id", "state = 'pending'"]
         parameters: dict[str, Any] = {"id": request_id, "to": to.value, "by": superseded_by}
@@ -152,6 +158,9 @@ class SqlAlchemyChangeRequestRepository(ChangeRequestRepository):
         if playbook_id is not None:
             conditions.append("playbook_id = :playbook")
             parameters["playbook"] = playbook_id
+        if kind is not None:
+            conditions.append("kind = :kind")
+            parameters["kind"] = kind.value
         row = (
             await self._session.execute(
                 text(
@@ -174,13 +183,15 @@ class SqlAlchemyChangeRequestRepository(ChangeRequestRepository):
         at: datetime,
         version_id: uuid.UUID | None,
         rollout_state: RolloutState,
+        playbook_id: uuid.UUID | None = None,
     ) -> bool:
         row = (
             await self._session.execute(
                 text(
                     "UPDATE change_requests SET state = :to, decided_by_user_id = :by, "
                     "decided_at = :at, reason = :reason, version_id = :version, "
-                    "rollout_state = :rollout WHERE id = :id AND state = 'pending' RETURNING id"
+                    "rollout_state = :rollout, playbook_id = coalesce(:playbook, playbook_id) "
+                    "WHERE id = :id AND state = 'pending' RETURNING id"
                 ),
                 {
                     "to": to.value,
@@ -189,6 +200,7 @@ class SqlAlchemyChangeRequestRepository(ChangeRequestRepository):
                     "reason": reason,
                     "version": version_id,
                     "rollout": rollout_state.value,
+                    "playbook": playbook_id,
                     "id": request_id,
                 },
             )
