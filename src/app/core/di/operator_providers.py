@@ -2,6 +2,17 @@ from dishka import AsyncContainer, Provider, Scope, provide
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.app.application.capabilities.gate import CapabilityGate
+from src.app.application.capabilities.insights import (
+    GetAnalysis,
+    GetJob,
+    GetPlaybookStats,
+    GetVersion,
+    ListJobs,
+    ListModules,
+    ListPlaybookMachines,
+    ListVersions,
+    ListVulnerabilities,
+)
 from src.app.application.capabilities.pipeline import InvokeCapability
 from src.app.application.capabilities.proposals import (
     GetChangeRequest,
@@ -33,15 +44,24 @@ from src.app.application.common.ports.task_queue import TaskQueue
 from src.app.application.common.ports.unit_of_work import UnitOfWork
 from src.app.application.machine_jobs.use_cases import DispatchJobs
 from src.app.application.operators.use_cases import ManageOperators
+from src.app.application.playbooks.services.version_holds import VersionHolds
 from src.app.application.playbooks.use_cases.mint_version import MintVersion
 from src.app.application.playbooks.use_cases.validate_steps import ValidateSteps
 from src.app.application.workspaces.notifications import Notifier
 from src.app.domain.change_requests.request import ChangeRequestRepository
-from src.app.domain.fleet.machine import MachineRepository
+from src.app.domain.fleet.machine import MachinePlaybooks, MachineRepository
 from src.app.domain.machine_jobs.job import JobRepository
 from src.app.domain.operators.operator import OperatorEventLog, OperatorRepository
+from src.app.domain.packages.advisories import PackageScanRepository
+from src.app.domain.playbooks.repositories.analysis_repository import AnalysisRepository
 from src.app.domain.playbooks.repositories.approval_repository import ApprovalRepository
+from src.app.domain.playbooks.repositories.machine_activity_repository import (
+    MachineActivityRepository,
+)
 from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRepository
+from src.app.domain.playbooks.repositories.playbook_stats_repository import (
+    PlaybookStatsRepository,
+)
 from src.app.domain.playbooks.repositories.version_repository import VersionRepository
 from src.app.domain.steps.repositories.step_repository import StepRepository
 from src.app.domain.workspaces.activity import ActivityLog
@@ -115,12 +135,70 @@ class OperatorProvider(Provider):
         return CapabilityGate(operators, workspaces, limiter, unit_of_work)
 
     @provide
-    def list_machines(self, machines: MachineRepository) -> ListMachines:
-        return ListMachines(machines)
+    def list_machines(
+        self, machines: MachineRepository, playbooks: MachinePlaybooks
+    ) -> ListMachines:
+        return ListMachines(machines, playbooks)
 
     @provide
-    def get_machine(self, machines: MachineRepository) -> GetMachine:
-        return GetMachine(machines)
+    def get_machine(self, machines: MachineRepository, playbooks: MachinePlaybooks) -> GetMachine:
+        return GetMachine(machines, playbooks)
+
+    @provide
+    def get_version(
+        self,
+        versions: VersionRepository,
+        steps: StepRepository,
+        approvals: ApprovalRepository,
+        holds: VersionHolds,
+    ) -> GetVersion:
+        return GetVersion(versions, steps, approvals, holds)
+
+    @provide
+    def list_versions(
+        self, playbooks: PlaybookRepository, versions: VersionRepository
+    ) -> ListVersions:
+        return ListVersions(playbooks, versions)
+
+    @provide
+    def playbook_stats(
+        self, playbooks: PlaybookRepository, stats: PlaybookStatsRepository
+    ) -> GetPlaybookStats:
+        return GetPlaybookStats(playbooks, stats)
+
+    @provide
+    def playbook_machines(
+        self,
+        playbooks: PlaybookRepository,
+        activity: MachineActivityRepository,
+        jobs: JobRepository,
+    ) -> ListPlaybookMachines:
+        return ListPlaybookMachines(playbooks, activity, jobs)
+
+    @provide
+    def list_jobs(self, playbooks: PlaybookRepository, jobs: JobRepository) -> ListJobs:
+        return ListJobs(playbooks, jobs)
+
+    @provide
+    def get_job(self, playbooks: PlaybookRepository, jobs: JobRepository) -> GetJob:
+        return GetJob(playbooks, jobs)
+
+    @provide
+    def vulnerabilities(
+        self,
+        playbooks: PlaybookRepository,
+        scans: PackageScanRepository,
+        jobs: JobRepository,
+    ) -> ListVulnerabilities:
+        return ListVulnerabilities(playbooks, scans, jobs)
+
+    @provide
+    def analysis(self, versions: VersionRepository, analyses: AnalysisRepository) -> GetAnalysis:
+        return GetAnalysis(versions, analyses)
+
+    @provide
+    def modules(self) -> ListModules:
+        return ListModules()
 
     @provide
     def list_playbooks(self, playbooks: PlaybookRepository) -> ListPlaybooks:

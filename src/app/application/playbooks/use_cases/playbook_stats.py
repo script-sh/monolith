@@ -49,26 +49,37 @@ class GetPlaybookStats:
         zone: str,
         now: datetime | None = None,
     ) -> PlaybookStats:
-        try:
-            local = ZoneInfo(zone)
-        except (ZoneInfoNotFoundError, ValueError) as unknown:
-            raise UnknownTimeZoneError(f"Unknown time zone: {zone}") from unknown
+        local = time_zone(zone)
         playbook = await self._playbooks.get(playbook_id)
         if playbook is None:
             raise PlaybookNotFoundError
         assert_can(actor, playbook.workspace_id, Permission.VIEW)
+        return await stats_of(self._stats, playbook_id, days, zone, local, now)
 
-        moment = now or datetime.now(UTC)
-        first = moment.astimezone(local).date() - timedelta(days=days - 1)
-        start = datetime.combine(first, time(), tzinfo=local)
-        previous_start = datetime.combine(first - timedelta(days=days), time(), tzinfo=local)
 
-        found = {
-            entry.day: entry for entry in await self._stats.daily(playbook_id, start, moment, zone)
-        }
-        window = [first + timedelta(days=offset) for offset in range(days)]
-        return PlaybookStats(
-            days=[found.get(day, DayStats(day=day)) for day in window],
-            current=await self._stats.totals(playbook_id, start, moment),
-            previous=await self._stats.totals(playbook_id, previous_start, start),
-        )
+def time_zone(zone: str) -> ZoneInfo:
+    try:
+        return ZoneInfo(zone)
+    except (ZoneInfoNotFoundError, ValueError) as unknown:
+        raise UnknownTimeZoneError(f"Unknown time zone: {zone}") from unknown
+
+
+async def stats_of(
+    stats: PlaybookStatsRepository,
+    playbook_id: PlaybookId,
+    days: int,
+    zone: str,
+    local: ZoneInfo,
+    now: datetime | None = None,
+) -> PlaybookStats:
+    moment = now or datetime.now(UTC)
+    first = moment.astimezone(local).date() - timedelta(days=days - 1)
+    start = datetime.combine(first, time(), tzinfo=local)
+    previous_start = datetime.combine(first - timedelta(days=days), time(), tzinfo=local)
+    found = {entry.day: entry for entry in await stats.daily(playbook_id, start, moment, zone)}
+    window = [first + timedelta(days=offset) for offset in range(days)]
+    return PlaybookStats(
+        days=[found.get(day, DayStats(day=day)) for day in window],
+        current=await stats.totals(playbook_id, start, moment),
+        previous=await stats.totals(playbook_id, previous_start, start),
+    )

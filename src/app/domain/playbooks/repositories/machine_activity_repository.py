@@ -88,7 +88,9 @@ class TimelineEntry:
 
 class MachineActivityRepository(ABC):
     @abstractmethod
-    async def machines(self, playbook_id: PlaybookId, since: datetime) -> list[Machine]:
+    async def machines(
+        self, playbook_id: PlaybookId, since: datetime, *, hosts_only: bool = False
+    ) -> list[Machine]:
         """Every identity with a pull or a report since `since`, most recently seen first, at
         most `MAX_MACHINES`."""
 

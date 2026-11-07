@@ -62,6 +62,16 @@ class MachineTokenRef(BaseModel):
     name: str
 
 
+class MachinePlaybookResponse(BaseModel):
+    playbook_id: UUID
+    title: str
+    version_id: UUID
+    version_number: int
+    current: bool
+    last_at: datetime
+    via: Literal["pull", "apply"]
+
+
 class MachineSummaryResponse(BaseModel):
     id: UUID
     workspace_id: UUID
@@ -75,6 +85,7 @@ class MachineSummaryResponse(BaseModel):
     online: bool
     revoked_at: datetime | None
     token: MachineTokenRef | None
+    playbooks: list[MachinePlaybookResponse]
 
 
 class MachineResponse(MachineSummaryResponse):
@@ -111,6 +122,18 @@ def _summary_fields(listing: MachineListing) -> dict[str, Any]:
         "token": None
         if machine.token_id is None or listing.token_name is None
         else MachineTokenRef(id=machine.token_id, name=listing.token_name),
+        "playbooks": [
+            MachinePlaybookResponse(
+                playbook_id=item.playbook_id,
+                title=item.title,
+                version_id=item.version_id,
+                version_number=item.version_number,
+                current=item.current,
+                last_at=item.last_at,
+                via="apply" if item.via == "apply" else "pull",
+            )
+            for item in listing.playbooks
+        ],
     }
 
 

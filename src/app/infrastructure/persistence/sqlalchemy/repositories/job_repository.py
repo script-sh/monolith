@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import uuid
 from typing import TYPE_CHECKING, Any, Final
 
@@ -271,6 +272,18 @@ class SqlAlchemyJobRepository(JobRepository):
             if value is not None:
                 conditions.append(f"j.{column} = :{column}")
                 parameters[column] = value
+        if query.kind is not None:
+            conditions.append("j.kind = :kind")
+            parameters["kind"] = query.kind.value
+        if query.playbook_ids is not None:
+            conditions.append("j.playbook_id = ANY(:playbook_ids)")
+            parameters["playbook_ids"] = list(query.playbook_ids)
+        if query.within_labels is not None:
+            conditions.append(
+                "EXISTS (SELECT 1 FROM machines s WHERE s.id = j.machine_id "
+                "AND s.labels @> CAST(:labels AS jsonb))"
+            )
+            parameters["labels"] = json.dumps(dict(query.within_labels))
         where = "WHERE " + " AND ".join(conditions) + " "
         total = await self._session.scalar(text("SELECT count(*) FROM jobs j " + where), parameters)
         rows = (

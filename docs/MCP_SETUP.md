@@ -21,7 +21,10 @@ revoke or freeze every operator of the workspace at any time; the next call is r
 
 ## What an agent can do
 
-- `risk_ceiling: read`: `list_machines`, `get_machine`, `list_playbooks`, `get_playbook`.
+- `risk_ceiling: read`: `list_machines` and `get_machine` (each machine with the playbooks it uses),
+  `list_playbooks`, `get_playbook`, `get_version`, `list_versions`, `get_playbook_stats`,
+  `list_playbook_machines`, `list_jobs`, `get_job` (per-step results, never the log),
+  `list_vulnerabilities`, `get_analysis`, `list_modules`.
 - `risk_ceiling: propose` adds `validate_steps` (the publish gate on proposed steps, nothing stored),
   `open_change_request` and `propose_rollback` (a person approves before anything is published or
   run), `get_change_request`, `list_change_requests`, `withdraw_change_request`, and

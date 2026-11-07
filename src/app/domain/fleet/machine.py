@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Final
 from src.app.domain.fleet.errors import InvalidLabelsError, InvalidMachineNameError
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from datetime import datetime
 
     from src.app.domain.workspaces.value_objects import WorkspaceId
@@ -118,10 +119,37 @@ class Machine:
         )
 
 
+MACHINE_PLAYBOOKS_WINDOW: Final = timedelta(days=30)
+MACHINE_PLAYBOOKS_LIMIT: Final = 20
+
+
+@dataclass(frozen=True, slots=True)
+class MachinePlaybook:
+    playbook_id: uuid.UUID
+    title: str
+    version_id: uuid.UUID
+    version_number: int
+    current: bool
+    last_at: datetime
+    via: str
+
+
+class MachinePlaybooks(ABC):
+    @abstractmethod
+    async def of(
+        self,
+        workspace_id: WorkspaceId,
+        machine_ids: Sequence[uuid.UUID],
+        since: datetime,
+        playbook_ids: frozenset[uuid.UUID] | None = None,
+    ) -> dict[uuid.UUID, tuple[MachinePlaybook, ...]]: ...
+
+
 @dataclass(frozen=True, slots=True)
 class MachineListing:
     machine: Machine
     token_name: str | None
+    playbooks: tuple[MachinePlaybook, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

@@ -428,4 +428,13 @@ operator row → change requests (id order) → jobs.** A freeze locks the works
 operator jobs and waiting rollouts; revoking an operator or deleting or moving a playbook withdraws
 pending requests.
 
+Capabilities wave 2 (`docs/CAPABILITIES_WAVE2_SPEC.md`, stage 2 of `docs/ASSISTANT_SPEC.md`): nine read
+capabilities in `application/capabilities/insights.py` and machine → playbooks (`MachinePlaybooks`:
+latest pull by `host:<id>` or finished `apply` per playbook, 30 days) on `list_machines`, `get_machine`
+and the Fleet REST responses. **A filter that bounds an output runs before any cap or page** (`JobQuery`
+`kind` / `within_labels` / `playbook_ids` in SQL, `hosts_only` before the 200 cap); a machine listing keeps
+only machines of the caller's workspace, not revoked, inside the selector, and never an address, user or
+token. A capability wrapping a person read calls its scope-free core (`stats_of`, `vulnerabilities_of`),
+so both answers stay equal.
+
 The MVP build-out follows `DESIGN.md` §5–§8.

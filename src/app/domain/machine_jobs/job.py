@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Final
 
 if TYPE_CHECKING:
     import uuid
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Iterable, Mapping, Sequence
     from datetime import datetime
 
     from src.app.domain.fleet.machine import Selector
@@ -207,6 +207,9 @@ class JobQuery:
     playbook_id: uuid.UUID | None = None
     machine_id: uuid.UUID | None = None
     dispatch_id: uuid.UUID | None = None
+    kind: JobKind | None = None
+    within_labels: Mapping[str, str] | None = None
+    playbook_ids: frozenset[uuid.UUID] | None = None
     limit: int = 50
     offset: int = 0
 

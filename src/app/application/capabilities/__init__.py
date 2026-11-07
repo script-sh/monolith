@@ -2,6 +2,17 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Final
 
+from src.app.application.capabilities.insights import (
+    GetAnalysis,
+    GetJob,
+    GetPlaybookStats,
+    GetVersion,
+    ListJobs,
+    ListModules,
+    ListPlaybookMachines,
+    ListVersions,
+    ListVulnerabilities,
+)
 from src.app.application.capabilities.proposals import (
     GetChangeRequest,
     ListChangeRequests,
@@ -43,6 +54,15 @@ CAPABILITIES: Final = registry(
         GetMachine,
         ListPlaybooks,
         GetPlaybook,
+        GetVersion,
+        ListVersions,
+        GetPlaybookStats,
+        ListPlaybookMachines,
+        ListJobs,
+        GetJob,
+        ListVulnerabilities,
+        GetAnalysis,
+        ListModules,
         ValidateStepsCapability,
         OpenChangeRequest,
         ProposeRollback,

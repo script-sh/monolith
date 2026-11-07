@@ -72,6 +72,7 @@ class PullEventModel(Base):
             "ix_pull_events_playbook_id_identity_key", "playbook_id", "identity_key", "pulled_at"
         ),
         Index("ix_pull_events_pulled_at", "pulled_at"),
+        Index("ix_pull_events_identity_key_pulled_at", "identity_key", "pulled_at"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
