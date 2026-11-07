@@ -297,7 +297,11 @@ with `facts` - OS, kernel, arch, CPUs, memory, disks, installed packages, servic
 `PATCH /api/v1/machines/{id} {name?, labels?: ["key=value"]}` and `DELETE /api/v1/machines/{id}`
 (manage; revokes, the row stays). Labels come back as an object `{key: value}`. `online` is "seen in
 the last 15 minutes". On a playbook's Machines tab an enrolled server is its own row, keyed
-`host:<machine id>`, with the machine's name as `token_name`.
+`host:<machine id>`, with the machine's name as `token_name`. Every machine in the list and the
+detail carries `playbooks: [{playbook_id, title, version_id, version_number, current, last_at, via:
+"pull" | "apply"}]` - what it fetched or was made to apply in the last 30 days, newest first, at most
+20; `current: false` means a newer version has been published since
+(`CAPABILITIES_WAVE2_SPEC.md` W6).
 
 **Payloads come back as stored, not as sent.** They are returned post-canonicalisation, with
 defaults materialised and strings NFC-normalised, because that is what was hashed. Send

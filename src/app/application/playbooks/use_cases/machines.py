@@ -79,26 +79,35 @@ class ListVulnerabilities:
         if playbook is None:
             raise PlaybookNotFoundError
         assert_can(actor, playbook.workspace_id, Permission.VIEW)
-        machines = await self._scans.reported(playbook_id.value, datetime.now(UTC) - REPORTS_WINDOW)
-        triples = [
-            Triple(ecosystem, package.name, package.version)
-            for machine in machines
-            if (ecosystem := machine.ecosystem) is not None
-            for package in machine.packages
-        ]
-        scans = await self._scans.scans(triples)
-        return [
-            MachineVulnerabilities(
-                reported=machine,
-                scans=tuple(
-                    (
-                        package,
-                        None
-                        if machine.ecosystem is None
-                        else scans.get(Triple(machine.ecosystem, package.name, package.version)),
-                    )
-                    for package in machine.packages
-                ),
-            )
-            for machine in machines
-        ]
+        return await vulnerabilities_of(self._scans, playbook_id)
+
+
+async def vulnerabilities_of(
+    scans_repository: PackageScanRepository, playbook_id: PlaybookId
+) -> list[MachineVulnerabilities]:
+    machines = await scans_repository.reported(
+        playbook_id.value, datetime.now(UTC) - REPORTS_WINDOW
+    )
+    triples = [
+        Triple(ecosystem, package.name, package.version)
+        for machine in machines
+        if (ecosystem := machine.ecosystem) is not None
+        for package in machine.packages
+    ]
+    scans = await scans_repository.scans(triples)
+
+    return [
+        MachineVulnerabilities(
+            reported=machine,
+            scans=tuple(
+                (
+                    package,
+                    None
+                    if machine.ecosystem is None
+                    else scans.get(Triple(machine.ecosystem, package.name, package.version)),
+                )
+                for package in machine.packages
+            ),
+        )
+        for machine in machines
+    ]

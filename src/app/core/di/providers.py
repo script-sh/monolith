@@ -182,7 +182,11 @@ from src.app.application.workspaces.notifications import Notifier, NotifyingActi
 from src.app.core.config.settings import Settings
 from src.app.domain.catalog.listing import ListingRepository
 from src.app.domain.change_requests.request import ChangeRequestRepository
-from src.app.domain.fleet.machine import HEARTBEAT_EVERY_SECONDS, MachineRepository
+from src.app.domain.fleet.machine import (
+    HEARTBEAT_EVERY_SECONDS,
+    MachinePlaybooks,
+    MachineRepository,
+)
 from src.app.domain.machine_jobs.job import JobRepository
 from src.app.domain.packages.advisories import PackageScanRepository
 from src.app.domain.playbooks.repositories.analysis_repository import AnalysisRepository
@@ -275,6 +279,9 @@ from src.app.infrastructure.persistence.sqlalchemy.repositories.listing_reposito
 from src.app.infrastructure.persistence.sqlalchemy.repositories.machine_activity_repository import (
     SqlAlchemyMachineActivityRepository,
     SqlAlchemyPullAudit,
+)
+from src.app.infrastructure.persistence.sqlalchemy.repositories.machine_playbooks import (
+    SqlAlchemyMachinePlaybooks,
 )
 from src.app.infrastructure.persistence.sqlalchemy.repositories.mfa_repository import (
     SqlAlchemyMfaRepository,
@@ -1458,9 +1465,17 @@ class RequestProvider(Provider):
 
     @provide
     def fleet(
-        self, machines: MachineRepository, jobs: JobRepository, unit_of_work: UnitOfWork
+        self,
+        machines: MachineRepository,
+        jobs: JobRepository,
+        playbooks: MachinePlaybooks,
+        unit_of_work: UnitOfWork,
     ) -> Fleet:
-        return Fleet(machines, jobs, unit_of_work)
+        return Fleet(machines, jobs, playbooks, unit_of_work)
+
+    @provide
+    def machine_playbooks(self, session: AsyncSession) -> MachinePlaybooks:
+        return SqlAlchemyMachinePlaybooks(session)
 
     @provide
     def catalog_throttle(self, limiter: RateLimiter, settings: Settings) -> CatalogThrottle:

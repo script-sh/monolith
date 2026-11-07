@@ -3810,6 +3810,56 @@
         "title": "MachinePageResponse",
         "type": "object"
       },
+      "MachinePlaybookResponse": {
+        "properties": {
+          "current": {
+            "title": "Current",
+            "type": "boolean"
+          },
+          "last_at": {
+            "format": "date-time",
+            "title": "Last At",
+            "type": "string"
+          },
+          "playbook_id": {
+            "format": "uuid",
+            "title": "Playbook Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "version_id": {
+            "format": "uuid",
+            "title": "Version Id",
+            "type": "string"
+          },
+          "version_number": {
+            "title": "Version Number",
+            "type": "integer"
+          },
+          "via": {
+            "enum": [
+              "pull",
+              "apply"
+            ],
+            "title": "Via",
+            "type": "string"
+          }
+        },
+        "required": [
+          "playbook_id",
+          "title",
+          "version_id",
+          "version_number",
+          "current",
+          "last_at",
+          "via"
+        ],
+        "title": "MachinePlaybookResponse",
+        "type": "object"
+      },
       "MachineRef": {
         "properties": {
           "id": {
@@ -3901,6 +3951,13 @@
             ],
             "title": "Os"
           },
+          "playbooks": {
+            "items": {
+              "$ref": "#/components/schemas/MachinePlaybookResponse"
+            },
+            "title": "Playbooks",
+            "type": "array"
+          },
           "revoked_at": {
             "anyOf": [
               {
@@ -3941,7 +3998,8 @@
           "last_seen_at",
           "online",
           "revoked_at",
-          "token"
+          "token",
+          "playbooks"
         ],
         "title": "MachineSummaryResponse",
         "type": "object"
@@ -7935,6 +7993,13 @@
             ],
             "title": "Os"
           },
+          "playbooks": {
+            "items": {
+              "$ref": "#/components/schemas/MachinePlaybookResponse"
+            },
+            "title": "Playbooks",
+            "type": "array"
+          },
           "revoked_at": {
             "anyOf": [
               {
@@ -7976,6 +8041,7 @@
           "online",
           "revoked_at",
           "token",
+          "playbooks",
           "facts",
           "facts_at",
           "last_address"

@@ -12,7 +12,12 @@ from src.app.application.common.policies.access_policy import (
     assert_operator_can,
 )
 from src.app.domain.fleet.errors import InvalidLabelsError
-from src.app.domain.fleet.machine import Machine, MachineQuery, Selector
+from src.app.domain.fleet.machine import (
+    MACHINE_PLAYBOOKS_WINDOW,
+    Machine,
+    MachineQuery,
+    Selector,
+)
 from src.app.domain.operators.errors import OperatorRefusedError
 from src.app.domain.operators.operator import RiskClass
 from src.app.domain.playbooks.repositories.playbook_repository import PlaybookFilter
@@ -20,12 +25,22 @@ from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
 
 if TYPE_CHECKING:
     from src.app.application.common.policies.access_policy import OperatorPrincipal
-    from src.app.domain.fleet.machine import MachineRepository
+    from src.app.domain.fleet.machine import MachinePlaybooks, MachineRepository
     from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRepository
     from src.app.domain.playbooks.repositories.version_repository import VersionRepository
     from src.app.domain.steps.repositories.step_repository import StepRepository
 
 _Limit = Annotated[int, Field(ge=1, le=200)]
+
+
+class MachinePlaybookOut(CapabilityModel):
+    playbook_id: UUID
+    title: str
+    version_id: UUID
+    version_number: int
+    current: bool
+    last_at: datetime
+    via: Literal["pull", "apply"]
 
 
 class MachineSummary(CapabilityModel):
@@ -36,9 +51,42 @@ class MachineSummary(CapabilityModel):
     arch: str | None
     online: bool
     last_seen_at: datetime | None
+    playbooks: list[MachinePlaybookOut]
 
 
-def _summary(machine: Machine, now: datetime) -> MachineSummary:
+async def _playbooks_of(
+    playbooks: MachinePlaybooks,
+    caller: OperatorPrincipal,
+    machines: list[Machine],
+    now: datetime,
+) -> dict[UUID, list[MachinePlaybookOut]]:
+    found = await playbooks.of(
+        caller.workspace_id,
+        [machine.id for machine in machines],
+        now - MACHINE_PLAYBOOKS_WINDOW,
+        caller.playbook_ids,
+    )
+    return {
+        machine_id: [
+            MachinePlaybookOut(
+                playbook_id=item.playbook_id,
+                title=item.title,
+                version_id=item.version_id,
+                version_number=item.version_number,
+                current=item.current,
+                last_at=item.last_at,
+                via="apply" if item.via == "apply" else "pull",
+            )
+            for item in items
+            if caller.covers_playbook(item.playbook_id)
+        ]
+        for machine_id, items in found.items()
+    }
+
+
+def _summary(
+    machine: Machine, now: datetime, playbooks: dict[UUID, list[MachinePlaybookOut]]
+) -> MachineSummary:
     os = " ".join(part for part in (machine.facts_os_id, machine.facts_os_version_id) if part)
     return MachineSummary(
         id=machine.id,
@@ -48,6 +96,7 @@ def _summary(machine: Machine, now: datetime) -> MachineSummary:
         arch=machine.facts_arch,
         online=machine.online(now),
         last_seen_at=machine.last_seen_at,
+        playbooks=playbooks.get(machine.id, []),
     )
 
 
@@ -84,8 +133,9 @@ class ListMachines(Capability[ListMachinesInput, ListMachinesOutput]):
     input_model: ClassVar[type[CapabilityModel]] = ListMachinesInput
     output_model: ClassVar[type[CapabilityModel]] = ListMachinesOutput
 
-    def __init__(self, machines: MachineRepository) -> None:
+    def __init__(self, machines: MachineRepository, playbooks: MachinePlaybooks) -> None:
         self._machines = machines
+        self._playbooks = playbooks
 
     async def __call__(
         self, caller: OperatorPrincipal, request: ListMachinesInput
@@ -99,13 +149,9 @@ class ListMachines(Capability[ListMachinesInput, ListMachinesOutput]):
             MachineQuery(selector=Selector(pairs), status=request.status, limit=request.limit),
             now,
         )
-        return ListMachinesOutput(
-            machines=[
-                _summary(listing.machine, now)
-                for listing in found
-                if listing.machine.revoked_at is None
-            ]
-        )
+        live = [listing.machine for listing in found if listing.machine.revoked_at is None]
+        playbooks = await _playbooks_of(self._playbooks, caller, live, now)
+        return ListMachinesOutput(machines=[_summary(machine, now, playbooks) for machine in live])
 
 
 class GetMachineInput(CapabilityModel):
@@ -127,8 +173,9 @@ class GetMachine(Capability[GetMachineInput, GetMachineOutput]):
     input_model: ClassVar[type[CapabilityModel]] = GetMachineInput
     output_model: ClassVar[type[CapabilityModel]] = GetMachineOutput
 
-    def __init__(self, machines: MachineRepository) -> None:
+    def __init__(self, machines: MachineRepository, playbooks: MachinePlaybooks) -> None:
         self._machines = machines
+        self._playbooks = playbooks
 
     async def __call__(
         self, caller: OperatorPrincipal, request: GetMachineInput
@@ -142,8 +189,11 @@ class GetMachine(Capability[GetMachineInput, GetMachineOutput]):
             workspace_id=machine.workspace_id,
             machines=[ScopedMachine(machine.workspace_id, machine.labels)],
         )
+        now = datetime.now(UTC)
         return GetMachineOutput(
-            machine=_summary(machine, datetime.now(UTC)),
+            machine=_summary(
+                machine, now, await _playbooks_of(self._playbooks, caller, [machine], now)
+            ),
             facts=await self._machines.facts_of(machine),
         )
 

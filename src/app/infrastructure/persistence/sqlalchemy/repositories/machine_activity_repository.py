@@ -74,7 +74,9 @@ class SqlAlchemyMachineActivityRepository(MachineActivityRepository):
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def machines(self, playbook_id: PlaybookId, since: datetime) -> list[Machine]:
+    async def machines(
+        self, playbook_id: PlaybookId, since: datetime, *, hosts_only: bool = False
+    ) -> list[Machine]:
         pulls = await self._latest_pulls(playbook_id, since)
         runs = await self._latest_runs(playbook_id, since)
         counted = await self._session.execute(
@@ -89,6 +91,8 @@ class SqlAlchemyMachineActivityRepository(MachineActivityRepository):
         identities = {key: row for key, (row, _) in runs.items()} | {
             key: row for key, (row, _) in pulls.items()
         }
+        if hosts_only:
+            identities = {key: row for key, row in identities.items() if key.startswith("host:")}
         usernames = await self._names(
             UserModel.id, UserModel.username, {row["user_id"] for row in identities.values()}
         )

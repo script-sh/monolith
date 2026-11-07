@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -26,6 +26,7 @@ from src.app.domain.fleet.facts import (
     volatile_part,
 )
 from src.app.domain.fleet.machine import (
+    MACHINE_PLAYBOOKS_WINDOW,
     MAX_MACHINES,
     Machine,
     MachineDetail,
@@ -41,12 +42,13 @@ from src.app.domain.workspaces.machine_tokens import looks_like_a_machine_token
 
 if TYPE_CHECKING:
     import uuid
+    from collections.abc import Sequence
 
     from src.app.application.common.policies.access_policy import Principal
     from src.app.application.common.ports.blob_store import BlobStore
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.application.playbooks.services.pull_throttle import HeartbeatThrottle
-    from src.app.domain.fleet.machine import MachineRepository
+    from src.app.domain.fleet.machine import MachinePlaybooks, MachineRepository
     from src.app.domain.machine_jobs.job import JobRepository
     from src.app.domain.workspaces.machine_tokens import MachineTokenRepository
     from src.app.domain.workspaces.value_objects import WorkspaceId
@@ -209,24 +211,47 @@ async def live_machine(
     return machine
 
 
+async def with_playbooks(
+    playbooks: MachinePlaybooks,
+    workspace_id: WorkspaceId,
+    items: Sequence[MachineListing],
+    now: datetime,
+) -> list[MachineListing]:
+    found = await playbooks.of(
+        workspace_id, [item.machine.id for item in items], now - MACHINE_PLAYBOOKS_WINDOW
+    )
+    return [replace(item, playbooks=found.get(item.machine.id, ())) for item in items]
+
+
 class Fleet:
     """What members read and change: view to read, manage to change (E8)."""
 
     def __init__(
-        self, machines: MachineRepository, jobs: JobRepository, unit_of_work: UnitOfWork
+        self,
+        machines: MachineRepository,
+        jobs: JobRepository,
+        playbooks: MachinePlaybooks,
+        unit_of_work: UnitOfWork,
     ) -> None:
         self._machines = machines
         self._jobs = jobs
+        self._playbooks = playbooks
         self._unit_of_work = unit_of_work
 
     async def browse(
         self, actor: Principal, workspace_id: WorkspaceId, query: MachineQuery
     ) -> tuple[list[MachineListing], int]:
         assert_can(actor, workspace_id, Permission.VIEW)
-        return await self._machines.browse(workspace_id, query, datetime.now(UTC))
+        now = datetime.now(UTC)
+        items, total = await self._machines.browse(workspace_id, query, now)
+        return await with_playbooks(self._playbooks, workspace_id, items, now), total
 
     async def get(self, actor: Principal, machine_id: uuid.UUID) -> MachineDetail:
-        return await self._detail(await self._find(actor, machine_id))
+        found = await self._find(actor, machine_id)
+        [listing] = await with_playbooks(
+            self._playbooks, found.machine.workspace_id, [found], datetime.now(UTC)
+        )
+        return await self._detail(listing)
 
     async def update(
         self,
