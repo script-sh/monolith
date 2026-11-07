@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from src.app.domain.change_requests.request import (
         ChangeRequest,
         NewChangeRequest,
+        RequestKind,
         RequestState,
         RolloutState,
     )
@@ -170,6 +171,7 @@ class NoChangeRequests(ChangeRequestRepository):
         operator_id: uuid.UUID | None = None,
         playbook_id: uuid.UUID | None = None,
         superseded_by: uuid.UUID | None = None,
+        kind: RequestKind | None = None,
     ) -> bool:
         return False
 
@@ -183,6 +185,7 @@ class NoChangeRequests(ChangeRequestRepository):
         at: datetime,
         version_id: uuid.UUID | None,
         rollout_state: RolloutState,
+        playbook_id: uuid.UUID | None = None,
     ) -> bool:
         return False
 

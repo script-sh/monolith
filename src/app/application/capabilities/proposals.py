@@ -7,7 +7,12 @@ from pydantic import Field
 
 from src.app.application.capabilities.base import Capability, CapabilityModel
 from src.app.application.change_requests.use_cases import Proposal, step_commands
-from src.app.domain.change_requests.request import LIST_LIMIT, MAX_RATIONALE, RequestState
+from src.app.domain.change_requests.request import (
+    LIST_LIMIT,
+    MAX_RATIONALE,
+    RequestKind,
+    RequestState,
+)
 from src.app.domain.operators.errors import OperatorRefusedError
 from src.app.domain.operators.operator import RiskClass
 from src.app.domain.steps.payloads.context import StepContext
@@ -84,7 +89,9 @@ class ValidateStepsCapability(Capability[ValidateInput, ValidateOutput]):
 
 class RequestSummary(CapabilityModel):
     id: UUID
-    playbook_id: UUID
+    kind: Literal["change", "create"]
+    title: str | None
+    playbook_id: UUID | None
     playbook_title: str
     state: str
     rollout_state: str
@@ -97,6 +104,8 @@ class RequestSummary(CapabilityModel):
 def _summary(request: ChangeRequest) -> RequestSummary:
     return RequestSummary(
         id=request.id,
+        kind="create" if request.kind is RequestKind.CREATE else "change",
+        title=request.title,
         playbook_id=request.playbook_id,
         playbook_title=request.playbook_title,
         state=request.state.value,
@@ -169,6 +178,48 @@ class OpenChangeRequest(Capability[OpenInput, Opened]):
                 request.rollout,
                 request.supersedes,
             ),
+        )
+        return Opened(change_request_id=opened, state=RequestState.PENDING.value)
+
+
+class CreateInput(CapabilityModel):
+    title: Annotated[str, Field(min_length=1, max_length=200)]
+    steps: _Steps
+    targets: _Targets = None
+    context: dict[str, Any] | None = None
+    rationale: _Rationale
+    rollout: Rollout | None = None
+    supersedes: UUID | None = None
+
+
+class ProposePlaybook(Capability[CreateInput, Opened]):
+    name: ClassVar[str] = "propose_playbook"
+    summary: ClassVar[str] = (
+        "Propose a new playbook - a title and its steps, optionally with machines to apply it "
+        "to. A person must approve it before the playbook exists or anything runs; it is "
+        "created private."
+    )
+    risk: ClassVar[RiskClass] = RiskClass.PROPOSE
+    input_model: ClassVar[type[CapabilityModel]] = CreateInput
+    output_model: ClassVar[type[CapabilityModel]] = Opened
+
+    def __init__(self, propose: ProposeChanges) -> None:
+        self._propose = propose
+
+    async def __call__(self, caller: OperatorPrincipal, request: CreateInput) -> Opened:
+        opened = await self._propose.create(
+            caller,
+            Proposal(
+                playbook_id=None,
+                steps=request.steps,
+                targets=request.targets,
+                context=request.context,
+                rationale=request.rationale,
+                machine_ids=None if request.rollout is None else request.rollout.machine_ids,
+                selector=None if request.rollout is None else request.rollout.selector,
+                supersedes=request.supersedes,
+            ),
+            request.title,
         )
         return Opened(change_request_id=opened, state=RequestState.PENDING.value)
 

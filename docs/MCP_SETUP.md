@@ -26,7 +26,8 @@ revoke or freeze every operator of the workspace at any time; the next call is r
   `list_playbook_machines`, `list_jobs`, `get_job` (per-step results, never the log),
   `list_vulnerabilities`, `get_analysis`, `list_modules`.
 - `risk_ceiling: propose` adds `validate_steps` (the publish gate on proposed steps, nothing stored),
-  `open_change_request` and `propose_rollback` (a person approves before anything is published or
+  `open_change_request`, `propose_rollback` and `propose_playbook` (a new playbook; only an operator with
+  every playbook may propose one) - a person approves before anything is published or
   run), `get_change_request`, `list_change_requests`, `withdraw_change_request`, and
   `request_drift_check` (check jobs that change nothing, at once, no approval).
 - A proposal carries a `rollout` (`machine_ids` or a selector, within the operator's selector, at

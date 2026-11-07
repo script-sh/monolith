@@ -41,7 +41,11 @@ image's migrator does not know the newer revision and fails, holding `api` and `
 Roll the image back with `up -d --no-deps api worker` and the previous `API_IMAGE`, then, only if
 wanted, downgrade with the newer image's migrator (`run --rm migrator alembic downgrade <rev>`).
 Each schema change must therefore be safe under the previous release's code
-(`BLOB_STORE_SPEC.md`, BS15).
+(`BLOB_STORE_SPEC.md`, BS15). **Exception, `e8b1c4d7a2f6` (creating change requests,
+`PROPOSE_PLAYBOOK_SPEC.md`):** the previous release cannot read an approved create, so here the order is
+reversed - stop `api`, `mcp` and `worker` (the newer image reads `kind`, which the downgrade drops), downgrade
+with the newer image's migrator (`alembic downgrade d4a8f2c6e1b7`, which deletes the creating requests),
+then start the previous image.
 
 ## Verified locally
 

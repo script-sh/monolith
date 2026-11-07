@@ -26,6 +26,11 @@ class RequestState(StrEnum):
     SUPERSEDED = "superseded"
 
 
+class RequestKind(StrEnum):
+    CHANGE = "change"
+    CREATE = "create"
+
+
 class RolloutState(StrEnum):
     NONE = "none"
     WAITING = "waiting"
@@ -40,9 +45,9 @@ class ChangeRequest:
     workspace_id: WorkspaceId
     operator_id: uuid.UUID
     operator_name: str
-    playbook_id: uuid.UUID
+    playbook_id: uuid.UUID | None
     playbook_title: str
-    base_version_id: uuid.UUID
+    base_version_id: uuid.UUID | None
     restored_from_version_id: uuid.UUID | None
     steps: dict[str, Any]
     rollout: dict[str, Any] | None
@@ -58,6 +63,8 @@ class ChangeRequest:
     rollout_reason: str | None
     dispatch_id: uuid.UUID | None
     created_at: datetime
+    kind: RequestKind = RequestKind.CHANGE
+    title: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,12 +72,14 @@ class NewChangeRequest:
     id: uuid.UUID
     workspace_id: WorkspaceId
     operator_id: uuid.UUID
-    playbook_id: uuid.UUID
-    base_version_id: uuid.UUID
+    playbook_id: uuid.UUID | None
+    base_version_id: uuid.UUID | None
     restored_from_version_id: uuid.UUID | None
     steps: dict[str, Any]
     rollout: dict[str, Any] | None
     rationale: str
+    kind: RequestKind = RequestKind.CHANGE
+    title: str | None = None
 
 
 class ChangeRequestRepository(ABC):
@@ -103,6 +112,7 @@ class ChangeRequestRepository(ABC):
         operator_id: uuid.UUID | None = None,
         playbook_id: uuid.UUID | None = None,
         superseded_by: uuid.UUID | None = None,
+        kind: RequestKind | None = None,
     ) -> bool: ...
 
     @abstractmethod
@@ -116,6 +126,7 @@ class ChangeRequestRepository(ABC):
         at: datetime,
         version_id: uuid.UUID | None,
         rollout_state: RolloutState,
+        playbook_id: uuid.UUID | None = None,
     ) -> bool: ...
 
     @abstractmethod

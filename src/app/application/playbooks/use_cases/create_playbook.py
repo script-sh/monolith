@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
@@ -34,6 +35,13 @@ if TYPE_CHECKING:
     from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRepository
     from src.app.domain.steps.repositories.step_repository import StepRepository
     from src.app.domain.workspaces.policy import WorkspacePolicyRepository
+
+
+@dataclass(frozen=True, slots=True)
+class CreatedPlaybook:
+    playbook: Playbook
+    version: PlaybookVersion
+    detail: PlaybookDetailDTO
 
 
 class CreatePlaybook:
@@ -76,6 +84,18 @@ class CreatePlaybook:
     ) -> PlaybookDetailDTO:
         """`forked_from` and `private` are the fork's (FORK_SPEC K3, K5); a plain create
         leaves both alone."""
+        created = await self.create(actor, command, forked_from=forked_from, private=private)
+        await self._unit_of_work.commit()
+        return created.detail
+
+    async def create(
+        self,
+        actor: Principal,
+        command: NewPlaybookCommand,
+        *,
+        forked_from: VersionId | None = None,
+        private: bool = False,
+    ) -> CreatedPlaybook:
         workspace_id = command.workspace_id or actor.personal_workspace_id
         assert_can(actor, workspace_id, Permission.EDIT)
         title = PlaybookTitle(command.title)
@@ -131,18 +151,21 @@ class CreatePlaybook:
                 at=datetime.now(UTC),
             )
         await schedule_analysis(self._tasks, version.id, workspace_id)
-        await self._unit_of_work.commit()
 
         # Assembled from what is already in memory: re-reading would cost a round trip to
         # learn what this transaction just wrote.
         # True by construction: the gate wrote the compiled row in this transaction, and a
         # publish that did not would have raised instead of reaching here.
         # Untagged and never pulled for the same reason: nobody has been handed its id yet.
-        return playbook_detail(
+        return CreatedPlaybook(
             playbook,
             version,
-            {step.hash_id: step.document for step in canonical},
-            pullable=True,
-            insight=PlaybookInsightDTO.fresh(),
-            current_pulls=PullsDTO.never(),
+            playbook_detail(
+                playbook,
+                version,
+                {step.hash_id: step.document for step in canonical},
+                pullable=True,
+                insight=PlaybookInsightDTO.fresh(),
+                current_pulls=PullsDTO.never(),
+            ),
         )

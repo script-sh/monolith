@@ -56,10 +56,12 @@ class RolloutResponse(BaseModel):
 class ChangeRequestResponse(BaseModel):
     id: UUID
     workspace_id: UUID
+    kind: Literal["change", "create"]
+    title: str | None
     operator: NamedOperator
-    playbook_id: UUID
+    playbook_id: UUID | None
     playbook_title: str
-    base_version_id: UUID
+    base_version_id: UUID | None
     restored_from_version_id: UUID | None
     rationale: str
     state: State
@@ -125,6 +127,8 @@ def _fields(request: ChangeRequest) -> dict[str, Any]:
     return {
         "id": request.id,
         "workspace_id": request.workspace_id.value,
+        "kind": request.kind.value,
+        "title": request.title,
         "operator": NamedOperator(id=request.operator_id, name=request.operator_name),
         "playbook_id": request.playbook_id,
         "playbook_title": request.playbook_title,
