@@ -1,9 +1,18 @@
 from __future__ import annotations
 
+import json
 import uuid
-from typing import TYPE_CHECKING
+from contextlib import asynccontextmanager
+from typing import TYPE_CHECKING, Any
+
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.runnables import RunnableLambda
+from pydantic import Field
 
 from src.app.application.ai.resolve import PlatformModel, ResolveModel
+from src.app.application.common.ports.ai_ledger import AiLedger, Reservation, UsageEntry
 from src.app.application.common.ports.ai_models import (
     AiAdapters,
     AiRouting,
@@ -17,10 +26,14 @@ from src.app.application.common.ports.version_analyzer import VersionAnalyzer
 from src.app.domain.ai.assignments import Purpose
 from src.app.domain.ai.providers import ProviderKind, ProviderStatus
 from src.app.domain.workspaces.value_objects import WorkspaceId
+from src.app.infrastructure.ai.balance import OpenRouterBalance
 from src.app.infrastructure.ai.clients import Transport
 from src.app.infrastructure.ai.model_clients import ModelClients, PlatformEndpoint
+from tests.unit.application.fakes import FakeCache
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
+
     from src.app.application.common.ports.ai_models import Caller
     from src.app.application.common.ports.script_explainer import (
         ExplanationAnswer,
@@ -28,6 +41,7 @@ if TYPE_CHECKING:
     )
     from src.app.application.common.ports.step_generator import StepGenerator
     from src.app.application.common.ports.version_analyzer import AnalysisAnswer, AnalysisRequest
+    from src.app.domain.ai.providers import ProviderFailure
 
 PROVIDER_ID = uuid.UUID("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
 
@@ -127,15 +141,67 @@ def platform_route(
     )
 
 
-def platform_clients(base_url: str, key: str, *, timeout_seconds: float = 5) -> ModelClients:
+class RecordingLedger(AiLedger):
+    def __init__(
+        self,
+        reservation: Reservation | None = None,
+        *,
+        refusal: Exception | None = None,
+        settle_failure: BaseException | None = None,
+        converted: bool = False,
+    ) -> None:
+        self.reservation = reservation
+        self.refusal = refusal
+        self.settle_failure = settle_failure
+        self.converted = converted
+        self.reserved: list[tuple[Route, Caller, int]] = []
+        self.settled: list[tuple[UsageEntry, uuid.UUID | None]] = []
+        self.failed: list[tuple[uuid.UUID, ProviderFailure]] = []
+        self.succeeded: list[uuid.UUID] = []
+
+    async def reserve(self, route: Route, caller: Caller, prompt_chars: int) -> Reservation | None:
+        self.reserved.append((route, caller, prompt_chars))
+        if self.refusal is not None:
+            raise self.refusal
+        return self.reservation
+
+    async def settle(self, entry: UsageEntry, reservation_id: uuid.UUID | None) -> bool:
+        if self.settle_failure is not None:
+            raise self.settle_failure
+        if self.converted:
+            return False
+        self.settled.append((entry, reservation_id))
+        return True
+
+    async def provider_failed(self, provider_id: uuid.UUID, failure: ProviderFailure) -> None:
+        self.failed.append((provider_id, failure))
+
+    async def provider_succeeded(self, provider_id: uuid.UUID) -> None:
+        self.succeeded.append(provider_id)
+
+
+def metered(transport: Transport) -> tuple[AiLedger, OpenRouterBalance]:
+    return RecordingLedger(), OpenRouterBalance(FakeCache(), transport)
+
+
+def platform_clients(
+    base_url: str,
+    key: str,
+    *,
+    timeout_seconds: float = 5,
+    ledger: AiLedger | None = None,
+) -> ModelClients:
     async def nothing(workspace_id: WorkspaceId, provider_id: uuid.UUID) -> None:
         return None
 
+    transport = Transport(allow_private=False)
     return ModelClients(
         nothing,
         NoSecretBox(),
-        Transport(allow_private=False),
+        transport,
         PlatformEndpoint(base_url, key),
+        ledger or RecordingLedger(),
+        OpenRouterBalance(FakeCache(), transport),
         timeout_seconds=timeout_seconds,
     )
 
@@ -180,3 +246,47 @@ class RouteNamedAdapters(FixedAdapters):
 
     def analyzer(self, route: Route, caller: Caller) -> VersionAnalyzer:
         return RenamedAnalyzer(super().analyzer(route, caller), route.identity)
+
+
+class FakeChat(BaseChatModel):
+    reply: dict[str, Any] = Field(default_factory=dict)
+    failure: Exception | None = None
+    cost: float = 0.01
+
+    @property
+    def _llm_type(self) -> str:
+        return "fake"
+
+    def _generate(self, *_: Any, **__: Any) -> ChatResult:
+        raise NotImplementedError
+
+    async def _agenerate(self, *_: Any, **__: Any) -> ChatResult:
+        if self.failure is not None:
+            raise self.failure
+        usage = {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}
+        message = AIMessage(
+            content=json.dumps(self.reply),
+            usage_metadata=usage,
+            response_metadata={"token_usage": {"cost": self.cost}},
+        )
+        return ChatResult(
+            generations=[ChatGeneration(message=message)],
+            llm_output={"token_usage": {"cost": self.cost}},
+        )
+
+    def with_structured_output(self, schema: Any, **_: Any) -> Any:
+        async def run(messages: Any) -> dict[str, Any]:
+            raw = await self.ainvoke(messages)
+            return {"raw": raw, "parsed": json.loads(str(raw.content))}
+
+        return RunnableLambda(run)
+
+
+def fake_chat_model(reply: dict[str, Any], failure: Exception | None = None) -> Any:
+    @asynccontextmanager
+    async def chat_model(
+        spec: Any, transport: Any, *, callbacks: Any = None, **_: Any
+    ) -> AsyncIterator[BaseChatModel]:
+        yield FakeChat(reply=reply, failure=failure, callbacks=callbacks)
+
+    return chat_model

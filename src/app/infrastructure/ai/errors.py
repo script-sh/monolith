@@ -99,6 +99,18 @@ _CALL_FAILURE: Final = {
 }
 
 
+def answered_with_status(error: BaseException) -> bool:
+    return isinstance(error, _STATUS_ERRORS)
+
+
+def reason_of(error: Exception) -> ProviderFailure:
+    return _CALL_FAILURE[classify(error)[0]]
+
+
+def model_rejected(error: Exception) -> bool:
+    return classify(error)[0] is Failure.MODEL_REJECTED
+
+
 def provider_error(error: Exception, kind: str) -> Exception:
     if isinstance(error, AppError | ProviderError):
         return error

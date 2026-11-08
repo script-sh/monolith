@@ -4,6 +4,7 @@ from uuid import UUID
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -15,6 +16,7 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
     Uuid,
+    func,
     text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
@@ -99,3 +101,72 @@ class AiAssignmentModel(Base):
         BigInteger, ForeignKey("users.id", ondelete="SET NULL")
     )
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class AiBudgetModel(Base):
+    __tablename__ = "ai_budgets"
+    __table_args__ = (
+        CheckConstraint(
+            "monthly_usd IS NOT NULL OR daily_usd IS NOT NULL", name="one_period_present"
+        ),
+        CheckConstraint("monthly_usd > 0", name="monthly_positive"),
+        CheckConstraint("daily_usd > 0", name="daily_positive"),
+    )
+
+    workspace_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True
+    )
+    monthly_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    daily_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    updated_by: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="SET NULL")
+    )
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class AiReservationModel(Base):
+    __tablename__ = "ai_reservations"
+    __table_args__ = (Index("ix_ai_reservations_workspace_expires", "workspace_id", "expires_at"),)
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    workspace_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    amount_usd: Mapped[Decimal] = mapped_column(Numeric(12, 6), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    purpose: Mapped[str] = mapped_column(String(10), nullable=False)
+    provider_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    provider_kind: Mapped[str | None] = mapped_column(String(20))
+    model: Mapped[str] = mapped_column(String(120), nullable=False)
+    user_id: Mapped[int | None] = mapped_column(BigInteger)
+    operator_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+
+
+class AiUsageModel(Base):
+    __tablename__ = "ai_usage"
+    __table_args__ = (
+        CheckConstraint(
+            "purpose IN ('generate', 'explain', 'analyze', 'agent', 'test')", name="purpose_known"
+        ),
+        CheckConstraint("source IN ('workspace', 'platform')", name="source_known"),
+        Index("ix_ai_usage_workspace_at", "workspace_id", "at"),
+        {"postgresql_partition_by": "RANGE (at)"},
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), primary_key=True, server_default=func.now()
+    )
+    workspace_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    purpose: Mapped[str] = mapped_column(String(10), nullable=False)
+    source: Mapped[str] = mapped_column(String(10), nullable=False)
+    provider_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    provider_kind: Mapped[str | None] = mapped_column(String(20))
+    model: Mapped[str] = mapped_column(String(120), nullable=False)
+    user_id: Mapped[int | None] = mapped_column(BigInteger)
+    operator_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    input_tokens: Mapped[int | None] = mapped_column(Integer)
+    output_tokens: Mapped[int | None] = mapped_column(Integer)
+    cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 6))
+    cost_estimated: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
+    outcome: Mapped[str] = mapped_column(String(24), nullable=False)

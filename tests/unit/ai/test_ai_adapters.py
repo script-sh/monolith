@@ -29,10 +29,12 @@ from src.app.infrastructure.ai.adapters import (
     ModelAdapters,
     StructuredAsker,
 )
+from src.app.infrastructure.ai.balance import OpenRouterBalance
 from src.app.infrastructure.ai.clients import Transport
 from src.app.infrastructure.ai.model_clients import ModelClients, PlatformEndpoint
 from src.app.infrastructure.security.aes_secret_box import AesSecretBox
-from tests.ai_doubles import WORKSPACE, platform_clients, platform_route
+from tests.ai_doubles import WORKSPACE, RecordingLedger, platform_clients, platform_route
+from tests.unit.application.fakes import FakeCache
 from tests.unit.infrastructure.test_openai_generator import completion
 
 if TYPE_CHECKING:
@@ -100,6 +102,8 @@ def clients_for(found: Provider, transport: Transport | None = None) -> ModelCli
         BOX,
         transport or Transport(allow_private=False),
         None,
+        RecordingLedger(),
+        OpenRouterBalance(FakeCache(), Transport(allow_private=False)),
         timeout_seconds=5,
     )
 
@@ -111,7 +115,13 @@ def generator(clients: ModelClients, route: Route) -> LangChainStepGenerator:
 class Exploding(ModelClients):
     def __init__(self, failure: BaseException) -> None:
         super().__init__(
-            platform_clients(BASE, KEY)._lookup, BOX, Transport(False), None, timeout_seconds=1
+            platform_clients(BASE, KEY)._lookup,
+            BOX,
+            Transport(False),
+            None,
+            RecordingLedger(),
+            OpenRouterBalance(FakeCache(), Transport(False)),
+            timeout_seconds=1,
         )
         self._failure = failure
 
@@ -260,6 +270,8 @@ async def test_a_workspace_route_is_pinned_and_the_platform_route_is_not(
         BOX,
         private,
         PlatformEndpoint("http://10.0.0.5/v1", KEY),
+        RecordingLedger(),
+        OpenRouterBalance(FakeCache(), private),
         timeout_seconds=5,
     )
     answer = await generator(platform, platform_route()).generate(request())

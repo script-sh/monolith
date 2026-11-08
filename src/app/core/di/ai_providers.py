@@ -11,6 +11,7 @@ from src.app.application.ai.assignments import (
     RemoveAssignment,
     SetAssignment,
 )
+from src.app.application.ai.budget import GetBudget, GetUsage, MaintainAiUsage, SetBudget
 from src.app.application.ai.providers import (
     AddProvider,
     ChangeProvider,
@@ -19,24 +20,35 @@ from src.app.application.ai.providers import (
     TestProvider,
 )
 from src.app.application.ai.resolve import PlatformModel, ResolveModel
+from src.app.application.common.ports.ai_ledger import AiLedger
 from src.app.application.common.ports.ai_models import AiAdapters, AiRouting, ProviderProbe
+from src.app.application.common.ports.cache import Cache
 from src.app.application.common.ports.outbound_addresses import OutboundAddresses
 from src.app.application.common.ports.rate_limiter import RateLimiter
 from src.app.application.common.ports.secret_box import NoSecretBox, SecretBox
 from src.app.application.common.ports.unit_of_work import UnitOfWork
 from src.app.core.config.settings import Settings
 from src.app.domain.ai.assignments import AssignmentRepository
+from src.app.domain.ai.budget import BudgetRepository, UsageRepository
 from src.app.domain.ai.providers import ProviderKind, ProviderRepository
 from src.app.domain.workspaces.activity import ActivityLog
 from src.app.domain.workspaces.repositories import WorkspaceRepository
 from src.app.infrastructure.ai.adapters import ModelAdapters
 from src.app.infrastructure.ai.addresses import ResolvingAddresses
+from src.app.infrastructure.ai.balance import OpenRouterBalance
 from src.app.infrastructure.ai.clients import Transport
 from src.app.infrastructure.ai.model_clients import ModelClients, PlatformEndpoint
 from src.app.infrastructure.ai.probe import LangChainProviderProbe
 from src.app.infrastructure.persistence.sqlalchemy.repositories.ai_assignment_repository import (
     SqlAlchemyAiRouting,
     SqlAlchemyAssignmentRepository,
+)
+from src.app.infrastructure.persistence.sqlalchemy.repositories.ai_budget_repository import (
+    SqlAlchemyBudgetRepository,
+    SqlAlchemyUsageRepository,
+)
+from src.app.infrastructure.persistence.sqlalchemy.repositories.ai_ledger import (
+    SqlAlchemyAiLedger,
 )
 from src.app.infrastructure.persistence.sqlalchemy.repositories.ai_provider_repository import (
     SqlAlchemyProviderRepository,
@@ -97,11 +109,27 @@ class AiProviderModule(Provider):
         )
 
     @provide(scope=Scope.APP)
+    def ai_ledger(
+        self, session_factory: async_sessionmaker[AsyncSession], settings: Settings
+    ) -> AiLedger:
+        return SqlAlchemyAiLedger(
+            session_factory,
+            timeout_seconds=settings.generation.timeout_seconds,
+            min_reserve_usd=settings.ai.min_reserve_usd,
+        )
+
+    @provide(scope=Scope.APP)
+    def openrouter_balance(self, cache: Cache, transport: Transport) -> OpenRouterBalance:
+        return OpenRouterBalance(cache, transport)
+
+    @provide(scope=Scope.APP)
     def model_clients(
         self,
         session_factory: async_sessionmaker[AsyncSession],
         box: ProviderKeyBox,
         transport: Transport,
+        ledger: AiLedger,
+        balance: OpenRouterBalance,
         settings: Settings,
     ) -> ModelClients:
         generation = settings.generation
@@ -116,7 +144,13 @@ class AiProviderModule(Provider):
                 return await SqlAlchemyProviderRepository(session).get(workspace_id, provider_id)
 
         return ModelClients(
-            lookup, box, transport, platform, timeout_seconds=generation.timeout_seconds
+            lookup,
+            box,
+            transport,
+            platform,
+            ledger,
+            balance,
+            timeout_seconds=generation.timeout_seconds,
         )
 
     @provide(scope=Scope.APP)
@@ -136,13 +170,27 @@ class AiProviderModule(Provider):
         self,
         providers: ProviderRepository,
         assignments: AssignmentRepository,
+        budgets: BudgetRepository,
+        workspaces: WorkspaceRepository,
         unit_of_work: UnitOfWork,
         activity: ActivityLog,
         box: ProviderKeyBox,
         probe: ProviderProbe,
         limiter: RateLimiter,
+        ledger: AiLedger,
     ) -> SetAssignment:
-        return SetAssignment(providers, assignments, unit_of_work, activity, box, probe, limiter)
+        return SetAssignment(
+            providers,
+            assignments,
+            budgets,
+            workspaces,
+            unit_of_work,
+            activity,
+            box,
+            probe,
+            limiter,
+            ledger,
+        )
 
     @provide
     def remove_assignment(
@@ -219,5 +267,38 @@ class AiProviderModule(Provider):
         box: ProviderKeyBox,
         probe: ProviderProbe,
         limiter: RateLimiter,
+        ledger: AiLedger,
     ) -> TestProvider:
-        return TestProvider(providers, unit_of_work, activity, box, probe, limiter)
+        return TestProvider(providers, unit_of_work, activity, box, probe, limiter, ledger)
+
+    @provide
+    def budgets(self, session: AsyncSession) -> BudgetRepository:
+        return SqlAlchemyBudgetRepository(session)
+
+    @provide
+    def usage(self, session: AsyncSession) -> UsageRepository:
+        return SqlAlchemyUsageRepository(session)
+
+    @provide
+    def get_budget(self, budgets: BudgetRepository) -> GetBudget:
+        return GetBudget(budgets)
+
+    @provide
+    def set_budget(
+        self,
+        budgets: BudgetRepository,
+        workspaces: WorkspaceRepository,
+        unit_of_work: UnitOfWork,
+        activity: ActivityLog,
+    ) -> SetBudget:
+        return SetBudget(budgets, workspaces, unit_of_work, activity)
+
+    @provide
+    def get_usage(self, usage: UsageRepository) -> GetUsage:
+        return GetUsage(usage)
+
+    @provide
+    def maintain_ai_usage(
+        self, usage: UsageRepository, unit_of_work: UnitOfWork
+    ) -> MaintainAiUsage:
+        return MaintainAiUsage(usage, unit_of_work)

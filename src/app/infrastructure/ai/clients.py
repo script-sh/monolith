@@ -14,6 +14,7 @@ from src.app.infrastructure.ai.pinned_transport import PinnedTransport
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
 
+    from langchain_core.callbacks import BaseCallbackHandler
     from langchain_core.language_models import BaseChatModel
 
     from src.app.infrastructure.ai.addresses import Resolver
@@ -60,7 +61,11 @@ class Transport:
 
 @asynccontextmanager
 async def chat_model(
-    spec: ModelSpec, transport: Transport, *, extra_body: dict[str, Any] | None = None
+    spec: ModelSpec,
+    transport: Transport,
+    *,
+    extra_body: dict[str, Any] | None = None,
+    callbacks: list[BaseCallbackHandler] | None = None,
 ) -> AsyncIterator[BaseChatModel]:
     if spec.kind is ProviderKind.ANTHROPIC:
         options: dict[str, Any] = {
@@ -73,6 +78,8 @@ async def chat_model(
         }
         if spec.temperature is not None:
             options["temperature"] = spec.temperature
+        if callbacks is not None:
+            options["callbacks"] = callbacks
         yield ChatAnthropic(**options)
         return
     async with transport.client(spec) as client:
@@ -90,4 +97,6 @@ async def chat_model(
             openai_options["temperature"] = spec.temperature
         if extra_body is not None:
             openai_options["extra_body"] = extra_body
+        if callbacks is not None:
+            openai_options["callbacks"] = callbacks
         yield ChatOpenAI(**openai_options)

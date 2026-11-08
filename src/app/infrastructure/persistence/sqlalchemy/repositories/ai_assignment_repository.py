@@ -33,6 +33,8 @@ def _assignment(model: AiAssignmentModel) -> Assignment:
         max_output_tokens=model.max_output_tokens,
         updated_by=None if model.updated_by is None else UserId(model.updated_by),
         updated_at=model.updated_at,
+        input_usd_per_mtok=model.input_usd_per_mtok,
+        output_usd_per_mtok=model.output_usd_per_mtok,
     )
 
 
@@ -63,6 +65,8 @@ class SqlAlchemyAssignmentRepository(AssignmentRepository):
             "provider_id": assignment.provider_id,
             "model": assignment.model,
             "max_output_tokens": assignment.max_output_tokens,
+            "input_usd_per_mtok": assignment.input_usd_per_mtok,
+            "output_usd_per_mtok": assignment.output_usd_per_mtok,
             "updated_by": None if assignment.updated_by is None else assignment.updated_by.value,
             "updated_at": assignment.updated_at,
         }

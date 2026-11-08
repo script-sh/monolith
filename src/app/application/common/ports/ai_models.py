@@ -52,6 +52,8 @@ class ProbeResult:
     reply: str | None
     cost_usd: Decimal | None
     balance_usd: Decimal | None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
 
 
 class ProviderProbe(ABC):

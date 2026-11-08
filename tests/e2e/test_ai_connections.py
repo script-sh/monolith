@@ -6,9 +6,13 @@ import pytest
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from src.app.application.common.ports.ai_models import ProbeOutcome
 from src.app.bootstrap import create_app
 from src.app.core.config.settings import AiSettings, GenerationSettings
+from src.app.infrastructure.ai.probe import LangChainProviderProbe
+from tests.ai_doubles import fake_chat_model
 from tests.conftest import settings_for
+from tests.e2e.test_ai_assignments import CANNED, assign, probing, provider_in
 from tests.e2e.test_ai_providers import SEALING_KEY
 from tests.e2e.test_fleet import team
 from tests.e2e.test_pull import PLAYBOOKS
@@ -83,3 +87,34 @@ async def test_resolving_a_model_never_asks_the_pool_for_a_second_connection(
         peaks.append(peak.highest)
 
     assert peaks == [1, 1, 1]
+
+
+async def test_a_workspace_route_with_a_budget_still_holds_one_connection_at_a_time(
+    app: FastAPI,
+    client: httpx.AsyncClient,
+    mailbox: Mailbox,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner, workspace = await team(client, mailbox)
+    monkeypatch.setattr(LangChainProviderProbe, "probe", probing(ProbeOutcome.OK))
+    provider = await provider_in(client, owner, workspace)
+    assert (await assign(client, owner, workspace, provider)).status_code == 200
+    budget = await client.put(
+        f"{WORKSPACES}/{workspace}/ai/budget", headers=owner, json={"monthly_usd": "10.00"}
+    )
+    assert budget.status_code == 200, budget.text
+    monkeypatch.setattr(
+        "src.app.infrastructure.ai.model_clients.chat_model", fake_chat_model(CANNED["playbook"])
+    )
+    peak = Peak(await app.state.dishka_container.get(AsyncEngine))
+
+    peak.reset()
+    answer = await client.post(
+        f"{PLAYBOOKS}/generate",
+        headers=owner,
+        json={"workspace_id": workspace, "description": "install nginx", "targets": ["ubuntu"]},
+    )
+
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["remaining"] is None
+    assert peak.highest == 1

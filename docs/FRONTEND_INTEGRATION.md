@@ -1014,9 +1014,13 @@ without an assignment is served by the platform's own model while the deployment
 review), `agent` (no consumer yet; never falls back to the platform).
 
 - `GET /api/v1/workspaces/{id}/ai/assignments` (admin+) → `{items: [{purpose, provider_id, provider_name,
-  kind, model, max_output_tokens, updated_at}]}`.
-- `PUT …/ai/assignments/{purpose} {provider_id, model (1-120), max_output_tokens? (256-32000, 4096)}` →
-  the assignment. **It makes one paid test call with that model first** and stores nothing unless it
+  kind, model, max_output_tokens, updated_at, input_usd_per_mtok, output_usd_per_mtok}]}`.
+- `PUT …/ai/assignments/{purpose} {provider_id, model (1-120), max_output_tokens? (256-32000, 4096),
+  input_usd_per_mtok?, output_usd_per_mtok?}` → the assignment. The two prices (dollars per million
+  tokens, 0 to 999999.9999, four decimals) go **together or not at all** (`422 validation_error`); omitting
+  them clears them. They are the cost source for a model that reports no cost itself (anything but
+  OpenRouter), and `422 ai_budget_needs_cost` refuses a save that would leave a budget beside an assignment
+  with neither OpenRouter nor prices. **It makes one paid test call with that model first** and stores nothing unless it
   passes: `422 ai_test_failed` with `fields: [{field: "model", code: <outcome>}]` (the outcomes of the
   test above), so show the outcome next to the model field. `409 ai_provider_is_disabled`, `404
   ai_provider_not_found`, `503 ai_providers_disabled`; shares the ten-per-minute allowance of the
@@ -1034,7 +1038,27 @@ review), `agent` (no consumer yet; never falls back to the platform).
   that could not run because the provider is unfunded, invalid or disabled ends `skipped`, and
   `POST …/analysis` runs it again once an admin has fixed the provider.
 
-Budgets and usage (4c) follow.
+**Budget and usage** (4c), admin+ only, both `403` for an editor or viewer.
+
+- `GET /api/v1/workspaces/{id}/ai/budget` → `{monthly_usd, daily_usd, spent_month_usd, spent_today_usd,
+  held_usd}`; the caps are `null` when unset. Month and day are **UTC** calendar periods. `held_usd` is what
+  calls in flight, or lost before they settled, still count for: a call that timed out after it left is
+  counted at its estimate until the nightly job turns it into a row. Only the workspace's **own** providers
+  count (`source = workspace`); a provider test counts, because it spends the workspace's key.
+- `PUT …/ai/budget {monthly_usd: decimal | null, daily_usd: decimal | null}` → the same shape. Each cap is
+  0.01 to 1 000 000 in whole cents (`422 validation_error`, `fields` names the cap); both `null` removes the
+  budget. `422 ai_budget_needs_cost` when an assigned model is neither OpenRouter nor priced: show it with a
+  link to the assignment's price fields.
+- `GET …/ai/usage?days=` (1-90, default 30) → `{items: [{purpose: generate | explain | analyze | agent |
+  test, source: workspace | platform, provider_id, provider_kind, model, calls, input_tokens,
+  output_tokens, cost_usd, unknown_cost_calls}], total_cost_usd}`. `unknown_cost_calls` are calls whose cost
+  could not be measured; show them as "n calls of unknown cost" rather than as zero.
+- New errors on a call that spends a workspace's money (`POST /playbooks/generate`, `POST
+  /versions/{id}/explain`): `402 ai_budget_exceeded` (the cap has no room for this call; nothing was sent and
+  no draft exists) and `402 ai_cost_unknown` (a budget exists but the model has no cost source, which the
+  saves above prevent, so it only appears if prices were removed some other way). Both are also what an
+  analysis ends `skipped` on. A provider that answers `401`, `402` or an outage changes its `status` as a
+  result of a real call, not only of a test; a success lifts only `down`.
 
 ## 4. Errors — one shape
 
@@ -1062,7 +1086,7 @@ reports both at once, so the form is corrected in one round trip.
 |---|---|---|
 | `400` | `Host` not in `ALLOWED_HOSTS` | rejected before routing |
 | `401` | bad credentials, bad/expired/rotated token, revoked access token | carries `WWW-Authenticate: Bearer` |
-| `402` | a workspace's own model provider has no funds (`ai_insufficient_funds`) | fix it in Settings → AI |
+| `402` | a workspace's own model provider has no funds (`ai_insufficient_funds`), its budget has no room (`ai_budget_exceeded`) or cannot be measured (`ai_cost_unknown`) | fix it in Settings → AI |
 | `403` | not allowed to touch the resource | |
 | `404` | missing resource | |
 | `409` | email taken; the handle is taken, look-alike, reserved, or retired; or a version is unchanged | `fields` names which |

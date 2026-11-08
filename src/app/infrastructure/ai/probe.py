@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import time
 from dataclasses import replace
-from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any, Final
 
 from langchain_core.exceptions import OutputParserException
@@ -14,10 +13,14 @@ from src.app.application.common.ports.ai_models import (
     ProviderProbe,
 )
 from src.app.domain.ai.providers import ProviderKind
+from src.app.infrastructure.ai.balance import fetch_limit_remaining
 from src.app.infrastructure.ai.clients import ModelSpec, chat_model
 from src.app.infrastructure.ai.errors import Failure, classify, mentions_temperature
+from src.app.infrastructure.ai.usage import cost_in, count_of
 
 if TYPE_CHECKING:
+    from decimal import Decimal
+
     from src.app.application.common.ports.ai_models import ProbeTarget
     from src.app.infrastructure.ai.clients import Transport
 
@@ -36,19 +39,8 @@ class Pong(BaseModel):
     reply: str
 
 
-def _decimal(value: Any) -> Decimal | None:
-    if value is None or isinstance(value, bool):
-        return None
-    try:
-        return Decimal(str(value))
-    except InvalidOperation:
-        return None
-
-
 def openrouter_cost(raw: Any) -> Decimal | None:
-    metadata = getattr(raw, "response_metadata", None) or {}
-    usage = metadata.get("token_usage") or {}
-    return _decimal(usage.get("cost")) if isinstance(usage, dict) else None
+    return cost_in(getattr(raw, "response_metadata", None))
 
 
 class LangChainProviderProbe(ProviderProbe):
@@ -87,15 +79,34 @@ class LangChainProviderProbe(ProviderProbe):
         parsed = answer.get("parsed")
         raw = answer.get("raw")
         cost = openrouter_cost(raw) if target.kind is ProviderKind.OPENROUTER else None
+        tokens = getattr(raw, "usage_metadata", None) or {}
+        input_tokens = count_of(tokens.get("input_tokens"))
+        output_tokens = count_of(tokens.get("output_tokens"))
         balance = await self._balance(spec) if target.kind is ProviderKind.OPENROUTER else None
         if not isinstance(parsed, Pong):
-            return ProbeResult(ProbeOutcome.NO_STRUCTURED_OUTPUT, latency, None, cost, balance)
+            return ProbeResult(
+                ProbeOutcome.NO_STRUCTURED_OUTPUT,
+                latency,
+                None,
+                cost,
+                balance,
+                input_tokens,
+                output_tokens,
+            )
         outcome = (
             ProbeOutcome.INSUFFICIENT_FUNDS
             if balance is not None and balance <= 0
             else ProbeOutcome.OK
         )
-        return ProbeResult(outcome, latency, parsed.reply[:MAX_REPLY], cost, balance)
+        return ProbeResult(
+            outcome,
+            latency,
+            parsed.reply[:MAX_REPLY],
+            cost,
+            balance,
+            input_tokens,
+            output_tokens,
+        )
 
     async def _ask(self, spec: ModelSpec) -> dict[str, Any]:
         extra = {"usage": {"include": True}} if spec.kind is ProviderKind.OPENROUTER else None
@@ -112,17 +123,7 @@ class LangChainProviderProbe(ProviderProbe):
         return answer if isinstance(answer, dict) else {"parsed": answer, "raw": None}
 
     async def _balance(self, spec: ModelSpec) -> Decimal | None:
-        try:
-            async with self._transport.client(spec) as client:
-                response = await client.get(
-                    f"{spec.endpoint}/key", headers={"Authorization": f"Bearer {spec.key}"}
-                )
-            if response.status_code != 200:
-                return None
-            data = response.json().get("data") or {}
-            return _decimal(data.get("limit_remaining")) if isinstance(data, dict) else None
-        except Exception:
-            return None
+        return await fetch_limit_remaining(self._transport, spec)
 
     @staticmethod
     def _since(started: float) -> int:

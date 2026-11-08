@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from src.app.application.ai.resolve import PlatformModel
-from src.app.application.common.ports.ai_models import ProviderError
+from src.app.application.common.ports.ai_models import Caller, ProviderError
 from src.app.application.common.signals import CommitSignals
 from src.app.application.playbooks.use_cases.analyze_version import AnalyzeVersion, GetAnalysis
 from src.app.application.workspaces.notifications import Notifier
@@ -49,6 +49,7 @@ def analyze_for(
     analyzer: ScriptedAnalyzer,
     found: AssignedModel | None,
     limiter: FakeRateLimiter | None = None,
+    adapters: RouteNamedAdapters | None = None,
 ) -> AnalyzeVersion:
     unit_of_work = SqlAlchemyUnitOfWork(session)
     return AnalyzeVersion(
@@ -56,7 +57,7 @@ def analyze_for(
         SqlAlchemyStepRepository(session),
         SqlAlchemyAnalysisRepository(session),
         resolver(found, platform=PlatformModel(None, "fake")),
-        RouteNamedAdapters(analyzer=analyzer),
+        adapters or RouteNamedAdapters(analyzer=analyzer),
         limiter or FakeRateLimiter(),
         unit_of_work,
         Notifier(
@@ -169,3 +170,15 @@ async def test_the_api_answers_the_analyzer_without_the_account_and_never_raises
 
     assert shown.analyzer == "openrouter:m@2025"
     assert (refused.status, open_route.status) == ("unavailable", "none")
+
+
+async def test_the_workers_analysis_is_paid_for_by_the_workspace_and_asked_for_by_nobody(
+    session: AsyncSession,
+) -> None:
+    _, version_id = await published(session, "e@example.com", "unasked")
+    analyzer = ScriptedAnalyzer(RISKY)
+    adapters = RouteNamedAdapters(analyzer=analyzer)
+
+    await analyze_for(session, analyzer, assigned(), adapters=adapters).execute(version_id)
+
+    assert adapters.callers == [Caller(user_id=None, operator_id=None)]

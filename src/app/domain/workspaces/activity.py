@@ -63,6 +63,7 @@ class Action(StrEnum):
     AI_PROVIDER_TESTED = "ai_provider.tested"
     AI_ASSIGNMENT_SET = "ai_assignment.set"
     AI_ASSIGNMENT_REMOVED = "ai_assignment.removed"
+    AI_BUDGET_SET = "ai_budget.set"
 
 
 @dataclass(frozen=True, slots=True)

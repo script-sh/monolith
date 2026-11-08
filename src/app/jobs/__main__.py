@@ -14,6 +14,7 @@ entrypoint a systemd timer, a compose profile or a Kubernetes CronJob invokes.
     python -m src.app.jobs prune-blobs
     python -m src.app.jobs prune-jobs
     python -m src.app.jobs operator-events
+    python -m src.app.jobs ai-usage
     python -m src.app.jobs tasks-dead
     python -m src.app.jobs tasks-retry <id>
 """
@@ -29,6 +30,7 @@ from uuid import UUID
 
 from dishka import Scope
 
+from src.app.application.ai.budget import MaintainAiUsage
 from src.app.application.common.ports.blob_store import BlobSweep
 from src.app.application.common.ports.task_queue import TaskStore
 from src.app.application.common.ports.unit_of_work import UnitOfWork
@@ -61,6 +63,7 @@ TASKS_RETRY: Final = "tasks-retry"
 PRUNE_BLOBS: Final = "prune-blobs"
 PRUNE_JOBS: Final = "prune-jobs"
 OPERATOR_EVENTS: Final = "operator-events"
+AI_USAGE: Final = "ai-usage"
 BLOB_GRACE: Final = timedelta(days=1)
 DONE_KEPT: Final = timedelta(days=7)
 DEAD_KEPT: Final = timedelta(days=30)
@@ -121,6 +124,9 @@ async def _run(command: str) -> int:
                 await (await scope.get(OperatorEventLog)).maintain()
                 await (await scope.get(UnitOfWork)).commit()
                 logger.info("operator event partitions maintained")
+            elif command == AI_USAGE:
+                converted = await (await scope.get(MaintainAiUsage)).execute()
+                logger.info("ai usage maintained: %s unsettled reservation(s) counted", converted)
             elif command == PRUNE_JOBS:
                 pruned_jobs = await (await scope.get(PruneJobs)).execute()
                 logger.info("job prune finished: %s job(s)", pruned_jobs)
@@ -153,6 +159,7 @@ def main(argv: list[str] | None = None) -> int:
             PRUNE_BLOBS,
             PRUNE_JOBS,
             OPERATOR_EVENTS,
+            AI_USAGE,
         ],
     )
     parser.add_argument("task_id", nargs="?", type=UUID)

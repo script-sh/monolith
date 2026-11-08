@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from decimal import Decimal
 from enum import StrEnum
 from typing import TYPE_CHECKING, Final
 
@@ -16,6 +17,7 @@ if TYPE_CHECKING:
 MIN_OUTPUT_TOKENS: Final = 256
 MAX_OUTPUT_TOKENS: Final = 32000
 DEFAULT_OUTPUT_TOKENS: Final = 4096
+MAX_PRICE: Final = Decimal("999999.9999")
 
 
 class Purpose(StrEnum):
@@ -34,6 +36,8 @@ class Assignment:
     max_output_tokens: int
     updated_by: UserId | None
     updated_at: datetime
+    input_usd_per_mtok: Decimal | None = None
+    output_usd_per_mtok: Decimal | None = None
 
 
 @dataclass(frozen=True, slots=True)

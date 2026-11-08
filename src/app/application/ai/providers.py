@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Final
 from urllib.parse import urlsplit
 
+from src.app.application.ai.budget import record_test_usage
 from src.app.application.common.policies.access_policy import Permission, assert_can
 from src.app.application.common.ports.ai_models import ProbeOutcome, ProbeTarget
 from src.app.application.common.ports.outbound_addresses import AddressCheck
@@ -42,6 +43,7 @@ if TYPE_CHECKING:
     from decimal import Decimal
 
     from src.app.application.common.policies.access_policy import Principal
+    from src.app.application.common.ports.ai_ledger import AiLedger
     from src.app.application.common.ports.ai_models import ProviderProbe
     from src.app.application.common.ports.outbound_addresses import OutboundAddresses
     from src.app.application.common.ports.rate_limiter import RateLimiter
@@ -477,6 +479,7 @@ class TestProvider:
         box: SecretBox,
         probe: ProviderProbe,
         limiter: RateLimiter,
+        ledger: AiLedger,
     ) -> None:
         self._providers = providers
         self._unit_of_work = unit_of_work
@@ -484,6 +487,7 @@ class TestProvider:
         self._box = box
         self._probe = probe
         self._limiter = limiter
+        self._ledger = ledger
 
     async def execute(
         self,
@@ -513,6 +517,7 @@ class TestProvider:
             ),
             key,
         )
+        await record_test_usage(self._ledger, provider, chosen, result, actor.user_id.value)
 
         status = status_after_test(result.outcome)
         now = datetime.now(UTC)

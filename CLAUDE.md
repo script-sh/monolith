@@ -469,4 +469,17 @@ is unfunded, invalid or disabled ends `skipped`; a rate limit or an outage is a 
 foreign key to its provider is `ON DELETE NO ACTION`, so deleting a provider in use is `409 ai_provider_in_use`
 while purging a workspace still cascades.
 
+Metering and budgets (`docs/AI_PROVIDERS_SPEC.md` 4c): `ModelClients.for_` binds one `LedgerCallback`
+(`infrastructure/ai/ledger.py`) to every model, keyed by LangChain's `run_id`: `on_chat_model_start` is the only
+hook that may raise (R12) - it checks the OpenRouter balance hint and **reserves** against `ai_budgets` in its own
+short transaction under `SELECT … FOR UPDATE` on the budget row, counting every `ai_reservations` row expired or
+not (R21) plus `ai_usage` rows with `source = 'workspace'` (tests included); settle runs
+`DELETE … RETURNING` on the reservation and writes the `ai_usage` row only if it got one (R26). An error before
+a connection carried the body settles at 0, any other timeout at the estimate, an HTTP error at 0 (R25); a call
+with no reservation records `cost_usd = NULL`. The `ai-usage` job (daily) turns expired reservations into
+`outcome = 'unsettled'` rows and runs `ai_usage_maintain()` (partitions by month, like `operator_events`). A
+budget needs a cost source on every assignment (OpenRouter or entered prices): `422 ai_budget_needs_cost` at
+save, `402 ai_cost_unknown` at call. The provider test and the save test are recorded by their use case, never
+reserved. A call's outcome also moves the provider's status (`record_failure` / `record_success`).
+
 The MVP build-out follows `DESIGN.md` §5–§8.
