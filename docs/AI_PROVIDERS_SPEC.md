@@ -1,6 +1,6 @@
 # AI providers - a workspace's own key, model and budget
 
-**Written:** 2026-11-08. **Status:** r3 - r2 rejected on one item, closed by R21 as the critic prescribed (no further round, owner's instruction); 4a built ( r1 rejected: transactions held across model calls, the ledger not told who pays, spend lost on crash or timeout). Stage 4 of `ASSISTANT_SPEC.md`: build steps 1-3
+**Written:** 2026-11-08. **Status:** r3 - r2 rejected on one item, closed by R21 as the critic prescribed; 4a built (r1 rejected: transactions held across model calls, the ledger not told who pays, spend lost on crash or timeout). Stage 4 of `ASSISTANT_SPEC.md`: build steps 1-3
 of `AI_PROVIDERS_PLAN.md` (providers, resolution, metering and budgets) and the capabilities
 `generate_steps` / `explain_version`. **Amends** `AI_PROVIDERS_PLAN.md` (P1-P13 made precise; P7 dropped and
 P9 deferred, as `AGENT_PLATFORM.md` already says), `GENERATION_SPEC.md` (D7 quota only on the platform
