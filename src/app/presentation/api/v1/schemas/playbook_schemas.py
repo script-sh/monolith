@@ -311,6 +311,7 @@ class GenerateRequest(_TargetsRequest):
     description: Annotated[str, Field(min_length=1, max_length=MAX_DESCRIPTION_LENGTH)]
     steps: Annotated[list[StepRequest], Field(max_length=MAX_STEPS_PER_VERSION)] = []
     history: Annotated[list[ChatTurn], Field(max_length=MAX_CHAT_TURNS)] = []
+    workspace_id: UUID | None = None
 
 
 class GeneratedStepResponse(BaseModel):
@@ -331,14 +332,15 @@ class GenerateResponse(BaseModel):
     findings: list[FindingResponse]
     required_variables: list[str]
     attempts: int
-    # Generations left in the caller's rolling 24 hours, this one already counted.
-    remaining: int
+    remaining: int | None
 
 
 class GenerationStatusResponse(BaseModel):
     available: bool
-    daily_limit: int
-    used: int
+    daily_limit: int | None
+    used: int | None
+    source: Literal["workspace", "platform", "none"]
+    model: str | None
 
 
 class RunResponse(BaseModel):

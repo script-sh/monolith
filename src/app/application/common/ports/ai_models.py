@@ -8,9 +8,15 @@ from typing import TYPE_CHECKING
 from src.app.application.common.ports.step_generator import GeneratorUnavailableError
 
 if TYPE_CHECKING:
+    import uuid
     from decimal import Decimal
 
-    from src.app.domain.ai.providers import ProviderFailure, ProviderKind
+    from src.app.application.common.ports.script_explainer import ScriptExplainer
+    from src.app.application.common.ports.step_generator import StepGenerator
+    from src.app.application.common.ports.version_analyzer import VersionAnalyzer
+    from src.app.domain.ai.assignments import Purpose
+    from src.app.domain.ai.providers import ProviderFailure, ProviderKind, ProviderStatus
+    from src.app.domain.workspaces.value_objects import WorkspaceId
 
 
 class ProviderError(GeneratorUnavailableError):
@@ -51,3 +57,63 @@ class ProbeResult:
 class ProviderProbe(ABC):
     @abstractmethod
     async def probe(self, target: ProbeTarget, key: str) -> ProbeResult: ...
+
+
+class RouteSource(StrEnum):
+    WORKSPACE = "workspace"
+    PLATFORM = "platform"
+
+
+@dataclass(frozen=True, slots=True)
+class Route:
+    source: RouteSource
+    workspace_id: WorkspaceId
+    purpose: Purpose
+    kind: ProviderKind | None
+    model: str
+    max_output_tokens: int
+    identity: str
+    provider_id: uuid.UUID | None = None
+    input_usd_per_mtok: Decimal | None = None
+    output_usd_per_mtok: Decimal | None = None
+
+    @property
+    def offline(self) -> bool:
+        return self.kind is None
+
+
+@dataclass(frozen=True, slots=True)
+class Caller:
+    user_id: int | None = None
+    operator_id: uuid.UUID | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AssignedModel:
+    provider_id: uuid.UUID
+    provider_name: str
+    kind: ProviderKind
+    status: ProviderStatus
+    disabled: bool
+    model: str
+    max_output_tokens: int
+    input_usd_per_mtok: Decimal | None = None
+    output_usd_per_mtok: Decimal | None = None
+
+
+class AiRouting(ABC):
+    @abstractmethod
+    async def assignment(
+        self, workspace_id: WorkspaceId, purpose: Purpose
+    ) -> AssignedModel | None: ...
+
+
+class AiAdapters(ABC):
+    @abstractmethod
+    def generator(self, route: Route, caller: Caller) -> StepGenerator: ...
+
+    @abstractmethod
+    def explainer(self, route: Route, caller: Caller) -> ScriptExplainer: ...
+
+    @abstractmethod
+    def analyzer(self, route: Route, caller: Caller) -> VersionAnalyzer: ...

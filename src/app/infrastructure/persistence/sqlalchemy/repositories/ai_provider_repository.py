@@ -3,7 +3,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import delete, func, select, update
+from sqlalchemy.exc import IntegrityError
 
+from src.app.application.ai.providers import ProviderInUseError
 from src.app.domain.ai.providers import (
     STATUS_AFTER,
     Provider,
@@ -143,14 +145,18 @@ class SqlAlchemyProviderRepository(ProviderRepository):
         return None if model is None else _provider(model)
 
     async def remove(self, workspace_id: WorkspaceId, provider_id: uuid.UUID) -> Provider | None:
-        model = await self._session.scalar(
-            delete(AiProviderModel)
-            .where(
-                AiProviderModel.id == provider_id,
-                AiProviderModel.workspace_id == workspace_id.value,
-            )
-            .returning(AiProviderModel)
-        )
+        try:
+            async with self._session.begin_nested():
+                model = await self._session.scalar(
+                    delete(AiProviderModel)
+                    .where(
+                        AiProviderModel.id == provider_id,
+                        AiProviderModel.workspace_id == workspace_id.value,
+                    )
+                    .returning(AiProviderModel)
+                )
+        except IntegrityError as exc:
+            raise ProviderInUseError from exc
         return None if model is None else _provider(model)
 
     async def record_test(

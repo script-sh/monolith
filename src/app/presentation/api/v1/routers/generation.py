@@ -6,10 +6,13 @@ from src.app.application.playbooks.use_cases.generate_steps import (
     GenerateSteps,
     GetGenerationStatus,
 )
-from src.app.domain.users.value_objects.user_id import UserId
-from src.app.presentation.api.v1.dependencies.auth import CurrentUser
+from src.app.domain.workspaces.value_objects import WorkspaceId
+from src.app.presentation.api.v1.dependencies.auth import CurrentPrincipal
+from src.app.presentation.api.v1.dependencies.scope import WorkspaceFilter, workspace_scope
 from src.app.presentation.api.v1.responses import (
     COMMON_ERRORS,
+    FORBIDDEN,
+    PAYMENT_REQUIRED,
     REQUIRES_TOKEN,
     THROTTLED,
     TOO_LARGE,
@@ -26,33 +29,48 @@ from src.app.presentation.api.v1.schemas.playbook_schemas import (
 router = APIRouter(tags=["generation"], route_class=DishkaRoute, responses=COMMON_ERRORS)
 
 
-@router.get("/generation", responses=REQUIRES_TOKEN, summary="Whether generation can be used")
+@router.get(
+    "/generation",
+    responses=REQUIRES_TOKEN | FORBIDDEN,
+    summary="Whether generation can be used",
+)
 async def generation_status(
-    current_user: CurrentUser, status: FromDishka[GetGenerationStatus]
+    actor: CurrentPrincipal,
+    status: FromDishka[GetGenerationStatus],
+    workspace: WorkspaceFilter = None,
 ) -> GenerationStatusResponse:
-    """`used` counts the caller's last 24 hours and is a read, never a hit."""
-    result = await status.execute(UserId(current_user.id))
+    """`source` says whose model answers: `workspace` (its own provider), `platform` or `none`.
+    `daily_limit` and `used` count the caller's last 24 hours, are a read and never a hit, and are
+    null unless the platform answers. Without `workspace` it is the caller's personal one."""
+    result = await status.execute(actor, workspace_scope(workspace))
     return GenerationStatusResponse(
-        available=result.available, daily_limit=result.daily_limit, used=result.used
+        available=result.available,
+        daily_limit=result.daily_limit,
+        used=result.used,
+        source=result.source,
+        model=result.model,
     )
 
 
 @router.post(
     "/playbooks/generate",
-    responses=REQUIRES_TOKEN | TOO_LARGE | THROTTLED,
+    responses=REQUIRES_TOKEN | FORBIDDEN | TOO_LARGE | THROTTLED | PAYMENT_REQUIRED,
     summary="Draft steps from a description",
 )
 async def generate_steps(
-    current_user: CurrentUser,
+    actor: CurrentPrincipal,
     payload: GenerateRequest,
     generate: FromDishka[GenerateSteps],
 ) -> GenerateResponse:
     """Returns a draft and stores nothing; publish it through the usual create or mint. Every
     attempt runs the whole gate, and the best attempt comes back even with findings left
     (`ok: false`). 422 `generation_refused` or `generation_failed`; 503 `generation_disabled`,
-    `generation_unavailable` or `gate_unavailable`; 429 once the daily allowance is spent."""
+    `generation_unavailable`, `gate_unavailable`, `ai_invalid_key` or `ai_providers_disabled`;
+    402 `ai_insufficient_funds`; 429 once the daily allowance is spent (platform route only) or
+    `ai_rate_limited`. `workspace_id` needs EDIT there; absent is the personal workspace."""
     result = await generate.execute(
-        UserId(current_user.id),
+        actor,
+        None if payload.workspace_id is None else WorkspaceId(payload.workspace_id),
         description=payload.description,
         targets=payload.targets_or_every(),
         steps=to_commands(payload.steps),

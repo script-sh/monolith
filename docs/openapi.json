@@ -466,6 +466,113 @@
         "title": "AssertPayload",
         "type": "object"
       },
+      "AssignmentListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AssignmentResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "AssignmentListResponse",
+        "type": "object"
+      },
+      "AssignmentRequest": {
+        "properties": {
+          "max_output_tokens": {
+            "anyOf": [
+              {
+                "maximum": 32000.0,
+                "minimum": 256.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Output Tokens"
+          },
+          "model": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          },
+          "provider_id": {
+            "format": "uuid",
+            "title": "Provider Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider_id",
+          "model"
+        ],
+        "title": "AssignmentRequest",
+        "type": "object"
+      },
+      "AssignmentResponse": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "openrouter",
+              "openai",
+              "anthropic",
+              "openai_compatible"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "max_output_tokens": {
+            "title": "Max Output Tokens",
+            "type": "integer"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "provider_id": {
+            "format": "uuid",
+            "title": "Provider Id",
+            "type": "string"
+          },
+          "provider_name": {
+            "title": "Provider Name",
+            "type": "string"
+          },
+          "purpose": {
+            "enum": [
+              "generate",
+              "explain",
+              "analyze",
+              "agent"
+            ],
+            "title": "Purpose",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "purpose",
+          "provider_id",
+          "provider_name",
+          "kind",
+          "model",
+          "max_output_tokens",
+          "updated_at"
+        ],
+        "title": "AssignmentResponse",
+        "type": "object"
+      },
       "CapabilityResponse": {
         "properties": {
           "name": {
@@ -2775,6 +2882,18 @@
               }
             ],
             "title": "Targets"
+          },
+          "workspace_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace Id"
           }
         },
         "required": [
@@ -2809,8 +2928,15 @@
             "type": "boolean"
           },
           "remaining": {
-            "title": "Remaining",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remaining"
           },
           "required_variables": {
             "items": {
@@ -2878,18 +3004,54 @@
             "type": "boolean"
           },
           "daily_limit": {
-            "title": "Daily Limit",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Limit"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "source": {
+            "enum": [
+              "workspace",
+              "platform",
+              "none"
+            ],
+            "title": "Source",
+            "type": "string"
           },
           "used": {
-            "title": "Used",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used"
           }
         },
         "required": [
           "available",
           "daily_limit",
-          "used"
+          "used",
+          "source",
+          "model"
         ],
         "title": "GenerationStatusResponse",
         "type": "object"
@@ -6645,6 +6807,98 @@
           "skipped"
         ],
         "title": "RolloutResponse",
+        "type": "object"
+      },
+      "RouteListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RouteResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "RouteListResponse",
+        "type": "object"
+      },
+      "RouteResponse": {
+        "properties": {
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "provider_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "openrouter",
+                  "openai",
+                  "anthropic",
+                  "openai_compatible"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Kind"
+          },
+          "provider_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Name"
+          },
+          "purpose": {
+            "enum": [
+              "generate",
+              "explain",
+              "analyze",
+              "agent"
+            ],
+            "title": "Purpose",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "workspace",
+              "platform",
+              "none"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "usable": {
+            "title": "Usable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "purpose",
+          "source",
+          "provider_kind",
+          "provider_name",
+          "model",
+          "usable"
+        ],
+        "title": "RouteResponse",
         "type": "object"
       },
       "RunCounts": {
@@ -11628,8 +11882,27 @@
     },
     "/api/v1/generation": {
       "get": {
-        "description": "`used` counts the caller's last 24 hours and is a read, never a hit.",
+        "description": "`source` says whose model answers: `workspace` (its own provider), `platform` or `none`.\n`daily_limit` and `used` count the caller's last 24 hours, are a read and never a hit, and are\nnull unless the platform answers. Without `workspace` it is the caller's personal one.",
         "operationId": "generation_status_api_v1_generation_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "workspace",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Workspace"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -11650,6 +11923,16 @@
               }
             },
             "description": "Missing, invalid or expired access token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
           },
           "422": {
             "content": {
@@ -13460,7 +13743,7 @@
     },
     "/api/v1/playbooks/generate": {
       "post": {
-        "description": "Returns a draft and stores nothing; publish it through the usual create or mint. Every\nattempt runs the whole gate, and the best attempt comes back even with findings left\n(`ok: false`). 422 `generation_refused` or `generation_failed`; 503 `generation_disabled`,\n`generation_unavailable` or `gate_unavailable`; 429 once the daily allowance is spent.",
+        "description": "Returns a draft and stores nothing; publish it through the usual create or mint. Every\nattempt runs the whole gate, and the best attempt comes back even with findings left\n(`ok: false`). 422 `generation_refused` or `generation_failed`; 503 `generation_disabled`,\n`generation_unavailable`, `gate_unavailable`, `ai_invalid_key` or `ai_providers_disabled`;\n402 `ai_insufficient_funds`; 429 once the daily allowance is spent (platform route only) or\n`ai_rate_limited`. `workspace_id` needs EDIT there; absent is the personal workspace.",
         "operationId": "generate_steps_api_v1_playbooks_generate_post",
         "requestBody": {
           "content": {
@@ -13492,6 +13775,26 @@
               }
             },
             "description": "Missing, invalid or expired access token."
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The workspace's own model provider has no funds left."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
           },
           "413": {
             "content": {
@@ -16910,7 +17213,7 @@
     },
     "/api/v1/versions/{version_id}/explain": {
       "post": {
-        "description": "Owner-only and advisory; nothing is stored in the database. Cached per version for 30 days,\nso a repeat costs nothing. Shares the daily allowance with generation: 429 when it is spent,\n503 `generation_disabled` / `generation_unavailable`, 422 `explanation_refused`.",
+        "description": "Owner-only and advisory; nothing is stored in the database. Cached per version for 30 days,\nso a repeat costs nothing. On the platform route it shares the daily allowance with\ngeneration: 429 when it is spent; `remaining` is null on a workspace route. 503\n`generation_disabled` / `generation_unavailable` / `ai_invalid_key`, 402\n`ai_insufficient_funds`, 422 `explanation_refused`.",
         "operationId": "explain_version_api_v1_versions__version_id__explain_post",
         "parameters": [
           {
@@ -16944,6 +17247,16 @@
               }
             },
             "description": "Missing, invalid or expired access token."
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The workspace's own model provider has no funds left."
           },
           "403": {
             "content": {
@@ -18316,6 +18629,334 @@
         ]
       }
     },
+    "/api/v1/workspaces/{workspace_id}/ai/assignments": {
+      "get": {
+        "description": "Admin or owner. A purpose without an assignment is served by the platform when it may be.",
+        "operationId": "list_assignments_api_v1_workspaces__workspace_id__ai_assignments_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssignmentListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired access token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such resource."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Which model serves each purpose",
+        "tags": [
+          "ai"
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/ai/assignments/{purpose}": {
+      "delete": {
+        "description": "Admin or owner. Idempotent.",
+        "operationId": "remove_assignment_api_v1_workspaces__workspace_id__ai_assignments__purpose__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "purpose",
+            "required": true,
+            "schema": {
+              "enum": [
+                "generate",
+                "explain",
+                "analyze",
+                "agent"
+              ],
+              "title": "Purpose",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired access token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such resource."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Return a purpose to the platform's model",
+        "tags": [
+          "ai"
+        ]
+      },
+      "put": {
+        "description": "Admin or owner. Runs the connection test with this model first and stores nothing unless\nit passes: `422 ai_test_failed` names the outcome. `409 ai_provider_is_disabled`; `404\nai_provider_not_found`; ten tests and saves per minute per workspace.",
+        "operationId": "set_assignment_api_v1_workspaces__workspace_id__ai_assignments__purpose__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "purpose",
+            "required": true,
+            "schema": {
+              "enum": [
+                "generate",
+                "explain",
+                "analyze",
+                "agent"
+              ],
+              "title": "Purpose",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssignmentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssignmentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired access token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such resource."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "A field is already taken."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Rate limited; retry after the Retry-After header."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "A dependency the throttle needs is unavailable."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Choose the provider and model for a purpose",
+        "tags": [
+          "ai"
+        ]
+      }
+    },
     "/api/v1/workspaces/{workspace_id}/ai/providers": {
       "get": {
         "description": "Admin or owner. Never the key: only its last four characters when it is long enough.",
@@ -18854,6 +19495,95 @@
           }
         ],
         "summary": "Test a model provider",
+        "tags": [
+          "ai"
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/ai/routes": {
+      "get": {
+        "description": "Any member. `source` is `workspace`, `platform` or `none`; `usable` is false when the\nworkspace's provider is disabled, unfunded or refused its key. Never a key or a status.",
+        "operationId": "list_routes_api_v1_workspaces__workspace_id__ai_routes_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RouteListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired access token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such resource."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Whose model serves each purpose here",
         "tags": [
           "ai"
         ]

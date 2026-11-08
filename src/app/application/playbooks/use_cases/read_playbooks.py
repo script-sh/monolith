@@ -182,6 +182,11 @@ class GetVersion:
         self._insights = insights
 
     async def execute(self, actor: Principal, version_id: VersionId) -> VersionDTO:
+        return (await self.scoped(actor, version_id))[0]
+
+    async def scoped(
+        self, actor: Principal, version_id: VersionId
+    ) -> tuple[VersionDTO, WorkspaceId]:
         found = await self._versions.get_with_playbook(version_id)
         if found is None:
             # Also the answer when the owning playbook is soft-deleted, so the policy never
@@ -189,11 +194,14 @@ class GetVersion:
             raise VersionNotFoundError
         version, playbook = found
         assert_can(actor, playbook.workspace_id, Permission.VIEW)
-        return version_to_dto(
-            version,
-            await _payloads(self._steps, version),
-            pullable=version.id in await self._compiled.exists_for([version.id]),
-            pulls=await self._insights.for_version(version.id),
+        return (
+            version_to_dto(
+                version,
+                await _payloads(self._steps, version),
+                pullable=version.id in await self._compiled.exists_for([version.id]),
+                pulls=await self._insights.for_version(version.id),
+            ),
+            playbook.workspace_id,
         )
 
 

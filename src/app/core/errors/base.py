@@ -54,6 +54,10 @@ class ValidationError(AppError):
     code = "validation_error"
 
 
+class PaymentRequiredError(AppError):
+    code = "payment_required"
+
+
 class UnauthorizedError(AppError):
     code = "unauthorized"
 

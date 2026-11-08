@@ -47,7 +47,7 @@ class VersionAnalysisModel(Base):
     status: Mapped[str] = mapped_column(String(16), nullable=False)
     content_key: Mapped[str] = mapped_column(String(64), nullable=False)
     attempts: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
-    analyzer: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    analyzer: Mapped[str | None] = mapped_column(String(200), nullable=True)
     verdict: Mapped[str | None] = mapped_column(String(16), nullable=True)
     risk_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)

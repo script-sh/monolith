@@ -1,10 +1,16 @@
 from __future__ import annotations
 
-from typing import NewType
+from typing import TYPE_CHECKING, NewType
 
 from dishka import Provider, Scope, provide
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from src.app.application.ai.assignments import (
+    ListAssignments,
+    ListRoutes,
+    RemoveAssignment,
+    SetAssignment,
+)
 from src.app.application.ai.providers import (
     AddProvider,
     ChangeProvider,
@@ -12,22 +18,36 @@ from src.app.application.ai.providers import (
     RemoveProvider,
     TestProvider,
 )
-from src.app.application.common.ports.ai_models import ProviderProbe
+from src.app.application.ai.resolve import PlatformModel, ResolveModel
+from src.app.application.common.ports.ai_models import AiAdapters, AiRouting, ProviderProbe
 from src.app.application.common.ports.outbound_addresses import OutboundAddresses
 from src.app.application.common.ports.rate_limiter import RateLimiter
 from src.app.application.common.ports.secret_box import NoSecretBox, SecretBox
 from src.app.application.common.ports.unit_of_work import UnitOfWork
 from src.app.core.config.settings import Settings
-from src.app.domain.ai.providers import ProviderRepository
+from src.app.domain.ai.assignments import AssignmentRepository
+from src.app.domain.ai.providers import ProviderKind, ProviderRepository
 from src.app.domain.workspaces.activity import ActivityLog
 from src.app.domain.workspaces.repositories import WorkspaceRepository
+from src.app.infrastructure.ai.adapters import ModelAdapters
 from src.app.infrastructure.ai.addresses import ResolvingAddresses
 from src.app.infrastructure.ai.clients import Transport
+from src.app.infrastructure.ai.model_clients import ModelClients, PlatformEndpoint
 from src.app.infrastructure.ai.probe import LangChainProviderProbe
+from src.app.infrastructure.persistence.sqlalchemy.repositories.ai_assignment_repository import (
+    SqlAlchemyAiRouting,
+    SqlAlchemyAssignmentRepository,
+)
 from src.app.infrastructure.persistence.sqlalchemy.repositories.ai_provider_repository import (
     SqlAlchemyProviderRepository,
 )
 from src.app.infrastructure.security.aes_secret_box import AesSecretBox
+
+if TYPE_CHECKING:
+    import uuid
+
+    from src.app.domain.ai.providers import Provider as AiProvider
+    from src.app.domain.workspaces.value_objects import WorkspaceId
 
 ProviderKeyBox = NewType("ProviderKeyBox", SecretBox)
 
@@ -56,6 +76,83 @@ class AiProviderModule(Provider):
         return LangChainProviderProbe(
             transport, timeout_seconds=settings.generation.timeout_seconds
         )
+
+    @provide
+    def ai_routing(self, session: AsyncSession) -> AiRouting:
+        return SqlAlchemyAiRouting(session)
+
+    @provide
+    def resolve_model(self, routing: AiRouting, settings: Settings) -> ResolveModel:
+        generation = settings.generation
+        platform: PlatformModel | None = None
+        if generation.provider == "openai":
+            platform = PlatformModel(ProviderKind.OPENAI, generation.model)
+        elif generation.provider == "fake":
+            platform = PlatformModel(None, generation.model)
+        return ResolveModel(
+            routing,
+            platform=platform,
+            fallback=settings.ai.platform_fallback,
+            providers_enabled=settings.ai.provider_key is not None,
+        )
+
+    @provide(scope=Scope.APP)
+    def model_clients(
+        self,
+        session_factory: async_sessionmaker[AsyncSession],
+        box: ProviderKeyBox,
+        transport: Transport,
+        settings: Settings,
+    ) -> ModelClients:
+        generation = settings.generation
+        platform = (
+            PlatformEndpoint(generation.base_url, generation.api_key.get_secret_value())
+            if generation.provider == "openai" and generation.api_key is not None
+            else None
+        )
+
+        async def lookup(workspace_id: WorkspaceId, provider_id: uuid.UUID) -> AiProvider | None:
+            async with session_factory() as session:
+                return await SqlAlchemyProviderRepository(session).get(workspace_id, provider_id)
+
+        return ModelClients(
+            lookup, box, transport, platform, timeout_seconds=generation.timeout_seconds
+        )
+
+    @provide(scope=Scope.APP)
+    def ai_adapters(self, clients: ModelClients) -> AiAdapters:
+        return ModelAdapters(clients)
+
+    @provide
+    def assignments(self, session: AsyncSession) -> AssignmentRepository:
+        return SqlAlchemyAssignmentRepository(session)
+
+    @provide
+    def list_assignments(self, assignments: AssignmentRepository) -> ListAssignments:
+        return ListAssignments(assignments)
+
+    @provide
+    def set_assignment(
+        self,
+        providers: ProviderRepository,
+        assignments: AssignmentRepository,
+        unit_of_work: UnitOfWork,
+        activity: ActivityLog,
+        box: ProviderKeyBox,
+        probe: ProviderProbe,
+        limiter: RateLimiter,
+    ) -> SetAssignment:
+        return SetAssignment(providers, assignments, unit_of_work, activity, box, probe, limiter)
+
+    @provide
+    def remove_assignment(
+        self, assignments: AssignmentRepository, unit_of_work: UnitOfWork, activity: ActivityLog
+    ) -> RemoveAssignment:
+        return RemoveAssignment(assignments, unit_of_work, activity)
+
+    @provide
+    def list_routes(self, routing: AiRouting, resolve: ResolveModel) -> ListRoutes:
+        return ListRoutes(routing, resolve)
 
     @provide
     def providers(self, session: AsyncSession) -> ProviderRepository:
