@@ -55,6 +55,12 @@ class Action(StrEnum):
     OPERATORS_UNFROZEN = "operators.unfrozen"
     CHANGE_REQUEST_APPROVED = "change_request.approved"
     CHANGE_REQUEST_REJECTED = "change_request.rejected"
+    AI_PROVIDER_ADDED = "ai_provider.added"
+    AI_PROVIDER_CHANGED = "ai_provider.changed"
+    AI_PROVIDER_DISABLED = "ai_provider.disabled"
+    AI_PROVIDER_ENABLED = "ai_provider.enabled"
+    AI_PROVIDER_REMOVED = "ai_provider.removed"
+    AI_PROVIDER_TESTED = "ai_provider.tested"
 
 
 @dataclass(frozen=True, slots=True)

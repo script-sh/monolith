@@ -32,6 +32,8 @@ for name in github_client_secret google_client_secret generation_api_key; do
   [ -e "secrets/$name" ] || { : > "secrets/$name"; chmod 644 "secrets/$name"; }
 done
 
+[ -s secrets/provider_key ] || { openssl rand -hex 32 | tr -d '\n' > secrets/provider_key; chmod 644 secrets/provider_key; }
+
 "${compose[@]}" config --quiet
 "${compose[@]}" pull --quiet traefik pgbouncer api mcp worker frontend migrator
 "${compose[@]}" up -d --remove-orphans traefik pgbouncer api mcp worker frontend

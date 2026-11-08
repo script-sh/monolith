@@ -18,6 +18,8 @@ secrets:
     file: ./secrets/signing_key
   mfa_key:
     file: ./secrets/mfa_key
+  provider_key:
+    file: ./secrets/provider_key
   github_client_secret:
     file: ./secrets/github_client_secret
   google_client_secret:
@@ -209,6 +211,8 @@ services:
       # docs/MFA_SPEC.md: seals authenticator secrets at rest.
       - source: mfa_key
         target: MFA_KEY
+      - source: provider_key
+        target: PROVIDER_KEY
       - source: github_client_secret
         target: GITHUB_CLIENT_SECRET
       - source: google_client_secret
