@@ -1,5 +1,6 @@
 import os
 import re
+from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 from string import hexdigits
@@ -455,6 +456,43 @@ class MfaSettings(BaseSettings):
         return _hex_key(value, "MFA_KEY", "a 32-byte AES-256 key")
 
 
+_TRACING_SWITCHES: Final = (
+    "LANGSMITH_TRACING",
+    "LANGSMITH_TRACING_V2",
+    "LANGCHAIN_TRACING",
+    "LANGCHAIN_TRACING_V2",
+)
+
+
+def _truthy(value: str | None) -> bool:
+    return value is not None and value.strip().lower() not in {"", "0", "false", "no", "off"}
+
+
+class AiSettings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
+
+    provider_key: SecretStr | None = Field(default=None, alias="PROVIDER_KEY")
+    platform_fallback: bool = Field(default=True, alias="PLATFORM_AI_FALLBACK")
+    min_reserve_usd: Decimal = Field(
+        default=Decimal("0.05"), alias="AI_MIN_RESERVE_USD", gt=0, le=100
+    )
+
+    @field_validator("provider_key", mode="after")
+    @classmethod
+    def _a_key_is_32_bytes(cls, value: SecretStr | None) -> SecretStr | None:
+        return _hex_key(value, "PROVIDER_KEY", "a 32-byte AES-256 key")
+
+    @model_validator(mode="after")
+    def _no_unmasked_tracing(self) -> Self:
+        switched = [name for name in _TRACING_SWITCHES if _truthy(os.environ.get(name))]
+        if switched:
+            raise ValueError(
+                f"{', '.join(switched)} must be off: LangSmith tracing is not supported yet "
+                "(docs/AI_PROVIDERS_SPEC.md AP34)."
+            )
+        return self
+
+
 class OAuthSettings(BaseSettings):
     """`OAUTH_SPEC.md` O1: a provider is on when both halves of its app are set. Half of one is
     a startup failure, not a button that cannot work."""
@@ -537,6 +575,7 @@ class Settings(BaseSettings):
     generation: GenerationSettings = Field(default_factory=GenerationSettings)
     signing: SigningSettings = Field(default_factory=SigningSettings)
     mfa: MfaSettings = Field(default_factory=MfaSettings)
+    ai: AiSettings = Field(default_factory=AiSettings)
     oauth: OAuthSettings = Field(default_factory=OAuthSettings)
     worker: WorkerSettings = Field(default_factory=WorkerSettings)
     mcp: McpSettings = Field(default_factory=McpSettings)

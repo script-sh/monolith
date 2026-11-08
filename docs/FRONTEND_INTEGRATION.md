@@ -970,6 +970,31 @@ approving. The page is the inbox of A4.3.
 - Notifications gain `change_request.opened` and `change_request.decided`, each carrying `kind`; for a create, `opened` has `playbook_id: null` and the proposed `title`, and `decided` the new playbook's id when approved or `null` when rejected; the activity log gains
   `change_request.approved` and `change_request.rejected`.
 
+### Model providers: a workspace's own AI key `A`
+
+Specified in [`AI_PROVIDERS_SPEC.md`](./AI_PROVIDERS_SPEC.md) (4a). Admins and owners only; a
+provider of another workspace is `404`.
+
+- `GET /api/v1/workspaces/{id}/ai/providers` → `{items: [Provider]}`. `Provider = {id, kind, funding:
+  "byok", name, base_url, key_hint, status, last_error, last_error_at, last_used_at, last_tested_at,
+  disabled, created_by, created_at}`; `kind` is `openrouter`, `openai`, `anthropic` or
+  `openai_compatible`; `status` is `ok`, `unfunded`, `invalid` or `down`. **The key is never returned**:
+  `key_hint` is its last four characters, or `""` for a key under 16 characters.
+- `POST …/ai/providers {kind, name, api_key, base_url?}` → `201 Provider`. `base_url` only for
+  `openai_compatible`: https, no credentials, query or fragment, and a host that resolves to public
+  addresses only - else `422 ai_invalid_base_url`. `409 ai_provider_name_taken` / `ai_provider_limit`
+  (ten per workspace); `503 ai_providers_disabled` when the deployment has no `PROVIDER_KEY`.
+- `PATCH …/ai/providers/{pid} {name?, api_key?, base_url?, disabled?}` → `Provider`. A new key resets
+  `status` to `ok` and `last_tested_at` to `null` - ask the admin to test again.
+- `DELETE …/ai/providers/{pid}` → `204`.
+- `POST …/ai/providers/{pid}/test {model}` → `200 {ok, outcome, latency_ms, reply, cost_usd,
+  balance_usd, status}`: one tiny paid call. A provider failure is an `outcome` (`insufficient_funds`,
+  `invalid_key`, `rate_limited`, `provider_down`, `model_rejected`, `no_structured_output`), never an
+  error status; `status` is the provider's status after the test. `reply` is the model's own text -
+  render it as text. Ten per minute per workspace (`429 ai_test_rate_limited`).
+
+Nothing uses a provider yet: assignments per purpose (4b), budgets and usage (4c) follow.
+
 ## 4. Errors — one shape
 
 Every failure, whatever produced it, arrives in the same envelope:

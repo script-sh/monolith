@@ -444,4 +444,13 @@ an operator with a playbook list is refused (`assert_operator_can(creates_playbo
 `CreatePlaybook.create` - the commit-less core of `publish` - **private**, the approver as author, in the
 request's workspace. **Its migration is rolled back downgrade-first** (`DEPLOY_SPEC.md`).
 
+Model providers (`docs/AI_PROVIDERS_SPEC.md` 4a, stage 4 of `docs/ASSISTANT_SPEC.md`): a workspace's admins
+add its own provider keys (`ai_providers`: `openrouter`, `openai`, `anthropic`, `openai_compatible`),
+**sealed** with AES-GCM under `PROVIDER_KEY` and bound to the row's id, never returned (`key_hint` only).
+A compatible `base_url` is checked at save (https, public addresses after resolving) and **pinned per
+request** by `PinnedTransport`, which resolves and refuses any private address on every call. Model calls
+go through LangChain in `infrastructure/ai/` only - `domain` and `application` may not name a LangChain or
+provider SDK module, and any `LANGSMITH_*`/`LANGCHAIN_TRACING*` switch stops startup. **No transaction is
+open while a model is called**: the core rolls the request back before the call (R1).
+
 The MVP build-out follows `DESIGN.md` §5–§8.
