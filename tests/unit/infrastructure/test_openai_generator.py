@@ -1,5 +1,5 @@
-"""The OpenAI-compatible adapter against a mocked transport. No key exists anywhere yet, so this is
-the only verification it has until the first real call (`GENERATION_SPEC.md`)."""
+"""The LangChain step generator on the platform route against a mocked transport
+(`GENERATION_SPEC.md`, `AI_PROVIDERS_SPEC.md` AP19)."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ import httpx
 import pytest
 import respx
 
+from src.app.application.common.ports.ai_models import Caller
 from src.app.application.common.ports.step_generator import (
     Finding,
     GenerationRequest,
@@ -17,20 +18,21 @@ from src.app.application.common.ports.step_generator import (
     Turn,
 )
 from src.app.domain.steps.catalog import CATALOG
-from src.app.infrastructure.generation.openai_generator import OpenAiClient, OpenAiStepGenerator
+from src.app.infrastructure.ai.adapters import LangChainStepGenerator, StructuredAsker
 from src.app.infrastructure.generation.prompt import answer_schema, system_prompt
+from tests.ai_doubles import platform_clients, platform_route
 
 BASE = "https://llm.test/v1"
 KEY = "sk-test-do-not-leak-0123456789"
 REQUEST = GenerationRequest(description="install nginx on port 8080", targets=("alpine",))
 
 
-def adapter() -> OpenAiStepGenerator:
-    return OpenAiStepGenerator(client())
+def asker() -> StructuredAsker:
+    return StructuredAsker(platform_clients(BASE, KEY), platform_route(), Caller())
 
 
-def client() -> OpenAiClient:
-    return OpenAiClient(api_key=KEY, base_url=BASE, model="gpt-4o-mini", timeout_seconds=5)
+def adapter() -> LangChainStepGenerator:
+    return LangChainStepGenerator(asker())
 
 
 def completion(content: str | None, refusal: str | None = None) -> dict[str, Any]:
@@ -60,6 +62,7 @@ async def test_the_request_carries_model_schema_catalog_and_description() -> Non
     sent = json.loads(route.calls.last.request.content)
     assert route.calls.last.request.headers["authorization"] == f"Bearer {KEY}"
     assert sent["model"] == "gpt-4o-mini"
+    assert sent["response_format"]["json_schema"]["name"] == "playbook"
     assert sent["response_format"]["json_schema"]["schema"] == answer_schema()
     system, user = sent["messages"]
     assert all(f"- {info.name.value}:" in system["content"] for info in CATALOG)

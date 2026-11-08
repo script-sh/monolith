@@ -10,6 +10,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from src.app.application.ai.resolve import PlatformModel
 from src.app.application.common.ports.step_generator import GeneratorUnavailableError
 from src.app.application.common.ports.version_analyzer import (
     AnalysisAnswer,
@@ -51,6 +52,7 @@ from src.app.infrastructure.persistence.sqlalchemy.repositories.version_reposito
 )
 from src.app.infrastructure.persistence.sqlalchemy.unit_of_work import SqlAlchemyUnitOfWork
 from tests._doubles import NoApprovals, NoPolicy, RecordingTasks, principal, stub_gate
+from tests.ai_doubles import FixedAdapters, resolver
 from tests.integration._playbook_factory import insert_user
 from tests.unit.application.fakes import FakeRateLimiter
 
@@ -115,7 +117,8 @@ def analyze(
         SqlAlchemyVersionRepository(session),
         SqlAlchemyStepRepository(session),
         SqlAlchemyAnalysisRepository(session),
-        analyzer,
+        resolver(platform=PlatformModel(None, "fake") if analyzer.available else None),
+        FixedAdapters(analyzer=analyzer),
         limiter or FakeRateLimiter(),
         unit_of_work,
         Notifier(
@@ -223,7 +226,7 @@ async def test_provider_failures_retry_then_fail_and_only_then_can_be_reopened(
     retry = RetryAnalysis(
         SqlAlchemyVersionRepository(session),
         SqlAlchemyAnalysisRepository(session),
-        analyzer,
+        resolver(),
         SqlAlchemyUnitOfWork(session),
         RecordingTasks(),
     )

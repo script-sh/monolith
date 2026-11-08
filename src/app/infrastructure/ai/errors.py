@@ -73,6 +73,14 @@ def mentions_temperature(error: Exception) -> bool:
     )
 
 
+def rejects_the_request(error: Exception) -> bool:
+    return (
+        isinstance(error, _STATUS_ERRORS)
+        and error.status_code == 400
+        and classify(error)[0] is Failure.MODEL_REJECTED
+    )
+
+
 def never_sent(error: BaseException) -> bool:
     seen: BaseException | None = error
     while seen is not None:
@@ -92,7 +100,7 @@ _CALL_FAILURE: Final = {
 
 
 def provider_error(error: Exception, kind: str) -> Exception:
-    if isinstance(error, AppError):
+    if isinstance(error, AppError | ProviderError):
         return error
     failure, retry_after = classify(error)
     status = getattr(error, "status_code", None)

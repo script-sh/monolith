@@ -24,6 +24,9 @@ THROTTLED: Final[Responses] = {
     429: _described("Rate limited; retry after the Retry-After header."),
     503: _described("A dependency the throttle needs is unavailable."),
 }
+PAYMENT_REQUIRED: Final[Responses] = {
+    402: _described("The workspace's own model provider has no funds left.")
+}
 CONFLICTS: Final[Responses] = {409: _described("A field is already taken.")}
 MAY_BE_MISSING: Final[Responses] = {404: _described("No such resource.")}
 # 403 rather than 404 on the owner-facing API: the caller is a known actor, so hiding

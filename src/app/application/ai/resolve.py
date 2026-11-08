@@ -1,0 +1,124 @@
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Final
+
+from src.app.application.ai.errors import (
+    AiProviderDisabledError,
+    InsufficientFundsError,
+    InvalidKeyError,
+)
+from src.app.application.ai.providers import AiProvidersDisabledError
+from src.app.application.common.ports.ai_models import Route, RouteSource
+from src.app.core.errors.base import PaymentRequiredError
+from src.app.domain.ai.assignments import DEFAULT_OUTPUT_TOKENS, Purpose
+from src.app.domain.ai.providers import ProviderKind, ProviderStatus
+
+if TYPE_CHECKING:
+    from src.app.application.common.ports.ai_models import AiRouting, AssignedModel
+    from src.app.domain.workspaces.value_objects import WorkspaceId
+
+REFUSALS: Final = (
+    AiProvidersDisabledError,
+    AiProviderDisabledError,
+    InvalidKeyError,
+    PaymentRequiredError,
+)
+FAKE_IDENTITY: Final = "fake"
+FAKE_MODEL: Final = "fake"
+
+
+@dataclass(frozen=True, slots=True)
+class PlatformModel:
+    kind: ProviderKind | None
+    model: str
+
+
+def workspace_identity(kind: ProviderKind, model: str, provider_id: uuid.UUID) -> str:
+    return f"{kind.value}:{model}@{provider_id}"
+
+
+def public_identity(identity: str | None) -> str | None:
+    if identity is None:
+        return None
+    head, separator, tail = identity.rpartition("@")
+    if not separator:
+        return identity
+    try:
+        uuid.UUID(tail)
+    except ValueError:
+        return identity
+    return head
+
+
+class ResolveModel:
+    def __init__(
+        self,
+        routing: AiRouting,
+        *,
+        platform: PlatformModel | None,
+        fallback: bool,
+        providers_enabled: bool,
+    ) -> None:
+        self._routing = routing
+        self._platform = platform
+        self._fallback = fallback
+        self._providers_enabled = providers_enabled
+
+    async def resolve(
+        self, workspace_id: WorkspaceId, purpose: Purpose, *, platform_allowed: bool
+    ) -> Route | None:
+        assigned = await self._routing.assignment(workspace_id, purpose)
+        if assigned is not None:
+            return self._workspace_route(workspace_id, purpose, assigned)
+        if not platform_allowed or purpose is Purpose.AGENT or not self._fallback:
+            return None
+        return self._platform_route(workspace_id, purpose)
+
+    async def usable(
+        self, workspace_id: WorkspaceId, purpose: Purpose, *, platform_allowed: bool
+    ) -> Route | None:
+        try:
+            return await self.resolve(workspace_id, purpose, platform_allowed=platform_allowed)
+        except REFUSALS:
+            return None
+
+    def _workspace_route(
+        self, workspace_id: WorkspaceId, purpose: Purpose, assigned: AssignedModel
+    ) -> Route:
+        if assigned.disabled:
+            raise AiProviderDisabledError
+        if not self._providers_enabled:
+            raise AiProvidersDisabledError
+        if assigned.status is ProviderStatus.UNFUNDED:
+            raise InsufficientFundsError
+        if assigned.status is ProviderStatus.INVALID:
+            raise InvalidKeyError
+        return Route(
+            source=RouteSource.WORKSPACE,
+            workspace_id=workspace_id,
+            purpose=purpose,
+            kind=assigned.kind,
+            model=assigned.model,
+            max_output_tokens=assigned.max_output_tokens,
+            identity=workspace_identity(assigned.kind, assigned.model, assigned.provider_id),
+            provider_id=assigned.provider_id,
+            input_usd_per_mtok=assigned.input_usd_per_mtok,
+            output_usd_per_mtok=assigned.output_usd_per_mtok,
+        )
+
+    def _platform_route(self, workspace_id: WorkspaceId, purpose: Purpose) -> Route | None:
+        platform = self._platform
+        if platform is None:
+            return None
+        offline = platform.kind is None
+        return Route(
+            source=RouteSource.PLATFORM,
+            workspace_id=workspace_id,
+            purpose=purpose,
+            kind=platform.kind,
+            model=FAKE_MODEL if offline else platform.model,
+            max_output_tokens=DEFAULT_OUTPUT_TOKENS,
+            identity=FAKE_IDENTITY if offline else f"openai:{platform.model}",
+        )

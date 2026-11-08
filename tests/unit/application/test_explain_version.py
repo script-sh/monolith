@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from src.app.application.ai.resolve import PlatformModel
 from src.app.application.common.ports.script_explainer import (
     ExplanationAnswer,
     ScriptExplainer,
@@ -29,12 +30,14 @@ from src.app.domain.playbooks.errors.generation_errors import (
 )
 from src.app.domain.playbooks.value_objects.identifiers import VersionId
 from src.app.domain.users.value_objects.user_id import UserId
-from tests._doubles import principal
-from tests.unit.application.fakes import FakeCache, FakeRateLimiter
+from tests._doubles import personal_workspace, principal
+from tests.ai_doubles import FixedAdapters, resolver
+from tests.unit.application.fakes import FakeCache, FakeRateLimiter, FakeUnitOfWork
 
 if TYPE_CHECKING:
     from src.app.application.common.policies.access_policy import Principal
     from src.app.application.common.ports.script_explainer import ExplanationRequest
+    from src.app.domain.workspaces.value_objects import WorkspaceId
 
 ACTOR = principal(UserId(7))
 VERSION_ID = VersionId(uuid.UUID("11111111-2222-3333-4444-555555555555"))
@@ -70,10 +73,12 @@ class StubVersions(GetVersion):
     def __init__(self, found: VersionDTO | Exception) -> None:
         self.found = found
 
-    async def execute(self, actor: Principal, version_id: VersionId) -> VersionDTO:
+    async def scoped(
+        self, actor: Principal, version_id: VersionId
+    ) -> tuple[VersionDTO, WorkspaceId]:
         if isinstance(self.found, Exception):
             raise self.found
-        return self.found
+        return self.found, personal_workspace(actor.user_id)
 
 
 class ScriptedExplainer(ScriptExplainer):
@@ -120,9 +125,11 @@ def use_case(
 ) -> ExplainVersion:
     return ExplainVersion(
         StubVersions(found if found is not None else version()),
-        explainer,
+        resolver(platform=PlatformModel(None, "fake") if explainer.available else None),
+        FixedAdapters(explainer=explainer),
         GenerationQuota(limiter or FakeRateLimiter(), limit=5),
         cache or FakeCache(),
+        FakeUnitOfWork(),
     )
 
 

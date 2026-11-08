@@ -1,0 +1,59 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from src.app.core.errors.base import (
+    PaymentRequiredError,
+    ServiceUnavailableError,
+    TooManyRequestsError,
+)
+from src.app.domain.ai.providers import ProviderFailure
+from src.app.domain.playbooks.errors.generation_errors import GenerationUnavailableError
+
+if TYPE_CHECKING:
+    from src.app.application.common.ports.ai_models import ProviderError, Route
+
+RATE_LIMIT_FALLBACK_SECONDS = 10
+
+
+class InsufficientFundsError(PaymentRequiredError):
+    code = "ai_insufficient_funds"
+
+    def __init__(self) -> None:
+        super().__init__("The model provider reports no funds left; top it up and test it again.")
+
+
+class InvalidKeyError(ServiceUnavailableError):
+    code = "ai_invalid_key"
+
+    def __init__(self) -> None:
+        super().__init__("The model provider does not accept this workspace's key.")
+
+
+class AiProviderDisabledError(ServiceUnavailableError):
+    code = "ai_provider_disabled"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "This purpose is assigned to a provider that is disabled; enable it or remove "
+            "the assignment."
+        )
+
+
+class AiRateLimitedError(TooManyRequestsError):
+    code = "ai_rate_limited"
+
+    def __init__(self, retry_after_seconds: int) -> None:
+        super().__init__("The model provider is rate limiting this workspace.", retry_after_seconds)
+
+
+def refusal_for(failure: ProviderError, route: Route) -> Exception:
+    if route.provider_id is None:
+        return GenerationUnavailableError()
+    if failure.reason is ProviderFailure.INSUFFICIENT_FUNDS:
+        return InsufficientFundsError()
+    if failure.reason is ProviderFailure.INVALID_KEY:
+        return InvalidKeyError()
+    if failure.reason is ProviderFailure.RATE_LIMITED:
+        return AiRateLimitedError(failure.retry_after or RATE_LIMIT_FALLBACK_SECONDS)
+    return GenerationUnavailableError()

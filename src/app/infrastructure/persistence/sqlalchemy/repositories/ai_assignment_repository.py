@@ -1,0 +1,125 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from sqlalchemy import delete, select
+from sqlalchemy.dialects.postgresql import insert
+
+from src.app.application.common.ports.ai_models import AiRouting, AssignedModel
+from src.app.domain.ai.assignments import (
+    Assignment,
+    AssignmentListing,
+    AssignmentRepository,
+    Purpose,
+)
+from src.app.domain.ai.providers import ProviderKind, ProviderStatus
+from src.app.domain.users.value_objects.user_id import UserId
+from src.app.domain.workspaces.value_objects import WorkspaceId
+from src.app.infrastructure.persistence.sqlalchemy.models.ai_model import (
+    AiAssignmentModel,
+    AiProviderModel,
+)
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+
+def _assignment(model: AiAssignmentModel) -> Assignment:
+    return Assignment(
+        workspace_id=WorkspaceId(model.workspace_id),
+        purpose=Purpose(model.purpose),
+        provider_id=model.provider_id,
+        model=model.model,
+        max_output_tokens=model.max_output_tokens,
+        updated_by=None if model.updated_by is None else UserId(model.updated_by),
+        updated_at=model.updated_at,
+    )
+
+
+class SqlAlchemyAssignmentRepository(AssignmentRepository):
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def listing(self, workspace_id: WorkspaceId) -> list[AssignmentListing]:
+        rows = await self._session.execute(
+            select(AiAssignmentModel, AiProviderModel.name, AiProviderModel.kind)
+            .join(
+                AiProviderModel,
+                (AiProviderModel.id == AiAssignmentModel.provider_id)
+                & (AiProviderModel.workspace_id == AiAssignmentModel.workspace_id),
+            )
+            .where(AiAssignmentModel.workspace_id == workspace_id.value)
+            .order_by(AiAssignmentModel.purpose)
+        )
+        return [
+            AssignmentListing(_assignment(model), name, ProviderKind(kind))
+            for model, name, kind in rows.tuples()
+        ]
+
+    async def upsert(self, assignment: Assignment) -> None:
+        values = {
+            "workspace_id": assignment.workspace_id.value,
+            "purpose": assignment.purpose.value,
+            "provider_id": assignment.provider_id,
+            "model": assignment.model,
+            "max_output_tokens": assignment.max_output_tokens,
+            "updated_by": None if assignment.updated_by is None else assignment.updated_by.value,
+            "updated_at": assignment.updated_at,
+        }
+        statement = insert(AiAssignmentModel).values(**values)
+        await self._session.execute(
+            statement.on_conflict_do_update(
+                index_elements=["workspace_id", "purpose"],
+                set_={
+                    key: value
+                    for key, value in values.items()
+                    if key not in {"workspace_id", "purpose"}
+                },
+            )
+        )
+
+    async def remove(self, workspace_id: WorkspaceId, purpose: Purpose) -> bool:
+        removed = await self._session.scalar(
+            delete(AiAssignmentModel)
+            .where(
+                AiAssignmentModel.workspace_id == workspace_id.value,
+                AiAssignmentModel.purpose == purpose.value,
+            )
+            .returning(AiAssignmentModel.purpose)
+        )
+        return removed is not None
+
+
+class SqlAlchemyAiRouting(AiRouting):
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def assignment(self, workspace_id: WorkspaceId, purpose: Purpose) -> AssignedModel | None:
+        row = (
+            await self._session.execute(
+                select(AiAssignmentModel, AiProviderModel)
+                .join(
+                    AiProviderModel,
+                    (AiProviderModel.id == AiAssignmentModel.provider_id)
+                    & (AiProviderModel.workspace_id == AiAssignmentModel.workspace_id),
+                )
+                .where(
+                    AiAssignmentModel.workspace_id == workspace_id.value,
+                    AiAssignmentModel.purpose == purpose.value,
+                )
+            )
+        ).one_or_none()
+        if row is None:
+            return None
+        assigned, provider = row
+        return AssignedModel(
+            provider_id=provider.id,
+            provider_name=provider.name,
+            kind=ProviderKind(provider.kind),
+            status=ProviderStatus(provider.status),
+            disabled=provider.disabled_at is not None,
+            model=assigned.model,
+            max_output_tokens=assigned.max_output_tokens,
+            input_usd_per_mtok=assigned.input_usd_per_mtok,
+            output_usd_per_mtok=assigned.output_usd_per_mtok,
+        )

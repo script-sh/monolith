@@ -1,0 +1,287 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING
+
+from src.app.application.ai.providers import (
+    InvalidModelError,
+    ProviderNotFoundError,
+    open_key,
+    spend_test,
+    status_after_test,
+)
+from src.app.application.common.policies.access_policy import Permission, assert_can
+from src.app.application.common.ports.ai_models import ProbeOutcome, ProbeTarget, RouteSource
+from src.app.core.errors.base import ConflictError, FieldError, ValidationError
+from src.app.domain.ai.assignments import (
+    DEFAULT_OUTPUT_TOKENS,
+    MAX_OUTPUT_TOKENS,
+    MIN_OUTPUT_TOKENS,
+    Assignment,
+    Purpose,
+)
+from src.app.domain.ai.providers import MAX_MODEL
+from src.app.domain.workspaces.activity import Action
+
+if TYPE_CHECKING:
+    import uuid
+
+    from src.app.application.ai.resolve import ResolveModel
+    from src.app.application.common.policies.access_policy import Principal
+    from src.app.application.common.ports.ai_models import AiRouting, ProviderProbe
+    from src.app.application.common.ports.rate_limiter import RateLimiter
+    from src.app.application.common.ports.secret_box import SecretBox
+    from src.app.application.common.ports.unit_of_work import UnitOfWork
+    from src.app.domain.ai.assignments import AssignmentRepository
+    from src.app.domain.ai.providers import ProviderRepository
+    from src.app.domain.workspaces.activity import ActivityLog
+    from src.app.domain.workspaces.value_objects import WorkspaceId
+
+ROUTED_PURPOSES = tuple(Purpose)
+
+
+class InvalidPurposeError(ValidationError):
+    field = "purpose"
+
+
+class InvalidMaxOutputTokensError(ValidationError):
+    field = "max_output_tokens"
+
+
+class ProviderIsDisabledError(ConflictError):
+    code = "ai_provider_is_disabled"
+
+    def __init__(self) -> None:
+        super().__init__("This provider is disabled; enable it before assigning it.")
+
+
+class AssignmentTestFailedError(ValidationError):
+    code = "ai_test_failed"
+
+    def __init__(self, outcome: ProbeOutcome) -> None:
+        super().__init__(f"The model did not pass the connection test ({outcome.value}).")
+        self.outcome = outcome
+
+    @property
+    def fields(self) -> list[FieldError]:
+        return [FieldError(field="model", code=self.outcome.value, message=self.message)]
+
+
+@dataclass(frozen=True, slots=True)
+class AssignmentDTO:
+    purpose: str
+    provider_id: uuid.UUID
+    provider_name: str
+    kind: str
+    model: str
+    max_output_tokens: int
+    updated_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class RouteDTO:
+    purpose: str
+    source: str
+    provider_kind: str | None
+    provider_name: str | None
+    model: str | None
+    usable: bool
+
+
+def purpose_of(raw: str) -> Purpose:
+    try:
+        return Purpose(raw)
+    except ValueError as exc:
+        raise InvalidPurposeError("Unknown purpose.") from exc
+
+
+class ListAssignments:
+    def __init__(self, assignments: AssignmentRepository) -> None:
+        self._assignments = assignments
+
+    async def execute(self, actor: Principal, workspace_id: WorkspaceId) -> list[AssignmentDTO]:
+        assert_can(actor, workspace_id, Permission.MANAGE)
+        return [
+            AssignmentDTO(
+                purpose=found.assignment.purpose.value,
+                provider_id=found.assignment.provider_id,
+                provider_name=found.provider_name,
+                kind=found.provider_kind.value,
+                model=found.assignment.model,
+                max_output_tokens=found.assignment.max_output_tokens,
+                updated_at=found.assignment.updated_at,
+            )
+            for found in await self._assignments.listing(workspace_id)
+        ]
+
+
+class SetAssignment:
+    def __init__(
+        self,
+        providers: ProviderRepository,
+        assignments: AssignmentRepository,
+        unit_of_work: UnitOfWork,
+        activity: ActivityLog,
+        box: SecretBox,
+        probe: ProviderProbe,
+        limiter: RateLimiter,
+    ) -> None:
+        self._providers = providers
+        self._assignments = assignments
+        self._unit_of_work = unit_of_work
+        self._activity = activity
+        self._box = box
+        self._probe = probe
+        self._limiter = limiter
+
+    async def execute(
+        self,
+        actor: Principal,
+        workspace_id: WorkspaceId,
+        purpose: str,
+        *,
+        provider_id: uuid.UUID,
+        model: str,
+        max_output_tokens: int | None,
+    ) -> AssignmentDTO:
+        assert_can(actor, workspace_id, Permission.MANAGE)
+        chosen_purpose = purpose_of(purpose)
+        chosen = model.strip()
+        if not 1 <= len(chosen) <= MAX_MODEL:
+            raise InvalidModelError(f"A model is 1 to {MAX_MODEL} characters.")
+        tokens = DEFAULT_OUTPUT_TOKENS if max_output_tokens is None else max_output_tokens
+        if not MIN_OUTPUT_TOKENS <= tokens <= MAX_OUTPUT_TOKENS:
+            raise InvalidMaxOutputTokensError(
+                f"Output tokens are {MIN_OUTPUT_TOKENS} to {MAX_OUTPUT_TOKENS}."
+            )
+        provider = await self._providers.get(workspace_id, provider_id)
+        if provider is None:
+            raise ProviderNotFoundError
+        if provider.disabled_at is not None:
+            raise ProviderIsDisabledError
+        await spend_test(self._limiter, workspace_id)
+        key = open_key(self._box, provider)
+        await self._unit_of_work.rollback()
+
+        result = await self._probe.probe(
+            ProbeTarget(
+                kind=provider.kind,
+                endpoint=provider.endpoint,
+                pinned=True,
+                model=chosen,
+                max_output_tokens=tokens,
+            ),
+            key,
+        )
+
+        now = datetime.now(UTC)
+        await self._providers.record_test(
+            provider_id,
+            status_after_test(result.outcome),
+            None if result.outcome is ProbeOutcome.OK else result.outcome.value,
+            now,
+        )
+        await self._activity.record(
+            workspace_id,
+            actor.user_id,
+            Action.AI_PROVIDER_TESTED,
+            {"provider_id": str(provider_id), "model": chosen, "outcome": result.outcome.value},
+            now,
+        )
+        if result.outcome is not ProbeOutcome.OK:
+            await self._unit_of_work.commit()
+            raise AssignmentTestFailedError(result.outcome)
+
+        current = await self._providers.get(workspace_id, provider_id)
+        if current is None:
+            raise ProviderNotFoundError
+        if current.disabled_at is not None:
+            raise ProviderIsDisabledError
+        await self._assignments.upsert(
+            Assignment(
+                workspace_id=workspace_id,
+                purpose=chosen_purpose,
+                provider_id=provider_id,
+                model=chosen,
+                max_output_tokens=tokens,
+                updated_by=actor.user_id,
+                updated_at=now,
+            )
+        )
+        await self._activity.record(
+            workspace_id,
+            actor.user_id,
+            Action.AI_ASSIGNMENT_SET,
+            {
+                "purpose": chosen_purpose.value,
+                "provider_id": str(provider_id),
+                "model": chosen,
+            },
+            now,
+        )
+        await self._unit_of_work.commit()
+        return AssignmentDTO(
+            purpose=chosen_purpose.value,
+            provider_id=provider_id,
+            provider_name=current.name,
+            kind=current.kind.value,
+            model=chosen,
+            max_output_tokens=tokens,
+            updated_at=now,
+        )
+
+
+class RemoveAssignment:
+    def __init__(
+        self, assignments: AssignmentRepository, unit_of_work: UnitOfWork, activity: ActivityLog
+    ) -> None:
+        self._assignments = assignments
+        self._unit_of_work = unit_of_work
+        self._activity = activity
+
+    async def execute(self, actor: Principal, workspace_id: WorkspaceId, purpose: str) -> None:
+        assert_can(actor, workspace_id, Permission.MANAGE)
+        chosen = purpose_of(purpose)
+        if await self._assignments.remove(workspace_id, chosen):
+            await self._activity.record(
+                workspace_id,
+                actor.user_id,
+                Action.AI_ASSIGNMENT_REMOVED,
+                {"purpose": chosen.value},
+                datetime.now(UTC),
+            )
+        await self._unit_of_work.commit()
+
+
+class ListRoutes:
+    def __init__(self, routing: AiRouting, resolve: ResolveModel) -> None:
+        self._routing = routing
+        self._resolve = resolve
+
+    async def execute(self, actor: Principal, workspace_id: WorkspaceId) -> list[RouteDTO]:
+        assert_can(actor, workspace_id, Permission.VIEW)
+        return [await self._route(workspace_id, purpose) for purpose in ROUTED_PURPOSES]
+
+    async def _route(self, workspace_id: WorkspaceId, purpose: Purpose) -> RouteDTO:
+        assigned = await self._routing.assignment(workspace_id, purpose)
+        usable = await self._resolve.usable(workspace_id, purpose, platform_allowed=True)
+        if assigned is not None:
+            return RouteDTO(
+                purpose=purpose.value,
+                source=RouteSource.WORKSPACE.value,
+                provider_kind=assigned.kind.value,
+                provider_name=assigned.provider_name,
+                model=assigned.model,
+                usable=usable is not None,
+            )
+        if usable is None:
+            return RouteDTO(purpose.value, "none", None, None, None, usable=False)
+        return RouteDTO(
+            purpose=purpose.value,
+            source=RouteSource.PLATFORM.value,
+            provider_kind=None if usable.kind is None else usable.kind.value,
+            provider_name=None,
+            model=usable.model,
+            usable=True,
+        )

@@ -19,6 +19,7 @@ from src.app.presentation.api.v1.responses import (
     CONFLICTS,
     FORBIDDEN,
     MAY_BE_MISSING,
+    PAYMENT_REQUIRED,
     REQUIRES_TOKEN,
     THROTTLED,
 )
@@ -84,7 +85,7 @@ async def read_version_script(
 
 @router.post(
     "/{version_id}/explain",
-    responses=REQUIRES_TOKEN | FORBIDDEN | MAY_BE_MISSING | THROTTLED,
+    responses=REQUIRES_TOKEN | FORBIDDEN | MAY_BE_MISSING | THROTTLED | PAYMENT_REQUIRED,
     summary="What this version will do, in words",
 )
 async def explain_version(
@@ -93,8 +94,10 @@ async def explain_version(
     explain: FromDishka[ExplainVersion],
 ) -> ExplanationResponse:
     """Owner-only and advisory; nothing is stored in the database. Cached per version for 30 days,
-    so a repeat costs nothing. Shares the daily allowance with generation: 429 when it is spent,
-    503 `generation_disabled` / `generation_unavailable`, 422 `explanation_refused`."""
+    so a repeat costs nothing. On the platform route it shares the daily allowance with
+    generation: 429 when it is spent; `remaining` is null on a workspace route. 503
+    `generation_disabled` / `generation_unavailable` / `ai_invalid_key`, 402
+    `ai_insufficient_funds`, 422 `explanation_refused`."""
     result = await explain.execute(actor, VersionId(version_id))
     return ExplanationResponse(
         summary=result.summary,

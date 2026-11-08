@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from src.app.application.ai.resolve import PlatformModel
 from src.app.application.common.ports.script_checker import ScriptChecker, ScriptFinding
 from src.app.application.common.ports.step_generator import (
     GeneratorAnswer,
@@ -32,14 +33,16 @@ from src.app.domain.playbooks.errors.generation_errors import (
 from src.app.domain.playbooks.errors.playbook_errors import InvalidOsTargetError
 from src.app.domain.steps.payloads.modules import PackagePayload
 from src.app.domain.users.value_objects.user_id import UserId
-from tests.unit.application.fakes import FakeRateLimiter
+from tests._doubles import principal
+from tests.ai_doubles import FixedAdapters, resolver
+from tests.unit.application.fakes import FakeRateLimiter, FakeUnitOfWork
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
     from src.app.application.common.ports.step_generator import GenerationRequest
 
-ACTOR = UserId(7)
+ACTOR = principal(UserId(7))
 NGINX = {"module": "package", "name": "nginx"}
 FLAGGED = {"module": "raw_shell", "script": "echo flagged\n"}
 UNKNOWN = {"module": "teleport"}
@@ -88,7 +91,13 @@ def use_case(
     validate = ValidateSteps(
         PublishGate(FlaggingChecker()), ValidateThrottle(limiter, limit=1, window_seconds=60)
     )
-    return GenerateSteps(generator, GenerationQuota(limiter, limit=limit), validate)
+    return GenerateSteps(
+        resolver(platform=PlatformModel(None, "fake") if generator.available else None),
+        FixedAdapters(generator=generator),
+        GenerationQuota(limiter, limit=limit),
+        validate,
+        FakeUnitOfWork(),
+    )
 
 
 async def generate(
@@ -99,7 +108,7 @@ async def generate(
     current: Sequence[NewStepCommand] = (),
 ) -> Any:
     return await use_case(generator, limiter).execute(
-        ACTOR, description="a web server", targets=targets, steps=current
+        ACTOR, None, description="a web server", targets=targets, steps=current
     )
 
 
@@ -238,12 +247,12 @@ async def test_a_provider_failure_is_unavailable_and_still_counted() -> None:
 async def test_status_reads_usage_without_spending_it_and_survives_a_down_store() -> None:
     limiter = FakeRateLimiter()
     limiter.hits["generate:user:7"] = 2
-    status = GetGenerationStatus(ScriptedGenerator(steps()), GenerationQuota(limiter, limit=5))
+    status = GetGenerationStatus(resolver(), GenerationQuota(limiter, limit=5))
 
-    first = await status.execute(ACTOR)
-    second = await status.execute(ACTOR)
+    first = await status.execute(ACTOR, None)
+    second = await status.execute(ACTOR, None)
     limiter.unavailable = True
-    down = await status.execute(ACTOR)
+    down = await status.execute(ACTOR, None)
 
     assert (first.used, second.used, first.daily_limit) == (2, 2, 5)
     assert down.used == 0

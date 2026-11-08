@@ -7,6 +7,14 @@ from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, status
 from pydantic import BaseModel, Field
 
+from src.app.application.ai.assignments import (
+    AssignmentDTO,
+    ListAssignments,
+    ListRoutes,
+    RemoveAssignment,
+    RouteDTO,
+    SetAssignment,
+)
 from src.app.application.ai.providers import (
     AddProvider,
     ChangeProvider,
@@ -15,6 +23,7 @@ from src.app.application.ai.providers import (
     RemoveProvider,
     TestProvider,
 )
+from src.app.domain.ai.assignments import MAX_OUTPUT_TOKENS, MIN_OUTPUT_TOKENS
 from src.app.domain.ai.providers import MAX_BASE_URL, MAX_KEY, MAX_MODEL, MAX_NAME
 from src.app.domain.workspaces.value_objects import WorkspaceId
 from src.app.presentation.api.v1.dependencies.auth import CurrentPrincipal
@@ -31,8 +40,10 @@ router = APIRouter(tags=["ai"], route_class=DishkaRoute, responses=COMMON_ERRORS
 
 SCOPED = REQUIRES_TOKEN | FORBIDDEN | MAY_BE_MISSING
 PROVIDERS = "/workspaces/{workspace_id}/ai/providers"
+ASSIGNMENTS = "/workspaces/{workspace_id}/ai/assignments"
 
 ProviderKindName = Literal["openrouter", "openai", "anthropic", "openai_compatible"]
+PurposeName = Literal["generate", "explain", "analyze", "agent"]
 
 
 class ProviderResponse(BaseModel):
@@ -185,3 +196,109 @@ async def test_provider(
     `outcome`, never an error status. Ten per minute per workspace."""
     result = await test.execute(actor, WorkspaceId(workspace_id), provider_id, payload.model)
     return ProviderTestResponse.model_validate(result, from_attributes=True)
+
+
+class AssignmentResponse(BaseModel):
+    purpose: PurposeName
+    provider_id: UUID
+    provider_name: str
+    kind: ProviderKindName
+    model: str
+    max_output_tokens: int
+    updated_at: datetime
+
+
+class AssignmentListResponse(BaseModel):
+    items: list[AssignmentResponse]
+
+
+class AssignmentRequest(BaseModel):
+    provider_id: UUID
+    model: str = Field(min_length=1, max_length=MAX_MODEL)
+    max_output_tokens: int | None = Field(default=None, ge=MIN_OUTPUT_TOKENS, le=MAX_OUTPUT_TOKENS)
+
+
+class RouteResponse(BaseModel):
+    purpose: PurposeName
+    source: Literal["workspace", "platform", "none"]
+    provider_kind: ProviderKindName | None
+    provider_name: str | None
+    model: str | None
+    usable: bool
+
+
+class RouteListResponse(BaseModel):
+    items: list[RouteResponse]
+
+
+def _assignment(found: AssignmentDTO) -> AssignmentResponse:
+    return AssignmentResponse.model_validate(found, from_attributes=True)
+
+
+@router.get(ASSIGNMENTS, responses=SCOPED, summary="Which model serves each purpose")
+async def list_assignments(
+    workspace_id: UUID, actor: CurrentPrincipal, assignments: FromDishka[ListAssignments]
+) -> AssignmentListResponse:
+    """Admin or owner. A purpose without an assignment is served by the platform when it may be."""
+    found = await assignments.execute(actor, WorkspaceId(workspace_id))
+    return AssignmentListResponse(items=[_assignment(item) for item in found])
+
+
+@router.put(
+    ASSIGNMENTS + "/{purpose}",
+    responses=SCOPED | CONFLICTS | THROTTLED,
+    summary="Choose the provider and model for a purpose",
+)
+async def set_assignment(
+    workspace_id: UUID,
+    purpose: PurposeName,
+    actor: CurrentPrincipal,
+    payload: AssignmentRequest,
+    assign: FromDishka[SetAssignment],
+) -> AssignmentResponse:
+    """Admin or owner. Runs the connection test with this model first and stores nothing unless
+    it passes: `422 ai_test_failed` names the outcome. `409 ai_provider_is_disabled`; `404
+    ai_provider_not_found`; ten tests and saves per minute per workspace."""
+    saved = await assign.execute(
+        actor,
+        WorkspaceId(workspace_id),
+        purpose,
+        provider_id=payload.provider_id,
+        model=payload.model,
+        max_output_tokens=payload.max_output_tokens,
+    )
+    return _assignment(saved)
+
+
+@router.delete(
+    ASSIGNMENTS + "/{purpose}",
+    responses=SCOPED,
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Return a purpose to the platform's model",
+)
+async def remove_assignment(
+    workspace_id: UUID,
+    purpose: PurposeName,
+    actor: CurrentPrincipal,
+    remove: FromDishka[RemoveAssignment],
+) -> None:
+    """Admin or owner. Idempotent."""
+    await remove.execute(actor, WorkspaceId(workspace_id), purpose)
+
+
+def _route(found: RouteDTO) -> RouteResponse:
+    return RouteResponse.model_validate(found, from_attributes=True)
+
+
+@router.get(
+    "/workspaces/{workspace_id}/ai/routes",
+    responses=REQUIRES_TOKEN | FORBIDDEN | MAY_BE_MISSING,
+    summary="Whose model serves each purpose here",
+)
+async def list_routes(
+    workspace_id: UUID, actor: CurrentPrincipal, routes: FromDishka[ListRoutes]
+) -> RouteListResponse:
+    """Any member. `source` is `workspace`, `platform` or `none`; `usable` is false when the
+    workspace's provider is disabled, unfunded or refused its key. Never a key or a status."""
+    found = await routes.execute(actor, WorkspaceId(workspace_id))
+    return RouteListResponse(items=[_route(item) for item in found])

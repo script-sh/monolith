@@ -13,6 +13,9 @@ from typing import TYPE_CHECKING, Any, Final
 from pydantic import TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
 
+from src.app.application.ai.errors import refusal_for
+from src.app.application.common.policies.access_policy import Permission, assert_can
+from src.app.application.common.ports.ai_models import Caller, ProviderError, RouteSource
 from src.app.application.common.ports.step_generator import (
     Finding,
     GenerationRequest,
@@ -24,6 +27,7 @@ from src.app.application.playbooks.services.step_assembly import parse_targets
 from src.app.application.playbooks.use_cases.validate_steps import ValidationDTO
 from src.app.core.errors.base import ValidationError
 from src.app.core.logging.logger import get_logger
+from src.app.domain.ai.assignments import Purpose
 from src.app.domain.playbooks.entities.playbook_version import MAX_STEPS_PER_VERSION
 from src.app.domain.playbooks.errors.generation_errors import (
     GenerationDisabledError,
@@ -34,15 +38,20 @@ from src.app.domain.playbooks.errors.generation_errors import (
 from src.app.domain.playbooks.value_objects.playbook_title import MAX_TITLE_LENGTH
 from src.app.domain.steps.payloads.modules import StepPayload
 from src.app.domain.steps.services.step_factory import canonical_step
+from src.app.domain.users.value_objects.user_id import UserId
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from src.app.application.ai.resolve import ResolveModel
+    from src.app.application.common.policies.access_policy import Principal
+    from src.app.application.common.ports.ai_models import AiAdapters, Route
     from src.app.application.common.ports.step_generator import GeneratorAnswer, StepGenerator
+    from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.application.playbooks.services.generation_quota import GenerationQuota
     from src.app.application.playbooks.use_cases.validate_steps import ValidateSteps
     from src.app.core.errors.base import FieldError
-    from src.app.domain.users.value_objects.user_id import UserId
+    from src.app.domain.workspaces.value_objects import WorkspaceId
 
 logger = get_logger(__name__)
 
@@ -62,14 +71,16 @@ class GenerationDTO:
     findings: tuple[FieldError, ...]
     required_variables: tuple[str, ...]
     attempts: int
-    remaining: int
+    remaining: int | None
 
 
 @dataclass(frozen=True, slots=True)
 class GenerationStatusDTO:
     available: bool
-    daily_limit: int
-    used: int
+    daily_limit: int | None
+    used: int | None
+    source: str
+    model: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,27 +93,63 @@ class _Checked:
 
 class GenerateSteps:
     def __init__(
-        self, generator: StepGenerator, quota: GenerationQuota, validate: ValidateSteps
+        self,
+        resolve: ResolveModel,
+        adapters: AiAdapters,
+        quota: GenerationQuota,
+        validate: ValidateSteps,
+        unit_of_work: UnitOfWork,
     ) -> None:
-        self._generator = generator
+        self._resolve = resolve
+        self._adapters = adapters
         self._quota = quota
         self._validate = validate
+        self._unit_of_work = unit_of_work
 
     async def execute(
         self,
-        actor: UserId,
+        actor: Principal,
+        workspace_id: WorkspaceId | None,
         *,
         description: str,
         targets: Sequence[str],
         steps: Sequence[NewStepCommand],
         history: Sequence[Turn] = (),
     ) -> GenerationDTO:
-        if not self._generator.available:
+        scope = workspace_id or actor.personal_workspace_id
+        assert_can(actor, scope, Permission.EDIT)
+        return await self.generate(
+            scope,
+            Caller(user_id=actor.user_id.value),
+            platform_allowed=True,
+            description=description,
+            targets=targets,
+            steps=steps,
+            history=history,
+        )
+
+    async def generate(
+        self,
+        workspace_id: WorkspaceId,
+        requester: Caller,
+        *,
+        platform_allowed: bool,
+        description: str,
+        targets: Sequence[str],
+        steps: Sequence[NewStepCommand],
+        history: Sequence[Turn] = (),
+    ) -> GenerationDTO:
+        route = await self._resolve.resolve(
+            workspace_id, Purpose.GENERATE, platform_allowed=platform_allowed
+        )
+        if route is None:
             raise GenerationDisabledError
         # Before the quota: a request that cannot succeed should not cost a generation.
         canonical = tuple(target.value for target in parse_targets(targets).values)
-        remaining = await self._quota.consume(actor)
+        remaining = await self._spend(route, requester)
         current = tuple(dict(canonical_step(step.payload).document) for step in steps)
+        generator = self._adapters.generator(route, requester)
+        await self._unit_of_work.rollback()
 
         best: _Checked | None = None
         previous: tuple[Any, ...] = ()
@@ -110,6 +157,8 @@ class GenerateSteps:
         attempt = 0
         for attempt in range(1, MAX_ATTEMPTS + 1):
             answer = await self._ask(
+                generator,
+                route,
                 GenerationRequest(
                     description=description,
                     targets=canonical,
@@ -117,7 +166,7 @@ class GenerateSteps:
                     previous_steps=previous,
                     feedback=feedback,
                     history=tuple(history),
-                )
+                ),
             )
             if answer.refusal is not None:
                 raise GenerationRefusedError(answer.refusal.strip()[:MAX_REFUSAL_LENGTH])
@@ -153,9 +202,22 @@ class GenerateSteps:
             remaining=remaining,
         )
 
-    async def _ask(self, request: GenerationRequest) -> GeneratorAnswer:
+    async def _spend(self, route: Route, requester: Caller) -> int | None:
+        if route.source is not RouteSource.PLATFORM:
+            return None
+        if requester.user_id is None:
+            raise GenerationDisabledError
+        return await self._quota.consume(UserId(requester.user_id))
+
+    @staticmethod
+    async def _ask(
+        generator: StepGenerator, route: Route, request: GenerationRequest
+    ) -> GeneratorAnswer:
         try:
-            return await self._generator.generate(request)
+            return await generator.generate(request)
+        except ProviderError as failure:
+            logger.warning("Step generator failed: %s", failure)
+            raise refusal_for(failure, route) from failure
         except GeneratorUnavailableError as failure:
             logger.warning("Step generator failed: %s", failure)
             raise GenerationUnavailableError from failure
@@ -175,15 +237,26 @@ class GenerateSteps:
 
 
 class GetGenerationStatus:
-    def __init__(self, generator: StepGenerator, quota: GenerationQuota) -> None:
-        self._generator = generator
+    def __init__(self, resolve: ResolveModel, quota: GenerationQuota) -> None:
+        self._resolve = resolve
         self._quota = quota
 
-    async def execute(self, actor: UserId) -> GenerationStatusDTO:
+    async def execute(
+        self, actor: Principal, workspace_id: WorkspaceId | None
+    ) -> GenerationStatusDTO:
+        scope = workspace_id or actor.personal_workspace_id
+        assert_can(actor, scope, Permission.VIEW)
+        route = await self._resolve.usable(scope, Purpose.GENERATE, platform_allowed=True)
+        if route is None:
+            return GenerationStatusDTO(False, None, None, "none", None)
+        if route.source is not RouteSource.PLATFORM:
+            return GenerationStatusDTO(True, None, None, route.source.value, route.model)
         return GenerationStatusDTO(
-            available=self._generator.available,
+            available=True,
             daily_limit=self._quota.limit,
-            used=await self._quota.used(actor),
+            used=await self._quota.used(actor.user_id),
+            source=route.source.value,
+            model=route.model,
         )
 
 

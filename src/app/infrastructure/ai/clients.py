@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Final
 
 import httpx
@@ -25,7 +25,7 @@ DEFAULT_TEMPERATURE: Final = 0.2
 class ModelSpec:
     kind: ProviderKind
     endpoint: str
-    key: str
+    key: str = field(repr=False)
     model: str
     max_output_tokens: int
     timeout_seconds: float

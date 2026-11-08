@@ -17,12 +17,14 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+from src.app.application.ai.resolve import ResolveModel
 from src.app.application.catalog.use_cases import (
     BrowseCatalog,
     ManageListing,
     ReadCatalogEntry,
 )
 from src.app.application.common.ports.advisory_lock import AdvisoryLock
+from src.app.application.common.ports.ai_models import AiAdapters
 from src.app.application.common.ports.blob_store import BlobStore, BlobSweep
 from src.app.application.common.ports.cache import Cache
 from src.app.application.common.ports.catalog_reader import CatalogReader
@@ -42,16 +44,13 @@ from src.app.application.common.ports.pull_audit import PullAudit
 from src.app.application.common.ports.pull_counter import PullCounter
 from src.app.application.common.ports.rate_limiter import RateLimiter
 from src.app.application.common.ports.script_checker import ScriptChecker
-from src.app.application.common.ports.script_explainer import ScriptExplainer
 from src.app.application.common.ports.script_signer import NoSigner, ScriptSigner
 from src.app.application.common.ports.secret_box import NoSecretBox, SecretBox
-from src.app.application.common.ports.step_generator import StepGenerator
 from src.app.application.common.ports.task_queue import TaskQueue, TaskStore
 from src.app.application.common.ports.token_denylist import TokenDenylist
 from src.app.application.common.ports.token_service import TokenService
 from src.app.application.common.ports.token_usage import TokenUsage
 from src.app.application.common.ports.unit_of_work import UnitOfWork
-from src.app.application.common.ports.version_analyzer import VersionAnalyzer
 from src.app.application.common.ports.vulnerability_database import VulnerabilityDatabase
 from src.app.application.common.ports.webhook_sender import WebhookSender
 from src.app.application.common.signals import CommitSignals
@@ -238,17 +237,6 @@ from src.app.infrastructure.external.oauth_providers import (
 )
 from src.app.infrastructure.external.osv import OsvClient
 from src.app.infrastructure.external.webhook_sender import HttpxWebhookSender
-from src.app.infrastructure.generation.disabled_generator import (
-    DisabledScriptExplainer,
-    DisabledStepGenerator,
-    DisabledVersionAnalyzer,
-)
-from src.app.infrastructure.generation.fake_analyzer import FakeVersionAnalyzer
-from src.app.infrastructure.generation.fake_explainer import FakeScriptExplainer
-from src.app.infrastructure.generation.fake_generator import FakeStepGenerator
-from src.app.infrastructure.generation.openai_analyzer import OpenAiVersionAnalyzer
-from src.app.infrastructure.generation.openai_explainer import OpenAiScriptExplainer
-from src.app.infrastructure.generation.openai_generator import OpenAiClient, OpenAiStepGenerator
 from src.app.infrastructure.messaging.redis_event_bus import RedisEventBus
 from src.app.infrastructure.persistence.sqlalchemy.advisory_lock import PostgresAdvisoryLock
 from src.app.infrastructure.persistence.sqlalchemy.repositories.analysis_repository import (
@@ -339,18 +327,6 @@ from src.app.infrastructure.security.password_hasher import BcryptPasswordHasher
 from src.app.infrastructure.validation.shellcheck_adapter import ShellcheckAdapter
 
 
-def _openai_client(settings: Settings) -> OpenAiClient | None:
-    generation = settings.generation
-    if generation.provider != "openai" or generation.api_key is None:
-        return None
-    return OpenAiClient(
-        api_key=generation.api_key.get_secret_value(),
-        base_url=generation.base_url,
-        model=generation.model,
-        timeout_seconds=generation.timeout_seconds,
-    )
-
-
 class AppProvider(Provider):
     """Built once per process; the engine's pool lives and dies with the container."""
 
@@ -409,33 +385,6 @@ class AppProvider(Provider):
         created: Redis = Redis.from_url(settings.redis.url, decode_responses=True)
         yield created
         await created.aclose()
-
-    @provide
-    def step_generator(self, settings: Settings) -> StepGenerator:
-        client = _openai_client(settings)
-        if client is not None:
-            return OpenAiStepGenerator(client)
-        if settings.generation.provider == "fake":
-            return FakeStepGenerator()
-        return DisabledStepGenerator()
-
-    @provide
-    def script_explainer(self, settings: Settings) -> ScriptExplainer:
-        client = _openai_client(settings)
-        if client is not None:
-            return OpenAiScriptExplainer(client)
-        if settings.generation.provider == "fake":
-            return FakeScriptExplainer()
-        return DisabledScriptExplainer()
-
-    @provide
-    def version_analyzer(self, settings: Settings) -> VersionAnalyzer:
-        client = _openai_client(settings)
-        if client is not None:
-            return OpenAiVersionAnalyzer(client)
-        if settings.generation.provider == "fake":
-            return FakeVersionAnalyzer()
-        return DisabledVersionAnalyzer()
 
     @provide
     async def event_bus(self, client: Redis) -> AsyncIterator[EventBus]:
@@ -587,9 +536,14 @@ class RequestProvider(Provider):
 
     @provide
     def generate_steps(
-        self, generator: StepGenerator, quota: GenerationQuota, validate: ValidateSteps
+        self,
+        resolve: ResolveModel,
+        adapters: AiAdapters,
+        quota: GenerationQuota,
+        validate: ValidateSteps,
+        unit_of_work: UnitOfWork,
     ) -> GenerateSteps:
-        return GenerateSteps(generator, quota, validate)
+        return GenerateSteps(resolve, adapters, quota, validate, unit_of_work)
 
     @provide
     def compile_target(
@@ -605,17 +559,19 @@ class RequestProvider(Provider):
     def explain_version(
         self,
         version: GetVersion,
-        explainer: ScriptExplainer,
+        resolve: ResolveModel,
+        adapters: AiAdapters,
         quota: GenerationQuota,
         cache: Cache,
+        unit_of_work: UnitOfWork,
     ) -> ExplainVersion:
-        return ExplainVersion(version, explainer, quota, cache)
+        return ExplainVersion(version, resolve, adapters, quota, cache, unit_of_work)
 
     @provide
     def generation_status(
-        self, generator: StepGenerator, quota: GenerationQuota
+        self, resolve: ResolveModel, quota: GenerationQuota
     ) -> GetGenerationStatus:
-        return GetGenerationStatus(generator, quota)
+        return GetGenerationStatus(resolve, quota)
 
     @provide
     def pull_script(
@@ -774,7 +730,8 @@ class RequestProvider(Provider):
         versions: VersionRepository,
         steps: StepRepository,
         analyses: AnalysisRepository,
-        analyzer: VersionAnalyzer,
+        resolve: ResolveModel,
+        adapters: AiAdapters,
         limiter: RateLimiter,
         unit_of_work: UnitOfWork,
         notifier: Notifier,
@@ -784,7 +741,8 @@ class RequestProvider(Provider):
             versions,
             steps,
             analyses,
-            analyzer,
+            resolve,
+            adapters,
             limiter,
             unit_of_work,
             notifier,
@@ -793,20 +751,20 @@ class RequestProvider(Provider):
 
     @provide
     def get_analysis(
-        self, versions: VersionRepository, analyses: AnalysisRepository, analyzer: VersionAnalyzer
+        self, versions: VersionRepository, analyses: AnalysisRepository, resolve: ResolveModel
     ) -> GetAnalysis:
-        return GetAnalysis(versions, analyses, analyzer)
+        return GetAnalysis(versions, analyses, resolve)
 
     @provide
     def retry_analysis(
         self,
         versions: VersionRepository,
         analyses: AnalysisRepository,
-        analyzer: VersionAnalyzer,
+        resolve: ResolveModel,
         unit_of_work: UnitOfWork,
         tasks: TaskQueue,
     ) -> RetryAnalysis:
-        return RetryAnalysis(versions, analyses, analyzer, unit_of_work, tasks)
+        return RetryAnalysis(versions, analyses, resolve, unit_of_work, tasks)
 
     @provide
     def analyze_version_handler(self, analyze: AnalyzeVersion) -> AnalyzeVersionHandler:

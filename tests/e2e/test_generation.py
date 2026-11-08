@@ -75,7 +75,17 @@ async def test_the_quota_refuses_after_the_limit_and_status_only_reads_it(
 
     assert refused.status_code == 429
     assert int(refused.headers["retry-after"]) > 0
-    assert first == second == {"available": True, "daily_limit": DAILY_LIMIT, "used": DAILY_LIMIT}
+    assert (
+        first
+        == second
+        == {
+            "available": True,
+            "daily_limit": DAILY_LIMIT,
+            "used": DAILY_LIMIT,
+            "source": "platform",
+            "model": "fake",
+        }
+    )
     other = await sign_in(generating, email="other@example.com", username="other")
     assert (await generating.get(STATUS, headers=other)).json()["used"] == 0
 

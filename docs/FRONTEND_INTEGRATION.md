@@ -584,15 +584,20 @@ will see these.
 Specified in [`GENERATION_SPEC.md`](./GENERATION_SPEC.md). Generation fills the editor; it never
 publishes. Everything it returns went through the same step models and the same gate as typing.
 
-**`GET /api/v1/generation`** — `{available, daily_limit, used}`. Hide or disable the "describe it"
-box when `available` is false (the server has no provider). `used` is a read, never a hit.
+**`GET /api/v1/generation?workspace=`** — `{available, daily_limit, used, source, model}`. Omitted
+`workspace` is the caller's personal one; member of it, else `403`. `source` is `workspace` (its own
+provider answers), `platform` or `none`; `model` names the model that will write. **`daily_limit` and
+`used` are `int | null`**: they exist only when `source` is `platform` (the per-account daily count);
+on a workspace route nothing is counted per person. Hide or disable the "describe it" box when
+`available` is false. `used` is a read, never a hit.
 
-**`POST /api/v1/playbooks/generate`** — `{description (1-2000 chars), targets, steps?, history?}`. `history` is the refining chat so far, oldest first, `[{role: "user" | "assistant", content}]`, at most 12 turns of up to 2000 characters (`REFINE_CHAT_SPEC.md`); the client keeps it, the server stores nothing, and each turn costs one generation. `steps`
+**`POST /api/v1/playbooks/generate`** — `{description (1-2000 chars), targets, steps?, history?, workspace_id?}`. `workspace_id` (absent = personal) needs **edit** there (`403` for a viewer) and chooses whose provider and model answer. `history` is the refining chat so far, oldest first, `[{role: "user" | "assistant", content}]`, at most 12 turns of up to 2000 characters (`REFINE_CHAT_SPEC.md`); the client keeps it, the server stores nothing, and each turn costs one generation. `steps`
 is the current draft in the create shape; send it to revise ("also open 443"), omit it to start
 from nothing. The answer:
 
 - `200 {ok, title, steps: [{payload, context: null}], notes, findings, required_variables,
-  attempts, remaining}` — `steps` is the create shape, so load it into the draft and publish it
+  attempts, remaining}` — **`remaining` is `int | null`**: null when the workspace's own provider
+  answered (nothing is counted against the person). `steps` is the create shape, so load it into the draft and publish it
   unchanged. `ok: false` means the best of three attempts still has gate findings; load it anyway
   and show `findings` exactly as a dry run's. `notes` are the model's sentences for the person
   who asked (assumptions, what was left out) — show them, they are not errors.
@@ -603,6 +608,11 @@ from nothing. The answer:
   frees up.
 - `503 generation_disabled` / `generation_unavailable` / `gate_unavailable` — try again later.
   Losing Redis refuses generation (it costs money per call), unlike the dry run.
+- Only on a workspace's own provider: `402 ai_insufficient_funds` (the provider reports no funds),
+  `503 ai_invalid_key`, `503 ai_providers_disabled` (the deployment cannot open sealed keys),
+  `503 ai_provider_disabled` (the assigned provider is disabled - there is **no fallback** to the
+  platform; remove the assignment to return to it), `429 ai_rate_limited` (the provider's own limit,
+  with `Retry-After`). Show the message; the fix is in Settings → AI.
 
 A call takes seconds, up to about a minute and a half in the worst case (three attempts). Not
 idempotent: the same description may give different steps, and every call is counted.
@@ -644,7 +654,8 @@ whose script is older.
 ### Explaining a version `A`
 
 Specified in [`EXPLAIN_SPEC.md`](./EXPLAIN_SPEC.md). **`POST /api/v1/versions/{id}/explain`**, no
-body → `200 {summary, steps: [{index, text}], cautions: [string], cached, remaining}`.
+body → `200 {summary, steps: [{index, text}], cautions: [string], cached, remaining}`. The version's
+workspace chooses the model; `remaining` is null on a workspace route as well as on a cache hit.
 
 - Advisory text written by a model (or the offline explainer): label it as such. The steps remain
   the truth; nothing is stored on the version and nobody else sees it.
@@ -653,9 +664,13 @@ body → `200 {summary, steps: [{index, text}], cautions: [string], cached, rema
 - `cautions` name step numbers (index + 1) in prose; show them prominently.
 - Cached for 30 days per version: a repeat is instant, `cached: true`, `remaining: null`, and costs
   nothing. Otherwise it spends one of the generation allowance (`GET /generation`).
+- The cache key includes the provider and the model: changing a workspace's model or provider never
+  serves the old one's text.
 - Errors: 403/404 as for reading the version; `429`; `503 generation_disabled` /
-  `generation_unavailable`; `422 explanation_refused`. Offer it only when `GET /generation` says
-  `available`.
+  `generation_unavailable`; `422 explanation_refused`; the workspace-route codes of generation
+  (`402 ai_insufficient_funds`, `503 ai_invalid_key` / `ai_providers_disabled` / `ai_provider_disabled`,
+  `429 ai_rate_limited`). Offer it only when `GET /api/v1/workspaces/{id}/ai/routes` says the
+  `explain` route is `usable`.
 
 ### One version, four targets `A`
 
@@ -685,7 +700,7 @@ the publish responds, by a model or the offline rules. It never blocks anything.
 **`GET /api/v1/versions/{id}/analysis`** → `{status, verdict, risk_score, summary, findings,
 analyzer}`.
 - `status`: `pending` (poll — it is usually seconds), `completed`, `failed` (3 provider attempts
-  spent), `skipped` (the owner's 50-per-day analysis allowance), `none` (never analysed — published
+  spent), `skipped` (the owner's 50-per-day analysis allowance, or the workspace's own provider is unfunded, invalid or disabled), `none` (never analysed — published
   before reviews existed), `unavailable` (no analyzer configured: show nothing, offer nothing).
 - When `completed`: `verdict` `info` < `low` < `medium` < `high` < `critical`, `risk_score` 0-100, a
   two-sentence `summary`, and `findings: [{step_index|null, severity, category, message}]` with
@@ -993,7 +1008,33 @@ provider of another workspace is `404`.
   error status; `status` is the provider's status after the test. `reply` is the model's own text -
   render it as text. Ten per minute per workspace (`429 ai_test_rate_limited`).
 
-Nothing uses a provider yet: assignments per purpose (4b), budgets and usage (4c) follow.
+**Assignments and routes** (4b). A provider serves nothing until a purpose is assigned to it; a purpose
+without an assignment is served by the platform's own model while the deployment allows it
+(`source: platform`) and is `none` otherwise. Purposes: `generate`, `explain`, `analyze` (the safety
+review), `agent` (no consumer yet; never falls back to the platform).
+
+- `GET /api/v1/workspaces/{id}/ai/assignments` (admin+) → `{items: [{purpose, provider_id, provider_name,
+  kind, model, max_output_tokens, updated_at}]}`.
+- `PUT …/ai/assignments/{purpose} {provider_id, model (1-120), max_output_tokens? (256-32000, 4096)}` →
+  the assignment. **It makes one paid test call with that model first** and stores nothing unless it
+  passes: `422 ai_test_failed` with `fields: [{field: "model", code: <outcome>}]` (the outcomes of the
+  test above), so show the outcome next to the model field. `409 ai_provider_is_disabled`, `404
+  ai_provider_not_found`, `503 ai_providers_disabled`; shares the ten-per-minute allowance of the
+  provider test (`429 ai_test_rate_limited`). The test also updates the provider's `status`.
+- `DELETE …/ai/assignments/{purpose}` → `204`, idempotent; the purpose returns to the platform.
+- `DELETE …/ai/providers/{pid}` is `409 ai_provider_in_use` while any purpose points at it.
+- `GET /api/v1/workspaces/{id}/ai/routes` (any member) → `{items: [{purpose, source: "workspace" |
+  "platform" | "none", provider_kind, provider_name, model, usable}]}`. This decides whether AI controls
+  show: a `generate` route that is `none` or not `usable` shows no generation controls; show `model`
+  beside the control. `usable` is false when the chosen provider is disabled, `unfunded` or `invalid`.
+  It never carries a key hint or a status, and reading it, `GET /generation` or a version's analysis
+  never fails with 402 or 503 for that.
+- The safety review (`GET /versions/{id}/analysis`): `analyzer` is `kind:model` for a workspace route
+  (the account is not shown); `unavailable` when the version's workspace has no usable route; a review
+  that could not run because the provider is unfunded, invalid or disabled ends `skipped`, and
+  `POST …/analysis` runs it again once an admin has fixed the provider.
+
+Budgets and usage (4c) follow.
 
 ## 4. Errors — one shape
 
@@ -1021,6 +1062,7 @@ reports both at once, so the form is corrected in one round trip.
 |---|---|---|
 | `400` | `Host` not in `ALLOWED_HOSTS` | rejected before routing |
 | `401` | bad credentials, bad/expired/rotated token, revoked access token | carries `WWW-Authenticate: Bearer` |
+| `402` | a workspace's own model provider has no funds (`ai_insufficient_funds`) | fix it in Settings → AI |
 | `403` | not allowed to touch the resource | |
 | `404` | missing resource | |
 | `409` | email taken; the handle is taken, look-alike, reserved, or retired; or a version is unchanged | `fields` names which |
@@ -1039,7 +1081,11 @@ Error codes you may branch on: `invalid_credentials`, `invalid_refresh_token`,
 `not_found`, `method_not_allowed`, `forbidden`, `internal_error`,
 and for playbooks: `playbook_not_found`, `version_not_found`, `version_unchanged`,
 `invalid_os_target`, `invalid_playbook_title`, `confirmation_mismatch`,
-`step_payload_too_large`.
+`step_payload_too_large`,
+and for model providers: `ai_provider_not_found`, `ai_provider_name_taken`, `ai_provider_limit`,
+`ai_provider_in_use`, `ai_provider_is_disabled`, `ai_provider_disabled`, `ai_invalid_base_url`,
+`ai_test_failed`, `ai_test_rate_limited`, `ai_providers_disabled`, `ai_insufficient_funds`,
+`ai_invalid_key`, `ai_rate_limited`.
 
 **Step-count violations are `validation_error`, not a playbook code.** An empty or
 over-long `steps` array is caught by the request schema before any domain code runs, so

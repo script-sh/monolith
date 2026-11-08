@@ -6,6 +6,9 @@ from pathlib import Path
 import pytest
 
 from src.app.core.config.settings import AiSettings
+from src.app.domain.ai.providers import ProviderKind
+from src.app.infrastructure.ai.clients import ModelSpec
+from src.app.infrastructure.ai.model_clients import PlatformEndpoint
 
 ROOT = Path(__file__).resolve().parents[3]
 PROVIDER_IMPORT = re.compile(
@@ -39,3 +42,19 @@ def test_no_inner_module_names_a_model_sdk_even_for_type_checking() -> None:
     ]
 
     assert offenders == []
+
+
+def test_a_printed_model_spec_or_platform_endpoint_shows_no_key() -> None:
+    key = "sk-secret-value"
+    spec = ModelSpec(
+        kind=ProviderKind.OPENAI,
+        endpoint="https://api.openai.com/v1",
+        key=key,
+        model="m",
+        max_output_tokens=256,
+        timeout_seconds=5,
+        pinned=True,
+    )
+
+    assert key not in repr(spec)
+    assert key not in repr(PlatformEndpoint(None, key))

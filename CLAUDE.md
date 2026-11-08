@@ -453,4 +453,20 @@ go through LangChain in `infrastructure/ai/` only - `domain` and `application` m
 provider SDK module, and any `LANGSMITH_*`/`LANGCHAIN_TRACING*` switch stops startup. **No transaction is
 open while a model is called**: the core rolls the request back before the call (R1).
 
+Model resolution (`docs/AI_PROVIDERS_SPEC.md` 4b): a workspace **assigns** a provider and model per purpose
+(`ai_assignments`: `generate`, `explain`, `analyze`, `agent`; the save runs the connection test with the
+assignment's own token budget). `ResolveModel` (`application/ai/resolve.py`) decides per call: the assignment
+wins - a disabled provider is `503 ai_provider_disabled`, `unfunded` is `402`, `invalid` is `503`, and **none of
+them falls back** to the platform - otherwise the platform route only when the caller may use it (people and the
+worker, never an operator), `PLATFORM_AI_FALLBACK` is on, the purpose is not `agent` and `GENERATION_PROVIDER` is
+not `disabled`. The per-person daily quota and the author's analysis allowance are spent **only on a platform
+route**; `remaining`, `daily_limit` and `used` are null on a workspace route. A `Route` carries the workspace,
+purpose, prices and an identity (`<kind>:<model>@<provider_id>`, platform strings unchanged) that keys the explain
+cache and analysis sharing. The three ports are built per call by `AiAdapters` over LangChain
+(`infrastructure/ai/adapters.py`), so they are no longer APP singletons; a `Caller` is threaded through for the
+ledger of 4c. Read paths use `ResolveModel.usable` and never raise 402 or 503. A worker analysis whose provider
+is unfunded, invalid or disabled ends `skipped`; a rate limit or an outage is a counted retry. The assignment's
+foreign key to its provider is `ON DELETE NO ACTION`, so deleting a provider in use is `409 ai_provider_in_use`
+while purging a workspace still cascades.
+
 The MVP build-out follows `DESIGN.md` §5–§8.
