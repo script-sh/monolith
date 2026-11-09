@@ -4,7 +4,7 @@ from typing import Literal
 from uuid import UUID
 
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
-from fastapi import APIRouter, status
+from fastapi import APIRouter, Query, status
 from pydantic import BaseModel, Field
 
 from src.app.application.ai.assignments import (
@@ -15,6 +15,7 @@ from src.app.application.ai.assignments import (
     RouteDTO,
     SetAssignment,
 )
+from src.app.application.ai.budget import BudgetDTO, GetBudget, GetUsage, SetBudget, UsageDTO
 from src.app.application.ai.providers import (
     AddProvider,
     ChangeProvider,
@@ -24,6 +25,7 @@ from src.app.application.ai.providers import (
     TestProvider,
 )
 from src.app.domain.ai.assignments import MAX_OUTPUT_TOKENS, MIN_OUTPUT_TOKENS
+from src.app.domain.ai.budget import DEFAULT_USAGE_DAYS, MAX_USAGE_DAYS, MIN_USAGE_DAYS
 from src.app.domain.ai.providers import MAX_BASE_URL, MAX_KEY, MAX_MODEL, MAX_NAME
 from src.app.domain.workspaces.value_objects import WorkspaceId
 from src.app.presentation.api.v1.dependencies.auth import CurrentPrincipal
@@ -206,6 +208,8 @@ class AssignmentResponse(BaseModel):
     model: str
     max_output_tokens: int
     updated_at: datetime
+    input_usd_per_mtok: Decimal | None
+    output_usd_per_mtok: Decimal | None
 
 
 class AssignmentListResponse(BaseModel):
@@ -216,6 +220,8 @@ class AssignmentRequest(BaseModel):
     provider_id: UUID
     model: str = Field(min_length=1, max_length=MAX_MODEL)
     max_output_tokens: int | None = Field(default=None, ge=MIN_OUTPUT_TOKENS, le=MAX_OUTPUT_TOKENS)
+    input_usd_per_mtok: Decimal | None = None
+    output_usd_per_mtok: Decimal | None = None
 
 
 class RouteResponse(BaseModel):
@@ -266,6 +272,8 @@ async def set_assignment(
         provider_id=payload.provider_id,
         model=payload.model,
         max_output_tokens=payload.max_output_tokens,
+        input_usd_per_mtok=payload.input_usd_per_mtok,
+        output_usd_per_mtok=payload.output_usd_per_mtok,
     )
     return _assignment(saved)
 
@@ -302,3 +310,87 @@ async def list_routes(
     workspace's provider is disabled, unfunded or refused its key. Never a key or a status."""
     found = await routes.execute(actor, WorkspaceId(workspace_id))
     return RouteListResponse(items=[_route(item) for item in found])
+
+
+BUDGET = "/workspaces/{workspace_id}/ai/budget"
+USAGE = "/workspaces/{workspace_id}/ai/usage"
+
+
+class BudgetRequest(BaseModel):
+    monthly_usd: Decimal | None = None
+    daily_usd: Decimal | None = None
+
+
+class BudgetResponse(BaseModel):
+    monthly_usd: Decimal | None
+    daily_usd: Decimal | None
+    spent_month_usd: Decimal
+    spent_today_usd: Decimal
+    held_usd: Decimal
+
+
+class UsageLineResponse(BaseModel):
+    purpose: Literal["generate", "explain", "analyze", "agent", "test"]
+    source: Literal["workspace", "platform"]
+    provider_id: UUID | None
+    provider_kind: ProviderKindName | None
+    model: str
+    calls: int
+    input_tokens: int
+    output_tokens: int
+    cost_usd: Decimal
+    unknown_cost_calls: int
+
+
+class UsageResponse(BaseModel):
+    items: list[UsageLineResponse]
+    total_cost_usd: Decimal
+
+
+def _budget(found: BudgetDTO) -> BudgetResponse:
+    return BudgetResponse.model_validate(found, from_attributes=True)
+
+
+@router.get(BUDGET, responses=SCOPED, summary="The workspace's AI budget and what it has spent")
+async def get_budget(
+    workspace_id: UUID, actor: CurrentPrincipal, budget: FromDishka[GetBudget]
+) -> BudgetResponse:
+    """Admin or owner. UTC calendar month and day; `held_usd` is what calls in flight, or lost
+    before they settled, still count for. Nulls when no cap is set."""
+    return _budget(await budget.execute(actor, WorkspaceId(workspace_id)))
+
+
+@router.put(BUDGET, responses=SCOPED, summary="Set or remove the workspace's AI budget")
+async def set_budget(
+    workspace_id: UUID,
+    actor: CurrentPrincipal,
+    payload: BudgetRequest,
+    budget: FromDishka[SetBudget],
+) -> BudgetResponse:
+    """Admin or owner. 0.01 to 1 000 000 dollars in whole cents; both null removes the budget. It
+    counts the workspace's own providers only. `422 ai_budget_needs_cost` when an assigned model
+    is neither OpenRouter nor priced. A call over the cap is `402 ai_budget_exceeded`, a model
+    with no cost source `402 ai_cost_unknown`."""
+    saved = await budget.execute(
+        actor,
+        WorkspaceId(workspace_id),
+        monthly_usd=payload.monthly_usd,
+        daily_usd=payload.daily_usd,
+    )
+    return _budget(saved)
+
+
+def _usage(found: UsageDTO) -> UsageResponse:
+    return UsageResponse.model_validate(found, from_attributes=True)
+
+
+@router.get(USAGE, responses=SCOPED, summary="What the workspace's model calls cost")
+async def get_usage(
+    workspace_id: UUID,
+    actor: CurrentPrincipal,
+    usage: FromDishka[GetUsage],
+    days: int = Query(default=DEFAULT_USAGE_DAYS, ge=MIN_USAGE_DAYS, le=MAX_USAGE_DAYS),
+) -> UsageResponse:
+    """Admin or owner. Calls grouped by purpose, source and model over the last `days`;
+    `unknown_cost_calls` are calls whose cost could not be measured."""
+    return _usage(await usage.execute(actor, WorkspaceId(workspace_id), days))

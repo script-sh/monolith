@@ -4,6 +4,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
+from src.app.application.ai.budget import (
+    BudgetNeedsCostError,
+    record_test_usage,
+)
 from src.app.application.ai.providers import (
     InvalidModelError,
     ProviderNotFoundError,
@@ -17,25 +21,31 @@ from src.app.core.errors.base import ConflictError, FieldError, ValidationError
 from src.app.domain.ai.assignments import (
     DEFAULT_OUTPUT_TOKENS,
     MAX_OUTPUT_TOKENS,
+    MAX_PRICE,
     MIN_OUTPUT_TOKENS,
     Assignment,
     Purpose,
 )
+from src.app.domain.ai.budget import has_cost_source
 from src.app.domain.ai.providers import MAX_MODEL
 from src.app.domain.workspaces.activity import Action
 
 if TYPE_CHECKING:
     import uuid
+    from decimal import Decimal
 
     from src.app.application.ai.resolve import ResolveModel
     from src.app.application.common.policies.access_policy import Principal
+    from src.app.application.common.ports.ai_ledger import AiLedger
     from src.app.application.common.ports.ai_models import AiRouting, ProviderProbe
     from src.app.application.common.ports.rate_limiter import RateLimiter
     from src.app.application.common.ports.secret_box import SecretBox
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.domain.ai.assignments import AssignmentRepository
+    from src.app.domain.ai.budget import BudgetRepository
     from src.app.domain.ai.providers import ProviderRepository
     from src.app.domain.workspaces.activity import ActivityLog
+    from src.app.domain.workspaces.repositories import WorkspaceRepository
     from src.app.domain.workspaces.value_objects import WorkspaceId
 
 ROUTED_PURPOSES = tuple(Purpose)
@@ -47,6 +57,15 @@ class InvalidPurposeError(ValidationError):
 
 class InvalidMaxOutputTokensError(ValidationError):
     field = "max_output_tokens"
+
+
+class InvalidPriceError(ValidationError):
+    field = "input_usd_per_mtok"
+
+    def __init__(self) -> None:
+        super().__init__(
+            f"Prices are given together, each from 0 to {MAX_PRICE} dollars per million tokens."
+        )
 
 
 class ProviderIsDisabledError(ConflictError):
@@ -77,6 +96,8 @@ class AssignmentDTO:
     model: str
     max_output_tokens: int
     updated_at: datetime
+    input_usd_per_mtok: Decimal | None
+    output_usd_per_mtok: Decimal | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,6 +108,22 @@ class RouteDTO:
     provider_name: str | None
     model: str | None
     usable: bool
+
+
+def _check_prices(input_price: Decimal | None, output_price: Decimal | None) -> None:
+    if (input_price is None) != (output_price is None):
+        raise InvalidPriceError
+    for price in (input_price, output_price):
+        if price is None:
+            continue
+        exponent = price.as_tuple().exponent
+        if (
+            not price.is_finite()
+            or not 0 <= price <= MAX_PRICE
+            or not isinstance(exponent, int)
+            or exponent < -4
+        ):
+            raise InvalidPriceError
 
 
 def purpose_of(raw: str) -> Purpose:
@@ -111,6 +148,8 @@ class ListAssignments:
                 model=found.assignment.model,
                 max_output_tokens=found.assignment.max_output_tokens,
                 updated_at=found.assignment.updated_at,
+                input_usd_per_mtok=found.assignment.input_usd_per_mtok,
+                output_usd_per_mtok=found.assignment.output_usd_per_mtok,
             )
             for found in await self._assignments.listing(workspace_id)
         ]
@@ -121,14 +160,20 @@ class SetAssignment:
         self,
         providers: ProviderRepository,
         assignments: AssignmentRepository,
+        budgets: BudgetRepository,
+        workspaces: WorkspaceRepository,
         unit_of_work: UnitOfWork,
         activity: ActivityLog,
         box: SecretBox,
         probe: ProviderProbe,
         limiter: RateLimiter,
+        ledger: AiLedger,
     ) -> None:
         self._providers = providers
         self._assignments = assignments
+        self._budgets = budgets
+        self._workspaces = workspaces
+        self._ledger = ledger
         self._unit_of_work = unit_of_work
         self._activity = activity
         self._box = box
@@ -144,8 +189,11 @@ class SetAssignment:
         provider_id: uuid.UUID,
         model: str,
         max_output_tokens: int | None,
+        input_usd_per_mtok: Decimal | None = None,
+        output_usd_per_mtok: Decimal | None = None,
     ) -> AssignmentDTO:
         assert_can(actor, workspace_id, Permission.MANAGE)
+        _check_prices(input_usd_per_mtok, output_usd_per_mtok)
         chosen_purpose = purpose_of(purpose)
         chosen = model.strip()
         if not 1 <= len(chosen) <= MAX_MODEL:
@@ -174,6 +222,14 @@ class SetAssignment:
             ),
             key,
         )
+        await record_test_usage(
+            self._ledger,
+            provider,
+            chosen,
+            result,
+            actor.user_id.value,
+            (input_usd_per_mtok, output_usd_per_mtok),
+        )
 
         now = datetime.now(UTC)
         await self._providers.record_test(
@@ -193,11 +249,17 @@ class SetAssignment:
             await self._unit_of_work.commit()
             raise AssignmentTestFailedError(result.outcome)
 
+        await self._workspaces.lock(workspace_id)
         current = await self._providers.get(workspace_id, provider_id)
         if current is None:
             raise ProviderNotFoundError
         if current.disabled_at is not None:
             raise ProviderIsDisabledError
+        if await self._budgets.get(workspace_id) is not None and not has_cost_source(
+            current.kind, input_usd_per_mtok
+        ):
+            await self._unit_of_work.commit()
+            raise BudgetNeedsCostError
         await self._assignments.upsert(
             Assignment(
                 workspace_id=workspace_id,
@@ -207,6 +269,8 @@ class SetAssignment:
                 max_output_tokens=tokens,
                 updated_by=actor.user_id,
                 updated_at=now,
+                input_usd_per_mtok=input_usd_per_mtok,
+                output_usd_per_mtok=output_usd_per_mtok,
             )
         )
         await self._activity.record(
@@ -229,6 +293,8 @@ class SetAssignment:
             model=chosen,
             max_output_tokens=tokens,
             updated_at=now,
+            input_usd_per_mtok=input_usd_per_mtok,
+            output_usd_per_mtok=output_usd_per_mtok,
         )
 
 

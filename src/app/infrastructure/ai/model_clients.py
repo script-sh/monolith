@@ -3,26 +3,33 @@ from __future__ import annotations
 import logging
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from src.app.application.ai.providers import open_key
 from src.app.application.common.ports.ai_models import ProviderError
 from src.app.domain.ai.providers import FIXED_BASE_URLS, ProviderFailure, ProviderKind
 from src.app.infrastructure.ai.clients import DEFAULT_TEMPERATURE, ModelSpec, chat_model
+from src.app.infrastructure.ai.ledger import LedgerCallback
 
 if TYPE_CHECKING:
     import uuid
     from collections.abc import AsyncIterator, Awaitable, Callable
+    from decimal import Decimal
 
     from langchain_core.language_models import BaseChatModel
 
+    from src.app.application.common.ports.ai_ledger import AiLedger
     from src.app.application.common.ports.ai_models import Caller, Route
     from src.app.application.common.ports.secret_box import SecretBox
     from src.app.domain.ai.providers import Provider
     from src.app.domain.workspaces.value_objects import WorkspaceId
+    from src.app.infrastructure.ai.balance import OpenRouterBalance
     from src.app.infrastructure.ai.clients import Transport
+    from src.app.infrastructure.ai.ledger import Balance
 
 logger = logging.getLogger(__name__)
+
+COST_INCLUDED: Final = {"usage": {"include": True}}
 
 type ProviderLookup = Callable[[WorkspaceId, uuid.UUID], Awaitable[Provider | None]]
 
@@ -40,10 +47,14 @@ class ModelClients:
         box: SecretBox,
         transport: Transport,
         platform: PlatformEndpoint | None,
+        ledger: AiLedger,
+        balance: OpenRouterBalance,
         *,
         timeout_seconds: float,
     ) -> None:
         self._lookup = lookup
+        self._ledger = ledger
+        self._balance = balance
         self._box = box
         self._transport = transport
         self._platform = platform
@@ -54,8 +65,22 @@ class ModelClients:
         self, route: Route, caller: Caller, *, temperature: float | None = DEFAULT_TEMPERATURE
     ) -> AsyncIterator[BaseChatModel]:
         spec = await self._spec(route, temperature)
-        async with chat_model(spec, self._transport) as model:
+        callback = LedgerCallback(self._ledger, route, caller, self._balance_check(route, spec))
+        extra_body = COST_INCLUDED if route.kind is ProviderKind.OPENROUTER else None
+        async with chat_model(
+            spec, self._transport, extra_body=extra_body, callbacks=[callback]
+        ) as model:
             yield model
+
+    def _balance_check(self, route: Route, spec: ModelSpec) -> Balance | None:
+        provider_id = route.provider_id
+        if provider_id is None or route.kind is not ProviderKind.OPENROUTER:
+            return None
+
+        async def remaining() -> Decimal | None:
+            return await self._balance.remaining(provider_id, spec)
+
+        return remaining
 
     async def _spec(self, route: Route, temperature: float | None) -> ModelSpec:
         if route.provider_id is None:

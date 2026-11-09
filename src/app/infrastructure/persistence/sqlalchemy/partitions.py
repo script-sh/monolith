@@ -1,7 +1,7 @@
 import re
 from typing import Final
 
-PARTITION: Final = re.compile(r"^operator_events_\d{4}_\d{2}$")
+PARTITION: Final = re.compile(r"^(operator_events|ai_usage)_\d{4}_\d{2}$")
 
 
 def include_object(
