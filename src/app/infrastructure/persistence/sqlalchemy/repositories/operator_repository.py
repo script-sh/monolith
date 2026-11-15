@@ -14,6 +14,7 @@ from src.app.domain.operators.operator import (
     OperatorEvent,
     OperatorEventLog,
     OperatorKey,
+    OperatorKind,
     OperatorRepository,
     OperatorState,
     RiskClass,
@@ -65,6 +66,7 @@ def _operator(
         created_at=model.created_at,
         revoked_at=model.revoked_at,
         keys=[_key(key) for key in keys],
+        kind=OperatorKind(model.kind),
     )
 
 
@@ -109,6 +111,7 @@ class SqlAlchemyOperatorRepository(OperatorRepository):
                 .where(
                     OperatorModel.workspace_id == workspace_id.value,
                     OperatorModel.revoked_at.is_(None),
+                    OperatorModel.kind == OperatorKind.EXTERNAL.value,
                 )
             )
             or 0
@@ -120,6 +123,7 @@ class SqlAlchemyOperatorRepository(OperatorRepository):
         query = select(OperatorModel.id).where(
             OperatorModel.workspace_id == workspace_id.value,
             OperatorModel.revoked_at.is_(None),
+            OperatorModel.kind == OperatorKind.EXTERNAL.value,
             func.lower(OperatorModel.name) == name.lower(),
         )
         if other_than is not None:
@@ -132,6 +136,7 @@ class SqlAlchemyOperatorRepository(OperatorRepository):
                 id=operator.id,
                 workspace_id=operator.workspace_id.value,
                 created_by_user_id=operator.created_by_user_id,
+                kind=operator.kind.value,
                 **_columns(operator),
             )
         )
@@ -259,6 +264,34 @@ class SqlAlchemyOperatorRepository(OperatorRepository):
             )
         )
 
+    async def live_assistant(self, workspace_id: WorkspaceId) -> Operator | None:
+        found = await self._session.scalar(
+            select(OperatorModel.id).where(
+                OperatorModel.workspace_id == workspace_id.value,
+                OperatorModel.kind == OperatorKind.ASSISTANT.value,
+                OperatorModel.revoked_at.is_(None),
+            )
+        )
+        return None if found is None else await self.get(found)
+
+    async def assistant_off(self, workspace_id: WorkspaceId) -> bool:
+        return bool(
+            await self._session.scalar(
+                select(WorkspacePolicyModel.assistant_off).where(
+                    WorkspacePolicyModel.workspace_id == workspace_id.value
+                )
+            )
+        )
+
+    async def set_assistant_off(self, workspace_id: WorkspaceId, off: bool) -> None:
+        await self._session.execute(
+            insert(WorkspacePolicyModel)
+            .values(workspace_id=workspace_id.value, analysis_gate="off", assistant_off=off)
+            .on_conflict_do_update(
+                index_elements=[WorkspacePolicyModel.workspace_id], set_={"assistant_off": off}
+            )
+        )
+
 
 class SqlAlchemyOperatorEventLog(OperatorEventLog):
     def __init__(self, session: AsyncSession) -> None:
@@ -276,6 +309,7 @@ class SqlAlchemyOperatorEventLog(OperatorEventLog):
                 outcome=event.outcome,
                 code=event.code,
                 duration_ms=event.duration_ms,
+                session_id=event.session_id,
             )
         )
         await self._session.flush()
@@ -304,6 +338,7 @@ class SqlAlchemyOperatorEventLog(OperatorEventLog):
                 outcome=row.outcome,
                 code=row.code,
                 duration_ms=row.duration_ms,
+                session_id=row.session_id,
             )
             for row in rows
         ], int(total or 0)

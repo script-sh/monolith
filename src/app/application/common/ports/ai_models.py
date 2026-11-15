@@ -88,6 +88,7 @@ class Route:
 class Caller:
     user_id: int | None = None
     operator_id: uuid.UUID | None = None
+    session_id: uuid.UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)

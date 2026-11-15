@@ -80,6 +80,9 @@ class ChangeRequestModel(Base):
     rollout_state: Mapped[str] = mapped_column(String(12), nullable=False)
     rollout_reason: Mapped[str | None] = mapped_column(String(200))
     dispatch_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    requested_for_user_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="SET NULL")
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from src.app.application.capabilities import CAPABILITIES
 from src.app.application.common.policies.access_policy import Permission, assert_can
@@ -13,6 +13,7 @@ from src.app.domain.operators.errors import (
     InvalidOperatorError,
     KeyLimitError,
     OperatorKeyNotFoundError,
+    OperatorKindError,
     OperatorLimitError,
     OperatorNameTakenError,
     OperatorNotFoundError,
@@ -28,8 +29,10 @@ from src.app.domain.operators.operator import (
     MAX_PLAYBOOKS,
     Limits,
     Operator,
+    OperatorKind,
     OperatorState,
     RiskClass,
+    new_assistant,
     new_key,
     operator_name,
 )
@@ -40,7 +43,9 @@ from src.app.domain.workspaces.activity import Action
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from src.app.application.ai.agent_route import AgentRoute
     from src.app.application.common.policies.access_policy import Principal
+    from src.app.application.common.ports.assistant_sessions import AssistantSessions
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.domain.change_requests.request import ChangeRequestRepository
     from src.app.domain.machine_jobs.job import JobRepository
@@ -82,6 +87,7 @@ class ManageOperators:
         jobs: JobRepository,
         activity: ActivityLog,
         unit_of_work: UnitOfWork,
+        sessions: AssistantSessions,
     ) -> None:
         self._operators = operators
         self._events = events
@@ -90,6 +96,7 @@ class ManageOperators:
         self._jobs = jobs
         self._activity = activity
         self._unit_of_work = unit_of_work
+        self._sessions = sessions
 
     async def listing(
         self, actor: Principal, workspace_id: WorkspaceId
@@ -146,6 +153,8 @@ class ManageOperators:
     ) -> Operator:
         operator = await self._live(actor, operator_id)
         values = await self._validated(operator.workspace_id, settings.fields)
+        if operator.kind is OperatorKind.ASSISTANT and "name" in values:
+            raise InvalidOperatorError("name", "The assistant's name is fixed.")
         if "name" in values and await self._operators.name_taken(
             operator.workspace_id, values["name"], operator.id
         ):
@@ -181,20 +190,70 @@ class ManageOperators:
 
     async def revoke(self, actor: Principal, operator_id: uuid.UUID) -> None:
         operator = await self._find(actor, operator_id)
-        await self._operators.lock_operator(operator.id, share=False)
-        operator = await self._reloaded(operator.id)
-        if operator.state is OperatorState.REVOKED:
+        if operator.kind is OperatorKind.ASSISTANT:
+            await self.switch_off(actor, operator.workspace_id)
             return
+        if await self._retire(operator.id):
+            await self._activity.record(
+                operator.workspace_id,
+                actor.user_id,
+                Action.OPERATOR_REVOKED,
+                {"operator_id": str(operator.id)},
+                datetime.now(UTC),
+            )
+            await self._unit_of_work.commit()
+
+    async def switch_off(self, actor: Principal, workspace_id: WorkspaceId) -> None:
+        assert_can(actor, workspace_id, Permission.MANAGE)
+        await self._operators.lock_workspace(workspace_id)
+        now = datetime.now(UTC)
+        if not await self._operators.assistant_off(workspace_id):
+            await self._operators.set_assistant_off(workspace_id, True)
+            await self._activity.record(workspace_id, actor.user_id, Action.ASSISTANT_OFF, {}, now)
+        assistant = await self._operators.live_assistant(workspace_id)
+        if assistant is not None:
+            await self._retire(assistant.id)
+        await self._sessions.end_all(workspace_id)
+        await self._sessions.forget_key(workspace_id)
+        await self._unit_of_work.commit()
+
+    async def switch_on(self, actor: Principal, workspace_id: WorkspaceId) -> None:
+        assert_can(actor, workspace_id, Permission.MANAGE)
+        await self._operators.lock_workspace(workspace_id)
+        now = datetime.now(UTC)
+        if await self._operators.assistant_off(workspace_id):
+            await self._operators.set_assistant_off(workspace_id, False)
+            await self._activity.record(workspace_id, actor.user_id, Action.ASSISTANT_ON, {}, now)
+        if await self._operators.live_assistant(workspace_id) is None:
+            created = new_assistant(workspace_id, now)
+            await self._operators.add(created)
+            await self._activity.record(
+                workspace_id,
+                actor.user_id,
+                Action.ASSISTANT_CREATED,
+                {"operator_id": str(created.id)},
+                now,
+            )
+        await self._unit_of_work.commit()
+
+    async def _retire(self, operator_id: uuid.UUID) -> bool:
+        await self._operators.lock_operator(operator_id, share=False)
+        operator = await self._reloaded(operator_id)
+        if operator.state is OperatorState.REVOKED:
+            return False
         operator.state = OperatorState.REVOKED
         operator.revoked_at = datetime.now(UTC)
+        await self._operators.save(operator)
         await self._operators.revoke_all_keys(operator.id)
         await self._requests.withdraw_pending(operator_id=operator.id)
         await self._requests.cancel_waiting(operator_id=operator.id, reason="operator revoked")
         await self._jobs.cancel_operator_jobs(operator_id=operator.id, error="operator revoked")
-        await self._changed_state(actor, operator, Action.OPERATOR_REVOKED)
+        return True
 
     async def add_key(self, actor: Principal, operator_id: uuid.UUID) -> NewKey:
         operator = await self._live(actor, operator_id)
+        if operator.kind is OperatorKind.ASSISTANT:
+            raise OperatorKindError
         await self._operators.lock_workspace(operator.workspace_id)
         fresh = await self._reloaded(operator.id)
         if len(fresh.live_keys) >= MAX_LIVE_KEYS:
@@ -213,6 +272,8 @@ class ManageOperators:
 
     async def revoke_key(self, actor: Principal, operator_id: uuid.UUID, key_id: uuid.UUID) -> None:
         operator = await self._find(actor, operator_id)
+        if operator.kind is OperatorKind.ASSISTANT:
+            raise OperatorKindError
         revoked = await self._operators.revoke_key(operator.id, key_id)
         if revoked is None:
             raise OperatorKeyNotFoundError
@@ -314,6 +375,50 @@ class ManageOperators:
                     "playbook_ids", f"{playbook_id} is not a playbook of this workspace."
                 )
         return chosen
+
+
+@dataclass(frozen=True, slots=True)
+class AssistantStatus:
+    enabled: bool
+    operator_id: uuid.UUID | None
+    usable: bool
+    source: Literal["workspace", "platform", "none"]
+    model: str | None
+
+
+class ManageAssistant:
+    def __init__(
+        self, operators: OperatorRepository, manage: ManageOperators, agent: AgentRoute
+    ) -> None:
+        self._operators = operators
+        self._manage = manage
+        self._agent = agent
+
+    async def status(self, actor: Principal, workspace_id: WorkspaceId) -> AssistantStatus:
+        assert_can(actor, workspace_id, Permission.VIEW)
+        return await self._status(workspace_id)
+
+    async def set_enabled(
+        self, actor: Principal, workspace_id: WorkspaceId, enabled: bool
+    ) -> AssistantStatus:
+        assert_can(actor, workspace_id, Permission.MANAGE)
+        if enabled:
+            await self._manage.switch_on(actor, workspace_id)
+        else:
+            await self._manage.switch_off(actor, workspace_id)
+        return await self._status(workspace_id)
+
+    async def _status(self, workspace_id: WorkspaceId) -> AssistantStatus:
+        enabled = not await self._operators.assistant_off(workspace_id)
+        assistant = await self._operators.live_assistant(workspace_id)
+        route = await self._agent.route(workspace_id)
+        return AssistantStatus(
+            enabled=enabled,
+            operator_id=None if assistant is None else assistant.id,
+            usable=enabled and route is not None,
+            source="none" if route is None else route.source.value,
+            model=None if route is None else route.model,
+        )
 
 
 def _capabilities(given: list[str] | None) -> tuple[str, ...] | None:

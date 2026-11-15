@@ -14,6 +14,7 @@ from src.app.application.common.policies.access_policy import (
     assert_can,
     assert_operator_can,
 )
+from src.app.application.common.policies.operator_standing import standing
 from src.app.application.common.ports.task_queue import PermanentTaskError, Task
 from src.app.application.common.tasks import Registration, TaskPolicy
 from src.app.application.machine_jobs.use_cases import Target
@@ -60,6 +61,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from src.app.application.common.policies.access_policy import Principal
+    from src.app.application.common.ports.assistant_sessions import AssistantSessions
     from src.app.application.common.ports.task_queue import TaskQueue
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.application.machine_jobs.use_cases import DispatchJobs
@@ -176,6 +178,7 @@ class ProposeChanges:
         jobs: JobRepository,
         notifier: Notifier,
         unit_of_work: UnitOfWork,
+        sessions: AssistantSessions,
     ) -> None:
         self._playbooks = playbooks
         self._versions = versions
@@ -187,6 +190,7 @@ class ProposeChanges:
         self._jobs = jobs
         self._notifier = notifier
         self._unit_of_work = unit_of_work
+        self._sessions = sessions
 
     async def open(self, caller: OperatorPrincipal, proposal: Proposal) -> uuid.UUID:
         if proposal.playbook_id is None:
@@ -215,6 +219,8 @@ class ProposeChanges:
         commands = step_commands(proposal.steps)
         if not commands:
             raise _invalid("no_steps", [{"loc": "steps", "msg": "Propose at least one step."}])
+        if proposal.supersedes is not None:
+            await self._assert_may_change(caller, proposal.supersedes)
         playbook = None if target is None else target.playbook
         targets = (
             list(proposal.targets)
@@ -260,7 +266,10 @@ class ProposeChanges:
                 [{"loc": finding.field, "msg": finding.message} for finding in checked.findings],
             )
         await self._recheck(caller)
-        pending = await self._requests.count_pending(caller.operator_id)
+        asked_by = None if caller.session is None else caller.session.user_id
+        pending = await self._requests.count_pending(
+            caller.operator_id, requested_for_user_id=asked_by
+        )
         operator = await self._operator(caller)
         if pending - (1 if proposal.supersedes else 0) >= operator.limits.open_change_requests:
             raise OperatorRefusedError(
@@ -294,6 +303,7 @@ class ProposeChanges:
                 rationale=proposal.rationale,
                 kind=kind,
                 title=title,
+                requested_for_user_id=asked_by,
             )
         )
         if proposal.supersedes is not None and not await self._requests.move(
@@ -359,14 +369,28 @@ class ProposeChanges:
         )
 
     async def withdraw(self, caller: OperatorPrincipal, request_id: uuid.UUID) -> None:
+        found = await self._requests.get(request_id)
+        if found is None or found.operator_id != caller.operator_id:
+            raise OperatorRefusedError("not_found", "This operator has no such request.")
+        assert_operator_can(
+            caller,
+            workspace_id=caller.workspace_id,
+            requested_for_user_id=found.requested_for_user_id,
+        )
         if not await self._requests.move(
             request_id, RequestState.WITHDRAWN, operator_id=caller.operator_id
         ):
-            found = await self._requests.get(request_id)
-            if found is None or found.operator_id != caller.operator_id:
-                raise OperatorRefusedError("not_found", "This operator has no such request.")
             raise OperatorRefusedError(
                 "conflict", "That request was already decided.", reason="decided"
+            )
+
+    async def _assert_may_change(self, caller: OperatorPrincipal, request_id: uuid.UUID) -> None:
+        found = await self._requests.get(request_id)
+        if found is not None and found.operator_id == caller.operator_id:
+            assert_operator_can(
+                caller,
+                workspace_id=caller.workspace_id,
+                requested_for_user_id=found.requested_for_user_id,
             )
 
     async def _scoped_playbook(self, caller: OperatorPrincipal, playbook_id: uuid.UUID) -> Playbook:
@@ -390,7 +414,7 @@ class ProposeChanges:
         )
 
     async def _recheck(self, caller: OperatorPrincipal) -> None:
-        await recheck(self._operators, caller)
+        await recheck(self._operators, self._sessions, caller)
 
     async def _operator(self, caller: OperatorPrincipal) -> Operator:
         operator = await self._operators.get(caller.operator_id)
@@ -399,7 +423,9 @@ class ProposeChanges:
         return operator
 
 
-async def recheck(operators: OperatorRepository, caller: OperatorPrincipal) -> None:
+async def recheck(
+    operators: OperatorRepository, sessions: AssistantSessions, caller: OperatorPrincipal
+) -> None:
     await operators.share_workspace(caller.workspace_id)
     await operators.lock_operator(caller.operator_id, share=False)
     operator = await operators.get(caller.operator_id)
@@ -407,12 +433,10 @@ async def recheck(operators: OperatorRepository, caller: OperatorPrincipal) -> N
         raise OperatorRefusedError("unauthenticated", "This key does not open anything.")
     if not await operators.key_live(caller.key_id):
         raise OperatorRefusedError("unauthenticated", "This key does not open anything.")
-    if operator.state is OperatorState.PAUSED:
-        raise OperatorRefusedError("operator_paused", "This operator is paused by an admin.")
-    if await operators.frozen(caller.workspace_id):
-        raise OperatorRefusedError(
-            "workspace_frozen", "Every operator of this workspace is frozen by an admin."
-        )
+    session = None if caller.session is None else await sessions.live(caller.session.session_id)
+    refused = standing(operator, await operators.frozen(caller.workspace_id), session)
+    if refused is not None:
+        raise refused
 
 
 async def machines_for(
@@ -461,11 +485,13 @@ class DriftChecks:
         operators: OperatorRepository,
         jobs: JobRepository,
         dispatch: DispatchJobs,
+        sessions: AssistantSessions,
     ) -> None:
         self._versions = versions
         self._operators = operators
         self._jobs = jobs
         self._dispatch = dispatch
+        self._sessions = sessions
 
     async def request(
         self,
@@ -491,7 +517,7 @@ class DriftChecks:
             raise OperatorRefusedError(
                 "conflict", refused.message, reason=refused.code
             ) from refused
-        await recheck(self._operators, caller)
+        await recheck(self._operators, self._sessions, caller)
         used = await self._jobs.count_operator_checks(caller.operator_id)
         if used + len(machines) > operator.limits.checks_per_day:
             raise OperatorRefusedError(

@@ -165,6 +165,7 @@ class MachineQuery:
     status: str | None = None
     limit: int = 50
     offset: int = 0
+    playbook_id: uuid.UUID | None = None
 
 
 class MachineRepository(ABC):

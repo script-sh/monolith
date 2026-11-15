@@ -4,7 +4,9 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import case, delete, func, select, update
 
+from src.app.domain.operators.operator import new_assistant
 from src.app.domain.users.value_objects.user_id import UserId
+from src.app.domain.workspaces.activity import Action
 from src.app.domain.workspaces.entities import Invitation, Workspace
 from src.app.domain.workspaces.repositories import (
     InvitationRepository,
@@ -24,6 +26,12 @@ from src.app.infrastructure.persistence.sqlalchemy.models.workspace_model import
     WorkspaceInvitationModel,
     WorkspaceMemberModel,
     WorkspaceModel,
+)
+from src.app.infrastructure.persistence.sqlalchemy.repositories.operator_repository import (
+    SqlAlchemyOperatorRepository,
+)
+from src.app.infrastructure.persistence.sqlalchemy.repositories.policy_repository import (
+    SqlAlchemyActivityLog,
 )
 
 if TYPE_CHECKING:
@@ -91,6 +99,15 @@ class SqlAlchemyWorkspaceRepository(WorkspaceRepository):
         )
         await self._session.flush()
         await self.add_member(owner)
+        assistant = new_assistant(workspace.id, workspace.created_at)
+        await SqlAlchemyOperatorRepository(self._session).add(assistant)
+        await SqlAlchemyActivityLog(self._session).record(
+            workspace.id,
+            None,
+            Action.ASSISTANT_CREATED,
+            {"operator_id": str(assistant.id)},
+            workspace.created_at,
+        )
 
     async def get(self, workspace_id: WorkspaceId) -> Workspace | None:
         model = await self._session.scalar(

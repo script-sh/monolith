@@ -118,6 +118,24 @@
         "title": "AgentJob",
         "type": "object"
       },
+      "AllowanceResponse": {
+        "properties": {
+          "limit_usd": {
+            "title": "Limit Usd",
+            "type": "number"
+          },
+          "spent_usd": {
+            "title": "Spent Usd",
+            "type": "number"
+          }
+        },
+        "required": [
+          "limit_usd",
+          "spent_usd"
+        ],
+        "title": "AllowanceResponse",
+        "type": "object"
+      },
       "AnalysisFindingResponse": {
         "properties": {
           "category": {
@@ -627,6 +645,83 @@
           "output_usd_per_mtok"
         ],
         "title": "AssignmentResponse",
+        "type": "object"
+      },
+      "AssistantRequest": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "AssistantRequest",
+        "type": "object"
+      },
+      "AssistantResponse": {
+        "properties": {
+          "allowance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AllowanceResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "operator_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operator Id"
+          },
+          "source": {
+            "enum": [
+              "workspace",
+              "platform",
+              "none"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "usable": {
+            "title": "Usable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "operator_id",
+          "usable",
+          "source",
+          "model",
+          "allowance"
+        ],
+        "title": "AssistantResponse",
         "type": "object"
       },
       "BudgetRequest": {
@@ -1216,6 +1311,16 @@
             ],
             "title": "Reason"
           },
+          "requested_for": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RequestedFor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "restored_from_version_id": {
             "anyOf": [
               {
@@ -1325,6 +1430,7 @@
           "kind",
           "title",
           "operator",
+          "requested_for",
           "playbook_id",
           "playbook_title",
           "base_version_id",
@@ -1473,6 +1579,16 @@
             ],
             "title": "Reason"
           },
+          "requested_for": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RequestedFor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "restored_from_version_id": {
             "anyOf": [
               {
@@ -1582,6 +1698,7 @@
           "kind",
           "title",
           "operator",
+          "requested_for",
           "playbook_id",
           "playbook_title",
           "base_version_id",
@@ -5249,6 +5366,18 @@
               }
             ],
             "title": "Risk"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
           }
         },
         "required": [
@@ -5258,7 +5387,8 @@
           "risk",
           "outcome",
           "code",
-          "duration_ms"
+          "duration_ms",
+          "session_id"
         ],
         "title": "OperatorEventResponse",
         "type": "object"
@@ -5378,6 +5508,14 @@
             "title": "Keys",
             "type": "array"
           },
+          "kind": {
+            "enum": [
+              "external",
+              "assistant"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
           "limits": {
             "$ref": "#/components/schemas/LimitsModel"
           },
@@ -5447,6 +5585,7 @@
         },
         "required": [
           "id",
+          "kind",
           "name",
           "state",
           "risk_ceiling",
@@ -6849,6 +6988,31 @@
           "context"
         ],
         "title": "RequestStep",
+        "type": "object"
+      },
+      "RequestedFor": {
+        "properties": {
+          "user_id": {
+            "title": "User Id",
+            "type": "integer"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username"
+          }
+        },
+        "required": [
+          "user_id",
+          "username"
+        ],
+        "title": "RequestedFor",
         "type": "object"
       },
       "Requester": {
@@ -20222,6 +20386,151 @@
         ]
       }
     },
+    "/api/v1/workspaces/{workspace_id}/assistant": {
+      "get": {
+        "description": "`allowance` is null until the platform's free daily allowance exists.",
+        "operationId": "get_assistant_api_v1_workspaces__workspace_id__assistant_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Whether the workspace's assistant is on and what model would answer",
+        "tags": [
+          "operators"
+        ]
+      },
+      "put": {
+        "operationId": "put_assistant_api_v1_workspaces__workspace_id__assistant_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistantRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Turn the assistant off, or back on with a fresh operator",
+        "tags": [
+          "operators"
+        ]
+      }
+    },
     "/api/v1/workspaces/{workspace_id}/change-requests": {
       "get": {
         "operationId": "list_change_requests_api_v1_workspaces__workspace_id__change_requests_get",
@@ -21698,7 +22007,7 @@
     },
     "/api/v1/workspaces/{workspace_id}/machines": {
       "get": {
-        "description": "`selector=role=web,env=prod` matches machines carrying every pair (E14).",
+        "description": "`selector=role=web,env=prod` matches machines carrying every pair (E14). `playbook_id`\nkeeps the machines that pulled or applied that playbook in the last 30 days, before the\npage is cut.",
         "operationId": "list_machines_api_v1_workspaces__workspace_id__machines_get",
         "parameters": [
           {
@@ -21764,6 +22073,23 @@
                 }
               ],
               "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "playbook_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Playbook Id"
             }
           },
           {

@@ -7,21 +7,31 @@ from typing import TYPE_CHECKING, Any, Final
 from pydantic import ValidationError
 
 from src.app.application.capabilities import CAPABILITIES
-from src.app.application.common.policies.access_policy import OperatorPrincipal
+from src.app.application.common.policies.access_policy import OperatorPrincipal, SessionGrant
+from src.app.application.common.policies.operator_standing import session_cap, standing
 from src.app.application.common.ports.rate_limiter import RateLimiterUnavailableError
 from src.app.core.logging.logger import get_logger
 from src.app.domain.operators.errors import OperatorRefusedError
 from src.app.domain.operators.operator import (
     KEY_TOUCH_EVERY,
     NewEvent,
+    OperatorKind,
     OperatorState,
     RiskClass,
     looks_like_a_key,
 )
 from src.app.domain.users.entities.api_token import hash_secret
+from src.app.domain.workspaces.value_objects import Role
 
 if TYPE_CHECKING:
+    import uuid
+
+    from src.app.application.ai.agent_route import AgentRoute
     from src.app.application.capabilities.base import Capability
+    from src.app.application.common.ports.assistant_sessions import (
+        AssistantSessions,
+        LiveSession,
+    )
     from src.app.application.common.ports.capability_resolver import CapabilityResolver
     from src.app.application.common.ports.rate_limiter import RateLimiter
     from src.app.application.common.ports.unit_of_work import UnitOfWork
@@ -64,7 +74,7 @@ FAILED: Final = OperatorRefusedError(
 )
 
 
-def principal(holder: KeyHolder) -> OperatorPrincipal:
+def principal(holder: KeyHolder, session: LiveSession | None = None) -> OperatorPrincipal:
     operator = holder.operator
     return OperatorPrincipal(
         operator_id=operator.id,
@@ -74,7 +84,22 @@ def principal(holder: KeyHolder) -> OperatorPrincipal:
         capabilities=None if operator.capabilities is None else frozenset(operator.capabilities),
         selector=operator.selector,
         playbook_ids=None if operator.playbook_ids is None else frozenset(operator.playbook_ids),
+        session=None
+        if session is None
+        else SessionGrant(
+            session_id=session.session_id,
+            user_id=session.user_id,
+            manages=session.role.at_least(Role.ADMIN),
+        ),
     )
+
+
+async def live_session(
+    sessions: AssistantSessions, operator: Operator, session_id: uuid.UUID | None
+) -> LiveSession | None:
+    if operator.kind is not OperatorKind.ASSISTANT or session_id is None:
+        return None
+    return await sessions.live(session_id)
 
 
 async def authenticate(
@@ -94,14 +119,15 @@ async def authenticate(
 
 
 def refusal(
-    operator: Operator, frozen: bool, name: str, cls: type[Capability[Any, Any]] | None
+    operator: Operator,
+    frozen: bool,
+    session: LiveSession | None,
+    name: str,
+    cls: type[Capability[Any, Any]] | None,
 ) -> OperatorRefusedError | None:
-    if frozen:
-        return OperatorRefusedError(
-            "workspace_frozen", "Every operator of this workspace is frozen by an admin."
-        )
-    if operator.state is OperatorState.PAUSED:
-        return OperatorRefusedError("operator_paused", "This operator is paused by an admin.")
+    held = standing(operator, frozen, session)
+    if held is not None:
+        return held
     if cls is None:
         return OperatorRefusedError(
             "unknown_capability", f"There is no capability named {name[:100]!r}."
@@ -112,6 +138,14 @@ def refusal(
             f"{name} is a {cls.risk} capability; this operator may only {operator.risk_ceiling}.",
             bound=f"risk ceiling {operator.risk_ceiling}",
         )
+    if session is not None and operator.kind is OperatorKind.ASSISTANT:
+        cap = session_cap(session)
+        if not cls.risk.within(cap):
+            return OperatorRefusedError(
+                "risk_exceeded",
+                f"{name} is a {cls.risk} capability; this chat's person may only {cap}.",
+                bound=f"session cap {cap}",
+            )
     if operator.capabilities is not None and name not in operator.capabilities:
         return OperatorRefusedError(
             "not_allowed",
@@ -130,6 +164,8 @@ class InvokeCapability:
         resolver: CapabilityResolver,
         limiter: RateLimiter,
         unit_of_work: UnitOfWork,
+        sessions: AssistantSessions,
+        agent_route: AgentRoute,
         capabilities: dict[str, type[Capability[Any, Any]]] | None = None,
     ) -> None:
         self._operators = operators
@@ -138,26 +174,32 @@ class InvokeCapability:
         self._resolver = resolver
         self._limiter = limiter
         self._unit_of_work = unit_of_work
+        self._sessions = sessions
+        self._agent_route = agent_route
         self._capabilities = CAPABILITIES if capabilities is None else capabilities
 
-    async def execute(self, bearer: str | None, name: str, raw: object) -> CallResult:
+    async def execute(
+        self, bearer: str | None, name: str, raw: object, *, session_id: uuid.UUID | None = None
+    ) -> CallResult:
         started = time.monotonic()
         holder = await authenticate(self._operators, self._workspaces, bearer)
         if holder is None:
             await self._unit_of_work.rollback()
             return CallResult.refused(UNAUTHENTICATED)
         cls = self._capabilities.get(name)
-        caller = principal(holder)
+        session = await live_session(self._sessions, holder.operator, session_id)
+        caller = principal(holder, session)
+        recorded = session_id if holder.operator.kind is OperatorKind.ASSISTANT else None
         risk = None if cls is None else cls.risk
         try:
-            output = await self._run(caller, holder, cls, name, raw)
+            output = await self._run(caller, holder, session, cls, name, raw)
         except OperatorRefusedError as refusal:
-            return await self._settle(caller, name, risk, started, "refused", refusal)
+            return await self._settle(caller, name, risk, started, "refused", refusal, recorded)
         except Exception:
             logger.exception("Capability %s failed", name)
-            return await self._settle(caller, name, risk, started, "failed", FAILED)
+            return await self._settle(caller, name, risk, started, "failed", FAILED, recorded)
         try:
-            await self._record(caller, name, risk, started, "ok", None)
+            await self._record(caller, name, risk, started, "ok", None, recorded)
             await self._unit_of_work.commit()
         except Exception:
             logger.exception("Could not record the call of %s; nothing was kept", name)
@@ -169,17 +211,24 @@ class InvokeCapability:
         self,
         caller: OperatorPrincipal,
         holder: KeyHolder,
+        session: LiveSession | None,
         cls: type[Capability[Any, Any]] | None,
         name: str,
         raw: object,
     ) -> dict[str, Any]:
         refused = refusal(
-            holder.operator, await self._operators.frozen(caller.workspace_id), name, cls
+            holder.operator, await self._operators.frozen(caller.workspace_id), session, name, cls
         )
         if refused is not None:
             raise refused
         if cls is None:
             raise FAILED
+        if cls.spends_model and session is not None and session.over_allotment:
+            raise OperatorRefusedError(
+                "session_cap",
+                "This chat has used its allotment; a new message from the person continues it.",
+                bound="session allotment",
+            )
         await self._limit(caller, cls.risk, holder.operator.limits.calls_per_minute)
         try:
             request = cls.input_model.model_validate(raw)
@@ -194,14 +243,23 @@ class InvokeCapability:
             ) from invalid
         capability = await self._resolver.resolve(cls)
         result = await capability(caller, request)
-        return cls.output_model.model_validate(result.model_dump()).model_dump(mode="json")
+        output = cls.output_model.model_validate(result.model_dump()).model_dump(mode="json")
+        if (
+            caller.session is not None
+            and cls.fact_fields
+            and not await self._agent_route.available(caller.workspace_id)
+        ):
+            for field in cls.fact_fields:
+                output[field] = None
+        return output
 
     async def _limit(self, caller: OperatorPrincipal, risk: RiskClass, per_minute: int) -> None:
+        key = f"operator:calls:{caller.operator_id}"
+        if caller.session is not None:
+            key = f"{key}:user:{caller.session.user_id}"
         try:
             decision = await self._limiter.consume(
-                f"operator:calls:{caller.operator_id}",
-                limit=per_minute,
-                window_seconds=LIMIT_WINDOW_SECONDS,
+                key, limit=per_minute, window_seconds=LIMIT_WINDOW_SECONDS
             )
         except RateLimiterUnavailableError as down:
             if risk is RiskClass.READ:
@@ -227,10 +285,11 @@ class InvokeCapability:
         started: float,
         outcome: str,
         refusal: OperatorRefusedError,
+        session_id: uuid.UUID | None,
     ) -> CallResult:
         await self._unit_of_work.rollback()
         try:
-            await self._record(caller, name, risk, started, outcome, refusal.code)
+            await self._record(caller, name, risk, started, outcome, refusal.code, session_id)
             await self._unit_of_work.commit()
         except Exception:
             logger.exception("Could not record the refused call of %s", name)
@@ -246,6 +305,7 @@ class InvokeCapability:
         started: float,
         outcome: str,
         code: str | None,
+        session_id: uuid.UUID | None,
     ) -> None:
         await self._events.record(
             NewEvent(
@@ -257,6 +317,7 @@ class InvokeCapability:
                 outcome=outcome,
                 code=code,
                 duration_ms=int((time.monotonic() - started) * 1000),
+                session_id=session_id,
             )
         )
         await self._operators.touch_key(caller.key_id, KEY_TOUCH_EVERY)

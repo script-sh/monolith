@@ -43,6 +43,16 @@ def _refused(error: AppError) -> OperatorRefusedError:
     return OperatorRefusedError(code, message)
 
 
+def _asker(caller: OperatorPrincipal) -> tuple[Caller, bool]:
+    grant = caller.session
+    if grant is None:
+        return Caller(operator_id=caller.operator_id), False
+    return (
+        Caller(user_id=grant.user_id, operator_id=caller.operator_id, session_id=grant.session_id),
+        True,
+    )
+
+
 class TurnInput(CapabilityModel):
     role: Literal["user", "assistant"]
     content: Annotated[str, Field(min_length=1, max_length=2000)]
@@ -75,17 +85,19 @@ class GenerateStepsCapability(Capability[GenerateInput, GenerateOutput]):
     risk: ClassVar[RiskClass] = RiskClass.PROPOSE
     input_model: ClassVar[type[CapabilityModel]] = GenerateInput
     output_model: ClassVar[type[CapabilityModel]] = GenerateOutput
+    spends_model: ClassVar[bool] = True
 
     def __init__(self, generate: GenerateSteps) -> None:
         self._generate = generate
 
     async def __call__(self, caller: OperatorPrincipal, request: GenerateInput) -> GenerateOutput:
         commands = step_commands(request.steps) if request.steps else []
+        asker, platform_allowed = _asker(caller)
         try:
             drafted = await self._generate.generate(
                 caller.workspace_id,
-                Caller(operator_id=caller.operator_id),
-                platform_allowed=False,
+                asker,
+                platform_allowed=platform_allowed,
                 description=request.description,
                 targets=request.targets or ["ubuntu", "debian", "alpine"],
                 steps=commands,
@@ -132,6 +144,7 @@ class ExplainVersionCapability(Capability[ExplainInput, ExplainOutput]):
     risk: ClassVar[RiskClass] = RiskClass.READ
     input_model: ClassVar[type[CapabilityModel]] = ExplainInput
     output_model: ClassVar[type[CapabilityModel]] = ExplainOutput
+    spends_model: ClassVar[bool] = True
 
     def __init__(
         self, versions: VersionRepository, reader: GetVersion, explain: ExplainVersion
@@ -148,12 +161,13 @@ class ExplainVersionCapability(Capability[ExplainInput, ExplainOutput]):
         assert_operator_can(
             caller, workspace_id=playbook.workspace_id, playbook_id=playbook.id.value
         )
+        asker, platform_allowed = _asker(caller)
         try:
             answer = await self._explain.explain(
                 await self._reader.dto_of(version),
                 playbook.workspace_id,
-                Caller(operator_id=caller.operator_id),
-                platform_allowed=False,
+                asker,
+                platform_allowed=platform_allowed,
             )
         except AppError as error:
             raise _refused(error) from None

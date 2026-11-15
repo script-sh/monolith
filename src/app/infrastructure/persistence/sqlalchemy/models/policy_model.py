@@ -41,6 +41,9 @@ class WorkspacePolicyModel(Base):
     operators_frozen: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false")
     )
+    assistant_off: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

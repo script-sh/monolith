@@ -1,6 +1,8 @@
 from dishka import AsyncContainer, Provider, Scope, provide
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.app.application.ai.agent_route import AgentRoute
+from src.app.application.ai.resolve import ResolveModel
 from src.app.application.capabilities.ai import ExplainVersionCapability, GenerateStepsCapability
 from src.app.application.capabilities.gate import CapabilityGate
 from src.app.application.capabilities.insights import (
@@ -40,12 +42,13 @@ from src.app.application.change_requests.use_cases import (
     RunRollout,
     SweepRollouts,
 )
+from src.app.application.common.ports.assistant_sessions import AssistantSessions
 from src.app.application.common.ports.capability_resolver import CapabilityResolver
 from src.app.application.common.ports.rate_limiter import RateLimiter
 from src.app.application.common.ports.task_queue import TaskQueue
 from src.app.application.common.ports.unit_of_work import UnitOfWork
 from src.app.application.machine_jobs.use_cases import DispatchJobs
-from src.app.application.operators.use_cases import ManageOperators
+from src.app.application.operators.use_cases import ManageAssistant, ManageOperators
 from src.app.application.playbooks.services.version_holds import VersionHolds
 from src.app.application.playbooks.use_cases.create_playbook import CreatePlaybook
 from src.app.application.playbooks.use_cases.explain_version import ExplainVersion
@@ -54,6 +57,7 @@ from src.app.application.playbooks.use_cases.mint_version import MintVersion
 from src.app.application.playbooks.use_cases.read_playbooks import GetVersion as ReadVersion
 from src.app.application.playbooks.use_cases.validate_steps import ValidateSteps
 from src.app.application.workspaces.notifications import Notifier
+from src.app.core.config.settings import Settings
 from src.app.domain.change_requests.request import ChangeRequestRepository
 from src.app.domain.fleet.machine import MachinePlaybooks, MachineRepository
 from src.app.domain.machine_jobs.job import JobRepository
@@ -73,6 +77,9 @@ from src.app.domain.steps.repositories.step_repository import StepRepository
 from src.app.domain.workspaces.activity import ActivityLog
 from src.app.domain.workspaces.policy import WorkspacePolicyRepository
 from src.app.domain.workspaces.repositories import WorkspaceRepository
+from src.app.infrastructure.persistence.sqlalchemy.repositories.assistant_sessions import (
+    SqlAlchemyAssistantSessions,
+)
 from src.app.infrastructure.persistence.sqlalchemy.repositories.change_request_repository import (
     SqlAlchemyChangeRequestRepository,
 )
@@ -102,6 +109,14 @@ class OperatorProvider(Provider):
         return SqlAlchemyOperatorEventLog(session)
 
     @provide
+    def assistant_sessions(self, session: AsyncSession) -> AssistantSessions:
+        return SqlAlchemyAssistantSessions(session)
+
+    @provide
+    def agent_route(self, resolve: ResolveModel, settings: Settings) -> AgentRoute:
+        return AgentRoute(resolve, settings.ai.platform_fallback_agent)
+
+    @provide
     def resolver(self, container: AsyncContainer) -> CapabilityResolver:
         return ContainerCapabilityResolver(container)
 
@@ -115,8 +130,17 @@ class OperatorProvider(Provider):
         jobs: JobRepository,
         activity: ActivityLog,
         unit_of_work: UnitOfWork,
+        sessions: AssistantSessions,
     ) -> ManageOperators:
-        return ManageOperators(operators, events, playbooks, requests, jobs, activity, unit_of_work)
+        return ManageOperators(
+            operators, events, playbooks, requests, jobs, activity, unit_of_work, sessions
+        )
+
+    @provide
+    def manage_assistant(
+        self, operators: OperatorRepository, manage: ManageOperators, agent: AgentRoute
+    ) -> ManageAssistant:
+        return ManageAssistant(operators, manage, agent)
 
     @provide
     def invoke(
@@ -127,8 +151,12 @@ class OperatorProvider(Provider):
         resolver: CapabilityResolver,
         limiter: RateLimiter,
         unit_of_work: UnitOfWork,
+        sessions: AssistantSessions,
+        agent: AgentRoute,
     ) -> InvokeCapability:
-        return InvokeCapability(operators, events, workspaces, resolver, limiter, unit_of_work)
+        return InvokeCapability(
+            operators, events, workspaces, resolver, limiter, unit_of_work, sessions, agent
+        )
 
     @provide
     def gate(
@@ -137,8 +165,9 @@ class OperatorProvider(Provider):
         workspaces: WorkspaceRepository,
         limiter: RateLimiter,
         unit_of_work: UnitOfWork,
+        sessions: AssistantSessions,
     ) -> CapabilityGate:
-        return CapabilityGate(operators, workspaces, limiter, unit_of_work)
+        return CapabilityGate(operators, workspaces, limiter, unit_of_work, sessions)
 
     @provide
     def list_machines(
@@ -243,6 +272,7 @@ class OperatorProvider(Provider):
         jobs: JobRepository,
         notifier: Notifier,
         unit_of_work: UnitOfWork,
+        sessions: AssistantSessions,
     ) -> ProposeChanges:
         return ProposeChanges(
             playbooks,
@@ -255,6 +285,7 @@ class OperatorProvider(Provider):
             jobs,
             notifier,
             unit_of_work,
+            sessions,
         )
 
     @provide
@@ -264,8 +295,9 @@ class OperatorProvider(Provider):
         operators: OperatorRepository,
         jobs: JobRepository,
         dispatch: DispatchJobs,
+        sessions: AssistantSessions,
     ) -> DriftChecks:
-        return DriftChecks(versions, operators, jobs, dispatch)
+        return DriftChecks(versions, operators, jobs, dispatch, sessions)
 
     @provide
     def read_change_requests(

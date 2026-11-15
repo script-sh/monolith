@@ -365,6 +365,7 @@ async def test_the_activity_log_records_changes_and_only_admins_read_it(
         "policy.changed",
         "member.joined",
         "invitation.sent",
+        "assistant.created",
     ]
     assert log.json()["items"][1]["details"]["added"] == [{"kind": "module", "value": "raw_shell"}]
     assert log.json()["items"][0]["actor"] == "owner"

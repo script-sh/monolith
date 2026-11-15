@@ -26,12 +26,19 @@ class OperatorModel(Base):
         CheckConstraint("state IN ('active', 'paused', 'revoked')", name="state"),
         CheckConstraint("risk_ceiling IN ('read', 'propose', 'act')", name="risk_ceiling"),
         CheckConstraint("(state = 'revoked') = (revoked_at IS NOT NULL)", name="revoked_state"),
+        CheckConstraint("kind IN ('external', 'assistant')", name="kind"),
         Index(
             "uq_operators_live_name",
             "workspace_id",
             text("lower(name)"),
             unique=True,
-            postgresql_where=text("revoked_at IS NULL"),
+            postgresql_where=text("revoked_at IS NULL AND kind = 'external'"),
+        ),
+        Index(
+            "uq_operators_live_assistant",
+            "workspace_id",
+            unique=True,
+            postgresql_where=text("kind = 'assistant' AND revoked_at IS NULL"),
         ),
     )
 
@@ -39,6 +46,7 @@ class OperatorModel(Base):
     workspace_id: Mapped[UUID] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
     )
+    kind: Mapped[str] = mapped_column(String(10), nullable=False, server_default="external")
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     state: Mapped[str] = mapped_column(String(8), nullable=False)
     risk_ceiling: Mapped[str] = mapped_column(String(8), nullable=False)
@@ -98,3 +106,4 @@ class OperatorEventModel(Base):
     outcome: Mapped[str] = mapped_column(String(8), nullable=False)
     code: Mapped[str | None] = mapped_column(String(40))
     duration_ms: Mapped[int] = mapped_column(Integer, nullable=False)
+    session_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))

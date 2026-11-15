@@ -116,6 +116,7 @@ def _merged(caller: OperatorPrincipal, text: str | None) -> dict[str, str] | Non
 class ListMachinesInput(CapabilityModel):
     selector: Annotated[str | None, Field(max_length=1000)] = None
     status: Literal["online", "offline"] | None = None
+    playbook_id: UUID | None = None
     limit: _Limit = 50
 
 
@@ -127,7 +128,8 @@ class ListMachines(Capability[ListMachinesInput, ListMachinesOutput]):
     name: ClassVar[str] = "list_machines"
     summary: ClassVar[str] = (
         "List the workspace's live enrolled machines this operator may address, optionally "
-        "narrowed by a label selector (role=web,env=prod) and online status."
+        "narrowed by a label selector (role=web,env=prod), online status and a playbook they "
+        "pulled or applied in the last 30 days."
     )
     risk: ClassVar[RiskClass] = RiskClass.READ
     input_model: ClassVar[type[CapabilityModel]] = ListMachinesInput
@@ -141,12 +143,21 @@ class ListMachines(Capability[ListMachinesInput, ListMachinesOutput]):
         self, caller: OperatorPrincipal, request: ListMachinesInput
     ) -> ListMachinesOutput:
         pairs = _merged(caller, request.selector)
+        if request.playbook_id is not None:
+            assert_operator_can(
+                caller, workspace_id=caller.workspace_id, playbook_id=request.playbook_id
+            )
         if pairs is None:
             return ListMachinesOutput(machines=[])
         now = datetime.now(UTC)
         found, _ = await self._machines.browse(
             caller.workspace_id,
-            MachineQuery(selector=Selector(pairs), status=request.status, limit=request.limit),
+            MachineQuery(
+                selector=Selector(pairs),
+                status=request.status,
+                limit=request.limit,
+                playbook_id=request.playbook_id,
+            ),
             now,
         )
         live = [listing.machine for listing in found if listing.machine.revoked_at is None]
@@ -172,6 +183,7 @@ class GetMachine(Capability[GetMachineInput, GetMachineOutput]):
     risk: ClassVar[RiskClass] = RiskClass.READ
     input_model: ClassVar[type[CapabilityModel]] = GetMachineInput
     output_model: ClassVar[type[CapabilityModel]] = GetMachineOutput
+    fact_fields: ClassVar[tuple[str, ...]] = ("facts",)
 
     def __init__(self, machines: MachineRepository, playbooks: MachinePlaybooks) -> None:
         self._machines = machines

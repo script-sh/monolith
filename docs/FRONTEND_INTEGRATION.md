@@ -292,7 +292,9 @@ editors and up only.
 **The fleet** (`FLEET_SPEC.md`): servers enrol themselves with a machine token (`POST
 /api/v1/agent/enroll`, done by `scriptsh agent`) and check in with their own credential. The UI
 reads and labels them: `GET /api/v1/workspaces/{id}/machines?selector=role=web,env=prod&q=&status=
-online|offline|revoked` (view; `{items, total}`, sorted by name), `GET /api/v1/machines/{id}` (view;
+online|offline|revoked&playbook_id=<uuid>` (view; `{items, total}`, sorted by name; `playbook_id` keeps
+only the machines that pulled or applied that playbook in the last 30 days, before the page is cut, so
+`total` counts only them), `GET /api/v1/machines/{id}` (view;
 with `facts` - OS, kernel, arch, CPUs, memory, disks, installed packages, services, uptime),
 `PATCH /api/v1/machines/{id} {name?, labels?: ["key=value"]}` and `DELETE /api/v1/machines/{id}`
 (manage; revokes, the row stays). Labels come back as an object `{key: value}`. `online` is "seen in
@@ -915,7 +917,8 @@ Specified in [`COMMAND_CHANNEL_SPEC.md`](./COMMAND_CHANNEL_SPEC.md).
 ### Operators: AI agents with their own keys `A`
 
 Specified in [`OPERATORS_SPEC.md`](./OPERATORS_SPEC.md). Admin+ only (`403` otherwise; hide the
-section by `role`).
+section by `role`). **Personal workspaces have the tab too**: nothing in the API refuses them, and the
+owner is the admin.
 
 - `GET /api/v1/workspaces/{id}/operators` → `{items: [Operator], frozen}`. `POST` the same path with
   `{name, risk_ceiling?, capabilities?, selector?, playbook_ids?, limits?: {calls_per_minute,
@@ -931,19 +934,38 @@ section by `role`).
   most 5 live; `DELETE …/keys/{key_id}`. `PUT /api/v1/workspaces/{id}/operators/frozen {frozen}`
   freezes every operator of the workspace.
 - `GET /api/v1/operators/{id}/events?limit=&offset=` → `{items: [{id, created_at, capability, risk,
-  outcome: ok|refused|failed, code, duration_ms}], total}`, newest first, a year. Inputs and outputs
+  outcome: ok|refused|failed, code, duration_ms, session_id}], total}`, newest first, a year;
+  `session_id` is the assistant's chat, null for an external operator. Inputs and outputs
   are never stored.
 - Errors: `409 operator_limit` (20 live), `key_limit`, `operator_name_taken` (case-insensitive),
   `operator_revoked`; `422 invalid_operator` with `fields` naming `name`, `selector`, `playbook_ids`,
   `capabilities` or `limits`.
-- `Operator = {id, name, state: active|paused|revoked, risk_ceiling, capabilities, selector,
-  playbook_ids, limits, created_by: {id, username} | null, created_at, revoked_at, keys: [{id, prefix,
+- `Operator = {id, kind: external|assistant, name, state: active|paused|revoked, risk_ceiling,
+  capabilities, selector, playbook_ids, limits, created_by: {id, username} | null, created_at, revoked_at, keys: [{id, prefix,
   created_at, last_used_at, revoked_at}]}`. Nothing in the web app calls a capability: agents do,
   over MCP (A5).
 - `limits` is sent **whole** on a `PATCH`: a field left out returns to its default
   (`calls_per_minute` 60, `max_machines` 20, `open_change_requests` 5, `checks_per_day` 50).
 - Freezing cancels the operators' queued jobs and waiting rollouts; revoking an operator withdraws
   its pending change requests and cancels its waiting rollouts and queued jobs.
+- **The assistant** (`ASSISTANT1_SPEC.md`, 5a) is an operator with `kind: "assistant"` and the name
+  `Assistant`. **Every workspace has one from the start**, personal and organisation, with no enabling:
+  ceiling `propose`, `calls_per_minute` 60 and `open_change_requests` 5 **per person**. It lists on the
+  Operators tab like any other and `PATCH`, pause, resume and freeze work unchanged, except that its
+  **name is fixed** (`422 invalid_operator`). It is not counted toward the 20, and an external operator
+  may be named "Assistant". It has **no keys to manage**: `POST …/keys` and `DELETE …/keys/{id}` answer
+  `409 operator_kind`, so hide the Keys panel for it.
+- **Off**: `DELETE /api/v1/operators/{id}` on the assistant and `PUT /api/v1/workspaces/{id}/assistant
+  {enabled: false}` (admin+) mean the same thing: the operator and its key are revoked, every chat is
+  `ended` and the workspace stays off. `{enabled: true}` clears that and creates a **new** operator
+  (a different `operator_id`) at once. `GET /api/v1/workspaces/{id}/assistant` (viewer+) → `{enabled,
+  operator_id | null, usable, source: workspace|platform|none, model | null, allowance: {limit_usd,
+  spent_usd} | null}`; `usable` means a model would answer (an `agent` assignment today), and `allowance`
+  stays `null` until the platform's free allowance ships. A viewer may read it, only an admin changes it.
+- In a chat the assistant works **as the person**: a viewer's chat may only read, an editor's or an
+  admin's may also propose, and a person who left the workspace stops it at once. Change requests it opens
+  carry `requested_for: {user_id, username} | null` (*Asked by*); a person's chat may withdraw or
+  supersede only requests asked for that person unless the person is an admin.
 
 ### Change requests: what an operator proposes `A`
 
@@ -968,7 +990,8 @@ approving. The page is the inbox of A4.3.
   playbook_id, playbook_title, base_version_id, restored_from_version_id, rationale, state, superseded_by,
   decided_by: {id, username} | null, decided_at, reason, version_id, targets, rollout: {kind: "apply",
   machine_ids, skipped: [{machine_id, reason}]} | null, rollout_state, rollout_reason, dispatch_id,
-  created_at}`. A **create** (`PROPOSE_PLAYBOOK_SPEC.md`) proposes a new playbook: `title` is its name,
+  created_at}`, plus `requested_for: {user_id, username} | null` (the person whose chat the assistant was
+  in; null for an external operator). A **create** (`PROPOSE_PLAYBOOK_SPEC.md`) proposes a new playbook: `title` is its name,
   `playbook_id` is `null` until approval and then the new playbook, `base_version_id` and `base_steps`
   are always `null` (show every proposed step as added). Approving it creates a **private** playbook with
   the approver as author; its errors are the create path's (`gate_failed`, `policy_violation`,

@@ -42,6 +42,11 @@ class Decider(BaseModel):
     username: str | None
 
 
+class RequestedFor(BaseModel):
+    user_id: int
+    username: str | None
+
+
 class SkippedMachine(BaseModel):
     machine_id: UUID
     reason: str
@@ -59,6 +64,7 @@ class ChangeRequestResponse(BaseModel):
     kind: Literal["change", "create"]
     title: str | None
     operator: NamedOperator
+    requested_for: RequestedFor | None
     playbook_id: UUID | None
     playbook_title: str
     base_version_id: UUID | None
@@ -130,6 +136,11 @@ def _fields(request: ChangeRequest) -> dict[str, Any]:
         "kind": request.kind.value,
         "title": request.title,
         "operator": NamedOperator(id=request.operator_id, name=request.operator_name),
+        "requested_for": None
+        if request.requested_for_user_id is None
+        else RequestedFor(
+            user_id=request.requested_for_user_id, username=request.requested_for_username
+        ),
         "playbook_id": request.playbook_id,
         "playbook_title": request.playbook_title,
         "base_version_id": request.base_version_id,

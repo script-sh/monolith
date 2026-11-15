@@ -42,6 +42,13 @@ revoke or freeze every operator of the workspace at any time; the next call is r
   most `limits.max_machines`); approved, it is applied as the operator. An operator keeps at most
   `limits.open_change_requests` pending requests and starts at most `limits.checks_per_day` checks.
 
+- `list_machines` also takes `playbook_id`: only the machines that pulled or applied that playbook in the
+  last 30 days, decided before the `limit` is applied.
+- Every workspace also has its own **assistant** operator (`kind: assistant`), which belongs to the web
+  chat and has no keys to hand out (`409 operator_kind`). The `X-Assistant-Session` header it uses is
+  **ignored for an external key**: sending it changes nothing about what an external operator sees or may
+  call.
+
 ## 2. Claude Code
 
 ```

@@ -9,6 +9,7 @@ import pytest
 from dishka import Scope
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.app.application.ai.agent_route import AgentRoute
 from src.app.application.capabilities.pipeline import InvokeCapability
 from src.app.application.capabilities.proposals import OpenChangeRequest
 from src.app.application.change_requests.use_cases import (
@@ -16,6 +17,7 @@ from src.app.application.change_requests.use_cases import (
     RunRollout,
     SweepRollouts,
 )
+from src.app.application.common.ports.assistant_sessions import AssistantSessions
 from src.app.application.common.ports.rate_limiter import RateLimiter
 from src.app.application.common.ports.unit_of_work import UnitOfWork
 from src.app.application.common.signals import CommitSignals
@@ -788,10 +790,12 @@ class MeetsAtTheCount(SqlAlchemyChangeRequestRepository):
         super().__init__(session)
         self._meet = meet
 
-    async def count_pending(self, operator_id: uuid.UUID) -> int:
+    async def count_pending(
+        self, operator_id: uuid.UUID, *, requested_for_user_id: int | None = None
+    ) -> int:
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(self._meet.wait(), 1)
-        return await super().count_pending(operator_id)
+        return await super().count_pending(operator_id, requested_for_user_id=requested_for_user_id)
 
 
 class GateResolver(ScopedResolver):
@@ -823,6 +827,7 @@ class GateResolver(ScopedResolver):
             await get(JobRepository),
             await get(Notifier),
             await get(UnitOfWork),
+            await get(AssistantSessions),
         )
         return OpenChangeRequest(propose)  # type: ignore[return-value]
 
@@ -843,6 +848,8 @@ async def gated_open(
             GateResolver(scope, during_gate, meet),
             await scope.get(RateLimiter),
             await scope.get(UnitOfWork),
+            await scope.get(AssistantSessions),
+            await scope.get(AgentRoute),
             DOUBLES,
         ).execute(
             key,

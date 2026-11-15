@@ -8,6 +8,10 @@ from src.app.infrastructure.persistence.sqlalchemy.models.analysis_model import 
     VersionAnalysisModel,
 )
 from src.app.infrastructure.persistence.sqlalchemy.models.api_token_model import ApiTokenModel
+from src.app.infrastructure.persistence.sqlalchemy.models.assistant_model import (
+    AssistantOperatorKeyModel,
+    AssistantSessionModel,
+)
 from src.app.infrastructure.persistence.sqlalchemy.models.blob_model import BlobModel
 from src.app.infrastructure.persistence.sqlalchemy.models.catalog_model import CatalogListingModel
 from src.app.infrastructure.persistence.sqlalchemy.models.change_request_model import (
@@ -80,6 +84,8 @@ __all__ = [
     "AiAssignmentModel",
     "AiProviderModel",
     "ApiTokenModel",
+    "AssistantOperatorKeyModel",
+    "AssistantSessionModel",
     "BlobModel",
     "CatalogListingModel",
     "ChangeRequestModel",

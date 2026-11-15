@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select, text
 
 from src.app.domain.fleet.facts import merged_document
 from src.app.domain.fleet.machine import (
+    MACHINE_PLAYBOOKS_WINDOW,
     ONLINE_WINDOW,
     Machine,
     MachineListing,
@@ -17,6 +18,16 @@ from src.app.domain.workspaces.value_objects import WorkspaceId
 from src.app.infrastructure.persistence.sqlalchemy.models.blob_model import BlobModel
 from src.app.infrastructure.persistence.sqlalchemy.models.fleet_model import MachineModel
 from src.app.infrastructure.persistence.sqlalchemy.models.machine_model import MachineTokenModel
+
+_RUNS_PLAYBOOK: Final = (
+    "(EXISTS (SELECT 1 FROM pull_events e WHERE e.identity_key = 'host:' || machines.id::text "
+    "AND e.playbook_id = :playbook AND e.pulled_at > :since) "
+    "OR EXISTS (SELECT 1 FROM jobs j WHERE j.machine_id = machines.id AND j.kind = 'apply' "
+    "AND j.state = 'finished' AND j.playbook_id = :playbook AND j.created_at > :since "
+    "AND j.finished_at > :since)) "
+    "AND EXISTS (SELECT 1 FROM playbooks p WHERE p.id = :playbook "
+    "AND p.workspace_id = machines.workspace_id AND p.deleted_at IS NULL)"
+)
 
 
 class MissingFactsBlobError(RuntimeError):
@@ -125,6 +136,14 @@ class SqlAlchemyMachineRepository(MachineRepository):
                 or_(
                     MachineModel.name.ilike(pattern, escape="\\"),
                     MachineModel.facts_hostname.ilike(pattern, escape="\\"),
+                )
+            )
+        if query.playbook_id is not None:
+            conditions.append(
+                and_(
+                    text(_RUNS_PLAYBOOK).bindparams(
+                        playbook=query.playbook_id, since=now - MACHINE_PLAYBOOKS_WINDOW
+                    )
                 )
             )
         if query.status == "revoked":
