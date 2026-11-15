@@ -194,14 +194,14 @@ class GetVersion:
             raise VersionNotFoundError
         version, playbook = found
         assert_can(actor, playbook.workspace_id, Permission.VIEW)
-        return (
-            version_to_dto(
-                version,
-                await _payloads(self._steps, version),
-                pullable=version.id in await self._compiled.exists_for([version.id]),
-                pulls=await self._insights.for_version(version.id),
-            ),
-            playbook.workspace_id,
+        return await self.dto_of(version), playbook.workspace_id
+
+    async def dto_of(self, version: PlaybookVersion) -> VersionDTO:
+        return version_to_dto(
+            version,
+            await _payloads(self._steps, version),
+            pullable=version.id in await self._compiled.exists_for([version.id]),
+            pulls=await self._insights.for_version(version.id),
         )
 
 

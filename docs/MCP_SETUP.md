@@ -24,12 +24,20 @@ revoke or freeze every operator of the workspace at any time; the next call is r
 - `risk_ceiling: read`: `list_machines` and `get_machine` (each machine with the playbooks it uses),
   `list_playbooks`, `get_playbook`, `get_version`, `list_versions`, `get_playbook_stats`,
   `list_playbook_machines`, `list_jobs`, `get_job` (per-step results, never the log),
-  `list_vulnerabilities`, `get_analysis`, `list_modules`.
+  `list_vulnerabilities`, `get_analysis`, `list_modules`, and `explain_version` (the version in plain
+  words, from the workspace's own `explain` model; a version that model already explained costs nothing).
 - `risk_ceiling: propose` adds `validate_steps` (the publish gate on proposed steps, nothing stored),
   `open_change_request`, `propose_rollback` and `propose_playbook` (a new playbook; only an operator with
   every playbook may propose one) - a person approves before anything is published or
   run), `get_change_request`, `list_change_requests`, `withdraw_change_request`, and
-  `request_drift_check` (check jobs that change nothing, at once, no approval).
+  `request_drift_check` (check jobs that change nothing, at once, no approval), and `generate_steps` (a
+  draft from a description with the workspace's own `generate` model, checked by the publish gate and
+  stored nothing - pass its `steps` to `propose_playbook` or `open_change_request` to keep them).
+- Both AI capabilities use **only the workspace's own model** and spend its AI budget; an operator never
+  reaches the platform's model. Without a usable assignment they answer `ai_unassigned` (`bound:
+  ai_assignment`); then `ai_budget_exceeded`, `ai_cost_unknown`, `ai_insufficient_funds`, `ai_invalid_key`,
+  `ai_rate_limited` (the provider's throttle, with `retry_after` - not the operator's own `rate_limited`) and
+  `ai_provider_down`.
 - A proposal carries a `rollout` (`machine_ids` or a selector, within the operator's selector, at
   most `limits.max_machines`); approved, it is applied as the operator. An operator keeps at most
   `limits.open_change_requests` pending requests and starts at most `limits.checks_per_day` checks.

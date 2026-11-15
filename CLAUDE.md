@@ -482,4 +482,12 @@ budget needs a cost source on every assignment (OpenRouter or entered prices): `
 save, `402 ai_cost_unknown` at call. The provider test and the save test are recorded by their use case, never
 reserved. A call's outcome also moves the provider's status (`record_failure` / `record_success`).
 
+AI over MCP (`docs/AI_PROVIDERS_SPEC.md` 4d): `generate_steps` (propose) and `explain_version` (read) in
+`application/capabilities/ai.py` call the scope-free cores of `GenerateSteps` and `ExplainVersion` with
+`platform_allowed=False` and a `Caller` naming the operator, so an operator spends only its workspace's own model
+and budget and never reaches the platform key (the per-person quota, which needs a `user_id`, refuses it too).
+`explain_version` checks the playbook list through `assert_operator_can`. App errors become `OperatorRefusedError`:
+no usable assignment is `ai_unassigned` with `bound: ai_assignment`, and the provider's throttle keeps
+`ai_rate_limited` so an agent can tell it from its own `rate_limited`.
+
 The MVP build-out follows `DESIGN.md` §5–§8.

@@ -1,6 +1,7 @@
 from dishka import AsyncContainer, Provider, Scope, provide
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.app.application.capabilities.ai import ExplainVersionCapability, GenerateStepsCapability
 from src.app.application.capabilities.gate import CapabilityGate
 from src.app.application.capabilities.insights import (
     GetAnalysis,
@@ -47,7 +48,10 @@ from src.app.application.machine_jobs.use_cases import DispatchJobs
 from src.app.application.operators.use_cases import ManageOperators
 from src.app.application.playbooks.services.version_holds import VersionHolds
 from src.app.application.playbooks.use_cases.create_playbook import CreatePlaybook
+from src.app.application.playbooks.use_cases.explain_version import ExplainVersion
+from src.app.application.playbooks.use_cases.generate_steps import GenerateSteps
 from src.app.application.playbooks.use_cases.mint_version import MintVersion
+from src.app.application.playbooks.use_cases.read_playbooks import GetVersion as ReadVersion
 from src.app.application.playbooks.use_cases.validate_steps import ValidateSteps
 from src.app.application.workspaces.notifications import Notifier
 from src.app.domain.change_requests.request import ChangeRequestRepository
@@ -155,6 +159,16 @@ class OperatorProvider(Provider):
         holds: VersionHolds,
     ) -> GetVersion:
         return GetVersion(versions, steps, approvals, holds)
+
+    @provide
+    def generate_steps_capability(self, generate: GenerateSteps) -> GenerateStepsCapability:
+        return GenerateStepsCapability(generate)
+
+    @provide
+    def explain_version_capability(
+        self, versions: VersionRepository, reader: ReadVersion, explain: ExplainVersion
+    ) -> ExplainVersionCapability:
+        return ExplainVersionCapability(versions, reader, explain)
 
     @provide
     def list_versions(
