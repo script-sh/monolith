@@ -26,9 +26,11 @@ if TYPE_CHECKING:
 
 _SELECT: Final = (
     "SELECT r.*, o.name AS operator_name, coalesce(p.title, r.title) AS playbook_title, "
-    "u.username FROM change_requests r JOIN operators o ON o.id = r.operator_id "
+    "u.username, ru.username AS requested_for_username "
+    "FROM change_requests r JOIN operators o ON o.id = r.operator_id "
     "LEFT JOIN playbooks p ON p.id = r.playbook_id "
     "LEFT JOIN users u ON u.id = r.decided_by_user_id "
+    "LEFT JOIN users ru ON ru.id = r.requested_for_user_id "
 )
 
 
@@ -58,6 +60,8 @@ def _request(row: RowMapping) -> ChangeRequest:
         created_at=row["created_at"],
         kind=RequestKind(row["kind"]),
         title=row["title"],
+        requested_for_user_id=row["requested_for_user_id"],
+        requested_for_username=row["requested_for_username"],
     )
 
 
@@ -70,8 +74,9 @@ class SqlAlchemyChangeRequestRepository(ChangeRequestRepository):
             text(
                 "INSERT INTO change_requests (id, workspace_id, operator_id, playbook_id, "
                 "base_version_id, restored_from_version_id, steps, rollout, rationale, state, "
-                "rollout_state, kind, title) VALUES (:id, :workspace, :operator, :playbook, "
-                ":base, :restored, :steps, :rollout, :rationale, 'pending', 'none', :kind, :title)"
+                "rollout_state, kind, title, requested_for_user_id) VALUES (:id, :workspace, "
+                ":operator, :playbook, :base, :restored, :steps, :rollout, :rationale, 'pending', "
+                "'none', :kind, :title, :requested_for)"
             ).bindparams(bindparam("steps", type_=JSONB), bindparam("rollout", type_=JSONB)),
             {
                 "id": request.id,
@@ -85,6 +90,7 @@ class SqlAlchemyChangeRequestRepository(ChangeRequestRepository):
                 "rationale": request.rationale,
                 "kind": request.kind.value,
                 "title": request.title,
+                "requested_for": request.requested_for_user_id,
             },
         )
 
@@ -127,15 +133,18 @@ class SqlAlchemyChangeRequestRepository(ChangeRequestRepository):
         ).mappings()
         return [_request(row) for row in rows], int(total or 0)
 
-    async def count_pending(self, operator_id: uuid.UUID) -> int:
+    async def count_pending(
+        self, operator_id: uuid.UUID, *, requested_for_user_id: int | None = None
+    ) -> int:
         return int(
             await self._session.scalar(
                 text(
                     "SELECT count(*) FROM change_requests r "
                     "LEFT JOIN playbooks p ON p.id = r.playbook_id WHERE r.operator_id = :operator "
-                    "AND r.state = 'pending' AND (r.kind = 'create' OR p.deleted_at IS NULL)"
+                    "AND r.state = 'pending' AND (r.kind = 'create' OR p.deleted_at IS NULL) "
+                    "AND (CAST(:person AS bigint) IS NULL OR r.requested_for_user_id = :person)"
                 ),
-                {"operator": operator_id},
+                {"operator": operator_id, "person": requested_for_user_id},
             )
             or 0
         )

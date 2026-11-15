@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import uuid
 from contextlib import asynccontextmanager
 from importlib.metadata import PackageNotFoundError, version
 from typing import TYPE_CHECKING, Any, Final
@@ -31,6 +32,7 @@ if TYPE_CHECKING:
 
 NAME: Final = "script.sh"
 ADMISSION: Final = "admission"
+SESSION_HEADER: Final = "x-assistant-session"
 
 
 class Containers:
@@ -54,13 +56,24 @@ def _admission(ctx: ServerRequestContext[Any]) -> Admission:
     return admission
 
 
+def _session_id(ctx: ServerRequestContext[Any]) -> uuid.UUID | None:
+    request = ctx.request
+    given = None if request is None else request.headers.get(SESSION_HEADER)
+    if given is None:
+        return None
+    try:
+        return uuid.UUID(given.strip())
+    except ValueError:
+        return None
+
+
 def mcp_server(containers: Containers) -> Server[Any]:
     async def list_tools(
         ctx: ServerRequestContext[Any], _: types.PaginatedRequestParams | None
     ) -> types.ListToolsResult:
         admission = _admission(ctx)
         async with containers.get()(scope=Scope.REQUEST) as scope:
-            views = await (await scope.get(CapabilityGate)).listable(admission)
+            views = await (await scope.get(CapabilityGate)).listable(admission, _session_id(ctx))
         return types.ListToolsResult(
             tools=[
                 types.Tool(
@@ -80,7 +93,7 @@ def mcp_server(containers: Containers) -> Server[Any]:
         admission = _admission(ctx)
         async with containers.get()(scope=Scope.REQUEST) as scope:
             result = await (await scope.get(InvokeCapability)).execute(
-                admission.key, params.name, params.arguments or {}
+                admission.key, params.name, params.arguments or {}, session_id=_session_id(ctx)
             )
         if result.ok:
             return types.CallToolResult(

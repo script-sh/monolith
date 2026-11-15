@@ -4,13 +4,16 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
 from src.app.application.capabilities import CAPABILITIES
-from src.app.application.capabilities.pipeline import authenticate, refusal
+from src.app.application.capabilities.pipeline import authenticate, live_session, refusal
 from src.app.application.common.ports.rate_limiter import RateLimiterUnavailableError
 from src.app.domain.operators.operator import RiskClass
 from src.app.domain.users.entities.api_token import hash_secret
 
 if TYPE_CHECKING:
+    import uuid
+
     from src.app.application.capabilities.base import Capability
+    from src.app.application.common.ports.assistant_sessions import AssistantSessions
     from src.app.application.common.ports.rate_limiter import RateLimiter
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.domain.operators.operator import OperatorRepository
@@ -57,12 +60,14 @@ class CapabilityGate:
         workspaces: WorkspaceRepository,
         limiter: RateLimiter,
         unit_of_work: UnitOfWork,
+        sessions: AssistantSessions,
         capabilities: dict[str, type[Capability[Any, Any]]] | None = None,
     ) -> None:
         self._operators = operators
         self._workspaces = workspaces
         self._limiter = limiter
         self._unit_of_work = unit_of_work
+        self._sessions = sessions
         self._capabilities = CAPABILITIES if capabilities is None else capabilities
 
     async def admit(self, bearer: str | None) -> Admission | None:
@@ -74,18 +79,21 @@ class CapabilityGate:
             return None
         return Admission(bearer, hash_secret(bearer), str(holder.operator.id))
 
-    async def listable(self, admission: Admission) -> list[ToolView]:
+    async def listable(
+        self, admission: Admission, session_id: uuid.UUID | None = None
+    ) -> list[ToolView]:
         try:
             holder = await authenticate(self._operators, self._workspaces, admission.key)
             if holder is None:
                 return []
             frozen = await self._operators.frozen(holder.operator.workspace_id)
+            session = await live_session(self._sessions, holder.operator, session_id)
         finally:
             await self._unit_of_work.rollback()
         return [
             _view(cls)
             for name, cls in self._capabilities.items()
-            if refusal(holder.operator, frozen, name, cls) is None
+            if refusal(holder.operator, frozen, session, name, cls) is None
         ]
 
     async def throttle(self, admission: Admission, per_minute: int) -> int | None:

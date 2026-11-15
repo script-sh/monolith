@@ -7,7 +7,12 @@ from fastapi import APIRouter, Query, status
 from pydantic import BaseModel, Field
 
 from src.app.application.capabilities import CAPABILITIES
-from src.app.application.operators.use_cases import ManageOperators, OperatorSettings
+from src.app.application.operators.use_cases import (
+    AssistantStatus,
+    ManageAssistant,
+    ManageOperators,
+    OperatorSettings,
+)
 from src.app.domain.operators.operator import (
     EVENTS_PAGE,
     MAX_CAPABILITIES,
@@ -72,6 +77,7 @@ class CreatedBy(BaseModel):
 
 class OperatorResponse(BaseModel):
     id: UUID
+    kind: Literal["external", "assistant"]
     name: str
     state: Literal["active", "paused", "revoked"]
     risk_ceiling: Risk
@@ -108,6 +114,7 @@ class OperatorEventResponse(BaseModel):
     outcome: Literal["ok", "refused", "failed"]
     code: str | None
     duration_ms: int
+    session_id: UUID | None
 
 
 class OperatorEventPageResponse(BaseModel):
@@ -117,6 +124,24 @@ class OperatorEventPageResponse(BaseModel):
 
 class FrozenRequest(BaseModel):
     frozen: bool
+
+
+class AllowanceResponse(BaseModel):
+    limit_usd: float
+    spent_usd: float
+
+
+class AssistantResponse(BaseModel):
+    enabled: bool
+    operator_id: UUID | None
+    usable: bool
+    source: Literal["workspace", "platform", "none"]
+    model: str | None
+    allowance: AllowanceResponse | None
+
+
+class AssistantRequest(BaseModel):
+    enabled: bool
 
 
 class CapabilityResponse(BaseModel):
@@ -138,6 +163,7 @@ def _key(key: OperatorKey) -> OperatorKeyResponse:
 def _operator(operator: Operator) -> OperatorResponse:
     return OperatorResponse(
         id=operator.id,
+        kind=operator.kind.value,
         name=operator.name,
         state=operator.state.value,
         risk_ceiling=operator.risk_ceiling.value,
@@ -286,6 +312,7 @@ async def operator_events(
                 outcome=event.outcome,
                 code=event.code,
                 duration_ms=event.duration_ms,
+                session_id=event.session_id,
             )
             for event in items
         ],
@@ -306,6 +333,45 @@ async def freeze_operators(
     manage: FromDishka[ManageOperators],
 ) -> None:
     await manage.set_frozen(actor, WorkspaceId(workspace_id), payload.frozen)
+
+
+def _assistant(status_: AssistantStatus) -> AssistantResponse:
+    return AssistantResponse(
+        enabled=status_.enabled,
+        operator_id=status_.operator_id,
+        usable=status_.usable,
+        source=status_.source,
+        model=status_.model,
+        allowance=None,
+    )
+
+
+@router.get(
+    "/workspaces/{workspace_id}/assistant",
+    responses=FORBIDDEN,
+    summary="Whether the workspace's assistant is on and what model would answer",
+)
+async def get_assistant(
+    workspace_id: UUID, actor: CurrentPrincipal, assistant: FromDishka[ManageAssistant]
+) -> AssistantResponse:
+    """`allowance` is null until the platform's free daily allowance exists."""
+    return _assistant(await assistant.status(actor, WorkspaceId(workspace_id)))
+
+
+@router.put(
+    "/workspaces/{workspace_id}/assistant",
+    responses=FORBIDDEN,
+    summary="Turn the assistant off, or back on with a fresh operator",
+)
+async def put_assistant(
+    workspace_id: UUID,
+    payload: AssistantRequest,
+    actor: CurrentPrincipal,
+    assistant: FromDishka[ManageAssistant],
+) -> AssistantResponse:
+    return _assistant(
+        await assistant.set_enabled(actor, WorkspaceId(workspace_id), payload.enabled)
+    )
 
 
 @router.get("/capabilities", summary="What an operator could be allowed to call")

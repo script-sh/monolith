@@ -9,9 +9,11 @@ from dishka import Scope
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
+from src.app.application.ai.agent_route import AgentRoute
 from src.app.application.capabilities import CAPABILITIES
 from src.app.application.capabilities.base import Capability, CapabilityModel
 from src.app.application.capabilities.pipeline import CallResult, InvokeCapability
+from src.app.application.common.ports.assistant_sessions import AssistantSessions
 from src.app.application.common.ports.capability_resolver import CapabilityResolver
 from src.app.application.common.ports.rate_limiter import (
     RateLimitDecision,
@@ -29,6 +31,7 @@ from tests.e2e.test_policies import set_policy
 from tests.e2e.test_workspaces import WORKSPACES, organization, team_playbook
 
 if TYPE_CHECKING:
+    import uuid
     from collections.abc import Awaitable, Callable
 
     import httpx
@@ -115,7 +118,13 @@ class DownLimiter(RateLimiter):
 
 
 async def invoke(
-    app: FastAPI, key: str, name: str, raw: object = None, *, limiter: RateLimiter | None = None
+    app: FastAPI,
+    key: str,
+    name: str,
+    raw: object = None,
+    *,
+    limiter: RateLimiter | None = None,
+    session_id: uuid.UUID | None = None,
 ) -> CallResult:
     async with app.state.dishka_container(scope=Scope.REQUEST) as scope:
         pipeline = InvokeCapability(
@@ -125,9 +134,11 @@ async def invoke(
             ScopedResolver(scope),
             limiter or await scope.get(RateLimiter),
             await scope.get(UnitOfWork),
+            await scope.get(AssistantSessions),
+            await scope.get(AgentRoute),
             DOUBLES,
         )
-        return await pipeline.execute(key, name, {} if raw is None else raw)
+        return await pipeline.execute(key, name, {} if raw is None else raw, session_id=session_id)
 
 
 def code(result: CallResult) -> str | None:
@@ -309,6 +320,7 @@ async def test_a_refused_or_broken_capability_keeps_its_record_and_none_of_its_w
         "outcome",
         "code",
         "duration_ms",
+        "session_id",
     }
 
 

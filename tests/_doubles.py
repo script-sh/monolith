@@ -160,7 +160,9 @@ class NoChangeRequests(ChangeRequestRepository):
     ) -> tuple[list[ChangeRequest], int]:
         return [], 0
 
-    async def count_pending(self, operator_id: uuid.UUID) -> int:
+    async def count_pending(
+        self, operator_id: uuid.UUID, *, requested_for_user_id: int | None = None
+    ) -> int:
         return 0
 
     async def move(

@@ -202,10 +202,13 @@ async def list_machines(
     status_: Annotated[
         Literal["online", "offline", "revoked"] | None, Query(alias="status")
     ] = None,
+    playbook_id: UUID | None = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> MachinePageResponse:
-    """`selector=role=web,env=prod` matches machines carrying every pair (E14)."""
+    """`selector=role=web,env=prod` matches machines carrying every pair (E14). `playbook_id`
+    keeps the machines that pulled or applied that playbook in the last 30 days, before the
+    page is cut."""
     items, total = await fleet.browse(
         actor,
         WorkspaceId(workspace_id),
@@ -215,6 +218,7 @@ async def list_machines(
             status=status_,
             limit=limit,
             offset=offset,
+            playbook_id=playbook_id,
         ),
     )
     return MachinePageResponse(

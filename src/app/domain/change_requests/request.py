@@ -65,6 +65,8 @@ class ChangeRequest:
     created_at: datetime
     kind: RequestKind = RequestKind.CHANGE
     title: str | None = None
+    requested_for_user_id: int | None = None
+    requested_for_username: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +82,7 @@ class NewChangeRequest:
     rationale: str
     kind: RequestKind = RequestKind.CHANGE
     title: str | None = None
+    requested_for_user_id: int | None = None
 
 
 class ChangeRequestRepository(ABC):
@@ -101,7 +104,9 @@ class ChangeRequestRepository(ABC):
     ) -> tuple[list[ChangeRequest], int]: ...
 
     @abstractmethod
-    async def count_pending(self, operator_id: uuid.UUID) -> int: ...
+    async def count_pending(
+        self, operator_id: uuid.UUID, *, requested_for_user_id: int | None = None
+    ) -> int: ...
 
     @abstractmethod
     async def move(

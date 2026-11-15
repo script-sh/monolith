@@ -80,6 +80,16 @@ class Events:
         return None
 
 
+class Sessions:
+    async def live(self, session_id: uuid.UUID) -> None:
+        return None
+
+
+class Route:
+    async def available(self, workspace_id: WorkspaceId) -> bool:
+        return False
+
+
 class Resolver(CapabilityResolver):
     async def resolve[C](self, cls: type[C]) -> C:
         return cls()
@@ -127,7 +137,9 @@ async def test_a_tool_is_listed_exactly_when_the_pipeline_would_not_refuse_it(
     workspaces: Any = Workspaces()
     unit: Any = UnitOfWork()
     events: Any = Events()
-    gate = CapabilityGate(operators, workspaces, Limiter(), unit, REGISTRY)
+    sessions: Any = Sessions()
+    route: Any = Route()
+    gate = CapabilityGate(operators, workspaces, Limiter(), unit, sessions, REGISTRY)
     pipeline = InvokeCapability(
         operators,
         events,
@@ -135,6 +147,8 @@ async def test_a_tool_is_listed_exactly_when_the_pipeline_would_not_refuse_it(
         Resolver(),
         Limiter(),
         unit,
+        sessions,
+        route,
         REGISTRY,
     )
 

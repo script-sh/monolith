@@ -71,6 +71,13 @@ def assert_can(actor: Principal, workspace_id: WorkspaceId, permission: Permissi
 
 
 @dataclass(frozen=True, slots=True)
+class SessionGrant:
+    session_id: UUID
+    user_id: int
+    manages: bool
+
+
+@dataclass(frozen=True, slots=True)
 class OperatorPrincipal:
     operator_id: UUID
     workspace_id: WorkspaceId
@@ -79,6 +86,7 @@ class OperatorPrincipal:
     capabilities: frozenset[str] | None
     selector: Mapping[str, str] | None
     playbook_ids: frozenset[UUID] | None
+    session: SessionGrant | None = None
 
     def covers_labels(self, labels: Mapping[str, str]) -> bool:
         return self.selector is None or all(
@@ -102,6 +110,7 @@ def assert_operator_can(
     playbook_id: UUID | None = None,
     machines: Sequence[ScopedMachine] = (),
     creates_playbook: bool = False,
+    requested_for_user_id: int | None = None,
 ) -> None:
     if workspace_id != caller.workspace_id or any(
         machine.workspace_id != caller.workspace_id for machine in machines
@@ -112,6 +121,18 @@ def assert_operator_can(
             "out_of_scope",
             "An operator limited to chosen playbooks cannot propose a new one.",
             bound="playbook_ids",
+        )
+    grant = caller.session
+    if (
+        requested_for_user_id is not None
+        and grant is not None
+        and not grant.manages
+        and requested_for_user_id != grant.user_id
+    ):
+        raise OperatorRefusedError(
+            "out_of_scope",
+            "This chat's person did not ask for that request, and may not change it.",
+            bound="session",
         )
     if playbook_id is not None and not caller.covers_playbook(playbook_id):
         raise OperatorRefusedError(

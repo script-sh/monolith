@@ -349,7 +349,7 @@ class DriftInput(CapabilityModel):
 
 
 class DriftOutput(CapabilityModel):
-    job_ids: list[str]
+    job_ids: list[UUID]
     skipped: list[dict[str, str]]
 
 
@@ -374,4 +374,4 @@ class RequestDriftCheck(Capability[DriftInput, DriftOutput]):
         jobs, skipped = await self._checks.request(
             caller, request.version_id, request.machine_ids, request.selector
         )
-        return DriftOutput(job_ids=jobs, skipped=skipped)
+        return DriftOutput(job_ids=[UUID(job) for job in jobs], skipped=skipped)

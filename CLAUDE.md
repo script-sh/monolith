@@ -490,4 +490,17 @@ and budget and never reaches the platform key (the per-person quota, which needs
 no usable assignment is `ai_unassigned` with `bound: ai_assignment`, and the provider's throttle keeps
 `ai_rate_limited` so an agent can tell it from its own `rate_limited`.
 
+The assistant operator and its gate (`docs/ASSISTANT1_SPEC.md` 5a): every workspace, personal and organisation, has one
+`operators` row of `kind = 'assistant'` (created in the transaction that creates the workspace - `WorkspaceRepository.add` - and
+backfilled by the migration), never counted toward the 20, with no keys of its own (`409 operator_kind`) and switched off by
+`DELETE /operators/{id}` or `PUT /workspaces/{id}/assistant` (`workspace_policies.assistant_off`). It acts only inside a chat
+(`assistant.sessions`, read live through the `AssistantSessions` port): `standing()` (`application/common/policies/operator_standing.py`,
+the one place for frozen, paused and session checks) feeds `refusal()` for `tools/list` and `tools/call` alike, the cap is
+min(operator ceiling, `read` for a viewer / `propose` otherwise), `OperatorPrincipal.session` carries the grant and the limiter and
+the pending-request limit count per person (`change_requests.requested_for_user_id`). A person's chat withdraws or supersedes only
+requests asked for that person unless it manages. After output validation `fact_fields` (`get_machine.facts`) are nulled in a chat
+when no `agent` route exists; `generate_steps` / `explain_version` run as the person in a chat. `list_machines` and the Fleet list
+filter by `playbook_id` in SQL before the page. The grants live in `docker/postgres-init/assistant-grants.sql`, which the migration
+applies (the `Dockerfile` copies it) and which a role script will apply again.
+
 The MVP build-out follows `DESIGN.md` §5–§8.

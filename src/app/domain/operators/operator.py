@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import secrets
+import uuid
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -10,7 +11,6 @@ from typing import TYPE_CHECKING, Any, Final
 from src.app.domain.operators.errors import InvalidOperatorError
 
 if TYPE_CHECKING:
-    import uuid
     from collections.abc import Sequence
     from datetime import datetime
 
@@ -40,6 +40,14 @@ class RiskClass(StrEnum):
 
 
 _RANK: Final = {RiskClass.READ: 0, RiskClass.PROPOSE: 1, RiskClass.ACT: 2}
+
+
+class OperatorKind(StrEnum):
+    EXTERNAL = "external"
+    ASSISTANT = "assistant"
+
+
+ASSISTANT_NAME: Final = "Assistant"
 
 
 class OperatorState(StrEnum):
@@ -128,6 +136,7 @@ class Operator:
     created_at: datetime
     revoked_at: datetime | None = None
     keys: list[OperatorKey] = field(default_factory=list)
+    kind: OperatorKind = OperatorKind.EXTERNAL
 
     @property
     def live_keys(self) -> list[OperatorKey]:
@@ -150,6 +159,7 @@ class OperatorEvent:
     outcome: str
     code: str | None
     duration_ms: int
+    session_id: uuid.UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,6 +172,25 @@ class NewEvent:
     outcome: str
     code: str | None
     duration_ms: int
+    session_id: uuid.UUID | None = None
+
+
+def new_assistant(workspace_id: WorkspaceId, now: datetime) -> Operator:
+    return Operator(
+        id=uuid.uuid7(),
+        workspace_id=workspace_id,
+        name=ASSISTANT_NAME,
+        state=OperatorState.ACTIVE,
+        risk_ceiling=RiskClass.PROPOSE,
+        capabilities=None,
+        selector=None,
+        playbook_ids=None,
+        limits=Limits(),
+        created_by_user_id=None,
+        created_by_username=None,
+        created_at=now,
+        kind=OperatorKind.ASSISTANT,
+    )
 
 
 class OperatorRepository(ABC):
@@ -217,6 +246,15 @@ class OperatorRepository(ABC):
 
     @abstractmethod
     async def set_frozen(self, workspace_id: WorkspaceId, frozen: bool) -> None: ...
+
+    @abstractmethod
+    async def live_assistant(self, workspace_id: WorkspaceId) -> Operator | None: ...
+
+    @abstractmethod
+    async def assistant_off(self, workspace_id: WorkspaceId) -> bool: ...
+
+    @abstractmethod
+    async def set_assistant_off(self, workspace_id: WorkspaceId, off: bool) -> None: ...
 
 
 class OperatorEventLog(ABC):

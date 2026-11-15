@@ -473,6 +473,7 @@ class AiSettings(BaseSettings):
 
     provider_key: SecretStr | None = Field(default=None, alias="PROVIDER_KEY")
     platform_fallback: bool = Field(default=True, alias="PLATFORM_AI_FALLBACK")
+    platform_fallback_agent: bool = Field(default=True, alias="PLATFORM_AI_FALLBACK_AGENT")
     min_reserve_usd: Decimal = Field(
         default=Decimal("0.05"), alias="AI_MIN_RESERVE_USD", gt=0, le=100
     )

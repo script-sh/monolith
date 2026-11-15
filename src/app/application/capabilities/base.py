@@ -20,6 +20,8 @@ class Capability[In: CapabilityModel, Out: CapabilityModel](ABC):
     risk: ClassVar[RiskClass]
     input_model: ClassVar[type[CapabilityModel]]
     output_model: ClassVar[type[CapabilityModel]]
+    fact_fields: ClassVar[tuple[str, ...]] = ()
+    spends_model: ClassVar[bool] = False
 
     @abstractmethod
     async def __call__(self, caller: OperatorPrincipal, request: In) -> Out: ...

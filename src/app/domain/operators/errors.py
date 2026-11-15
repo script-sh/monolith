@@ -52,6 +52,13 @@ class OperatorNotPausedError(ConflictError):
         super().__init__("That operator is not paused.")
 
 
+class OperatorKindError(ConflictError):
+    code = "operator_kind"
+
+    def __init__(self) -> None:
+        super().__init__("The assistant has no keys of its own; turn it off or on instead.")
+
+
 class InvalidOperatorError(ValidationError):
     code = "invalid_operator"
 
