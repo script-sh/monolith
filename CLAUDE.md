@@ -14,6 +14,7 @@ Bash for a target OS, served over an immutable, revocable URL run as
 - **Full "what/why":** [`docs/PROJECT_DESCRIPTION.md`](docs/PROJECT_DESCRIPTION.md)
 - **Full "how" (schema, pipeline, decisions):** [`docs/DESIGN.md`](docs/DESIGN.md)
 - **Feature roadmap & build sequence:** [`docs/FEATURES.md`](docs/FEATURES.md)
+- **Product direction (translator between people and their infrastructure):** [`docs/PRODUCT_ROADMAP.md`](docs/PRODUCT_ROADMAP.md)
 - **Auth/security hardening contract:** [`docs/AUTH_HARDENING.md`](docs/AUTH_HARDENING.md)
   (decision register D1–D21, schema deltas, endpoints, Redis keyspace, build order)
 - **What the frontend can call today:** [`docs/FRONTEND_INTEGRATION.md`](docs/FRONTEND_INTEGRATION.md)
