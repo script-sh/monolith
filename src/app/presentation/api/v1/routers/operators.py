@@ -342,7 +342,12 @@ def _assistant(status_: AssistantStatus) -> AssistantResponse:
         usable=status_.usable,
         source=status_.source,
         model=status_.model,
-        allowance=None,
+        allowance=None
+        if status_.allowance is None
+        else AllowanceResponse(
+            limit_usd=float(status_.allowance.limit_usd),
+            spent_usd=float(status_.allowance.spent_usd),
+        ),
     )
 
 
@@ -354,7 +359,8 @@ def _assistant(status_: AssistantStatus) -> AssistantResponse:
 async def get_assistant(
     workspace_id: UUID, actor: CurrentPrincipal, assistant: FromDishka[ManageAssistant]
 ) -> AssistantResponse:
-    """`allowance` is null until the platform's free daily allowance exists."""
+    """`allowance` is the caller's free daily allowance in dollars (UTC day) and is set only when
+    the platform's key would answer; null when the workspace has its own model or none."""
     return _assistant(await assistant.status(actor, WorkspaceId(workspace_id)))
 
 

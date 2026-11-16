@@ -421,7 +421,9 @@ def agent_app(app: FastAPI, migrated_url: str, redis_endpoint: tuple[str, int]) 
     return create_app(
         settings.model_copy(
             update={
-                "ai": AiSettings(_env_file=None, PROVIDER_KEY="ab" * 32),
+                "ai": AiSettings(
+                    _env_file=None, PROVIDER_KEY="ab" * 32, PLATFORM_AI_FALLBACK_AGENT=False
+                ),
                 "generation": GenerationSettings(_env_file=None, GENERATION_PROVIDER="fake"),
             }
         )

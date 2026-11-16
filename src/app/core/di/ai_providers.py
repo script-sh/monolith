@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, NewType
 
 from dishka import Provider, Scope, provide
+from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.app.application.ai.assignments import (
@@ -20,8 +21,12 @@ from src.app.application.ai.providers import (
     TestProvider,
 )
 from src.app.application.ai.resolve import PlatformModel, ResolveModel
+from src.app.application.capabilities.assistant import AssistantModelGate
+from src.app.application.common.ports.agent_model import AgentModel
+from src.app.application.common.ports.ai_allowance import AiAllowance
 from src.app.application.common.ports.ai_ledger import AiLedger
 from src.app.application.common.ports.ai_models import AiAdapters, AiRouting, ProviderProbe
+from src.app.application.common.ports.assistant_sessions import AssistantSessions
 from src.app.application.common.ports.cache import Cache
 from src.app.application.common.ports.outbound_addresses import OutboundAddresses
 from src.app.application.common.ports.rate_limiter import RateLimiter
@@ -31,14 +36,17 @@ from src.app.core.config.settings import Settings
 from src.app.domain.ai.assignments import AssignmentRepository
 from src.app.domain.ai.budget import BudgetRepository, UsageRepository
 from src.app.domain.ai.providers import ProviderKind, ProviderRepository
+from src.app.domain.operators.operator import OperatorRepository
 from src.app.domain.workspaces.activity import ActivityLog
 from src.app.domain.workspaces.repositories import WorkspaceRepository
 from src.app.infrastructure.ai.adapters import ModelAdapters
 from src.app.infrastructure.ai.addresses import ResolvingAddresses
+from src.app.infrastructure.ai.agent_model import LangChainAgentModel
 from src.app.infrastructure.ai.balance import OpenRouterBalance
 from src.app.infrastructure.ai.clients import Transport
 from src.app.infrastructure.ai.model_clients import ModelClients, PlatformEndpoint
 from src.app.infrastructure.ai.probe import LangChainProviderProbe
+from src.app.infrastructure.cache.redis_ai_allowance import RedisAiAllowance
 from src.app.infrastructure.persistence.sqlalchemy.repositories.ai_assignment_repository import (
     SqlAlchemyAiRouting,
     SqlAlchemyAssignmentRepository,
@@ -98,7 +106,12 @@ class AiProviderModule(Provider):
         generation = settings.generation
         platform: PlatformModel | None = None
         if generation.provider == "openai":
-            platform = PlatformModel(ProviderKind.OPENAI, generation.model)
+            platform = PlatformModel(
+                ProviderKind.OPENAI,
+                generation.model,
+                settings.ai.platform_input_usd_per_mtok,
+                settings.ai.platform_output_usd_per_mtok,
+            )
         elif generation.provider == "fake":
             platform = PlatformModel(None, generation.model)
         return ResolveModel(
@@ -106,7 +119,13 @@ class AiProviderModule(Provider):
             platform=platform,
             fallback=settings.ai.platform_fallback,
             providers_enabled=settings.ai.provider_key is not None,
+            agent_fallback=settings.ai.platform_fallback_agent
+            and settings.assistant.daily_limit_usd > 0,
         )
+
+    @provide(scope=Scope.APP)
+    def ai_allowance(self, client: Redis, settings: Settings) -> AiAllowance:
+        return RedisAiAllowance(client, settings.assistant.daily_limit_usd)
 
     @provide(scope=Scope.APP)
     def ai_ledger(
@@ -130,6 +149,7 @@ class AiProviderModule(Provider):
         transport: Transport,
         ledger: AiLedger,
         balance: OpenRouterBalance,
+        allowance: AiAllowance,
         settings: Settings,
     ) -> ModelClients:
         generation = settings.generation
@@ -151,6 +171,34 @@ class AiProviderModule(Provider):
             ledger,
             balance,
             timeout_seconds=generation.timeout_seconds,
+            allowance=allowance,
+        )
+
+    @provide(scope=Scope.APP)
+    def agent_model(self, clients: ModelClients) -> AgentModel:
+        return LangChainAgentModel(clients)
+
+    @provide
+    def assistant_model_gate(
+        self,
+        operators: OperatorRepository,
+        workspaces: WorkspaceRepository,
+        sessions: AssistantSessions,
+        resolve: ResolveModel,
+        models: AgentModel,
+        limiter: RateLimiter,
+        unit_of_work: UnitOfWork,
+        settings: Settings,
+    ) -> AssistantModelGate:
+        return AssistantModelGate(
+            operators,
+            workspaces,
+            sessions,
+            resolve,
+            models,
+            limiter,
+            unit_of_work,
+            per_minute=settings.mcp.requests_per_minute,
         )
 
     @provide(scope=Scope.APP)

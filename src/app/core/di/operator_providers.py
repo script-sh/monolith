@@ -42,6 +42,7 @@ from src.app.application.change_requests.use_cases import (
     RunRollout,
     SweepRollouts,
 )
+from src.app.application.common.ports.ai_allowance import AiAllowance
 from src.app.application.common.ports.assistant_sessions import AssistantSessions
 from src.app.application.common.ports.capability_resolver import CapabilityResolver
 from src.app.application.common.ports.rate_limiter import RateLimiter
@@ -138,9 +139,13 @@ class OperatorProvider(Provider):
 
     @provide
     def manage_assistant(
-        self, operators: OperatorRepository, manage: ManageOperators, agent: AgentRoute
+        self,
+        operators: OperatorRepository,
+        manage: ManageOperators,
+        agent: AgentRoute,
+        allowance: AiAllowance,
     ) -> ManageAssistant:
-        return ManageAssistant(operators, manage, agent)
+        return ManageAssistant(operators, manage, agent, allowance)
 
     @provide
     def invoke(

@@ -16,6 +16,8 @@ from src.app.domain.ai.assignments import DEFAULT_OUTPUT_TOKENS, Purpose
 from src.app.domain.ai.providers import ProviderKind, ProviderStatus
 
 if TYPE_CHECKING:
+    from decimal import Decimal
+
     from src.app.application.common.ports.ai_models import AiRouting, AssignedModel
     from src.app.domain.workspaces.value_objects import WorkspaceId
 
@@ -33,6 +35,8 @@ FAKE_MODEL: Final = "fake"
 class PlatformModel:
     kind: ProviderKind | None
     model: str
+    input_usd_per_mtok: Decimal | None = None
+    output_usd_per_mtok: Decimal | None = None
 
 
 def workspace_identity(kind: ProviderKind, model: str, provider_id: uuid.UUID) -> str:
@@ -60,7 +64,9 @@ class ResolveModel:
         platform: PlatformModel | None,
         fallback: bool,
         providers_enabled: bool,
+        agent_fallback: bool = False,
     ) -> None:
+        self._agent_fallback = agent_fallback
         self._routing = routing
         self._platform = platform
         self._fallback = fallback
@@ -72,7 +78,9 @@ class ResolveModel:
         assigned = await self._routing.assignment(workspace_id, purpose)
         if assigned is not None:
             return self._workspace_route(workspace_id, purpose, assigned)
-        if not platform_allowed or purpose is Purpose.AGENT or not self._fallback:
+        if not platform_allowed:
+            return None
+        if not (self._agent_fallback if purpose is Purpose.AGENT else self._fallback):
             return None
         return self._platform_route(workspace_id, purpose)
 
@@ -113,6 +121,13 @@ class ResolveModel:
         if platform is None:
             return None
         offline = platform.kind is None
+        agent = purpose is Purpose.AGENT
+        if (
+            agent
+            and not offline
+            and (platform.input_usd_per_mtok is None or platform.output_usd_per_mtok is None)
+        ):
+            return None
         return Route(
             source=RouteSource.PLATFORM,
             workspace_id=workspace_id,
@@ -121,4 +136,6 @@ class ResolveModel:
             model=FAKE_MODEL if offline else platform.model,
             max_output_tokens=DEFAULT_OUTPUT_TOKENS,
             identity=FAKE_IDENTITY if offline else f"openai:{platform.model}",
+            input_usd_per_mtok=platform.input_usd_per_mtok if agent else None,
+            output_usd_per_mtok=platform.output_usd_per_mtok if agent else None,
         )

@@ -21190,7 +21190,7 @@
     },
     "/api/v1/workspaces/{workspace_id}/assistant": {
       "get": {
-        "description": "`allowance` is null until the platform's free daily allowance exists.",
+        "description": "`allowance` is the caller's free daily allowance in dollars (UTC day) and is set only when\nthe platform's key would answer; null when the workspace has its own model or none.",
         "operationId": "get_assistant_api_v1_workspaces__workspace_id__assistant_get",
         "parameters": [
           {

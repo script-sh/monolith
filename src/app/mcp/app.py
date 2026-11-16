@@ -15,6 +15,11 @@ from starlette.applications import Starlette
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from src.app.application.capabilities.assistant import (
+    MAX_MESSAGE_BYTES,
+    AssistantModelGate,
+    ModelRefusedError,
+)
 from src.app.application.capabilities.gate import Admission, CapabilityGate, input_schema
 from src.app.application.capabilities.pipeline import InvokeCapability
 from src.app.core import telemetry
@@ -22,7 +27,7 @@ from src.app.core.config.settings import Settings, get_settings
 from src.app.core.di.container import make_container
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Awaitable, Callable
 
     from dishka import AsyncContainer
     from mcp.server.context import ServerRequestContext
@@ -163,6 +168,91 @@ async def health(_: Request) -> JSONResponse:
     return JSONResponse({"status": "ok"})
 
 
+GATEWAY_STATUS: Final = {
+    "unauthenticated": 401,
+    "operator_kind": 403,
+    "session_required": 403,
+    "workspace_frozen": 409,
+    "operator_paused": 409,
+    "session_cap": 409,
+    "ai_budget_exceeded": 402,
+    "ai_insufficient_funds": 402,
+    "ai_cost_unknown": 402,
+    "ai_allowance_spent": 402,
+    "ai_unassigned": 503,
+    "ai_invalid_key": 503,
+    "ai_provider_disabled": 503,
+    "ai_providers_disabled": 503,
+    "ai_allowance_unavailable": 503,
+    "ai_provider_down": 503,
+    "ai_rate_limited": 429,
+    "rate_limited": 429,
+    "invalid_request": 422,
+    "request_too_large": 413,
+}
+
+
+def _refusal(refused: ModelRefusedError) -> Response:
+    headers: dict[str, str] = {}
+    if refused.retry_after is not None:
+        headers["Retry-After"] = str(refused.retry_after)
+    if refused.code == "unauthenticated":
+        headers["WWW-Authenticate"] = "Bearer"
+    return JSONResponse(
+        {"error": {"code": refused.code, "message": refused.message}},
+        status_code=GATEWAY_STATUS.get(refused.code, 500),
+        headers=headers,
+    )
+
+
+async def _body(request: Request) -> object:
+    declared = request.headers.get("content-length")
+    if declared is not None and declared.isdigit() and int(declared) > MAX_MESSAGE_BYTES:
+        raise ModelRefusedError("request_too_large", "The request is over 2 MiB.")
+    received = bytearray()
+    async for chunk in request.stream():
+        received.extend(chunk)
+        if len(received) > MAX_MESSAGE_BYTES:
+            raise ModelRefusedError("request_too_large", "The request is over 2 MiB.")
+    try:
+        return json.loads(bytes(received))
+    except ValueError:
+        raise ModelRefusedError("invalid_request", "The body is not JSON.") from None
+
+
+def _header_session(request: Request) -> uuid.UUID | None:
+    given = request.headers.get(SESSION_HEADER)
+    if given is None:
+        return None
+    try:
+        return uuid.UUID(given.strip())
+    except ValueError:
+        return None
+
+
+def gateway(containers: Containers) -> Callable[[Request], Awaitable[Response]]:
+    async def handle(request: Request) -> Response:
+        async with containers.get()(scope=Scope.REQUEST) as scope:
+            model_gate = await scope.get(AssistantModelGate)
+            try:
+                admission = await model_gate.admit(_bearer(request.scope), _header_session(request))
+                reply = await model_gate.complete(admission, await _body(request))
+            except ModelRefusedError as refused:
+                return _refusal(refused)
+        return JSONResponse(
+            {
+                "message": reply.message,
+                "usage": {
+                    "input_tokens": reply.input_tokens,
+                    "output_tokens": reply.output_tokens,
+                    "cost_usd": None if reply.cost_usd is None else float(reply.cost_usd),
+                },
+            }
+        )
+
+    return handle
+
+
 def create(settings: Settings | None = None) -> ASGIApp:
     resolved = settings or get_settings()
     containers = Containers()
@@ -190,7 +280,11 @@ def create(settings: Settings | None = None) -> ASGIApp:
 
     gated = BearerGate(manager.handle_request, containers, resolved.mcp.requests_per_minute)
     app = Starlette(
-        routes=[Route("/health", health), Route("/mcp", gated)],
+        routes=[
+            Route("/health", health),
+            Route("/mcp", gated),
+            Route("/assistant/model", gateway(containers), methods=["POST"]),
+        ],
         lifespan=lifespan,
     )
     provider = telemetry.tracing(telemetry.MCP, resolved.platform.otel_endpoint)

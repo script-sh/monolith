@@ -27,6 +27,9 @@ class AssistantSessions(ABC):
     async def live(self, session_id: uuid.UUID) -> LiveSession | None: ...
 
     @abstractmethod
+    async def pause(self, session_id: uuid.UUID, reason: str) -> bool: ...
+
+    @abstractmethod
     async def end_all(self, workspace_id: WorkspaceId) -> int: ...
 
     @abstractmethod

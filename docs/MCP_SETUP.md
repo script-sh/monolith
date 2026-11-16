@@ -47,7 +47,9 @@ revoke or freeze every operator of the workspace at any time; the next call is r
 - Every workspace also has its own **assistant** operator (`kind: assistant`), which belongs to the web
   chat and has no keys to hand out (`409 operator_kind`). The `X-Assistant-Session` header it uses is
   **ignored for an external key**: sending it changes nothing about what an external operator sees or may
-  call.
+  call. The model gateway `POST /assistant/model` on the same process refuses an external key with
+  `403 operator_kind` before reading anything else; in production it is reachable only on the compose
+  network (`mcp:8001`), not at `mcp.$DOMAIN`, whose router serves `/mcp` alone.
 
 ## 2. Claude Code
 

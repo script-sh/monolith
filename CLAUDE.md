@@ -516,6 +516,19 @@ the API also clears Stop. Titles are the first message truncated, never a model 
 before it waits**, so an idle stream holds no connection; delete ends a chat, closes its wake-ups and keeps the audit rows.
 The grants file guards each table with `to_regclass`, so it applies in any order against the migrations.
 
+The model gateway (`docs/ASSISTANT1_SPEC.md` 5c): `POST /assistant/model` on the **mcp** process (`mcp_app` route; in
+production only on the compose network) is the one way the assistant reaches a model - `AssistantModelGate`
+(`application/capabilities/assistant.py`): key, then `kind != 'assistant'` -> `403 operator_kind` before the body is read, the
+per-key limit, `standing()`, the chat's allotment (`409 session_cap`), `ResolveModel.resolve(agent, platform_allowed=True)`,
+**`unit_of_work.rollback()`**, then `AgentModel.complete` through `ModelClients` and the unchanged `LedgerCallback` (a refusal sends
+no request; one pooled connection at a time). Refusals on the A46 pausing list pause the chat with the same statement as `assistant.pause` (the app role has DML on `sessions`, not EXECUTE on the function).
+`agent` resolves to the platform route only when `PLATFORM_AI_FALLBACK_AGENT` and `ASSISTANT_DAILY_LIMIT_USD > 0` and the platform
+has prices (or `fake`); a workspace `agent` assignment never falls back and is never charged to the free allowance. The allowance
+(`ASSISTANT_DAILY_LIMIT_USD`, default 0.50 per person per UTC day) lives in Redis (`RedisAiAllowance`, one Lua reserve, **fails
+closed** -> `503 ai_allowance_unavailable`) and is held and settled by `LedgerCallback`; every call is an `ai_usage` row with
+`session_id` and `agent`, and settle adds tokens and dollars to `assistant.sessions.spent_*` as the app role. `GET
+/workspaces/{id}/assistant` carries the caller's `allowance`.
+
 Root and family checks (compiler v10): a script whose version has a `package`, `service`, `user`, `group` or `sysctl`
 step stops **before the index refresh and step 1** when it is not root (`must run as root … sudo bash`), except in a
 drift check, which changes nothing; a non-root run used to pass the steps that needed no change and fail half-way. The

@@ -25,6 +25,13 @@ _LIVE: Final = text(
 )
 
 
+_PAUSE: Final = text(
+    "UPDATE assistant.sessions SET state = 'paused', pause_reason = :reason, "
+    "paused_at_seq = last_seq WHERE id = :id AND state = 'active' AND deleted_at IS NULL "
+    "RETURNING id"
+)
+
+
 class SqlAlchemyAssistantSessions(AssistantSessions):
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
@@ -43,6 +50,10 @@ class SqlAlchemyAssistantSessions(AssistantSessions):
             stop_requested=bool(row["stop_requested"]),
             over_allotment=bool(row["over_allotment"]),
         )
+
+    async def pause(self, session_id: uuid.UUID, reason: str) -> bool:
+        paused = await self._session.execute(_PAUSE, {"id": session_id, "reason": reason[:40]})
+        return paused.first() is not None
 
     async def end_all(self, workspace_id: WorkspaceId) -> int:
         rows = await self._session.execute(

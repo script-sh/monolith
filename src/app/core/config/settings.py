@@ -477,11 +477,24 @@ class AiSettings(BaseSettings):
     min_reserve_usd: Decimal = Field(
         default=Decimal("0.05"), alias="AI_MIN_RESERVE_USD", gt=0, le=100
     )
+    platform_input_usd_per_mtok: Decimal | None = Field(
+        default=None, alias="PLATFORM_AI_INPUT_USD_PER_MTOK", ge=0, le=100_000
+    )
+    platform_output_usd_per_mtok: Decimal | None = Field(
+        default=None, alias="PLATFORM_AI_OUTPUT_USD_PER_MTOK", ge=0, le=100_000
+    )
 
     @field_validator("provider_key", mode="after")
     @classmethod
     def _a_key_is_32_bytes(cls, value: SecretStr | None) -> SecretStr | None:
         return _hex_key(value, "PROVIDER_KEY", "a 32-byte AES-256 key")
+
+    @field_validator("platform_input_usd_per_mtok", "platform_output_usd_per_mtok", mode="before")
+    @classmethod
+    def _blank_price_means_unset(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
     @model_validator(mode="after")
     def _no_unmasked_tracing(self) -> Self:
@@ -501,6 +514,9 @@ class AssistantSettings(BaseSettings):
     session_tokens: int = Field(default=500_000, alias="ASSISTANT_SESSION_TOKENS", gt=0)
     messages_per_minute: int = Field(default=20, alias="ASSISTANT_MESSAGES_PER_MINUTE", gt=0)
     stream_seconds: float = Field(default=300, alias="ASSISTANT_STREAM_SECONDS", gt=0)
+    daily_limit_usd: Decimal = Field(
+        default=Decimal("0.50"), alias="ASSISTANT_DAILY_LIMIT_USD", ge=0, le=1000
+    )
 
 
 class OAuthSettings(BaseSettings):

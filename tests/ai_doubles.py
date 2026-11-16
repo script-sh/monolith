@@ -252,6 +252,7 @@ class FakeChat(BaseChatModel):
     reply: dict[str, Any] = Field(default_factory=dict)
     failure: Exception | None = None
     cost: float = 0.01
+    during: Any = None
 
     @property
     def _llm_type(self) -> str:
@@ -260,7 +261,12 @@ class FakeChat(BaseChatModel):
     def _generate(self, *_: Any, **__: Any) -> ChatResult:
         raise NotImplementedError
 
+    def bind_tools(self, *_: Any, **__: Any) -> Any:
+        return self
+
     async def _agenerate(self, *_: Any, **__: Any) -> ChatResult:
+        if self.during is not None:
+            await self.during()
         if self.failure is not None:
             raise self.failure
         usage = {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}
@@ -282,11 +288,13 @@ class FakeChat(BaseChatModel):
         return RunnableLambda(run)
 
 
-def fake_chat_model(reply: dict[str, Any], failure: Exception | None = None) -> Any:
+def fake_chat_model(
+    reply: dict[str, Any], failure: Exception | None = None, during: Any = None
+) -> Any:
     @asynccontextmanager
     async def chat_model(
         spec: Any, transport: Any, *, callbacks: Any = None, **_: Any
     ) -> AsyncIterator[BaseChatModel]:
-        yield FakeChat(reply=reply, failure=failure, callbacks=callbacks)
+        yield FakeChat(reply=reply, failure=failure, callbacks=callbacks, during=during)
 
     return chat_model

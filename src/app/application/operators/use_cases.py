@@ -3,10 +3,12 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Literal
 
 from src.app.application.capabilities import CAPABILITIES
 from src.app.application.common.policies.access_policy import Permission, assert_can
+from src.app.application.common.ports.ai_models import RouteSource
 from src.app.domain.fleet.errors import InvalidLabelsError
 from src.app.domain.fleet.machine import Selector
 from src.app.domain.operators.errors import (
@@ -45,6 +47,8 @@ if TYPE_CHECKING:
 
     from src.app.application.ai.agent_route import AgentRoute
     from src.app.application.common.policies.access_policy import Principal
+    from src.app.application.common.ports.ai_allowance import AiAllowance
+    from src.app.application.common.ports.ai_models import Route
     from src.app.application.common.ports.assistant_sessions import AssistantSessions
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.domain.change_requests.request import ChangeRequestRepository
@@ -378,25 +382,37 @@ class ManageOperators:
 
 
 @dataclass(frozen=True, slots=True)
+class AllowanceView:
+    limit_usd: Decimal
+    spent_usd: Decimal
+
+
+@dataclass(frozen=True, slots=True)
 class AssistantStatus:
     enabled: bool
     operator_id: uuid.UUID | None
     usable: bool
     source: Literal["workspace", "platform", "none"]
     model: str | None
+    allowance: AllowanceView | None = None
 
 
 class ManageAssistant:
     def __init__(
-        self, operators: OperatorRepository, manage: ManageOperators, agent: AgentRoute
+        self,
+        operators: OperatorRepository,
+        manage: ManageOperators,
+        agent: AgentRoute,
+        allowance: AiAllowance,
     ) -> None:
+        self._allowance = allowance
         self._operators = operators
         self._manage = manage
         self._agent = agent
 
     async def status(self, actor: Principal, workspace_id: WorkspaceId) -> AssistantStatus:
         assert_can(actor, workspace_id, Permission.VIEW)
-        return await self._status(workspace_id)
+        return await self._status(actor, workspace_id)
 
     async def set_enabled(
         self, actor: Principal, workspace_id: WorkspaceId, enabled: bool
@@ -406,9 +422,9 @@ class ManageAssistant:
             await self._manage.switch_on(actor, workspace_id)
         else:
             await self._manage.switch_off(actor, workspace_id)
-        return await self._status(workspace_id)
+        return await self._status(actor, workspace_id)
 
-    async def _status(self, workspace_id: WorkspaceId) -> AssistantStatus:
+    async def _status(self, actor: Principal, workspace_id: WorkspaceId) -> AssistantStatus:
         enabled = not await self._operators.assistant_off(workspace_id)
         assistant = await self._operators.live_assistant(workspace_id)
         route = await self._agent.route(workspace_id)
@@ -418,7 +434,15 @@ class ManageAssistant:
             usable=enabled and route is not None,
             source="none" if route is None else route.source.value,
             model=None if route is None else route.model,
+            allowance=await self._view(actor, route),
         )
+
+    async def _view(self, actor: Principal, route: Route | None) -> AllowanceView | None:
+        limit = self._allowance.limit_usd
+        if route is None or route.source is not RouteSource.PLATFORM or route.offline or limit <= 0:
+            return None
+        spent = await self._allowance.spent(actor.user_id.value)
+        return AllowanceView(limit, Decimal(0) if spent is None else spent)
 
 
 def _capabilities(given: list[str] | None) -> tuple[str, ...] | None:
