@@ -1,0 +1,263 @@
+from collections.abc import AsyncIterator
+from datetime import datetime
+from decimal import Decimal
+from typing import Annotated, Any, Literal
+from uuid import UUID
+
+from dishka.integrations.fastapi import DishkaRoute, FromDishka
+from fastapi import APIRouter, Header, Query, Response, status
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+
+from src.app.application.assistant.chats import (
+    ManageChats,
+    OpenChat,
+    PostMessage,
+    ReadChat,
+    StreamChat,
+)
+from src.app.domain.assistant.chat import MAX_TEXT, MAX_TITLE, PAGE_MAX, PARTS_PAGE, Chat, Part
+from src.app.domain.workspaces.value_objects import WorkspaceId
+from src.app.presentation.api.v1.dependencies.auth import CurrentPrincipal
+from src.app.presentation.api.v1.responses import (
+    COMMON_ERRORS,
+    CONFLICTS,
+    FORBIDDEN,
+    MAY_BE_MISSING,
+    THROTTLED,
+)
+
+router = APIRouter(tags=["assistant"], route_class=DishkaRoute, responses=COMMON_ERRORS)
+
+_Text = Annotated[str, Field(min_length=1, max_length=MAX_TEXT)]
+_STREAM_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+
+
+class ContextRequest(BaseModel):
+    destination: str
+    params: dict[str, str] = {}
+
+
+class MessageRequest(BaseModel):
+    text: _Text
+    context: ContextRequest | None = None
+
+
+class RenameRequest(BaseModel):
+    title: Annotated[str, Field(min_length=1, max_length=MAX_TITLE)]
+
+
+class SessionResponse(BaseModel):
+    id: UUID
+    workspace_id: UUID
+    title: str
+    state: Literal["active", "paused", "ended"]
+    pause_reason: str | None
+    spent_usd: Decimal
+    created_at: datetime
+    last_activity_at: datetime
+
+
+class SessionPageResponse(BaseModel):
+    items: list[SessionResponse]
+
+
+class PostedResponse(BaseModel):
+    seq: int
+
+
+class PartResponse(BaseModel):
+    seq: int
+    turn_id: UUID | None
+    role: Literal["person", "assistant"]
+    agent: str | None
+    kind: str
+    body: dict[str, Any]
+    created_at: datetime
+
+
+class PartPageResponse(BaseModel):
+    items: list[PartResponse]
+
+
+def _session(chat: Chat) -> SessionResponse:
+    return SessionResponse(
+        id=chat.id,
+        workspace_id=chat.workspace_id.value,
+        title=chat.title,
+        state=chat.state,
+        pause_reason=chat.pause_reason,
+        spent_usd=chat.spent_usd,
+        created_at=chat.created_at,
+        last_activity_at=chat.last_activity_at,
+    )
+
+
+def _part(part: Part) -> PartResponse:
+    return PartResponse(
+        seq=part.seq,
+        turn_id=part.turn_id,
+        role=part.role,
+        agent=part.agent,
+        kind=part.kind,
+        body=part.body,
+        created_at=part.created_at,
+    )
+
+
+def _context(request: MessageRequest) -> dict[str, Any] | None:
+    return None if request.context is None else request.context.model_dump()
+
+
+@router.post(
+    "/workspaces/{workspace_id}/assistant/sessions",
+    status_code=status.HTTP_201_CREATED,
+    responses=FORBIDDEN | CONFLICTS | THROTTLED,
+    summary="Start a chat with its first message",
+)
+async def create_session(
+    workspace_id: UUID,
+    payload: MessageRequest,
+    actor: CurrentPrincipal,
+    open_chat: FromDishka[OpenChat],
+) -> SessionResponse:
+    """The title is the message cut at a word boundary; no model is called for it."""
+    chat = await open_chat.execute(
+        actor, WorkspaceId(workspace_id), payload.text, _context(payload)
+    )
+    return _session(chat)
+
+
+@router.get(
+    "/workspaces/{workspace_id}/assistant/sessions",
+    responses=FORBIDDEN,
+    summary="The caller's own chats in a workspace, newest activity first",
+)
+async def list_sessions(
+    workspace_id: UUID,
+    actor: CurrentPrincipal,
+    chats: FromDishka[ManageChats],
+    limit: Annotated[int, Query(ge=1, le=PAGE_MAX)] = 30,
+    before: Annotated[datetime | None, Query()] = None,
+) -> SessionPageResponse:
+    """`before` is the last item's `last_activity_at`."""
+    listed = await chats.list(actor, WorkspaceId(workspace_id), limit, before)
+    return SessionPageResponse(items=[_session(chat) for chat in listed])
+
+
+@router.get(
+    "/assistant/sessions/{session_id}",
+    responses=MAY_BE_MISSING,
+    summary="One of the caller's own chats",
+)
+async def get_session(
+    session_id: UUID, actor: CurrentPrincipal, chats: FromDishka[ManageChats]
+) -> SessionResponse:
+    return _session(await chats.get(actor, session_id))
+
+
+@router.patch(
+    "/assistant/sessions/{session_id}",
+    responses=MAY_BE_MISSING,
+    summary="Rename a chat",
+)
+async def rename_session(
+    session_id: UUID,
+    payload: RenameRequest,
+    actor: CurrentPrincipal,
+    chats: FromDishka[ManageChats],
+) -> SessionResponse:
+    return _session(await chats.rename(actor, session_id, payload.title))
+
+
+@router.delete(
+    "/assistant/sessions/{session_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=MAY_BE_MISSING,
+    summary="Delete a chat; the audit trail of its tool calls stays",
+)
+async def delete_session(
+    session_id: UUID, actor: CurrentPrincipal, chats: FromDishka[ManageChats]
+) -> Response:
+    await chats.delete(actor, session_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/assistant/sessions/{session_id}/messages",
+    status_code=status.HTTP_202_ACCEPTED,
+    responses=MAY_BE_MISSING | CONFLICTS | THROTTLED,
+    summary="Send a message; a paused chat continues with a fresh allotment",
+)
+async def post_message(
+    session_id: UUID,
+    payload: MessageRequest,
+    actor: CurrentPrincipal,
+    post: FromDishka[PostMessage],
+) -> PostedResponse:
+    return PostedResponse(
+        seq=await post.execute(actor, session_id, payload.text, _context(payload))
+    )
+
+
+@router.get(
+    "/assistant/sessions/{session_id}/messages",
+    responses=MAY_BE_MISSING,
+    summary="A chat's parts after a cursor, in order",
+)
+async def list_messages(
+    session_id: UUID,
+    actor: CurrentPrincipal,
+    read: FromDishka[ReadChat],
+    after: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=PARTS_PAGE)] = PARTS_PAGE,
+) -> PartPageResponse:
+    return PartPageResponse(
+        items=[_part(part) for part in await read.parts(actor, session_id, after, limit)]
+    )
+
+
+def _frame(part: Part | None) -> str:
+    if part is None:
+        return ": keepalive\n\n"
+    return f"id: {part.seq}\nevent: part\ndata: {_part(part).model_dump_json()}\n\n"
+
+
+@router.get(
+    "/assistant/sessions/{session_id}/stream",
+    responses=MAY_BE_MISSING
+    | {200: {"description": "Server-sent events.", "content": {"text/event-stream": {}}}},
+    summary="Follow a chat's parts live (server-sent events)",
+)
+async def stream_session(
+    session_id: UUID,
+    actor: CurrentPrincipal,
+    stream: FromDishka[StreamChat],
+    after: Annotated[int | None, Query(ge=0)] = None,
+    last_event_id: Annotated[str | None, Header(alias="Last-Event-ID")] = None,
+) -> StreamingResponse:
+    """Each event is `id: <seq>`, `event: part`, `data: <Part>`; a comment every 15 s; the
+    stream closes after 5 minutes. `Last-Event-ID`, when a number, wins over `after`."""
+    cursor = after or 0
+    if last_event_id is not None and last_event_id.isdecimal():
+        cursor = int(last_event_id)
+    parts = await stream.open(actor, session_id, cursor)
+
+    async def frames() -> AsyncIterator[str]:
+        async for part in parts:
+            yield _frame(part)
+
+    return StreamingResponse(frames(), media_type="text/event-stream", headers=_STREAM_HEADERS)
+
+
+@router.post(
+    "/assistant/sessions/{session_id}/stop",
+    status_code=status.HTTP_202_ACCEPTED,
+    responses=MAY_BE_MISSING,
+    summary="Stop the running turn; the next message releases it",
+)
+async def stop_session(
+    session_id: UUID, actor: CurrentPrincipal, chats: FromDishka[ManageChats]
+) -> Response:
+    await chats.stop(actor, session_id)
+    return Response(status_code=status.HTTP_202_ACCEPTED)

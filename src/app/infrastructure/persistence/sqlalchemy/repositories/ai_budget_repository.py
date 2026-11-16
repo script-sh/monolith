@@ -168,3 +168,4 @@ class SqlAlchemyUsageRepository(UsageRepository):
 
     async def maintain(self) -> None:
         await self._session.execute(text("SELECT ai_usage_maintain()"))
+        await self._session.execute(text("SELECT assistant.messages_maintain()"))

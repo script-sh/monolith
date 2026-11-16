@@ -1,0 +1,98 @@
+from dishka import Provider, Scope, provide
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.app.application.assistant.chats import (
+    Allotment,
+    ManageChats,
+    OpenChat,
+    PostMessage,
+    ReadChat,
+    StreamChat,
+)
+from src.app.application.assistant.throttle import AssistantThrottle
+from src.app.application.common.ports.event_bus import EventBus
+from src.app.application.common.ports.rate_limiter import RateLimiter
+from src.app.application.common.ports.unit_of_work import UnitOfWork
+from src.app.core.config.settings import Settings
+from src.app.domain.assistant.chat import ChatRepository
+from src.app.domain.operators.operator import OperatorRepository
+from src.app.domain.workspaces.activity import ActivityLog
+from src.app.infrastructure.persistence.sqlalchemy.repositories.assistant_chats import (
+    SqlAlchemyChatRepository,
+)
+
+
+class AssistantProvider(Provider):
+    scope = Scope.REQUEST
+
+    @provide
+    def chats(self, session: AsyncSession) -> ChatRepository:
+        return SqlAlchemyChatRepository(session)
+
+    @provide
+    def throttle(self, limiter: RateLimiter, settings: Settings) -> AssistantThrottle:
+        return AssistantThrottle(limiter, limit=settings.assistant.messages_per_minute)
+
+    @provide
+    def open_chat(
+        self,
+        chats: ChatRepository,
+        operators: OperatorRepository,
+        activity: ActivityLog,
+        bus: EventBus,
+        throttle: AssistantThrottle,
+        unit_of_work: UnitOfWork,
+        settings: Settings,
+    ) -> OpenChat:
+        return OpenChat(
+            chats,
+            operators,
+            activity,
+            bus,
+            throttle,
+            unit_of_work,
+            Allotment(settings.assistant.session_usd, settings.assistant.session_tokens),
+        )
+
+    @provide
+    def post_message(
+        self,
+        chats: ChatRepository,
+        bus: EventBus,
+        throttle: AssistantThrottle,
+        unit_of_work: UnitOfWork,
+    ) -> PostMessage:
+        return PostMessage(chats, bus, throttle, unit_of_work)
+
+    @provide
+    def manage_chats(
+        self,
+        chats: ChatRepository,
+        bus: EventBus,
+        throttle: AssistantThrottle,
+        unit_of_work: UnitOfWork,
+    ) -> ManageChats:
+        return ManageChats(chats, bus, throttle, unit_of_work)
+
+    @provide
+    def read_chat(
+        self,
+        chats: ChatRepository,
+        bus: EventBus,
+        throttle: AssistantThrottle,
+        unit_of_work: UnitOfWork,
+    ) -> ReadChat:
+        return ReadChat(chats, bus, throttle, unit_of_work)
+
+    @provide
+    def stream_chat(
+        self,
+        chats: ChatRepository,
+        bus: EventBus,
+        throttle: AssistantThrottle,
+        unit_of_work: UnitOfWork,
+        settings: Settings,
+    ) -> StreamChat:
+        return StreamChat(
+            chats, bus, throttle, unit_of_work, stream_seconds=settings.assistant.stream_seconds
+        )
