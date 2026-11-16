@@ -163,6 +163,8 @@ class AiUsageModel(Base):
     model: Mapped[str] = mapped_column(String(120), nullable=False)
     user_id: Mapped[int | None] = mapped_column(BigInteger)
     operator_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    session_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    agent: Mapped[str | None] = mapped_column(String(20))
     input_tokens: Mapped[int | None] = mapped_column(Integer)
     output_tokens: Mapped[int | None] = mapped_column(Integer)
     cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 6))

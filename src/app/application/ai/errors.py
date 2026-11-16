@@ -57,3 +57,31 @@ def refusal_for(failure: ProviderError, route: Route) -> Exception:
     if failure.reason is ProviderFailure.RATE_LIMITED:
         return AiRateLimitedError(failure.retry_after or RATE_LIMIT_FALLBACK_SECONDS)
     return GenerationUnavailableError()
+
+
+class AllowanceSpentError(PaymentRequiredError):
+    code = "ai_allowance_spent"
+
+    def __init__(self) -> None:
+        super().__init__("Today's free assistant allowance is spent; it renews at midnight UTC.")
+
+
+class AllowanceUnavailableError(ServiceUnavailableError):
+    code = "ai_allowance_unavailable"
+
+    def __init__(self) -> None:
+        super().__init__("The free allowance cannot be checked right now; try again shortly.")
+
+
+class AiProviderDownError(ServiceUnavailableError):
+    code = "ai_provider_down"
+
+    def __init__(self) -> None:
+        super().__init__("The model provider did not answer.")
+
+
+class AiUnassignedError(ServiceUnavailableError):
+    code = "ai_unassigned"
+
+    def __init__(self) -> None:
+        super().__init__("This workspace has no model for the assistant.")

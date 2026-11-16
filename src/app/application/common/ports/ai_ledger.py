@@ -34,6 +34,8 @@ class UsageEntry:
     cost_usd: Decimal | None
     cost_estimated: bool
     outcome: str
+    session_id: uuid.UUID | None = None
+    agent: str | None = None
 
 
 class AiLedger(ABC):

@@ -5,7 +5,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Final
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, text
 
 from src.app.application.ai.budget import (
     CostUnknownError,
@@ -39,6 +39,11 @@ RECENT_CALLS: Final = 20
 RECENT_DAYS: Final = 30
 EXPIRY_MARGIN_SECONDS: Final = 60
 TIMEOUTS_HELD: Final = 3
+_SPEND: Final = text(
+    "UPDATE assistant.sessions SET spent_input_tokens = spent_input_tokens + :input, "
+    "spent_output_tokens = spent_output_tokens + :output, spent_usd = spent_usd + :cost "
+    "WHERE id = :session"
+)
 
 
 class SqlAlchemyAiLedger(AiLedger):
@@ -135,6 +140,8 @@ class SqlAlchemyAiLedger(AiLedger):
                     model=entry.model,
                     user_id=entry.user_id,
                     operator_id=entry.operator_id,
+                    session_id=entry.session_id,
+                    agent=entry.agent,
                     input_tokens=entry.input_tokens,
                     output_tokens=entry.output_tokens,
                     cost_usd=entry.cost_usd,
@@ -142,6 +149,16 @@ class SqlAlchemyAiLedger(AiLedger):
                     outcome=entry.outcome,
                 )
             )
+            if entry.session_id is not None:
+                await session.execute(
+                    _SPEND,
+                    {
+                        "session": entry.session_id,
+                        "input": entry.input_tokens or 0,
+                        "output": entry.output_tokens or 0,
+                        "cost": entry.cost_usd or 0,
+                    },
+                )
         return True
 
     async def provider_failed(self, provider_id: uuid.UUID, failure: ProviderFailure) -> None:

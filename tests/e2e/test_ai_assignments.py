@@ -371,7 +371,7 @@ async def test_without_a_sealing_key_a_workspace_route_is_refused_and_reads_stay
         False,
     )
     assert (by_purpose["explain"]["source"], by_purpose["explain"]["usable"]) == ("platform", True)
-    assert by_purpose["agent"]["source"] == "none"
+    assert (by_purpose["agent"]["source"], by_purpose["agent"]["usable"]) == ("platform", True)
 
 
 async def test_an_explanation_on_a_workspace_route_is_cached_per_model_and_holds_no_transaction(

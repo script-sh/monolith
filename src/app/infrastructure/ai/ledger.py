@@ -7,10 +7,11 @@ from typing import TYPE_CHECKING, Any, Final
 
 from langchain_core.callbacks import AsyncCallbackHandler
 
-from src.app.application.ai.budget import cost_of_tokens
-from src.app.application.ai.errors import InsufficientFundsError
+from src.app.application.ai.budget import cost_of_tokens, priced_estimate
+from src.app.application.ai.errors import AllowanceUnavailableError, InsufficientFundsError
 from src.app.application.common.ports.ai_ledger import Reservation, UsageEntry
 from src.app.application.common.ports.ai_models import RouteSource
+from src.app.domain.ai.assignments import Purpose
 from src.app.domain.ai.providers import ProviderFailure, ProviderKind
 from src.app.infrastructure.ai.errors import (
     answered_with_status,
@@ -27,6 +28,7 @@ if TYPE_CHECKING:
     from langchain_core.messages import BaseMessage
     from langchain_core.outputs import LLMResult
 
+    from src.app.application.common.ports.ai_allowance import AiAllowance, AllowanceHold
     from src.app.application.common.ports.ai_ledger import AiLedger
     from src.app.application.common.ports.ai_models import Caller, Route
 
@@ -39,6 +41,7 @@ type Balance = Callable[[], Awaitable[Decimal | None]]
 @dataclass(frozen=True, slots=True)
 class Flight:
     reservation: Reservation | None
+    hold: AllowanceHold | None = None
 
 
 def prompt_chars(messages: list[list[BaseMessage]]) -> int:
@@ -53,9 +56,15 @@ class LedgerCallback(AsyncCallbackHandler):
     raise_error = True
 
     def __init__(
-        self, ledger: AiLedger, route: Route, caller: Caller, balance: Balance | None
+        self,
+        ledger: AiLedger,
+        route: Route,
+        caller: Caller,
+        balance: Balance | None,
+        allowance: AiAllowance | None = None,
     ) -> None:
         self._ledger = ledger
+        self._allowance = allowance
         self._route = route
         self._caller = caller
         self._balance = balance
@@ -71,10 +80,32 @@ class LedgerCallback(AsyncCallbackHandler):
     ) -> None:
         route = self._route
         reservation: Reservation | None = None
+        hold: AllowanceHold | None = None
         if route.source is RouteSource.WORKSPACE:
             await self._refuse_when_unfunded()
             reservation = await self._ledger.reserve(route, self._caller, prompt_chars(messages))
-        self._flights[run_id] = Flight(reservation)
+        elif self._draws_on_allowance():
+            hold = await self._hold_allowance(prompt_chars(messages))
+        self._flights[run_id] = Flight(reservation, hold)
+
+    def _draws_on_allowance(self) -> bool:
+        route = self._route
+        return route.purpose is Purpose.AGENT and not route.offline
+
+    async def _hold_allowance(self, chars: int) -> AllowanceHold:
+        route = self._route
+        user_id = self._caller.user_id
+        if (
+            self._allowance is None
+            or user_id is None
+            or route.input_usd_per_mtok is None
+            or route.output_usd_per_mtok is None
+        ):
+            raise AllowanceUnavailableError
+        estimate = priced_estimate(
+            chars, route.max_output_tokens, route.input_usd_per_mtok, route.output_usd_per_mtok
+        )
+        return await self._allowance.reserve(user_id, estimate)
 
     async def on_llm_end(self, response: LLMResult, *, run_id: uuid.UUID, **_: Any) -> None:
         flight = self._flights.pop(run_id, None)
@@ -82,6 +113,7 @@ class LedgerCallback(AsyncCallbackHandler):
             return
         usage = usage_of(response)
         cost, estimated = self._cost_of_answer(usage, flight.reservation)
+        await self._safely(self._settle_allowance(flight, cost))
         await self._safely(self._write(flight, usage, cost, estimated, OK))
         await self._safely(self._touch_provider(succeeded=True, failure=None))
 
@@ -91,6 +123,8 @@ class LedgerCallback(AsyncCallbackHandler):
             return
         cost, estimated = self._cost_of_failure(error, flight.reservation)
         reason = reason_of(error)
+        spent = None if flight.hold is None else self._spent_on_failure(error, flight.hold)
+        await self._safely(self._settle_allowance(flight, spent))
         await self._safely(self._write(flight, TokenUsage(), cost, estimated, reason.value))
         if not model_rejected(error):
             await self._safely(self._touch_provider(succeeded=False, failure=reason))
@@ -101,6 +135,19 @@ class LedgerCallback(AsyncCallbackHandler):
             await work
         except Exception as failure:
             logger.warning("ai_settle_failed", extra={"reason": type(failure).__name__})
+
+    @staticmethod
+    def _spent_on_failure(error: Exception, hold: AllowanceHold) -> Decimal:
+        if never_sent(error) or answered_with_status(error):
+            return Decimal(0)
+        return hold.estimate_usd
+
+    async def _settle_allowance(self, flight: Flight, actual: Decimal | None) -> None:
+        if flight.hold is None or self._allowance is None:
+            return
+        await self._allowance.settle(
+            flight.hold, flight.hold.estimate_usd if actual is None else actual
+        )
 
     async def _refuse_when_unfunded(self) -> None:
         route = self._route
@@ -163,6 +210,8 @@ class LedgerCallback(AsyncCallbackHandler):
             cost_usd=cost,
             cost_estimated=estimated,
             outcome=outcome,
+            session_id=self._caller.session_id,
+            agent=self._caller.agent,
         )
         reservation = flight.reservation
         await self._ledger.settle(entry, None if reservation is None else reservation.id)

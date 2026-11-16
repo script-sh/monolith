@@ -35,6 +35,20 @@ fail at startup, not on the first request.
 4. `docker compose up -d api`, then `GET /api/v1/generation` answers `available: true`, and the
    editor shows the "describe it" panel.
 
+## The assistant's free allowance
+
+The web assistant may run on the platform's key (`ASSISTANT1_SPEC.md` O1, A26-A28). It needs
+`GENERATION_PROVIDER=openai` with **prices**, or `fake` (offline, no allowance):
+
+| Variable | Meaning |
+|---|---|
+| `PLATFORM_AI_INPUT_USD_PER_MTOK`, `PLATFORM_AI_OUTPUT_USD_PER_MTOK` | the model's prices; without them (and not `fake`) the assistant has no platform route |
+| `PLATFORM_AI_FALLBACK_AGENT` | `true` by default; `false` stops the platform route for the assistant without a deploy |
+| `ASSISTANT_DAILY_LIMIT_USD` | `0.50` by default, per person per UTC day across workspaces; `0` turns the free tier off. Measured in dollars by the usage ledger in Redis and **fails closed** |
+
+A workspace with its own `agent` assignment uses its own key and budget and is not bound by the
+allowance; a budget is the hard bound for an organisation.
+
 ## When it does not work
 
 | What you see | Why |

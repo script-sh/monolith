@@ -960,8 +960,13 @@ owner is the admin.
   `ended` and the workspace stays off. `{enabled: true}` clears that and creates a **new** operator
   (a different `operator_id`) at once. `GET /api/v1/workspaces/{id}/assistant` (viewer+) → `{enabled,
   operator_id | null, usable, source: workspace|platform|none, model | null, allowance: {limit_usd,
-  spent_usd} | null}`; `usable` means a model would answer (an `agent` assignment today), and `allowance`
-  stays `null` until the platform's free allowance ships. A viewer may read it, only an admin changes it.
+  spent_usd} | null}`; `usable` means a model would answer: the workspace's own `agent` assignment, or
+  else the platform's key while `PLATFORM_AI_FALLBACK_AGENT` is on and the free allowance is above 0.
+  `allowance` is the **caller's** free daily allowance in dollars (limit 0.50 by default, counted per UTC
+  day across every workspace, platform route only) and is `null` when the workspace has its own model, no
+  model, or the platform route is the offline `fake`. A workspace with its own `agent` assignment spends
+  its own key and budget and is not bound by it; an organisation that wants a hard money bound sets a
+  budget. A viewer may read it, only an admin changes it.
 - In a chat the assistant works **as the person**: a viewer's chat may only read, an editor's or an
   admin's may also propose, and a person who left the workspace stops it at once. Change requests it opens
   carry `requested_for: {user_id, username} | null` (*Asked by*); a person's chat may withdraw or
@@ -997,6 +1002,14 @@ admin's view of a member's chat, a deleted one, and a chat of a workspace the ca
   `workspace_settings`, `operator`, `account_settings`, and string `params` of the allow-list (ids are UUIDs,
   `tab` one of the page's tabs). Anything else is `422 invalid_context`. It reaches the model as untrusted
   text.
+- **Model codes a chat can pause on** (`ASSISTANT1_SPEC.md` 5c, A24/A46; the panel shows the sentence, a
+  new message continues the chat with a fresh per-chat allotment): `session_cap` (the chat used its
+  allotment), `ai_allowance_spent` (today's free allowance is gone, renews at midnight UTC),
+  `ai_budget_exceeded`, `ai_insufficient_funds`, `ai_cost_unknown`, `ai_invalid_key`, `ai_unassigned`,
+  `ai_provider_disabled`, `ai_providers_disabled`, `workspace_frozen`, `operator_paused`. Retried and
+  then paused: `ai_rate_limited`, `ai_provider_down`, `ai_allowance_unavailable` (the allowance store is
+  down; the allowance fails closed). The model gateway itself (`POST /assistant/model` on the `mcp`
+  process) is internal to `app.assistant` and not part of the browser's API.
 - `POST …/stop` → `202`. The running turn ends with a `stopped` part at its next call; the chat stays stopped
   until the person's next message.
 - `GET …/messages?after=&limit=` (limit up to 200) → `{items: [Part]}` by `seq`.

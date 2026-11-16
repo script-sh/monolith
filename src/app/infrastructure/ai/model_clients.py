@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
     from langchain_core.language_models import BaseChatModel
 
+    from src.app.application.common.ports.ai_allowance import AiAllowance
     from src.app.application.common.ports.ai_ledger import AiLedger
     from src.app.application.common.ports.ai_models import Caller, Route
     from src.app.application.common.ports.secret_box import SecretBox
@@ -51,7 +52,9 @@ class ModelClients:
         balance: OpenRouterBalance,
         *,
         timeout_seconds: float,
+        allowance: AiAllowance | None = None,
     ) -> None:
+        self._allowance = allowance
         self._lookup = lookup
         self._ledger = ledger
         self._balance = balance
@@ -65,7 +68,9 @@ class ModelClients:
         self, route: Route, caller: Caller, *, temperature: float | None = DEFAULT_TEMPERATURE
     ) -> AsyncIterator[BaseChatModel]:
         spec = await self._spec(route, temperature)
-        callback = LedgerCallback(self._ledger, route, caller, self._balance_check(route, spec))
+        callback = LedgerCallback(
+            self._ledger, route, caller, self._balance_check(route, spec), self._allowance
+        )
         extra_body = COST_INCLUDED if route.kind is ProviderKind.OPENROUTER else None
         async with chat_model(
             spec, self._transport, extra_body=extra_body, callbacks=[callback]
