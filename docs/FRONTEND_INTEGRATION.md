@@ -967,6 +967,50 @@ owner is the admin.
   carry `requested_for: {user_id, username} | null` (*Asked by*); a person's chat may withdraw or
   supersede only requests asked for that person unless the person is an admin.
 
+### The assistant's chats `A`
+
+`ASSISTANT1_SPEC.md` 5b. A **session is a chat**: a list of chats, continue one or start a new one. Everything
+here is the person's JWT, and **a chat is reachable only by its own person**: another person's chat, an
+admin's view of a member's chat, a deleted one, and a chat of a workspace the caller has left are all
+`404 chat_not_found`. Nothing lists chats across people.
+
+- `POST /api/v1/workspaces/{id}/assistant/sessions {text (1-4000), context?}` (viewer+) → `201 Session`.
+  The first message is appended and a wake-up queued in one transaction. `409 assistant_disabled` when an
+  admin switched the assistant off; `403` for a non-member; `429 assistant_rate_limited` (`Retry-After`).
+- `GET /api/v1/workspaces/{id}/assistant/sessions?limit=&before=` → `{items: [Session]}`, the caller's own
+  chats in that workspace, newest activity first (limit 1-100, default 30). Page with `before` = the last
+  item's `last_activity_at`. `403` for a non-member.
+- `GET /api/v1/assistant/sessions/{id}` · `PATCH … {title}` (1-200, trimmed) · `DELETE …` (`204`). The
+  title starts as the first message cut at a word boundary within 80 characters with `…` appended when cut
+  (no model call); a rename keeps it. Delete is immediate: the chat is invisible and refused, the audit
+  trail of its tool calls (Activity, operator events) stays.
+- `Session = {id, workspace_id, title, state: active|paused|ended, pause_reason | null, spent_usd,
+  created_at, last_activity_at}`. A chat is `paused` when its allotment ran out or a model route needs
+  attention; `pause_reason` is the code (`session_cap`, `ai_budget_exceeded`, `workspace_frozen`, ...).
+- `POST /api/v1/assistant/sessions/{id}/messages {text (1-4000), context?}` → `202 {seq}`. **A message to a
+  paused chat continues it** with a fresh per-chat allotment ($1 and 500 000 tokens beyond what it spent):
+  there is no Resume button. It also releases a Stop. `409 session_ended`, `404`, `429
+  assistant_rate_limited` (20 a minute per person). While a turn is running, further messages are
+  queued behind it; the answer comes over the stream.
+- `context` is where the person is: `{destination, params}` with `destination` one of `playbooks`,
+  `playbook`, `version`, `compare`, `new_playbook`, `fleet`, `machine`, `requests`, `request`,
+  `workspace_settings`, `operator`, `account_settings`, and string `params` of the allow-list (ids are UUIDs,
+  `tab` one of the page's tabs). Anything else is `422 invalid_context`. It reaches the model as untrusted
+  text.
+- `POST …/stop` → `202`. The running turn ends with a `stopped` part at its next call; the chat stays stopped
+  until the person's next message.
+- `GET …/messages?after=&limit=` (limit up to 200) → `{items: [Part]}` by `seq`.
+  `Part = {seq, turn_id | null, role: person|assistant, agent | null, kind, body, created_at}`; a person's
+  part is `kind: "text"` with `body = {schema: 1, text, context?}`. The kinds the assistant writes arrive
+  with the process (`text`, `handoff`, `tool`, `card`, `navigate`, `paused`, `stopped`, `error`, `done`).
+- **The stream** `GET …/stream?after=` is server-sent events: `id: <seq>`, `event: part`, `data: <Part>`,
+  a comment line (`: keepalive`) every 15 s, and the server closes after 5 minutes. The cursor is the
+  `seq` of the last part seen: `EventSource` reconnects with `Last-Event-ID` itself, and when that header is
+  a number it wins over `after`. Each part is delivered once and in order; a client that kept the last
+  `seq` loses and repeats nothing across reconnects. Open it with `fetch` and the bearer token (an
+  `EventSource` cannot send one). The stream re-reads on every wake-up and every 5 s, so a person removed
+  from the workspace or a deleted chat ends it within seconds, with no event.
+
 ### Change requests: what an operator proposes `A`
 
 Specified in [`CHANGE_REQUESTS_SPEC.md`](./CHANGE_REQUESTS_SPEC.md). An operator proposes new steps

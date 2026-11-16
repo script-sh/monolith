@@ -251,6 +251,29 @@ async def test_the_first_insert_lands_and_the_job_makes_the_months_ahead(stage: 
     assert await stage.run(children) == [(4,)]
 
 
+async def test_the_job_also_keeps_the_chat_log_months_ahead(stage: Stage) -> None:
+    children = (
+        "SELECT count(*) FROM pg_inherits i JOIN pg_class p ON p.oid = i.inhparent "
+        "JOIN pg_namespace n ON n.oid = p.relnamespace "
+        "WHERE p.relname = 'messages' AND n.nspname = 'assistant'"
+    )
+    await stage.run(
+        "DO $$ DECLARE c text; BEGIN FOR c IN SELECT c.relname FROM pg_class c "
+        "JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'assistant' "
+        "AND c.relname ~ '^messages_[0-9]{4}_[0-9]{2}$' AND c.relname > "
+        "'messages_' || to_char(now() AT TIME ZONE 'UTC', 'YYYY_MM') "
+        "LOOP EXECUTE format('DROP TABLE assistant.%I', c); END LOOP; END $$"
+    )
+    thinned = await stage.run(children)
+    async with stage.factory() as opened:
+        await MaintainAiUsage(
+            SqlAlchemyUsageRepository(opened), SqlAlchemyUnitOfWork(opened)
+        ).execute()
+
+    assert thinned == [(1,)]
+    assert await stage.run(children) == [(3,)]
+
+
 async def test_a_real_failure_moves_the_status_and_a_success_lifts_only_down(
     stage: Stage,
 ) -> None:

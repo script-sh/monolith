@@ -494,6 +494,15 @@ class AiSettings(BaseSettings):
         return self
 
 
+class AssistantSettings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
+
+    session_usd: Decimal = Field(default=Decimal(1), alias="ASSISTANT_SESSION_USD", gt=0, le=1000)
+    session_tokens: int = Field(default=500_000, alias="ASSISTANT_SESSION_TOKENS", gt=0)
+    messages_per_minute: int = Field(default=20, alias="ASSISTANT_MESSAGES_PER_MINUTE", gt=0)
+    stream_seconds: float = Field(default=300, alias="ASSISTANT_STREAM_SECONDS", gt=0)
+
+
 class OAuthSettings(BaseSettings):
     """`OAUTH_SPEC.md` O1: a provider is on when both halves of its app are set. Half of one is
     a startup failure, not a button that cannot work."""
@@ -577,6 +586,7 @@ class Settings(BaseSettings):
     signing: SigningSettings = Field(default_factory=SigningSettings)
     mfa: MfaSettings = Field(default_factory=MfaSettings)
     ai: AiSettings = Field(default_factory=AiSettings)
+    assistant: AssistantSettings = Field(default_factory=AssistantSettings)
     oauth: OAuthSettings = Field(default_factory=OAuthSettings)
     worker: WorkerSettings = Field(default_factory=WorkerSettings)
     mcp: McpSettings = Field(default_factory=McpSettings)

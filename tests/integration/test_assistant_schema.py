@@ -144,9 +144,6 @@ def test_a_pause_records_where_it_stopped_and_a_continue_needs_a_newer_person_me
             ),
             {"id": session},
         )
-        connection.execute(
-            text("CREATE TABLE assistant.messages (session_id uuid, seq bigint, role text)")
-        )
 
         def pause() -> bool:
             return bool(
@@ -164,7 +161,11 @@ def test_a_pause_records_where_it_stopped_and_a_continue_needs_a_newer_person_me
 
         def say(seq: int, role: str) -> None:
             connection.execute(
-                text("INSERT INTO assistant.messages VALUES (:id, :seq, :role)"),
+                text(
+                    "INSERT INTO assistant.messages (session_id, seq, workspace_id, role, kind, "
+                    "body) SELECT :id, :seq, workspace_id, :role, 'text', '{}'::jsonb "
+                    "FROM assistant.sessions WHERE id = :id"
+                ),
                 {"id": session, "seq": seq, "role": role},
             )
 
@@ -183,7 +184,7 @@ def test_a_pause_records_where_it_stopped_and_a_continue_needs_a_newer_person_me
         first = pause()
         paused = row()
         second = pause()
-        say(6, "assistant")
+        say(7, "assistant")
         say(5, "person")
         no_newer = resume()
         say(6, "person")

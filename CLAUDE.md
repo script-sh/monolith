@@ -504,6 +504,18 @@ when no `agent` route exists; `generate_steps` / `explain_version` run as the pe
 filter by `playbook_id` in SQL before the page. The grants live in `docker/postgres-init/assistant-grants.sql`, which the migration
 applies (the `Dockerfile` copies it) and which a role script will apply again.
 
+Assistant chats (`docs/ASSISTANT1_SPEC.md` 5b): a session is a chat (`assistant.sessions`), its parts are the append-only,
+month-partitioned `assistant.messages` (seq from `UPDATE sessions SET last_seq = last_seq + 1` in the inserting
+transaction, so commit order is `seq` order; RLS lets the process role insert only `role = 'assistant'`) and a message
+and its `assistant.wakeups` row commit together or not at all (`application/assistant/chats.py`, `ChatRepository` in
+`domain/assistant`). Only the person reaches a chat - `visible()` joins ownership, membership and a live workspace, and an
+admin is no exception (`404 chat_not_found`). A message to a paused chat calls `assistant.continue_paused` under the chat's
+row lock (fresh allotment from `ASSISTANT_SESSION_USD` / `ASSISTANT_SESSION_TOKENS`, stored as `grant_*` at creation);
+the API also clears Stop. Titles are the first message truncated, never a model call. The SSE stream
+(`StreamChat`) re-reads the table on every wake (`Signal.ASSISTANT_SESSION`, keyed by chat) and every 5 s and **rolls back
+before it waits**, so an idle stream holds no connection; delete ends a chat, closes its wake-ups and keeps the audit rows.
+The grants file guards each table with `to_regclass`, so it applies in any order against the migrations.
+
 Root and family checks (compiler v10): a script whose version has a `package`, `service`, `user`, `group` or `sysctl`
 step stops **before the index refresh and step 1** when it is not root (`must run as root … sudo bash`), except in a
 drift check, which changes nothing; a non-root run used to pass the steps that needed no change and fail half-way. The
