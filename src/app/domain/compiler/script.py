@@ -25,9 +25,13 @@ from src.app.domain.steps.payloads.modules import (
     CommandPayload,
     CronPayload,
     FilePayload,
+    GroupPayload,
     PackagePayload,
     RawShellPayload,
+    ServicePayload,
+    SysctlPayload,
     TemplatePayload,
+    UserPayload,
 )
 
 if TYPE_CHECKING:
@@ -42,7 +46,7 @@ if TYPE_CHECKING:
 # Bumped by hand when the emitted text changes in any way. Stored beside every compiled script, so
 # a row can always say which compiler produced it; a bump reaches new versions only, because an
 # already-stored script is never rewritten.
-COMPILER_VERSION: Final = 9
+COMPILER_VERSION: Final = 10
 
 _INDENT: Final = "  "
 
@@ -355,6 +359,31 @@ def _announce(index: int, total: int, payload: StepPayload) -> str:
     )
 
 
+_NEEDS_ROOT: Final = (
+    PackagePayload,
+    ServicePayload,
+    UserPayload,
+    GroupPayload,
+    SysctlPayload,
+)
+
+
+def needs_root(payloads: Sequence[StepPayload]) -> bool:
+    return any(isinstance(payload, _NEEDS_ROOT) for payload in payloads)
+
+
+def _root_check() -> str:
+    return "\n".join(
+        [
+            'if [ -z "${SCRIPTSH_CHECK:-}" ] && [ "$(id -u)" -ne 0 ]; then',
+            "  echo 'script.sh: this playbook changes packages, services, users or kernel "
+            "settings and must run as root; nothing was changed. Pipe it into: sudo bash' >&2",
+            "  exit 1",
+            "fi",
+        ]
+    )
+
+
 def compile_version(
     *,
     version_id: VersionId,
@@ -397,6 +426,7 @@ def compile_version(
         _packages_function(targets, payloads),
         _report_prologue(version_id, total),
         _machine_check(targets),
+        *([_root_check()] if needs_root(payloads) else []),
         '[ -z "${SCRIPTSH_STATUS_FILE:-}" ] || : > "$SCRIPTSH_STATUS_FILE"',
         *refresh,
         *blocks,

@@ -516,4 +516,11 @@ the API also clears Stop. Titles are the first message truncated, never a model 
 before it waits**, so an idle stream holds no connection; delete ends a chat, closes its wake-ups and keeps the audit rows.
 The grants file guards each table with `to_regclass`, so it applies in any order against the migrations.
 
+Root and family checks (compiler v10): a script whose version has a `package`, `service`, `user`, `group` or `sysctl`
+step stops **before the index refresh and step 1** when it is not root (`must run as root … sudo bash`), except in a
+drift check, which changes nothing; a non-root run used to pass the steps that needed no change and fail half-way. The
+gate refuses an `assert` that requires a package manager some target's family lacks (`assert_command_unavailable`) and
+an install of a package known under another name in a target's family without `names` (`package_name_differs`,
+`_NAMED_DIFFERENTLY` in `services/gate.py` - curated, so absence from it proves nothing).
+
 The MVP build-out follows `DESIGN.md` §5–§8.

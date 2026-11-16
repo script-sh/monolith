@@ -330,3 +330,19 @@ class TestTheIndexRefresh:
         )
 
         assert "update" not in script
+
+
+class TestRunningAsRoot:
+    def test_a_script_that_needs_root_says_so_before_the_index_refresh_and_any_step(self) -> None:
+        script = compile_steps(PackagePayload(module="package", name="nginx"))
+
+        check = script.index('[ "$(id -u)" -ne 0 ]')
+
+        assert check < script.index("apt-get update")
+        assert check < script.index('"package nginx" >&2')
+        assert '[ -z "${SCRIPTSH_CHECK:-}" ] && [ "$(id -u)" -ne 0 ]' in script
+
+    def test_a_script_that_only_writes_files_asks_for_no_root(self) -> None:
+        script = compile_steps(DirectoryPayload(module="directory", path="/tmp/site"))
+
+        assert "id -u" not in script
