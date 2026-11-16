@@ -23,6 +23,7 @@ from src.app.domain.playbooks.value_objects.os_target import OsTarget, Targets
 from src.app.domain.playbooks.value_objects.version_step import VersionStep
 from src.app.domain.steps.payloads.context import StepContext
 from src.app.domain.steps.payloads.modules import (
+    AssertPayload,
     CommandPayload,
     DirectoryPayload,
     PackagePayload,
@@ -315,3 +316,42 @@ class TestTheStamp:
         assert stamp == gate_version("0.10.0")
         for part in ("shellcheck=0.10.0", "severity=info", "SC2154", "allowlist@"):
             assert part in stamp
+
+
+class TestWhatNoMachineOfTheTargetsHas:
+    async def test_an_assert_on_a_package_manager_another_target_lacks_is_refused(self) -> None:
+        both = AssertPayload(module="assert", commands=["apk", "apt-get"])
+        everywhere = Targets.of([OsTarget.UBUNTU, OsTarget.DEBIAN, OsTarget.ALPINE])
+
+        with pytest.raises(GateFailedError) as refused:
+            await run(both, targets=everywhere)
+        with pytest.raises(GateFailedError) as on_one_family:
+            await run(both, targets=Targets.of([OsTarget.UBUNTU]))
+        await run(
+            AssertPayload(module="assert", commands=["apt-get", "curl"]),
+            targets=Targets.of([OsTarget.UBUNTU, OsTarget.DEBIAN]),
+        )
+
+        assert codes(refused.value) == ["assert_command_unavailable"] * 2
+        assert codes(on_one_family.value) == ["assert_command_unavailable"]
+        assert "apk" in on_one_family.value.fields[0].message
+
+    async def test_a_package_known_by_another_name_needs_that_name_or_narrower_targets(
+        self,
+    ) -> None:
+        docker = PackagePayload(module="package", name="docker.io")
+        everywhere = Targets.of([OsTarget.UBUNTU, OsTarget.ALPINE])
+
+        with pytest.raises(GateFailedError) as refused:
+            await run(docker, targets=everywhere)
+        await run(docker, targets=Targets.of([OsTarget.UBUNTU, OsTarget.DEBIAN]))
+        await run(
+            PackagePayload(module="package", name="docker.io", names={"apk": "docker"}),
+            targets=everywhere,
+        )
+        await run(
+            PackagePayload(module="package", name="docker.io", state="absent"), targets=everywhere
+        )
+
+        assert codes(refused.value) == ["package_name_differs"]
+        assert "'docker'" in refused.value.fields[0].message

@@ -310,3 +310,34 @@ def test_a_non_empty_directory_marked_absent_stops_the_run_and_keeps_its_content
     assert done.returncode != 0
     assert "after" not in done.stdout
     assert target.sh("cat /srv/data/file") == "keep"
+
+
+def test_without_root_a_run_that_installs_stops_before_changing_anything(
+    box: Callable[[str], Box],
+) -> None:
+    target = box("ubuntu:24.04")
+    script = compile_steps(
+        DirectoryPayload(module="directory", path="/tmp/made-first"),
+        PackagePayload(module="package", name="nano"),
+        targets=Targets.of([OsTarget.UBUNTU]),
+    )
+
+    def as_nobody(*variables: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["docker", "exec", "-i", "-u", "nobody", *variables, target.container, "bash"],
+            input=script,
+            capture_output=True,
+            text=True,
+            timeout=PACKAGE_TIMEOUT_SECONDS,
+        )
+
+    applied = as_nobody()
+    checked = as_nobody("-e", "SCRIPTSH_CHECK=1")
+
+    assert applied.returncode == 1
+    assert "must run as root" in applied.stderr
+    assert "sudo bash" in applied.stderr
+    assert "[1/2]" not in applied.stderr
+    assert target.sh("test -e /tmp/made-first && echo yes || echo no") == "no"
+    assert "must run as root" not in checked.stderr
+    assert checked.returncode == 3
