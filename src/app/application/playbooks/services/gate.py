@@ -31,6 +31,7 @@ from src.app.domain.playbooks.value_objects.identifiers import VersionId
 from src.app.domain.playbooks.value_objects.os_target import Family, OsTarget, Targets
 from src.app.domain.steps.allowlist import ALLOWED_BINARIES, ALLOWLIST_VERSION
 from src.app.domain.steps.payloads.modules import (
+    AssertPayload,
     CommandPayload,
     PackagePayload,
     RawShellPayload,
@@ -215,8 +216,94 @@ def _context_findings(prefix: str, context: StepContext) -> list[FieldError]:
     return findings
 
 
-def _payload_findings(index: int, payload: StepPayload, targets: Targets) -> list[FieldError]:
+_MANAGER_COMMANDS: Final = {
+    "apt": Family.APT,
+    "apt-get": Family.APT,
+    "apt-cache": Family.APT,
+    "dpkg": Family.APT,
+    "dpkg-query": Family.APT,
+    "apk": Family.APK,
+}
+_NAMED_DIFFERENTLY: Final[dict[Family, dict[str, str | None]]] = {
+    Family.APK: {
+        "docker.io": "docker",
+        "python3-pip": "py3-pip",
+        "python3-venv": "python3",
+        "build-essential": "build-base",
+        "openssh-server": "openssh",
+        "openssh-client": "openssh-client-default",
+        "libssl-dev": "openssl-dev",
+        "default-jre": "openjdk21-jre",
+        "dnsutils": "bind-tools",
+        "iputils-ping": "iputils",
+        "mariadb-server": "mariadb",
+        "redis-server": "redis",
+        "golang-go": "go",
+        "cron": "dcron",
+        "locales": "musl-locales",
+        "xz-utils": "xz",
+        "software-properties-common": None,
+        "apt-transport-https": None,
+        "docker-compose-plugin": "docker-cli-compose",
+        "docker-ce": "docker",
+    },
+    Family.APT: {
+        "py3-pip": "python3-pip",
+        "build-base": "build-essential",
+        "bind-tools": "dnsutils",
+        "openssl-dev": "libssl-dev",
+        "docker-cli-compose": "docker-compose-plugin",
+        "dcron": "cron",
+        "musl-locales": "locales",
+    },
+}
+
+
+def _family_findings(index: int, payload: StepPayload, targets: Targets) -> list[FieldError]:
     findings: list[FieldError] = []
+    if isinstance(payload, AssertPayload):
+        for command in payload.commands or []:
+            owner = _MANAGER_COMMANDS.get(command)
+            missing = sorted(family.value for family in targets.families if family is not owner)
+            if owner is not None and missing:
+                findings.append(
+                    FieldError(
+                        field=f"steps.{index}.commands",
+                        code="assert_command_unavailable",
+                        message=(
+                            f"{command!r} exists only on {owner.value} systems, and this "
+                            f"version also runs on {', '.join(missing)}, where the check "
+                            "would always stop the run. Remove it or narrow the targets."
+                        ),
+                    )
+                )
+    if isinstance(payload, PackagePayload) and payload.state == "present":
+        for family in targets.families:
+            if payload.names is not None and getattr(payload.names, family.value) is not None:
+                continue
+            known = _NAMED_DIFFERENTLY[family]
+            if payload.name not in known or known[payload.name] == payload.name:
+                continue
+            there = known[payload.name]
+            advice = (
+                f"it is {there!r} there: set names.{family.value}"
+                if there is not None
+                else "it does not exist there: narrow the targets"
+            )
+            findings.append(
+                FieldError(
+                    field=f"steps.{index}.name",
+                    code="package_name_differs",
+                    message=(
+                        f"{payload.name!r} is not a package on {family.value} systems; {advice}."
+                    ),
+                )
+            )
+    return findings
+
+
+def _payload_findings(index: int, payload: StepPayload, targets: Targets) -> list[FieldError]:
+    findings: list[FieldError] = _family_findings(index, payload, targets)
 
     if isinstance(payload, PackagePayload):
         for target in targets.values:

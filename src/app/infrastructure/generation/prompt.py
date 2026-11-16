@@ -37,6 +37,8 @@ Rules:
 - Never put a secret value in a step. Write ${NAME} in template content or raw_shell and say in
   a note that NAME must be exported before running.
 - Put an assert step first when the playbook needs an architecture, a command or disk space.
+  An assert requires every command it lists, so never list a package manager (apt-get, dpkg,
+  apk) unless every target has it: the targets already decide the system.
 - Never invent a sha256. If you do not know a download's checksum, leave the download out and
   say so in a note.
 - If the request asks for something you will not help with, set "refusal" to one sentence and

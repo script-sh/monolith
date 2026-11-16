@@ -504,4 +504,11 @@ when no `agent` route exists; `generate_steps` / `explain_version` run as the pe
 filter by `playbook_id` in SQL before the page. The grants live in `docker/postgres-init/assistant-grants.sql`, which the migration
 applies (the `Dockerfile` copies it) and which a role script will apply again.
 
+Root and family checks (compiler v10): a script whose version has a `package`, `service`, `user`, `group` or `sysctl`
+step stops **before the index refresh and step 1** when it is not root (`must run as root … sudo bash`), except in a
+drift check, which changes nothing; a non-root run used to pass the steps that needed no change and fail half-way. The
+gate refuses an `assert` that requires a package manager some target's family lacks (`assert_command_unavailable`) and
+an install of a package known under another name in a target's family without `names` (`package_name_differs`,
+`_NAMED_DIFFERENTLY` in `services/gate.py` - curated, so absence from it proves nothing).
+
 The MVP build-out follows `DESIGN.md` §5–§8.

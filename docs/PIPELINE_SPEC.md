@@ -583,6 +583,8 @@ first `isinstance` match — the same trap this section spells out for `GoneErro
 |---|---|---|
 | `command_not_allowed` | `steps.<i>.argv.0` | binary absent from the allowlist, or contains a slash |
 | `package_name_invalid` | `steps.<i>.name` | name is not valid for this `os_target` |
+| `package_name_differs` | `steps.<i>.name` | a package to install is known under another name (or not at all) in a target's family and `names` does not give it; a curated table, not an index lookup |
+| `assert_command_unavailable` | `steps.<i>.commands` | an `assert` requires a package manager (`apt-get`, `dpkg`, `apk`, …) that a target's family does not have, so the run could never pass there |
 | `script_check_failed` | `steps.<i>.script` | shellcheck finding in a user script; message carries the SC code |
 | `step_check_failed` | `steps.<i>` | a finding in a fragment *we* generated — a compiler defect, surfaced rather than hidden |
 | `context_value_invalid` | `context.env.<KEY>` or `steps.<i>.context.env.<KEY>` | §4.4 |
