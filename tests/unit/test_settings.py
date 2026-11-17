@@ -14,6 +14,7 @@ from src.app.core.config.settings import (
     PlatformSettings,
     RedisSettings,
     SecuritySettings,
+    Settings,
     SigningSettings,
     ThrottleSettings,
 )
