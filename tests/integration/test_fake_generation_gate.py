@@ -3,6 +3,8 @@ without a key shows generation working rather than the repair loop giving up."""
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import pytest
 
 from src.app.application.common.ports.step_generator import GenerationRequest
@@ -13,15 +15,26 @@ from src.app.application.playbooks.use_cases.generate_steps import _parse
 from src.app.application.playbooks.use_cases.validate_steps import ValidateSteps
 from src.app.infrastructure.generation.fake_generator import FakeStepGenerator
 from src.app.infrastructure.validation.shellcheck_adapter import ShellcheckAdapter
+from tests.integration.test_module_library_gate import ONE_TARGET_PER_FAMILY
 from tests.unit.application.fakes import FakeRateLimiter
-from tests.unit.infrastructure.test_fake_generator import DESCRIPTIONS
+
+if TYPE_CHECKING:
+    from src.app.domain.playbooks.value_objects.os_target import OsTarget
 
 pytestmark = pytest.mark.integration
 
+DESCRIPTIONS = [
+    "nginx and docker with user deploy, directory /srv/app",
+    "PostgreSQL, Redis, fail2ban; ufw with ports 80, 443 and 8080",
+    "git curl htop python cron",
+]
 
-@pytest.mark.parametrize("os_target", ["ubuntu", "debian", "alpine"])
+
+@pytest.mark.parametrize("os_target", ONE_TARGET_PER_FAMILY)
 @pytest.mark.parametrize("description", DESCRIPTIONS)
-async def test_the_offline_generator_passes_the_real_gate(description: str, os_target: str) -> None:
+async def test_the_offline_generator_passes_the_real_gate(
+    description: str, os_target: OsTarget
+) -> None:
     answer = await FakeStepGenerator().generate(
         GenerationRequest(description=description, targets=(os_target,))
     )

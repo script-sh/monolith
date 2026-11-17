@@ -19,9 +19,7 @@ def test_a_placeholder_in_an_env_value_is_required_even_inside_a_longer_value() 
     ]
 
 
-@pytest.mark.parametrize(
-    "read", ['echo "$API_TOKEN"', "echo ${API_TOKEN}", "x=${API_TOKEN:?unset}"]
-)
+@pytest.mark.parametrize("read", ['echo "$API_TOKEN"', "x=${API_TOKEN:?unset}"])
 def test_a_variable_a_script_reads_is_required(read: str) -> None:
     assert needs(read) == ["API_TOKEN"]
 

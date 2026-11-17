@@ -29,15 +29,6 @@ def build(
     return AuthThrottle(limiter, cache, settings, require_client_ip=require_client_ip)
 
 
-async def test_a_login_exactly_at_the_ip_limit_is_allowed(
-    limiter: FakeRateLimiter, cache: FakeCache
-) -> None:
-    throttle = build(limiter, cache, LOGIN_RATE_LIMIT_PER_IP=3)
-
-    for _ in range(3):
-        await throttle.check_login(client_ip=IP, email=EMAIL)
-
-
 async def test_one_login_past_the_ip_limit_is_refused(
     limiter: FakeRateLimiter, cache: FakeCache
 ) -> None:

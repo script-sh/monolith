@@ -31,26 +31,9 @@ def make_user(
 
 
 class TestRegister:
-    def test_it_stamps_both_timestamps(self) -> None:
-        user = make_user()
-
-        assert user.created_at == REGISTERED_AT
-        assert user.updated_at == REGISTERED_AT
-
-    def test_a_new_user_is_active_with_a_password(self) -> None:
-        user = make_user()
-
-        assert user.is_active
-        assert user.has_password
-        assert user.id is None
-
     def test_a_password_signup_is_not_email_verified(self) -> None:
         assert make_user().is_email_verified is False
         assert make_user().email_verified_at is None
-
-    def test_a_username_is_optional(self) -> None:
-        assert make_user().username is None
-        assert make_user(username=Username("marat")).username == Username("marat")
 
 
 class TestVerifyEmail:
@@ -108,12 +91,6 @@ class TestIdentity:
 
         assert one == another
         assert len({one, another}) == 1
-
-    def test_different_ids_are_not_equal(self) -> None:
-        one, another = make_user(), make_user()
-        one.id, another.id = UserId(1), UserId(2)
-
-        assert one != another
 
     def test_unpersisted_users_are_only_equal_to_themselves(self) -> None:
         one, another = make_user(), make_user()

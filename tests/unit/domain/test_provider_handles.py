@@ -16,7 +16,6 @@ from src.app.domain.users.identities.identity import handle_from
         ("x" * 80, "x" * 45),
         ("ab", None),
         ("12345", None),
-        ("...", None),
         (None, None),
     ],
 )

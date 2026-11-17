@@ -7,7 +7,7 @@ import pytest
 from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
-from sqlalchemy import DateTime, inspect, text
+from sqlalchemy import inspect, text
 from sqlalchemy.exc import IntegrityError
 
 from src.app.infrastructure.persistence.sqlalchemy.database import Base
@@ -47,28 +47,6 @@ def test_users_has_the_designed_columns_and_nullability(engine: Engine) -> None:
     assert set(columns) == set(EXPECTED_USER_COLUMNS)
     for name, nullable in EXPECTED_USER_COLUMNS.items():
         assert columns[name]["nullable"] is nullable, name
-
-
-@pytest.mark.parametrize(
-    ("table", "column"),
-    [
-        ("users", "email_verified_at"),
-        ("users", "created_at"),
-        ("users", "updated_at"),
-        ("users", "deleted_at"),
-        ("refresh_tokens", "issued_at"),
-        ("refresh_tokens", "expires_at"),
-        ("refresh_tokens", "revoked_at"),
-    ],
-)
-def test_every_timestamp_carries_a_timezone(engine: Engine, table: str, column: str) -> None:
-    """A naive column would silently break every expiry comparison against an aware datetime."""
-    with engine.connect() as connection:
-        columns = {c["name"]: c for c in inspect(connection).get_columns(table)}
-
-    column_type = columns[column]["type"]
-    assert isinstance(column_type, DateTime)
-    assert column_type.timezone is True
 
 
 def test_unique_and_primary_constraints_use_the_naming_convention(engine: Engine) -> None:

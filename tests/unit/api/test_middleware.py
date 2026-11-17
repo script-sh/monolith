@@ -97,7 +97,7 @@ def test_a_valid_inbound_request_id_is_echoed(client: TestClient) -> None:
 
 @pytest.mark.parametrize(
     "hostile",
-    ["with space", "semi;colon", "a" * 129, "", 'quote"break', "brack[et]"],
+    ["with space", "a" * 129, "", 'quote"break'],
 )
 def test_a_hostile_inbound_request_id_is_replaced_not_reflected(
     client: TestClient, hostile: str

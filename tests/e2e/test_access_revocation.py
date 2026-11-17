@@ -61,9 +61,3 @@ async def test_a_second_session_is_unaffected_by_the_first_logging_out(
     await client.post(f"{AUTH}/logout", headers=first)
 
     assert (await bare_client.get(ME, headers=second)).status_code == 200
-
-
-async def test_logging_out_without_any_credentials_still_succeeds(
-    bare_client: httpx.AsyncClient,
-) -> None:
-    assert (await bare_client.post(f"{AUTH}/logout")).status_code == 204

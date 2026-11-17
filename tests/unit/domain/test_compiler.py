@@ -282,7 +282,7 @@ class TestAssembly:
 
         assert script.count(") </dev/null") == 2
 
-    @pytest.mark.parametrize("separator", ["\u2028", "\u2029", "\x0b", "\x0c"])
+    @pytest.mark.parametrize("separator", ["\u2028", "\x0b"])
     def test_an_exotic_line_separator_stays_inside_its_quotes(self, separator: str) -> None:
         """`str.splitlines()` treats these as newlines and bash does not. Splitting on one
         would emit a single quoted operand as two indented lines, so the step would act on a

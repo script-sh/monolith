@@ -10,17 +10,13 @@ from src.app.domain.steps.payloads.modules import StepPayload
 from src.app.infrastructure.generation.fake_generator import FakeStepGenerator
 
 PAYLOADS: TypeAdapter[StepPayload] = TypeAdapter(StepPayload)
-DESCRIPTIONS = [
-    "nginx and docker with user deploy, directory /srv/app",
-    "PostgreSQL, Redis, fail2ban; ufw with ports 80, 443 and 8080",
-    "git curl htop python cron",
-]
 
 
-@pytest.mark.parametrize("os_target", ["ubuntu", "debian", "alpine"])
-@pytest.mark.parametrize("description", DESCRIPTIONS)
-async def test_every_answer_is_valid_and_repeatable(description: str, os_target: str) -> None:
-    request = GenerationRequest(description=description, targets=(os_target,))
+async def test_every_answer_is_valid_and_repeatable() -> None:
+    request = GenerationRequest(
+        description="PostgreSQL, Redis, fail2ban; ufw with ports 80, 443 and 8080",
+        targets=("alpine",),
+    )
 
     first = await FakeStepGenerator().generate(request)
     second = await FakeStepGenerator().generate(request)

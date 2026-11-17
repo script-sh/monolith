@@ -2,8 +2,6 @@ from __future__ import annotations
 
 from typing import Any
 
-import pytest
-
 from src.app.application.capabilities import CAPABILITIES
 
 ID_NAMES = ("id",)
@@ -43,9 +41,10 @@ def untyped_ids(schema: dict[str, Any], definitions: dict[str, Any], path: str) 
     return found
 
 
-@pytest.mark.parametrize("name", list(CAPABILITIES))
-def test_every_id_a_capability_outputs_is_typed_as_one(name: str) -> None:
-    schema = CAPABILITIES[name].output_model.model_json_schema()
-    definitions = schema.get("$defs", {})
+def test_every_id_a_capability_outputs_is_typed_as_one() -> None:
+    untyped: list[str] = []
+    for name, capability in CAPABILITIES.items():
+        schema = capability.output_model.model_json_schema()
+        untyped.extend(untyped_ids(schema, schema.get("$defs", {}), name))
 
-    assert untyped_ids(schema, definitions, name) == []
+    assert untyped == [], f"untyped ids in capability outputs: {untyped}"

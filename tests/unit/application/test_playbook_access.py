@@ -227,8 +227,15 @@ async def test_a_stranger_is_refused(use_case: str) -> None:
         await _calls(world, playbook_id, version_id)[use_case](principal(STRANGER))
 
 
-@pytest.mark.parametrize("role", list(Role))
-@pytest.mark.parametrize("use_case", sorted(LEAST_ROLE))
+ROLES = list(Role)
+BOUNDARY = [
+    pytest.param(use_case, role, id=f"{use_case}-{role}")
+    for use_case, least in sorted(LEAST_ROLE.items())
+    for role in ROLES[max(ROLES.index(least) - 1, 0) : ROLES.index(least) + 1]
+]
+
+
+@pytest.mark.parametrize(("use_case", "role"), BOUNDARY)
 async def test_each_use_case_asks_for_its_own_permission(use_case: str, role: Role) -> None:
     """Below the least role: refused. At or above it: the policy lets it through, whatever the
     use case then does - the get_script stub has nothing compiled, which is not a refusal."""

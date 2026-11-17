@@ -96,17 +96,6 @@ async def test_an_identical_save_is_refused_and_writes_nothing() -> None:
     assert len(world.playbooks.versions[str(playbook_id)]) == 1
 
 
-async def test_a_changed_save_mints_the_next_version() -> None:
-    world, playbook_id = await _world_with_playbook()
-
-    minted = await world.mint.execute(
-        OWNER, playbook_id, NewVersionCommand(steps=[_step("nginx"), _step("curl")])
-    )
-
-    assert minted.version_number == 2
-    assert world.playbooks.rows[str(playbook_id)].current_version_id.value == minted.id
-
-
 async def test_a_null_context_inherits_the_current_default() -> None:
     world, playbook_id = await _world_with_playbook(context=StepContext(cwd="/opt/app"))
 

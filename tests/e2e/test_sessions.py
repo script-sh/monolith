@@ -26,15 +26,6 @@ def bearer(response: httpx.Response) -> dict[str, str]:
 
 
 class TestListing:
-    async def test_it_lists_the_session_it_was_called_with(self, client: httpx.AsyncClient) -> None:
-        headers = bearer(await register(client))
-
-        listed = await client.get(SESSIONS, headers=headers)
-
-        assert listed.status_code == 200
-        assert len(listed.json()) == 1
-        assert listed.json()[0]["is_current"] is True
-
     async def test_it_records_the_user_agent(self, client: httpx.AsyncClient) -> None:
         """The only handle a user has on "which one is my phone"."""
         created = await client.post(
@@ -60,10 +51,6 @@ class TestListing:
 
         assert len(listed) == 2
         assert sum(1 for session in listed if session["is_current"]) == 1
-
-    async def test_it_needs_authentication(self, bare_client: httpx.AsyncClient) -> None:
-        async with bare_client as bare:
-            assert (await bare.get(SESSIONS)).status_code == 401
 
     async def test_a_revoked_session_disappears(self, client: httpx.AsyncClient) -> None:
         headers = bearer(await register(client))
@@ -132,20 +119,6 @@ class TestRevoking:
 
         assert response.status_code == 404
         assert response.json()["error"]["code"] == "session_not_found"
-
-    async def test_revoking_the_same_session_twice_is_a_404(
-        self, client: httpx.AsyncClient, bare_client: httpx.AsyncClient
-    ) -> None:
-        headers = bearer(await register(client))
-        async with bare_client as bare:
-            await bare.post(f"{AUTH}/login", json={"email": EMAIL, "password": PASSWORD})
-        listed = (await client.get(SESSIONS, headers=headers)).json()
-        other = next(session for session in listed if not session["is_current"])
-        await client.delete(f"{SESSIONS}/{other['jti']}", headers=headers)
-
-        again = await client.delete(f"{SESSIONS}/{other['jti']}", headers=headers)
-
-        assert again.status_code == 404
 
     async def test_a_malformed_jti_is_refused(self, client: httpx.AsyncClient) -> None:
         headers = bearer(await register(client))

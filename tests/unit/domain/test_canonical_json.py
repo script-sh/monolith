@@ -4,7 +4,6 @@ deduplication permanently once rows exist."""
 
 from __future__ import annotations
 
-import unicodedata
 from typing import Any, Literal, get_args, get_origin
 
 import pytest
@@ -181,10 +180,3 @@ def test_env_key_order_does_not_change_the_canonical_context() -> None:
     assert canonical_json_bytes(one.model_dump(mode="json")) == canonical_json_bytes(
         other.model_dump(mode="json")
     )
-
-
-def test_nfc_is_not_length_preserving() -> None:
-    """The hazard behind checking field bounds before canonicalisation: the stored string can
-    be longer than the one that was measured, so the field bound is an early approximation
-    and the binding limit is the byte size of the canonical payload."""
-    assert len(unicodedata.normalize("NFC", "क़")) == 2

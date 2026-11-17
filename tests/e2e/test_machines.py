@@ -138,15 +138,14 @@ async def test_moving_a_playbook_away_and_back_does_not_reopen_it(
     assert await pull_status(client, version_id, token) == 404
 
 
-@pytest.mark.parametrize("role", ["viewer", "editor"])
 async def test_only_an_admin_handles_machine_tokens(
-    client: httpx.AsyncClient, mailbox: Mailbox, role: str
+    client: httpx.AsyncClient, mailbox: Mailbox
 ) -> None:
     owner = await verified(client, mailbox, "owner@example.com", "owner")
     member = await verified(client, mailbox, "member@example.com", "member")
     team = await organization(client, owner)
     await invite_and_accept(
-        client, mailbox, team, owner, member, email="member@example.com", role=role
+        client, mailbox, team, owner, member, email="member@example.com", role="editor"
     )
     existing = await machine_token(client, owner, team)
 

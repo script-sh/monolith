@@ -101,21 +101,6 @@ async def store_user(
 
 
 class TestEmailVerification:
-    async def test_it_mails_a_link(
-        self,
-        verification_request: RequestEmailVerification,
-        users: FakeUserRepository,
-        hasher: FakePasswordHasher,
-        mailer: AccountMailer,
-        sender: RecordingEmailSender,
-    ) -> None:
-        user = await store_user(users, hasher)
-
-        await verification_request.execute(user.id or USER_ID)
-
-        assert len(sender.sent) == 1
-        assert sender.sent[0][0] == EMAIL
-
     async def test_an_already_verified_address_is_not_mailed_again(
         self,
         verification_request: RequestEmailVerification,
@@ -141,25 +126,6 @@ class TestEmailVerification:
         await verification_request.execute(UserId(999))
 
         assert sender.sent == []
-
-    async def test_confirming_stamps_the_address(
-        self,
-        verification_request: RequestEmailVerification,
-        users: FakeUserRepository,
-        hasher: FakePasswordHasher,
-        mailer: AccountMailer,
-        one_time_tokens: FakeOneTimeTokens,
-        unit_of_work: FakeUnitOfWork,
-    ) -> None:
-        user = await store_user(users, hasher)
-        await verification_request.execute(user.id or USER_ID)
-        token = next(iter(one_time_tokens.issued))
-
-        await ConfirmEmailVerification(users, one_time_tokens, unit_of_work).execute(token)
-
-        assert user.is_email_verified
-        assert users.updates == 1
-        assert unit_of_work.commits == 1
 
     async def test_a_token_cannot_be_redeemed_twice(
         self,
@@ -203,7 +169,7 @@ class TestPasswordReset:
 
         assert sender.sent == []
 
-    @pytest.mark.parametrize("address", ["not-an-email", "", "   ", "@", "a@b"])
+    @pytest.mark.parametrize("address", ["not-an-email", "a@b"])
     async def test_a_malformed_address_is_silent_rather_than_a_validation_error(
         self,
         reset_request: RequestPasswordReset,

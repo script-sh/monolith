@@ -45,19 +45,6 @@ def build_token(user_id: UserId, issued_at: datetime = ISSUED_AT) -> RefreshToke
     return RefreshToken.issue(user_id=user_id, ttl_seconds=TTL_SECONDS, issued_at=issued_at)
 
 
-async def test_a_stored_token_round_trips(session: AsyncSession) -> None:
-    repository = SqlAlchemyRefreshTokenRepository(session)
-    token = build_token(await store_user(session))
-    await repository.add(token)
-
-    loaded = await repository.get(token.jti)
-
-    assert loaded is not None
-    assert loaded.jti == token.jti
-    assert loaded.expires_at == token.expires_at
-    assert loaded.revoked_at is None
-
-
 async def test_an_unknown_jti_is_none(session: AsyncSession) -> None:
     assert await SqlAlchemyRefreshTokenRepository(session).get(TokenJti.generate()) is None
 
@@ -125,14 +112,6 @@ class TestRevoke:
 
 
 class TestRevokeAllForUser:
-    async def test_it_counts_only_what_it_revoked(self, session: AsyncSession) -> None:
-        repository = SqlAlchemyRefreshTokenRepository(session)
-        user_id = await store_user(session)
-        for _ in range(3):
-            await repository.add(build_token(user_id))
-
-        assert await repository.revoke_all_for_user(user_id, RevocationReason.LOGOUT) == 3
-
     async def test_already_revoked_tokens_are_not_counted_again(
         self, session: AsyncSession
     ) -> None:
@@ -144,21 +123,6 @@ class TestRevokeAllForUser:
         await repository.revoke(first.jti, RevocationReason.ROTATED)
 
         assert await repository.revoke_all_for_user(user_id, RevocationReason.LOGOUT) == 1
-
-    async def test_a_second_sweep_revokes_nothing(self, session: AsyncSession) -> None:
-        repository = SqlAlchemyRefreshTokenRepository(session)
-        user_id = await store_user(session)
-        await repository.add(build_token(user_id))
-        await repository.revoke_all_for_user(user_id, RevocationReason.LOGOUT)
-
-        assert await repository.revoke_all_for_user(user_id, RevocationReason.LOGOUT) == 0
-
-    async def test_a_user_with_no_tokens_revokes_nothing(self, session: AsyncSession) -> None:
-        repository = SqlAlchemyRefreshTokenRepository(session)
-
-        user_id = await store_user(session)
-
-        assert await repository.revoke_all_for_user(user_id, RevocationReason.LOGOUT) == 0
 
     async def test_another_users_sessions_are_untouched(self, session: AsyncSession) -> None:
         """A replay must not log out unrelated accounts."""

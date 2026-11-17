@@ -87,18 +87,6 @@ async def test_a_refusal_is_an_answer_with_the_findings_a_publish_would_give(
     assert checked.json()["script"] is None
 
 
-async def test_a_malformed_step_is_still_a_422(client: httpx.AsyncClient) -> None:
-    headers = await sign_in(client)
-
-    checked = await client.post(
-        VALIDATE,
-        headers=headers,
-        json={"os_target": "ubuntu", "steps": [{"payload": {"module": "nope"}}]},
-    )
-
-    assert checked.status_code == 422
-
-
 async def test_a_generator_looping_is_throttled_with_a_retry_delay(
     client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

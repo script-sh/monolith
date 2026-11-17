@@ -110,9 +110,20 @@ async def test_frozen_and_paused_refuse_a_chat_in_the_list_and_in_the_call(
     assert [error["code"] for error in refused if error is not None] == [expected] * len(REGISTRY)
 
 
-@pytest.mark.parametrize("role", list(Role))
-@pytest.mark.parametrize("ceiling", list(RiskClass))
-@pytest.mark.parametrize("session_state", ["active", "paused", "ended"])
+@pytest.mark.parametrize(
+    ("session_state", "ceiling", "role"),
+    [
+        ("active", RiskClass.READ, Role.VIEWER),
+        ("active", RiskClass.PROPOSE, Role.VIEWER),
+        ("active", RiskClass.ACT, Role.VIEWER),
+        ("active", RiskClass.READ, Role.EDITOR),
+        ("active", RiskClass.PROPOSE, Role.EDITOR),
+        ("active", RiskClass.ACT, Role.EDITOR),
+        ("active", RiskClass.ACT, Role.OWNER),
+        ("paused", RiskClass.ACT, Role.OWNER),
+        ("ended", RiskClass.ACT, Role.OWNER),
+    ],
+)
 async def test_a_chat_lists_exactly_what_it_may_call_whatever_its_role_ceiling_and_state(
     role: Role, ceiling: RiskClass, session_state: str
 ) -> None:

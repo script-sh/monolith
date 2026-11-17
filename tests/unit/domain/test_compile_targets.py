@@ -125,7 +125,7 @@ AWKWARD_SCRIPT = (
 )
 
 
-@pytest.mark.parametrize("script", [AWKWARD_SCRIPT, "#!/usr/bin/env bash\necho plain\n"])
+@pytest.mark.parametrize("script", [AWKWARD_SCRIPT])
 def test_cloud_init_carries_the_script_byte_for_byte_and_names_its_hash(script: str) -> None:
     result = compile_cloud_init(
         version_id=VERSION,

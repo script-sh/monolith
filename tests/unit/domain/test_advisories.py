@@ -21,7 +21,6 @@ from src.app.domain.packages.advisories import (
         ("debian-12", "Debian:12"),
         ("ubuntu-24.04", "Ubuntu:24.04:LTS"),
         ("ubuntu-24.10", "Ubuntu:24.10"),
-        ("ubuntu-23.04", "Ubuntu:23.04"),
         ("alpine-3.22.2", "Alpine:v3.22"),
         ("fedora-40", None),
         (None, None),

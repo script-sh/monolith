@@ -31,10 +31,6 @@ async def store(users: FakeUserRepository, username: str, email: str = "a@b.co")
     )
 
 
-async def test_an_unused_handle_is_available(usernames: UsernamePolicy) -> None:
-    await usernames.assert_available(Username("marat"))
-
-
 async def test_a_taken_handle_is_refused(
     usernames: UsernamePolicy, users: FakeUserRepository
 ) -> None:

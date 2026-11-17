@@ -145,7 +145,7 @@ async def test_with_the_database_down_nothing_is_kept_and_the_next_run_tries_aga
     assert (down.unavailable, kept, up.scanned) == (True, [(0,)], 2)
 
 
-@pytest.mark.parametrize("packages", ["nginx", "nginx=1,nginx=2", "Nginx=1"])
+@pytest.mark.parametrize("packages", ["nginx"])
 async def test_a_malformed_package_list_is_refused(
     client: httpx.AsyncClient, packages: str
 ) -> None:

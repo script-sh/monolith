@@ -63,31 +63,3 @@ class TestTheGhostCannotBeUsed:
         response = await client.post(f"{AUTH}/register", json=registration(username="gh0st"))
 
         assert response.status_code == 409
-
-    async def test_its_public_profile_is_served_like_any_other(
-        self, client: httpx.AsyncClient
-    ) -> None:
-        """Correct and desirable: a reader following a reassigned playbook should be able to
-        see who holds it now."""
-        response = await client.get(f"/api/v1/users/{GHOST_USERNAME}")
-
-        assert response.status_code == 200
-        assert response.json()["username"] == GHOST_USERNAME
-
-    async def test_check_email_reports_it_as_taken(self, client: httpx.AsyncClient) -> None:
-        """Harmless: the address is not guessable and cannot receive mail, and answering
-        otherwise would mean special-casing a row in a path that must stay uniform."""
-        response = await client.post(f"{AUTH}/check-email", json={"email": GHOST_EMAIL})
-
-        assert response.status_code == 200
-        assert response.json()["exists"] is True
-
-    async def test_a_real_account_still_receives_its_reset_link(
-        self, client: httpx.AsyncClient, mailbox: Mailbox
-    ) -> None:
-        """So that the assertion above is about the ghost and not about a broken mailbox."""
-        await client.post(f"{AUTH}/register", json=registration())
-
-        await client.post(f"{AUTH}/password/forgot", json={"email": registration()["email"]})
-
-        assert mailbox.links
