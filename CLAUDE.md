@@ -529,6 +529,19 @@ closed** -> `503 ai_allowance_unavailable`) and is held and settled by `LedgerCa
 `session_id` and `agent`, and settle adds tokens and dollars to `assistant.sessions.spent_*` as the app role. `GET
 /workspaces/{id}/assistant` carries the caller's `allowance`.
 
+The assistant process (`docs/ASSISTANT1_SPEC.md` 5d): `python -m src.app.assistant` (compose service `assistant`, the API image) is a
+strict MCP client that imports **nothing** of the monolith - an import-linter contract (`allow_indirect_imports = "False"`) and a
+second one forbidding the reverse; it has its own `settings.py`, raw-SQL `store.py` and `roster.py`. It connects directly to `db` as
+`monolith_assistant` (schema `assistant` only; no `INSERT` on `sessions`, no person `messages` by RLS, `pause` / `continue_paused`
+definer functions) and to Redis as the ACL user `assistant`. It claims `assistant.wakeups` (`SKIP LOCKED`, a 120 s lease, one turn per
+person at a time) and runs one LangGraph turn per wake-up with the Postgres checkpointer: a supervisor forced to `route` / `reply` and
+specialists whose **roster is data** (`roster.py`); each specialist's tools are the intersection of its roster list and what `tools/list`
+returned with the chat header, tool output stays in the calling specialist's scratch, `navigate` / `show` accept only allow-listed
+destinations and ids found at `format: uuid` positions of structured outputs (`seen_ids`), a turn is bounded to 4 hops and 40 calls
+(local tools included), and every write runs under its wake-up's lease. The assistant key is minted by the API at the first chat
+(`OpenChat`), sealed under `ASSISTANT_KEY`, and unsealed only inside a turn; it is in no checkpoint, part, log or exception. Models only
+through `POST /assistant/model`.
+
 Root and family checks (compiler v10): a script whose version has a `package`, `service`, `user`, `group` or `sysctl`
 step stops **before the index refresh and step 1** when it is not root (`must run as root … sudo bash`), except in a
 drift check, which changes nothing; a non-root run used to pass the steps that needed no change and fail half-way. The

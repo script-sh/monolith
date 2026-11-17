@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from pydantic import SecretStr, ValidationError
 
@@ -339,3 +341,25 @@ def test_a_key_file_ending_in_a_newline_is_not_sent_with_it() -> None:
 
     assert settings.api_key is not None
     assert settings.api_key.get_secret_value() == "sk-or-x"
+
+
+def _compose_secret_names() -> list[str]:
+    makefile = (Path(__file__).parents[2] / "Makefile").read_text()
+    names: list[str] = []
+    for variable in ("SECRET_FILES", "PROVIDER_SECRET_FILES"):
+        line = next(line for line in makefile.splitlines() if line.startswith(f"{variable} :="))
+        names += line.split(":=", 1)[1].split()
+    return names
+
+
+def test_every_compose_secret_file_loads_into_the_settings(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("JWT_SECRET_KEY", VALID_SECRET)
+    names = _compose_secret_names()
+    for name in names:
+        (tmp_path / name).write_text("ab" * 32)
+
+    Settings(_env_file=None, _secrets_dir=tmp_path)
+
+    assert "assistant_key" in names

@@ -16,6 +16,8 @@ dependencies = [
     "langchain-anthropic>=1.0",
     "langchain-core>=1.0",
     "langchain-openai>=1.0",
+    "langgraph>=1.2.22",
+    "langgraph-checkpoint-postgres>=3.2.1",
     "mcp>=2.3.0",
     "openai>=2.45.0",
     "opentelemetry-exporter-otlp-proto-http>=1.45.2",
@@ -26,6 +28,7 @@ dependencies = [
     "opentelemetry-instrumentation-sqlalchemy>=0.66b2",
     "opentelemetry-sdk>=1.45.2",
     "psycopg>=3.3.4",
+    "psycopg-pool>=3.3.3",
     "pydantic-settings>=2.14.2",
     "pyjwt>=2.13.0",
     "pyyaml>=6.0.3",
@@ -187,6 +190,8 @@ forbidden_modules = [
     "pydantic_settings",
     "mcp",
     "mcp_types",
+    "langgraph",
+    "psycopg_pool",
 ]
 
 [[tool.importlinter.contracts]]
@@ -211,3 +216,34 @@ forbidden_modules = [
     "src.app.application.users",
     "src.app.application.workspaces",
 ]
+
+[[tool.importlinter.contracts]]
+name = "The assistant process is a strict MCP client"
+type = "forbidden"
+source_modules = ["src.app.assistant"]
+allow_indirect_imports = "False"
+forbidden_modules = [
+    "src.app.domain",
+    "src.app.application",
+    "src.app.infrastructure",
+    "src.app.presentation",
+    "src.app.mcp",
+    "src.app.worker",
+    "src.app.jobs",
+    "src.app.core",
+]
+
+[[tool.importlinter.contracts]]
+name = "No other package imports the assistant process"
+type = "forbidden"
+source_modules = [
+    "src.app.domain",
+    "src.app.application",
+    "src.app.infrastructure",
+    "src.app.presentation",
+    "src.app.mcp",
+    "src.app.worker",
+    "src.app.jobs",
+    "src.app.core",
+]
+forbidden_modules = ["src.app.assistant"]

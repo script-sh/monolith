@@ -13,7 +13,12 @@ from sqlalchemy import text
 from testcontainers.postgres import PostgresContainer
 from testcontainers.redis import RedisContainer
 
-from src.app.core.config.settings import DatabaseSettings, RedisSettings, Settings
+from src.app.core.config.settings import (
+    AssistantKeySettings,
+    DatabaseSettings,
+    RedisSettings,
+    Settings,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -22,6 +27,7 @@ if TYPE_CHECKING:
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TEST_SECRET = SecretStr("t" * 32)
+TEST_ASSISTANT_KEY = "a1" * 32
 
 
 def alembic_config(url: str) -> Config:
@@ -61,6 +67,9 @@ def settings_for(
             POSTGRES_DB=database,
         ),
         redis=RedisSettings(_env_file=None, REDIS_HOST=redis_host, REDIS_PORT=redis_port),
+        assistant_sealing=AssistantKeySettings(
+            _env_file=None, ASSISTANT_KEY=SecretStr(TEST_ASSISTANT_KEY)
+        ),
     )
 
 

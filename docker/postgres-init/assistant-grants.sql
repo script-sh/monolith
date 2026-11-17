@@ -5,6 +5,9 @@ DECLARE
         nullif(current_setting('assistant.role', true), ''), 'monolith_assistant'
     );
 BEGIN
+    IF to_regnamespace('assistant') IS NULL THEN
+        RETURN;
+    END IF;
     REVOKE ALL ON SCHEMA assistant FROM PUBLIC;
     REVOKE ALL ON ALL TABLES IN SCHEMA assistant FROM PUBLIC;
     REVOKE ALL ON ALL FUNCTIONS IN SCHEMA assistant FROM PUBLIC;

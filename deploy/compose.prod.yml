@@ -70,6 +70,9 @@ services:
   worker:
     image: ${API_IMAGE:?API_IMAGE is required}
 
+  assistant:
+    image: ${API_IMAGE:?API_IMAGE is required}
+
   jobs:
     image: ${API_IMAGE:?API_IMAGE is required}
 

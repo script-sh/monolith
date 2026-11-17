@@ -1,8 +1,8 @@
 .DEFAULT_GOAL := help
-.PHONY: help install run test test-shell lint format typecheck openapi openapi-check check migrate revision up down secrets analyze purge prune prune-pulls prune-activity notify
+.PHONY: assistant-role help install run test test-shell lint format typecheck openapi openapi-check check migrate revision up down secrets analyze purge prune prune-pulls prune-activity notify
 
 SECRETS_DIR := secrets
-SECRET_FILES := postgres_password postgres_app_password redis_password jwt_secret_key smtp_password signing_key mfa_key provider_key
+SECRET_FILES := postgres_password postgres_app_password redis_password jwt_secret_key smtp_password signing_key mfa_key provider_key postgres_assistant_password redis_assistant_password assistant_key
 # Issued by GitHub and Google, never generated: created empty, which leaves that sign-in off.
 PROVIDER_SECRET_FILES := github_client_secret google_client_secret generation_api_key
 
@@ -72,6 +72,9 @@ secrets: ## Generate any missing Compose secret files under ./secrets (never ove
 	done
 	@echo "  files are 0644 so non-root containers can read the bind mount;"
 	@echo "  the 0700 directory is what keeps other host users out."
+
+assistant-role: ## Create the assistant's database role and apply its grants (idempotent)
+	docker compose exec -T db sh /docker-entrypoint-initdb.d/20-assistant-role.sh
 
 analyze: ## Review recently published versions whose analysis was dropped or is pending
 	docker compose run --rm jobs analyze-pending
