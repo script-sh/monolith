@@ -143,6 +143,7 @@ class FakeStore:
         agent: str | None,
         kind: str,
         body: dict[str, Any],
+        answers_seq: int | None = None,
     ) -> int:
         if self.gone:
             raise ChatGoneError

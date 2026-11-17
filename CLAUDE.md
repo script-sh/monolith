@@ -540,7 +540,9 @@ returned with the chat header, tool output stays in the calling specialist's scr
 destinations and ids found at `format: uuid` positions of structured outputs (`seen_ids`), a turn is bounded to 4 hops and 40 calls
 (local tools included), and every write runs under its wake-up's lease. The assistant key is minted by the API at the first chat
 (`OpenChat`), sealed under `ASSISTANT_KEY`, and unsealed only inside a turn; it is in no checkpoint, part, log or exception. Models only
-through `POST /assistant/model`.
+through `POST /assistant/model`. Every assistant part carries `answers_seq` (nullable `messages` column), the highest person `seq` its
+turn had read when it wrote it, so a client knows which message a part answers; the reaper that kills a wake-up and pauses the chat as
+`failed` writes the `paused {failed}` part in the same transaction.
 
 Root and family checks (compiler v10): a script whose version has a `package`, `service`, `user`, `group` or `sysctl`
 step stops **before the index refresh and step 1** when it is not root (`must run as root … sudo bash`), except in a

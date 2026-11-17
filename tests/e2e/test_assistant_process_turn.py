@@ -335,3 +335,150 @@ async def test_stop_ends_the_turn_at_the_next_call_and_the_next_message_starts_a
     assert calls == quiet == 2
     assert [p["kind"] for p in resumed][-3:] == ["handoff", "text", "done"]
     assert "tool" not in [p["kind"] for p in resumed]
+
+
+async def test_parts_name_the_newest_message_their_turn_read_and_the_next_turn_reaches_the_new_one(
+    client: httpx.AsyncClient,
+    mailbox: Mailbox,
+    migrated_url: str,
+    process_url: str,
+    redis_endpoint: tuple[str, int],
+    mcp_base: str,
+) -> None:
+    owner, workspace = await team(client, mailbox)
+    chat = await start(client, owner, workspace, "first")
+    seen: list[dict[str, Any]] = []
+    calls: list[int] = []
+
+    async def script(body: dict[str, Any], _: httpx.Request) -> dict[str, Any]:
+        calls.append(1)
+        if len(calls) == 1:
+            await client.post(f"{SESSIONS}/{chat}/messages", headers=owner, json={"text": "late"})
+        return answer(tool_call("reply", {"text": f"answer {len(calls)}"}))
+
+    async with process(migrated_url, redis_endpoint, mcp_base, script, seen):
+        found = await until(client, owner, chat, "done", 2)
+
+    late = next(p["seq"] for p in found if p["body"].get("text") == "late")
+    first_turn, second_turn = [
+        [p["answers_seq"] for p in found if p["role"] == "assistant" and p["turn_id"] == turn]
+        for turn in dict.fromkeys(p["turn_id"] for p in found if p["role"] == "assistant")
+    ]
+    assert first_turn and second_turn
+    assert all(value < late for value in first_turn)
+    assert all(value == late for value in second_turn)
+    assert {p["answers_seq"] for p in found if p["role"] == "person"} == {None}
+
+
+async def test_a_resumed_turn_with_fresh_messages_writes_parts_with_the_new_answers_seq(
+    client: httpx.AsyncClient,
+    mailbox: Mailbox,
+    migrated_url: str,
+    process_url: str,
+    redis_endpoint: tuple[str, int],
+    mcp_base: str,
+) -> None:
+    owner, workspace = await team(client, mailbox)
+    chat = await start(client, owner, workspace, "hello")
+    seen: list[dict[str, Any]] = []
+    refused = [True]
+
+    async def script(body: dict[str, Any], _: httpx.Request) -> dict[str, Any] | httpx.Response:
+        if refused[0]:
+            refused[0] = False
+            await sql(
+                migrated_url,
+                "UPDATE assistant.sessions SET state = 'paused', pause_reason = 'session_cap', "
+                f"paused_at_seq = last_seq WHERE id = '{chat}'",
+            )
+            return refusal(409, "session_cap")
+        return answer(tool_call("reply", {"text": "Hi"}))
+
+    async with process(migrated_url, redis_endpoint, mcp_base, script, seen):
+        await until(client, owner, chat, "paused")
+        again = await client.post(
+            f"{SESSIONS}/{chat}/messages", headers=owner, json={"text": "again"}
+        )
+        found = await until(client, owner, chat, "done")
+
+    new = again.json()["seq"]
+    paused = next(p for p in found if p["kind"] == "paused")
+    resumed = [p for p in found if p["role"] == "assistant" and p["seq"] > new]
+    assert paused["answers_seq"] < new
+    assert [p["kind"] for p in resumed] == ["text", "done"]
+    assert {p["answers_seq"] for p in resumed} == {new}
+
+
+async def test_a_turn_that_cannot_open_its_tools_still_settles_the_message_it_never_read(
+    client: httpx.AsyncClient,
+    mailbox: Mailbox,
+    migrated_url: str,
+    process_url: str,
+    redis_endpoint: tuple[str, int],
+) -> None:
+    owner, workspace = await team(client, mailbox)
+    chat = await start(client, owner, workspace, "hello")
+
+    def unreachable(*_: Any, **__: Any) -> Any:
+        raise OSError
+
+    settings = process_settings_for(migrated_url)
+    host, port = redis_endpoint
+    async with (
+        open_pool(settings) as pool,
+        httpx.AsyncClient() as http,
+    ):
+        store = Store(pool)
+        signals = Signals(Redis(host=host, port=port))
+        runner = TurnRunner(
+            settings,
+            store,
+            AsyncPostgresSaver(pool),
+            ModelGateway(http, "http://gateway.test"),
+            signals,
+            ROSTER,
+            opener=unreachable,
+        )
+        lease = await store.claim(1, 120)
+        assert lease is not None
+        await runner.run(lease)
+        await signals.close()
+
+    found = await parts(client, owner, chat)
+    assert [(p["kind"], p["answers_seq"]) for p in found] == [("text", None), ("error", 1)]
+    assert found[1]["body"]["code"] == "failed"
+
+
+async def test_a_reclaimed_turn_whose_graph_finished_without_done_writes_exactly_one_done(
+    client: httpx.AsyncClient,
+    mailbox: Mailbox,
+    migrated_url: str,
+    process_url: str,
+    redis_endpoint: tuple[str, int],
+    mcp_base: str,
+) -> None:
+    owner, workspace = await team(client, mailbox)
+    chat = await start(client, owner, workspace, "hello")
+    seen: list[dict[str, Any]] = []
+
+    async def script(body: dict[str, Any], _: httpx.Request) -> dict[str, Any]:
+        return answer(tool_call("reply", {"text": "Hi"}))
+
+    async with process(migrated_url, redis_endpoint, mcp_base, script, seen):
+        await until(client, owner, chat, "done")
+        await sql(
+            migrated_url,
+            f"DELETE FROM assistant.messages WHERE session_id = '{chat}' AND kind = 'done'",
+        )
+        await sql(
+            migrated_url,
+            f"UPDATE assistant.wakeups SET state = 'queued' WHERE session_id = '{chat}'",
+        )
+        found = await until(client, owner, chat, "done")
+        await asyncio.sleep(1.5)
+        settled = await parts(client, owner, chat)
+
+    assert [p["kind"] for p in found] == ["text", "text", "done"]
+    assert [p["kind"] for p in settled] == ["text", "text", "done"]
+    assert settled[-1]["answers_seq"] == 1
+    assert len(seen) == 1

@@ -74,6 +74,7 @@ class PartResponse(BaseModel):
     kind: str
     body: dict[str, Any]
     created_at: datetime
+    answers_seq: int | None
 
 
 class PartPageResponse(BaseModel):
@@ -102,6 +103,7 @@ def _part(part: Part) -> PartResponse:
         kind=part.kind,
         body=part.body,
         created_at=part.created_at,
+        answers_seq=part.answers_seq,
     )
 
 

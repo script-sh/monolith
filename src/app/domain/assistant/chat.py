@@ -57,6 +57,7 @@ class Part:
     kind: str
     body: dict[str, Any]
     created_at: datetime
+    answers_seq: int | None
 
 
 def clean_text(text: str) -> str:

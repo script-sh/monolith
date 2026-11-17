@@ -112,6 +112,7 @@ class AssistantMessageModel(Base):
     agent: Mapped[str | None] = mapped_column(String(20))
     kind: Mapped[str] = mapped_column(String(20), nullable=False)
     body: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    answers_seq: Mapped[int | None] = mapped_column(BigInteger)
 
 
 class AssistantWakeupModel(Base):

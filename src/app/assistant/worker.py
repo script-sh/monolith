@@ -65,6 +65,8 @@ class Worker:
 
     async def sweep(self) -> None:
         reaped = await self._store.reap()
+        for chat in reaped.failed_chats:
+            await self._signals.announce(chat)
         if reaped.requeued or reaped.done or reaped.dead:
             logger.warning(
                 "Lapsed leases: %s requeued, %s done, %s dead",

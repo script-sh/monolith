@@ -8,7 +8,7 @@ from langgraph.types import Command
 
 from src.app.assistant.graph import build_graph
 from src.app.assistant.keys import UnsealError, unseal
-from src.app.assistant.store import ChatGoneError, LeaseLostError
+from src.app.assistant.store import TERMINAL, ChatGoneError, LeaseLostError
 from src.app.assistant.tools import open_tools
 from src.app.assistant.turn import Turn, TurnEndedError, new_turn_id
 
@@ -96,6 +96,7 @@ class TurnRunner:
         if key is None:
             await self._end(lease, turn_id, "error", {"code": "assistant_unavailable"})
             return
+        turn: Turn | None = None
         try:
             async with self._opener(
                 self._settings.mcp_url, key, lease.session_id, self._settings.tool_timeout_seconds
@@ -120,18 +121,20 @@ class TurnRunner:
             known = _leaf(group)
             if known is None:
                 raise
-            await self._after(lease, turn_id, known)
+            await self._after(lease, turn_id, known, turn)
         except LeaseLostError, ChatGoneError:
             raise
         except TurnEndedError as ended:
-            await self._finish_ended(lease, turn_id, ended)
+            await self._finish_ended(lease, turn_id, ended, turn)
         except Exception as failure:
             logger.error("Turn of chat %s failed: %s", lease.session_id, type(failure).__name__)
-            await self._end(lease, turn_id, "error", {"code": "failed"})
+            await self._end(lease, turn_id, "error", {"code": "failed"}, turn)
 
-    async def _after(self, lease: Lease, turn_id: uuid.UUID, known: BaseException) -> None:
+    async def _after(
+        self, lease: Lease, turn_id: uuid.UUID, known: BaseException, turn: Turn | None
+    ) -> None:
         if isinstance(known, TurnEndedError):
-            await self._finish_ended(lease, turn_id, known)
+            await self._finish_ended(lease, turn_id, known, turn)
         else:
             raise known
 
@@ -156,13 +159,14 @@ class TurnRunner:
         snapshot = await graph.aget_state(config)
         consumed = int(snapshot.values.get("consumed_seq", 0))
         fresh = await self._store.person_messages(lease.session_id, consumed)
+        consumed_now = fresh[-1][0] if fresh else consumed
         update = {
             "conversation": [person_message(seq, body) for seq, body in fresh],
             "scratch": [],
             "route": None,
             "hops": 0,
             "tool_calls": 0,
-            "consumed_seq": fresh[-1][0] if fresh else consumed,
+            "consumed_seq": consumed_now,
         }
         payload: Any
         if snapshot.interrupts and fresh:
@@ -172,8 +176,15 @@ class TurnRunner:
         elif snapshot.next and not snapshot.interrupts:
             payload = None
         else:
-            await self._store.release(lease)
+            newest = await self._store.newest_assistant_kind(lease.session_id)
+            if newest in TERMINAL:
+                await self._store.release(lease)
+                return
+            turn.answers_seq = await self._store.highest_person_seq(lease.session_id)
+            await turn.part(None, "done", {})
+            await self._store.finish(lease)
             return
+        turn.answers_seq = consumed_now
         result = await graph.ainvoke(payload, config)
         interrupts = result.get("__interrupt__") if isinstance(result, dict) else None
         if interrupts:
@@ -188,16 +199,28 @@ class TurnRunner:
         with contextlib.suppress(Exception):
             await self._saver.aprune([str(lease.session_id)], strategy="keep_latest")
 
-    async def _finish_ended(self, lease: Lease, turn_id: uuid.UUID, ended: TurnEndedError) -> None:
+    async def _finish_ended(
+        self, lease: Lease, turn_id: uuid.UUID, ended: TurnEndedError, turn: Turn | None
+    ) -> None:
         if ended.kind == "gone":
             await self._store.release(lease)
             return
         body = {"code": ended.code} if ended.kind == "error" else {}
-        await self._end(lease, turn_id, ended.kind, body)
+        await self._end(lease, turn_id, ended.kind, body, turn)
 
-    async def _end(self, lease: Lease, turn_id: uuid.UUID, kind: str, body: dict[str, Any]) -> None:
+    async def _end(
+        self,
+        lease: Lease,
+        turn_id: uuid.UUID,
+        kind: str,
+        body: dict[str, Any],
+        turn: Turn | None = None,
+    ) -> None:
+        answers_seq = turn.answers_seq if turn is not None else None
+        if answers_seq is None:
+            answers_seq = await self._store.highest_person_seq(lease.session_id)
         try:
-            await self._store.write_part(lease, turn_id, None, kind, body)
+            await self._store.write_part(lease, turn_id, None, kind, body, answers_seq)
         except ChatGoneError:
             await self._store.release(lease)
             return

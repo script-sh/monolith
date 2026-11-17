@@ -1013,7 +1013,7 @@ admin's view of a member's chat, a deleted one, and a chat of a workspace the ca
 - `POST …/stop` → `202`. The running turn ends with a `stopped` part at its next call; the chat stays stopped
   until the person's next message.
 - `GET …/messages?after=&limit=` (limit up to 200) → `{items: [Part]}` by `seq`.
-  `Part = {seq, turn_id | null, role: person|assistant, agent | null, kind, body, created_at}`; a person's
+  `Part = {seq, turn_id | null, role: person|assistant, agent | null, kind, body, created_at, answers_seq | null}`; a person's
   part is `kind: "text"` with `body = {schema: 1, text, context?}`. The assistant's parts are written by
   `app.assistant` (`ASSISTANT1_SPEC.md` 5d), each as its node ends, and every one carries `agent`
   (`supervisor`, `navigator`, `playbooks`, `fleet`, `insights`) and `body.schema = 1`:
@@ -1040,6 +1040,11 @@ admin's view of a member's chat, a deleted one, and a chat of a workspace the ca
     (no key for the assistant on this server), `invalid_route`, `tools_unavailable`, `session_ended`,
     `operator_kind`, `session_required` or `failed`. `done {}` - the turn finished normally; nothing follows
     until the next message.
+  `answers_seq` is the newest person message the turn had read when it wrote the part (`null` on a person's
+  part): a part answers your message `m` exactly when `answers_seq >= m.seq`. A turn may stop without a
+  terminal part when its worker is lost; only the newest turn of a chat can still be running, and its retry
+  runs under a new `turn_id`. An `error` written before the turn read anything, and the `done` a re-claimed turn writes when it finds nothing left to do, carry the chat's highest person `seq`. When the retries run out the chat is `paused` and one `paused {failed}` part
+  (`agent` and `turn_id` null) says so.
   A reply may legitimately contain no `text` at all when a specialist already answered. `POST …/sessions` and
   `…/messages` answer `503 assistant_unavailable` on a server with no `ASSISTANT_KEY`.
 - **The stream** `GET …/stream?after=` is server-sent events: `id: <seq>`, `event: part`, `data: <Part>`,
