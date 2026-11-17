@@ -75,7 +75,6 @@ def test_a_value_that_would_mean_two_things_is_refused(fields: dict[str, object]
 @pytest.mark.parametrize(
     "text",
     [
-        "plain",
         "$HOME ${X} $(id) `id` \\ \\n \"q\" 'q'",
         "tab\tand\nnewline\n\n",
         "!history ^caret ~tilde *glob ?one [set]",

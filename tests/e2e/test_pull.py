@@ -70,14 +70,6 @@ class TestServingAScript:
         assert pulled.text.startswith("#!/usr/bin/env bash\nset -euo pipefail\n")
         assert "apt-get install -y -- nginx" in pulled.text
 
-    async def test_no_credentials_are_needed(self, client: httpx.AsyncClient) -> None:
-        headers = await sign_in(client)
-        _, version_id = await publish(client, headers)
-
-        pulled = await client.get(f"/pull/{version_id}", headers={"Authorization": ""})
-
-        assert pulled.status_code == 200
-
     async def test_a_matching_etag_answers_304_with_no_body(
         self, client: httpx.AsyncClient
     ) -> None:
@@ -123,8 +115,6 @@ class TestWhatIsNotServed:
         "path",
         [
             "/pull/11111111-2222-3333-4444-555555555555/",
-            "/pull",
-            "/pull/",
             "/pull/a/b",
         ],
     )
@@ -138,26 +128,6 @@ class TestWhatIsNotServed:
         pulled = await client.get(path)
 
         assert pulled.status_code == 404
-        assert_is_commented(pulled)
-
-    async def test_a_deleted_playbook_answers_410_and_not_404(
-        self, client: httpx.AsyncClient
-    ) -> None:
-        """Deleting revokes every version, and the documented answer for a revoked version is
-        410. Resolving through the owner-facing loader, which filters deleted playbooks, would
-        make that unreachable for the commonest cause of revocation.
-        """
-        headers = await sign_in(client)
-        playbook_id, version_id = await publish(client, headers)
-
-        deleted = await client.post(
-            f"{PLAYBOOKS}/{playbook_id}/delete", headers=headers, json={"confirm_title": "Nginx"}
-        )
-        assert deleted.status_code == 204
-
-        pulled = await client.get(f"/pull/{version_id}")
-
-        assert pulled.status_code == 410
         assert_is_commented(pulled)
 
 

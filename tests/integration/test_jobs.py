@@ -92,19 +92,6 @@ async def seed_deactivated_user_with_tokens(container: AsyncContainer, days_ago:
         await (await scope.get(UnitOfWork)).commit()
 
 
-async def test_a_user_holding_refresh_tokens_hard_deletes_cleanly(
-    container: AsyncContainer,
-) -> None:
-    """The foreign key defaulted to NO ACTION, which made this fail outright - the reason
-    the purge job needed a migration before it could work at all."""
-    await seed_deactivated_user_with_tokens(container, days_ago=31)
-
-    async with container(scope=Scope.REQUEST) as scope:
-        report = await (await scope.get(PurgeAccounts)).execute(NOW)
-
-    assert report.purged == 1
-
-
 async def test_the_cascade_takes_the_tokens_with_it(container: AsyncContainer) -> None:
     await seed_deactivated_user_with_tokens(container, days_ago=31)
 

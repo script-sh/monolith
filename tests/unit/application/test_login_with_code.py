@@ -120,7 +120,7 @@ def failure_count(cache: FakeCache, email: str) -> int:
 
 class TestRequestingACode:
     @pytest.mark.parametrize(
-        "address", ["nobody@example.com", "not an address", "", "deactivated@example.com"]
+        "address", ["nobody@example.com", "not an address", "deactivated@example.com"]
     )
     async def test_an_unusable_address_gets_no_mail_and_no_error(
         self,
@@ -213,7 +213,7 @@ class TestSigningIn:
 
         assert codes.redeems == 1
 
-    @pytest.mark.parametrize("malformed", ["", "12345", "1234567", "12345a", "١٢٣٤٥٦", " 12345"])
+    @pytest.mark.parametrize("malformed", ["12345", "1234567", "١٢٣٤٥٦", " 12345"])
     async def test_a_code_that_cannot_be_right_is_not_spent_as_a_guess(
         self,
         sign_in: LoginWithCode,

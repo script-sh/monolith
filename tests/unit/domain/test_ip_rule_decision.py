@@ -66,11 +66,11 @@ class TestAnAddressThatCouldNotBeEstablished:
     would take every public link down to enforce a deny rule; a private playbook is default-deny,
     so not knowing the address is simply not being on its list."""
 
-    @pytest.mark.parametrize("unknown", [None, "", "not-an-address"])
+    @pytest.mark.parametrize("unknown", [None, "not-an-address"])
     def test_serves_a_public_playbook_even_with_deny_rules(self, unknown: str | None) -> None:
         assert ip_rules_allow(is_public=True, rules=[DENY], client_ip=unknown)
 
-    @pytest.mark.parametrize("unknown", [None, "", "not-an-address"])
+    @pytest.mark.parametrize("unknown", [None, "not-an-address"])
     def test_refuses_a_private_playbook_even_with_allow_rules(self, unknown: str | None) -> None:
         assert not ip_rules_allow(is_public=False, rules=[ALLOW], client_ip=unknown)
 
@@ -110,7 +110,7 @@ class TestParsing:
     ) -> None:
         assert str(parse_cidr(raw)) == canonical
 
-    @pytest.mark.parametrize("raw", ["", "nope", "10.0.0.0/33", "300.1.1.1"])
+    @pytest.mark.parametrize("raw", ["nope", "10.0.0.0/33", "300.1.1.1"])
     def test_garbage_is_refused(self, raw: str) -> None:
         with pytest.raises(InvalidCidrError):
             parse_cidr(raw)

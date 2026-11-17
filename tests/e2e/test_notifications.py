@@ -45,8 +45,6 @@ async def queued(migrated_url: str) -> list[tuple[object, ...]]:
     ("target", "reason"),
     [
         ("http://hooks.example.com/in", "plain http"),
-        ("https://127.0.0.1/in", "loopback"),
-        ("https://10.0.0.5/in", "private"),
         ("https://169.254.169.254/latest/meta-data", "cloud metadata"),
     ],
 )

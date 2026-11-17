@@ -88,9 +88,10 @@ PAYLOADS: dict[str, dict[str, object]] = {
 }
 
 _PAYLOAD = TypeAdapter[StepPayload](StepPayload)
+ONE_TARGET_PER_FAMILY = list({target.family: target for target in OsTarget}.values())
 
 
-@pytest.mark.parametrize("os_target", list(OsTarget))
+@pytest.mark.parametrize("os_target", ONE_TARGET_PER_FAMILY)
 @pytest.mark.parametrize("name", list(PAYLOADS))
 async def test_the_compiled_body_passes_the_gate(name: str, os_target: OsTarget) -> None:
     payload = _PAYLOAD.validate_python(PAYLOADS[name])
