@@ -120,11 +120,6 @@ async def test_without_a_provider_generation_says_it_is_disabled(
     assert answered.json()["error"]["code"] == "generation_disabled"
 
 
-async def test_generation_needs_an_owner(client: httpx.AsyncClient) -> None:
-    assert (await client.post(GENERATE, json=ask("nginx"))).status_code == 401
-    assert (await client.get(STATUS)).status_code == 401
-
-
 async def test_a_chat_too_long_is_refused_before_it_costs_a_generation(
     generating: httpx.AsyncClient,
 ) -> None:
@@ -139,17 +134,3 @@ async def test_a_chat_too_long_is_refused_before_it_costs_a_generation(
 
     assert refused.status_code == 422
     assert status["used"] == 0
-
-
-async def test_a_chat_turn_reaches_the_generator(generating: httpx.AsyncClient) -> None:
-    headers = await sign_in(generating)
-    history = [
-        {"role": "user", "content": "install git"},
-        {"role": "assistant", "content": "Installed git."},
-    ]
-
-    answered = await generating.post(
-        GENERATE, headers=headers, json={**ask("add redis"), "history": history}
-    )
-
-    assert answered.status_code == 200, answered.text

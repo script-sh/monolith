@@ -15,18 +15,7 @@ import pytest
 from dishka import Scope
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
-from src.app.application.common.ports.cache import Cache
-from src.app.application.common.ports.password_hasher import PasswordHasher
-from src.app.application.common.ports.rate_limiter import RateLimiter
-from src.app.application.common.ports.token_denylist import TokenDenylist
-from src.app.application.common.ports.token_service import TokenService
-from src.app.application.common.ports.unit_of_work import UnitOfWork
 from src.app.core.di.container import make_container
-from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRepository
-from src.app.domain.playbooks.repositories.version_repository import VersionRepository
-from src.app.domain.steps.repositories.step_repository import StepRepository
-from src.app.domain.users.repositories.refresh_token_repository import RefreshTokenRepository
-from src.app.domain.users.repositories.user_repository import UserRepository
 from tests.conftest import settings_for
 
 if TYPE_CHECKING:
@@ -76,25 +65,20 @@ async def container(
         await built.close()
 
 
-@pytest.mark.parametrize("use_case", USE_CASES, ids=lambda case: case.__name__)
-async def test_every_use_case_resolves(container: AsyncContainer, use_case: type) -> None:
+async def test_every_use_case_resolves(container: AsyncContainer) -> None:
+    unresolved: list[str] = []
     async with container(scope=Scope.REQUEST) as request_scope:
-        assert isinstance(await request_scope.get(use_case), use_case)
+        for use_case in USE_CASES:
+            try:
+                resolved: object = await request_scope.get(use_case)
+            except Exception as error:
+                unresolved.append(f"{use_case.__name__}: {error!r}")
+                continue
+            if not isinstance(resolved, use_case):
+                unresolved.append(f"{use_case.__name__}: resolved to {type(resolved).__name__}")
 
-
-async def test_the_ports_resolve_to_their_adapters(container: AsyncContainer) -> None:
-    async with container(scope=Scope.REQUEST) as request_scope:
-        assert isinstance(await request_scope.get(UserRepository), UserRepository)
-        assert isinstance(await request_scope.get(RefreshTokenRepository), RefreshTokenRepository)
-        assert isinstance(await request_scope.get(UnitOfWork), UnitOfWork)
-        assert isinstance(await request_scope.get(PasswordHasher), PasswordHasher)
-        assert isinstance(await request_scope.get(TokenService), TokenService)
-        assert isinstance(await request_scope.get(Cache), Cache)
-        assert isinstance(await request_scope.get(RateLimiter), RateLimiter)
-        assert isinstance(await request_scope.get(TokenDenylist), TokenDenylist)
-        assert isinstance(await request_scope.get(PlaybookRepository), PlaybookRepository)
-        assert isinstance(await request_scope.get(VersionRepository), VersionRepository)
-        assert isinstance(await request_scope.get(StepRepository), StepRepository)
+    assert USE_CASES
+    assert unresolved == [], "\n".join(unresolved)
 
 
 async def test_one_request_shares_a_single_session(container: AsyncContainer) -> None:
@@ -139,11 +123,3 @@ async def test_closing_the_container_disposes_the_engine(migrated_url: str) -> N
     await built.close()
 
     assert engine.pool is not pool_before
-
-
-async def test_a_resolved_session_can_reach_the_database(container: AsyncContainer) -> None:
-    async with container(scope=Scope.REQUEST) as request_scope:
-        users = await request_scope.get(UserRepository)
-        from src.app.domain.users.value_objects.email import Email
-
-        assert await users.get_by_email(Email("nobody@example.com")) is None

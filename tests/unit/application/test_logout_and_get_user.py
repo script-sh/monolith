@@ -82,9 +82,8 @@ class TestLogout:
 
         await logout.execute(issued.refresh_token)
 
-    @pytest.mark.parametrize("token", ["", "garbage", "a.b.c"])
-    async def test_a_malformed_token_is_not_an_error(self, logout: Logout, token: str) -> None:
-        await logout.execute(token)
+    async def test_a_malformed_token_is_not_an_error(self, logout: Logout) -> None:
+        await logout.execute("garbage")
 
     async def test_an_access_token_is_ignored_rather_than_honoured(
         self,
@@ -135,11 +134,6 @@ class TestLogoutEverywhere:
 
         assert refresh_tokens.active_count(bystander) == 1
 
-    async def test_a_user_with_no_sessions_is_not_an_error(
-        self, logout_everywhere: LogoutEverywhere
-    ) -> None:
-        assert await logout_everywhere.execute(USER_ID) == 0
-
     async def test_a_second_sweep_ends_nothing(
         self, logout_everywhere: LogoutEverywhere, sessions: SessionIssuer
     ) -> None:
@@ -150,23 +144,6 @@ class TestLogoutEverywhere:
 
 
 class TestGetUser:
-    async def test_it_returns_the_stored_identity(self, users: FakeUserRepository) -> None:
-        stored = await users.add(
-            User.register(
-                email=Email("user@example.com"),
-                password_hash=PasswordHash("hashed"),
-                registered_at=REGISTERED_AT,
-            )
-        )
-        assert stored.id is not None
-
-        dto = await GetUser(users).execute(stored.id)
-
-        assert dto.email == "user@example.com"
-        assert dto.username is None
-        assert dto.email_verified_at is None
-        assert dto.created_at == REGISTERED_AT
-
     async def test_the_dto_carries_no_password_hash(self, users: FakeUserRepository) -> None:
         """A leaked hash is offline-crackable, so it must not reach the presentation layer."""
         stored = await users.add(

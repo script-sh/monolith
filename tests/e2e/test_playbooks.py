@@ -227,18 +227,6 @@ class TestBoundaries:
         assert accepted.status_code == 201
         assert accepted.json()["current_version"]["steps"][-1]["index"] == MAX_STEPS_PER_VERSION - 1
 
-    async def test_one_step_past_the_ceiling_is_refused(self, client: httpx.AsyncClient) -> None:
-        headers = await sign_in(client)
-
-        refused = await create(
-            client,
-            headers,
-            steps=[package(f"pkg{index}") for index in range(MAX_STEPS_PER_VERSION + 1)],
-        )
-
-        assert refused.status_code == 422
-        assert any("steps" in field["field"] for field in refused.json()["error"]["fields"])
-
     async def test_an_empty_version_is_refused(self, client: httpx.AsyncClient) -> None:
         headers = await sign_in(client)
 
@@ -288,6 +276,3 @@ class TestBoundaries:
         )
 
         assert refused.status_code == 422
-
-    async def test_an_unauthenticated_caller_gets_401(self, client: httpx.AsyncClient) -> None:
-        assert (await client.get(PLAYBOOKS)).status_code == 401

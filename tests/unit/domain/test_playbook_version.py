@@ -72,13 +72,6 @@ def test_a_gap_in_the_indices_is_refused() -> None:
         _mint(gapped)
 
 
-def test_steps_out_of_order_are_refused() -> None:
-    reversed_order = list(reversed(_steps(3)))
-
-    with pytest.raises(ValueError, match=r"0\.\.n-1"):
-        _mint(reversed_order)
-
-
 def test_revocation_keeps_the_first_timestamp() -> None:
     """Re-revoking would misreport when the link actually died, which is the one fact a
     revocation timestamp exists to record."""

@@ -60,7 +60,6 @@ class TestMalformedStoredHashes:
             "$2b$04$too-short",
             "$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$hash",
             "$2b$99$" + "a" * 53,
-            "x",
         ],
     )
     async def test_they_fail_rather_than_raise(

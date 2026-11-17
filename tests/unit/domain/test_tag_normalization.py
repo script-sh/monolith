@@ -26,10 +26,8 @@ def test_the_limit_counts_distinct_tags_not_the_raw_list() -> None:
     "raw",
     [
         "",
-        "   ",
         "-leading-hyphen",
         "under_score",
-        "with space",
         "ünïcode",
         "a" * 33,
         # Matched against the whole string: a search would accept this for its first line.

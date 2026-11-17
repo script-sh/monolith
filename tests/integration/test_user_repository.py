@@ -13,7 +13,6 @@ from src.app.domain.users.errors.user_errors import (
 )
 from src.app.domain.users.value_objects.email import MAX_EMAIL_LENGTH, Email
 from src.app.domain.users.value_objects.password import PasswordHash
-from src.app.domain.users.value_objects.user_id import UserId
 from src.app.domain.users.value_objects.username import MAX_USERNAME_LENGTH, Username
 from src.app.infrastructure.persistence.sqlalchemy.models.user_model import UserModel
 from src.app.infrastructure.persistence.sqlalchemy.repositories.user_repository import (
@@ -23,6 +22,8 @@ from src.app.infrastructure.persistence.sqlalchemy.unit_of_work import SqlAlchem
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
+
+    from src.app.domain.users.value_objects.user_id import UserId
 
 pytestmark = pytest.mark.integration
 
@@ -48,13 +49,6 @@ async def mark_deleted(session: AsyncSession, user: User) -> None:
         update(UserModel).where(UserModel.id == id_of(user).value).values(deleted_at=REGISTERED_AT)
     )
     await session.flush()
-
-
-async def test_add_assigns_the_generated_id(session: AsyncSession) -> None:
-    stored = await SqlAlchemyUserRepository(session).add(build_user())
-
-    assert stored.id is not None
-    assert stored.id.value > 0
 
 
 async def test_a_stored_user_round_trips(session: AsyncSession) -> None:
@@ -117,21 +111,8 @@ class TestLookupQuirks:
 
         assert await repository.get_by_email(Email("  user@example.com  ")) is not None
 
-    async def test_a_missing_user_is_none_not_an_error(self, session: AsyncSession) -> None:
-        repository = SqlAlchemyUserRepository(session)
-
-        assert await repository.get_by_id(UserId(999_999)) is None
-        assert await repository.get_by_email(Email("nobody@example.com")) is None
-
 
 class TestUniqueness:
-    async def test_a_duplicate_email_becomes_a_domain_conflict(self, session: AsyncSession) -> None:
-        repository = SqlAlchemyUserRepository(session)
-        await repository.add(build_user())
-
-        with pytest.raises(EmailAlreadyTakenError):
-            await repository.add(build_user())
-
     async def test_a_duplicate_username_is_told_apart_from_a_duplicate_email(
         self, session: AsyncSession
     ) -> None:

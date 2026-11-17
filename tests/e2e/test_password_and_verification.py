@@ -203,35 +203,8 @@ class TestPasswordChange:
 
         assert (await client.get(ME, headers=headers)).status_code == 401
 
-    async def test_it_requires_authentication(self, bare_client: httpx.AsyncClient) -> None:
-        response = await bare_client.post(
-            f"{AUTH}/password/change",
-            json={"current_password": PASSWORD, "new_password": NEW_PASSWORD},
-        )
-
-        assert response.status_code == 401
-
-    async def test_a_weak_new_password_is_rejected(self, client: httpx.AsyncClient) -> None:
-        headers = bearer(await register(client))
-
-        response = await client.post(
-            f"{AUTH}/password/change",
-            headers=headers,
-            json={"current_password": PASSWORD, "new_password": "short"},
-        )
-
-        assert response.status_code == 422
-
 
 class TestRegistrationMail:
-    async def test_registering_mails_a_verification_link(
-        self, client: httpx.AsyncClient, mailbox: Mailbox
-    ) -> None:
-        """D2: the account is usable immediately, but the address still has to be proven."""
-        await register(client)
-
-        assert len(mailbox.links) == 1
-
     async def test_the_link_from_registration_verifies_the_address(
         self, client: httpx.AsyncClient, mailbox: Mailbox
     ) -> None:

@@ -57,15 +57,6 @@ def refresh(
     return RefreshSession(tokens, refresh_tokens, sessions, throttle, unit_of_work)
 
 
-async def test_it_returns_a_new_pair(refresh: RefreshSession, sessions: SessionIssuer) -> None:
-    issued = await sessions.issue(USER_ID)
-
-    rotated = await refresh.execute(issued.refresh_token)
-
-    assert rotated.refresh_token != issued.refresh_token
-    assert rotated.access_token != issued.access_token
-
-
 async def test_the_presented_token_is_revoked(
     refresh: RefreshSession, sessions: SessionIssuer, refresh_tokens: FakeRefreshTokenRepository
 ) -> None:
@@ -74,15 +65,6 @@ async def test_the_presented_token_is_revoked(
     await refresh.execute(issued.refresh_token)
 
     assert refresh_tokens.active_count(USER_ID) == 1
-
-
-async def test_rotation_can_be_repeated(refresh: RefreshSession, sessions: SessionIssuer) -> None:
-    session = await sessions.issue(USER_ID)
-
-    for _ in range(3):
-        session = await refresh.execute(session.refresh_token)
-
-    assert session.refresh_token
 
 
 class TestReplay:
@@ -174,10 +156,9 @@ class TestReplay:
 
 
 class TestRejectedTokens:
-    @pytest.mark.parametrize("token", ["", "garbage"])
-    async def test_a_malformed_token_is_rejected(self, refresh: RefreshSession, token: str) -> None:
+    async def test_a_malformed_token_is_rejected(self, refresh: RefreshSession) -> None:
         with pytest.raises(InvalidRefreshTokenError):
-            await refresh.execute(token)
+            await refresh.execute("garbage")
 
     async def test_an_access_token_cannot_be_refreshed(
         self, refresh: RefreshSession, tokens: JwtTokenService

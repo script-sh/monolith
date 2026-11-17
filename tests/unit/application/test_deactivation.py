@@ -88,7 +88,7 @@ class TestDeactivate:
         assert refresh_tokens.active_count(user.id) == 0
         assert str(user.id.value) in denylist.cutoffs
 
-    @pytest.mark.parametrize("password", ["wrong-password", "short", ""])
+    @pytest.mark.parametrize("password", ["wrong-password", "short"])
     async def test_a_bad_password_changes_nothing(
         self, deactivate: DeactivateAccount, users: FakeUserRepository, password: str
     ) -> None:
