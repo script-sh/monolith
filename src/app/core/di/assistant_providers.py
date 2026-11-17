@@ -10,6 +10,7 @@ from src.app.application.assistant.chats import (
     StreamChat,
 )
 from src.app.application.assistant.throttle import AssistantThrottle
+from src.app.application.common.ports.assistant_keys import AssistantKeys, AssistantSealer
 from src.app.application.common.ports.event_bus import EventBus
 from src.app.application.common.ports.rate_limiter import RateLimiter
 from src.app.application.common.ports.unit_of_work import UnitOfWork
@@ -20,6 +21,10 @@ from src.app.domain.workspaces.activity import ActivityLog
 from src.app.infrastructure.persistence.sqlalchemy.repositories.assistant_chats import (
     SqlAlchemyChatRepository,
 )
+from src.app.infrastructure.persistence.sqlalchemy.repositories.assistant_keys import (
+    SqlAlchemyAssistantKeys,
+)
+from src.app.infrastructure.security.assistant_sealer import AesAssistantSealer
 
 
 class AssistantProvider(Provider):
@@ -28,6 +33,15 @@ class AssistantProvider(Provider):
     @provide
     def chats(self, session: AsyncSession) -> ChatRepository:
         return SqlAlchemyChatRepository(session)
+
+    @provide
+    def keys(self, session: AsyncSession) -> AssistantKeys:
+        return SqlAlchemyAssistantKeys(session)
+
+    @provide(scope=Scope.APP)
+    def sealer(self, settings: Settings) -> AssistantSealer:
+        key = settings.assistant_sealing.key
+        return AesAssistantSealer(None if key is None else key.get_secret_value())
 
     @provide
     def throttle(self, limiter: RateLimiter, settings: Settings) -> AssistantThrottle:
@@ -43,6 +57,8 @@ class AssistantProvider(Provider):
         throttle: AssistantThrottle,
         unit_of_work: UnitOfWork,
         settings: Settings,
+        keys: AssistantKeys,
+        sealer: AssistantSealer,
     ) -> OpenChat:
         return OpenChat(
             chats,
@@ -52,6 +68,8 @@ class AssistantProvider(Provider):
             throttle,
             unit_of_work,
             Allotment(settings.assistant.session_usd, settings.assistant.session_tokens),
+            keys,
+            sealer,
         )
 
     @provide

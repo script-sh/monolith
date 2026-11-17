@@ -3,6 +3,30 @@ x-hardening: &hardening
     - no-new-privileges:true
   restart: unless-stopped
 
+x-service-secrets: &api_secrets
+    - source: postgres_app_password
+      target: POSTGRES_PASSWORD
+    - source: jwt_secret_key
+      target: JWT_SECRET_KEY
+    - source: redis_password
+      target: REDIS_PASSWORD
+    - source: smtp_password
+      target: SMTP_PASSWORD
+    # docs/SIGNED_SCRIPTS_SPEC.md: the minisign key every served script is signed with.
+    - source: signing_key
+      target: SIGNING_KEY
+    # docs/MFA_SPEC.md: seals authenticator secrets at rest.
+    - source: mfa_key
+      target: MFA_KEY
+    - source: provider_key
+      target: PROVIDER_KEY
+    - source: github_client_secret
+      target: GITHUB_CLIENT_SECRET
+    - source: google_client_secret
+      target: GOOGLE_CLIENT_SECRET
+    - source: generation_api_key
+      target: GENERATION_API_KEY
+
 secrets:
   postgres_password:
     file: ./secrets/postgres_password
@@ -26,6 +50,12 @@ secrets:
     file: ./secrets/google_client_secret
   generation_api_key:
     file: ./secrets/generation_api_key
+  postgres_assistant_password:
+    file: ./secrets/postgres_assistant_password
+  redis_assistant_password:
+    file: ./secrets/redis_assistant_password
+  assistant_key:
+    file: ./secrets/assistant_key
 
 services:
   db:
@@ -39,9 +69,12 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-monolith}
       POSTGRES_APP_USER: ${POSTGRES_USER:-monolith_app}
       POSTGRES_APP_PASSWORD_FILE: /run/secrets/postgres_app_password
+      POSTGRES_ASSISTANT_USER: ${POSTGRES_ASSISTANT_USER:-monolith_assistant}
+      POSTGRES_ASSISTANT_PASSWORD_FILE: /run/secrets/postgres_assistant_password
     secrets:
       - postgres_password
       - postgres_app_password
+      - postgres_assistant_password
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./docker/postgres-init:/docker-entrypoint-initdb.d:ro
@@ -60,15 +93,13 @@ services:
     image: redis:8-alpine@sha256:978f0e01593e65eed801f2402944efcd936d43b5027e4908a7897baf88ed6241
     cap_drop: [ALL]
     cap_add: [CHOWN, DAC_OVERRIDE, SETGID, SETUID]
-    entrypoint: [/bin/sh, -c]
-    command:
-      - >-
-        exec docker-entrypoint.sh redis-server --appendonly yes --appendfsync everysec
-        --requirepass "$$(cat /run/secrets/redis_password)"
+    entrypoint: [/bin/sh, /usr/local/bin/redis-acl-entrypoint.sh]
     secrets:
       - redis_password
+      - redis_assistant_password
     volumes:
       - redisdata:/data
+      - ./docker/redis/entrypoint.sh:/usr/local/bin/redis-acl-entrypoint.sh:ro
     healthcheck:
       test: [CMD-SHELL, "redis-cli -a \"$$(cat /run/secrets/redis_password)\" ping | grep -q PONG"]
       interval: 5s
@@ -122,7 +153,9 @@ services:
   migrator:
     image: monolith-api:latest
     build: .
-    command: [alembic, upgrade, head]
+    entrypoint: [/bin/sh, -c]
+    command:
+      - alembic upgrade head && exec python -m src.app.assistant setup
     environment: &db_env
       POSTGRES_HOST: db
       POSTGRES_PORT: 5432
@@ -200,7 +233,7 @@ services:
       # are public; the secrets are the two files below.
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
-    secrets: &api_secrets
+    secrets:
       - source: postgres_app_password
         target: POSTGRES_PASSWORD
       - source: jwt_secret_key
@@ -223,6 +256,9 @@ services:
         target: GOOGLE_CLIENT_SECRET
       - source: generation_api_key
         target: GENERATION_API_KEY
+      # docs/ASSISTANT1_SPEC.md A4: seals the assistant's key; only the API and `assistant` mount it.
+      - source: assistant_key
+        target: ASSISTANT_KEY
     depends_on:
       db:
         condition: service_healthy
@@ -304,6 +340,54 @@ services:
         condition: service_healthy
     mem_limit: 512m
     pids_limit: 256
+
+  assistant:
+    <<: *hardening
+    image: monolith-api:latest
+    build: .
+    entrypoint: [python, -m, src.app.assistant]
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-monolith}
+      POSTGRES_SSLMODE: ${POSTGRES_SSLMODE:-prefer}
+      ASSISTANT_DATABASE_USER: ${POSTGRES_ASSISTANT_USER:-monolith_assistant}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      MCP_INTERNAL_URL: http://mcp:8001
+      ASSISTANT_CONCURRENCY: ${ASSISTANT_CONCURRENCY:-4}
+      ASSISTANT_TURNS_PER_PERSON: ${ASSISTANT_TURNS_PER_PERSON:-1}
+      SECRETS_DIR: /run/secrets
+    secrets:
+      - source: postgres_assistant_password
+        target: ASSISTANT_DATABASE_PASSWORD
+      - source: redis_assistant_password
+        target: REDIS_ASSISTANT_PASSWORD
+      - source: assistant_key
+        target: ASSISTANT_KEY
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8002/health', timeout=2).status == 200 else 1)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    depends_on:
+      migrator:
+        condition: service_completed_successfully
+      mcp:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    mem_limit: 512m
+    pids_limit: 128
 
   # Not started with the stack: an in-process scheduler would run in every replica and
   # duplicate the work. Invoke it from a systemd timer, a CronJob, or by hand:

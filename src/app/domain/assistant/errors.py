@@ -5,6 +5,7 @@ from typing import ClassVar
 from src.app.core.errors.base import (
     ConflictError,
     NotFoundError,
+    ServiceUnavailableError,
     TooManyRequestsError,
     ValidationError,
 )
@@ -29,6 +30,13 @@ class AssistantDisabledError(ConflictError):
 
     def __init__(self) -> None:
         super().__init__("The assistant is switched off in this workspace.")
+
+
+class AssistantUnavailableError(ServiceUnavailableError):
+    code = "assistant_unavailable"
+
+    def __init__(self) -> None:
+        super().__init__("The assistant is not set up on this server.")
 
 
 class AssistantRateLimitedError(TooManyRequestsError):

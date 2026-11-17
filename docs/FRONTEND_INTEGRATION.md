@@ -1014,8 +1014,34 @@ admin's view of a member's chat, a deleted one, and a chat of a workspace the ca
   until the person's next message.
 - `GET …/messages?after=&limit=` (limit up to 200) → `{items: [Part]}` by `seq`.
   `Part = {seq, turn_id | null, role: person|assistant, agent | null, kind, body, created_at}`; a person's
-  part is `kind: "text"` with `body = {schema: 1, text, context?}`. The kinds the assistant writes arrive
-  with the process (`text`, `handoff`, `tool`, `card`, `navigate`, `paused`, `stopped`, `error`, `done`).
+  part is `kind: "text"` with `body = {schema: 1, text, context?}`. The assistant's parts are written by
+  `app.assistant` (`ASSISTANT1_SPEC.md` 5d), each as its node ends, and every one carries `agent`
+  (`supervisor`, `navigator`, `playbooks`, `fleet`, `insights`) and `body.schema = 1`:
+  - `text {text}` - an answer, plain text; the process has already replaced every absolute URL and `www.`
+    link with `[link removed]`, and a relative link survives only when it is a page of the product. Render
+    it as text; it carries no HTML.
+  - `handoff {to, task}` - the supervisor gave the request to a specialist (`agent` is `supervisor`, `to` is
+    who answers next): show "who is answering".
+  - `tool {capability, input, outcome: ok|refused, code?}` - one capability call the specialist made; the
+    result itself is not stored. Show it as a quiet step line.
+  - `card {card, params}` - something to render inline. `card` is `machines`, `playbook`, `version`, `diff`,
+    `stats`, `jobs` or `change_request`; `params` holds only ids the assistant read from the platform
+    (`machine_ids` or `selector`; `playbook_id`; `version_id`; `base_version_id` + `head_version_id` or
+    `change_request_id`; `playbook_id` + `days`; one of `machine_id`, `change_request_id`, `playbook_id`,
+    `job_ids`; `change_request_id`). Fetch the data with the person's own endpoints.
+  - `navigate {destination, params, label}` - never a URL: `destination` is one of the `context`
+    destinations above and `params` its allow-listed, string-valued params (every id was returned by a tool).
+    **Execute it only when it arrives live over the stream in answer to the person's newest message**, after
+    switching the current workspace to the chat's; when read back later show it as a button labelled `label`.
+  - `paused {reason}` - the turn stopped and the chat is `paused`; `reason` is one of the codes above or
+    `tool_calls` (40 calls in one turn), `hops` (4 specialist runs in one turn) or `failed` (a turn that lost
+    its worker three times). The next message continues the chat from where it stopped.
+  - `stopped {}` - the person's Stop took effect. `error {code}` - the turn ended: `assistant_unavailable`
+    (no key for the assistant on this server), `invalid_route`, `tools_unavailable`, `session_ended`,
+    `operator_kind`, `session_required` or `failed`. `done {}` - the turn finished normally; nothing follows
+    until the next message.
+  A reply may legitimately contain no `text` at all when a specialist already answered. `POST …/sessions` and
+  `…/messages` answer `503 assistant_unavailable` on a server with no `ASSISTANT_KEY`.
 - **The stream** `GET …/stream?after=` is server-sent events: `id: <seq>`, `event: part`, `data: <Part>`,
   a comment line (`: keepalive`) every 15 s, and the server closes after 5 minutes. The cursor is the
   `seq` of the last part seen: `EventSource` reconnects with `Last-Event-ID` itself, and when that header is

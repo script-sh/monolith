@@ -456,6 +456,20 @@ class MfaSettings(BaseSettings):
         return _hex_key(value, "MFA_KEY", "a 32-byte AES-256 key")
 
 
+class AssistantKeySettings(BaseSettings):
+    """`ASSISTANT1_SPEC.md` A4: the key the assistant operator's `ssok_` key is sealed under.
+    Unset, chat creation answers `503 assistant_unavailable`; malformed, startup fails."""
+
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
+
+    key: SecretStr | None = Field(default=None, alias="ASSISTANT_KEY")
+
+    @field_validator("key", mode="after")
+    @classmethod
+    def _a_key_is_32_bytes(cls, value: SecretStr | None) -> SecretStr | None:
+        return _hex_key(value, "ASSISTANT_KEY", "a 32-byte AES-256 key")
+
+
 _TRACING_SWITCHES: Final = (
     "LANGSMITH_TRACING",
     "LANGSMITH_TRACING_V2",
@@ -603,6 +617,7 @@ class Settings(BaseSettings):
     mfa: MfaSettings = Field(default_factory=MfaSettings)
     ai: AiSettings = Field(default_factory=AiSettings)
     assistant: AssistantSettings = Field(default_factory=AssistantSettings)
+    assistant_sealing: AssistantKeySettings = Field(default_factory=AssistantKeySettings)
     oauth: OAuthSettings = Field(default_factory=OAuthSettings)
     worker: WorkerSettings = Field(default_factory=WorkerSettings)
     mcp: McpSettings = Field(default_factory=McpSettings)

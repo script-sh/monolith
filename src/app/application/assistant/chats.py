@@ -20,10 +20,12 @@ from src.app.domain.assistant.chat import (
 from src.app.domain.assistant.destinations import validated_context
 from src.app.domain.assistant.errors import (
     AssistantDisabledError,
+    AssistantUnavailableError,
     ChatNotFoundError,
     SessionEndedError,
 )
-from src.app.domain.operators.operator import new_assistant
+from src.app.domain.operators.operator import KEY_DISPLAY, new_assistant, new_key
+from src.app.domain.users.entities.api_token import hash_secret
 from src.app.domain.workspaces.activity import Action
 
 if TYPE_CHECKING:
@@ -32,6 +34,7 @@ if TYPE_CHECKING:
 
     from src.app.application.assistant.throttle import AssistantThrottle
     from src.app.application.common.policies.access_policy import Principal
+    from src.app.application.common.ports.assistant_keys import AssistantKeys, AssistantSealer
     from src.app.application.common.ports.event_bus import EventBus
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.domain.assistant.chat import Chat, ChatRepository, Part
@@ -86,11 +89,15 @@ class OpenChat(_Chats):
         throttle: AssistantThrottle,
         unit_of_work: UnitOfWork,
         allotment: Allotment,
+        keys: AssistantKeys,
+        sealer: AssistantSealer,
     ) -> None:
         super().__init__(chats, bus, throttle, unit_of_work)
         self._operators = operators
         self._activity = activity
         self._allotment = allotment
+        self._keys = keys
+        self._sealer = sealer
 
     async def execute(
         self,
@@ -124,26 +131,33 @@ class OpenChat(_Chats):
     async def _assistant(self, actor: Principal, workspace_id: WorkspaceId) -> uuid.UUID:
         if await self._operators.assistant_off(workspace_id):
             raise AssistantDisabledError
+        if not self._sealer.available:
+            raise AssistantUnavailableError
         existing = await self._operators.live_assistant(workspace_id)
-        if existing is not None:
+        if existing is not None and await self._keys.sealed_operator(workspace_id) == existing.id:
             return existing.id
         await self._operators.lock_workspace(workspace_id)
         if await self._operators.assistant_off(workspace_id):
             raise AssistantDisabledError
         existing = await self._operators.live_assistant(workspace_id)
-        if existing is not None:
-            return existing.id
         now = datetime.now(UTC)
-        created = new_assistant(workspace_id, now)
-        await self._operators.add(created)
-        await self._activity.record(
-            workspace_id,
-            actor.user_id,
-            Action.ASSISTANT_CREATED,
-            {"operator_id": str(created.id)},
-            now,
-        )
-        return created.id
+        if existing is None:
+            existing = new_assistant(workspace_id, now)
+            await self._operators.add(existing)
+            await self._activity.record(
+                workspace_id,
+                actor.user_id,
+                Action.ASSISTANT_CREATED,
+                {"operator_id": str(existing.id)},
+                now,
+            )
+        if await self._keys.sealed_operator(workspace_id) != existing.id:
+            secret = new_key()
+            await self._operators.add_key(existing.id, hash_secret(secret), secret[:KEY_DISPLAY])
+            await self._keys.store(
+                workspace_id, existing.id, self._sealer.seal(existing.id, secret)
+            )
+        return existing.id
 
 
 class PostMessage(_Chats):
