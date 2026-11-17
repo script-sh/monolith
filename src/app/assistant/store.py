@@ -15,6 +15,7 @@ MAX_ATTEMPTS: Final = 3
 RETENTION_LOCK: Final = 7_341_950_001
 CLAIM_LOCK: Final = 7_341_950_002
 FAILED: Final = "failed"
+TERMINAL: Final = frozenset({"done", "paused", "stopped", "error"})
 
 
 class LeaseLostError(Exception):
@@ -51,6 +52,7 @@ class Reaped:
     requeued: int
     done: int
     dead: int
+    failed_chats: tuple[uuid.UUID, ...] = ()
 
 
 class Store:
@@ -94,6 +96,7 @@ class Store:
 
     async def reap(self) -> Reaped:
         requeued = done = dead = 0
+        failed_chats: list[uuid.UUID] = []
         async with self._pool.connection() as connection:
             lapsed = await (
                 await connection.execute(
@@ -124,14 +127,28 @@ class Store:
                         done += 1
                     elif row["attempts"] >= MAX_ATTEMPTS:
                         await self._set(connection, row["id"], "dead")
-                        await connection.execute(
-                            "SELECT assistant.pause(%s, %s)", (row["session_id"], FAILED)
-                        )
+                        paused = await (
+                            await connection.execute(
+                                "SELECT assistant.pause(%s, %s) AS paused",
+                                (row["session_id"], FAILED),
+                            )
+                        ).fetchone()
+                        if paused and paused["paused"]:
+                            await self._insert_part(
+                                connection,
+                                row["session_id"],
+                                None,
+                                None,
+                                "paused",
+                                {"reason": FAILED},
+                                await self._highest_person_seq(connection, row["session_id"]),
+                            )
+                            failed_chats.append(row["session_id"])
                         dead += 1
                     else:
                         await self._set(connection, row["id"], "queued")
                         requeued += 1
-        return Reaped(requeued, done, dead)
+        return Reaped(requeued, done, dead, tuple(failed_chats))
 
     @staticmethod
     async def _set(connection: Any, wakeup_id: uuid.UUID, state: str) -> None:
@@ -209,6 +226,69 @@ class Store:
         if row is None:
             raise LeaseLostError
 
+    async def _insert_part(
+        self,
+        connection: Any,
+        session_id: uuid.UUID,
+        turn_id: uuid.UUID | None,
+        agent: str | None,
+        kind: str,
+        body: dict[str, Any],
+        answers_seq: int | None,
+    ) -> int:
+        row = await (
+            await connection.execute(
+                "UPDATE assistant.sessions SET last_seq = last_seq + 1,"
+                " last_activity_at = now() WHERE id = %s AND deleted_at IS NULL"
+                " RETURNING last_seq, workspace_id",
+                (session_id,),
+            )
+        ).fetchone()
+        if row is None:
+            raise ChatGoneError
+        await connection.execute(
+            "INSERT INTO assistant.messages"
+            " (session_id, seq, workspace_id, turn_id, role, agent, kind, body, answers_seq)"
+            " VALUES (%s, %s, %s, %s, 'assistant', %s, %s, %s, %s)",
+            (
+                session_id,
+                row["last_seq"],
+                row["workspace_id"],
+                turn_id,
+                agent,
+                kind,
+                Jsonb({"schema": 1, **body}),
+                answers_seq,
+            ),
+        )
+        return int(row["last_seq"])
+
+    @staticmethod
+    async def _highest_person_seq(connection: Any, session_id: uuid.UUID) -> int | None:
+        row = await (
+            await connection.execute(
+                "SELECT max(seq) AS seq FROM assistant.messages"
+                " WHERE session_id = %s AND role = 'person'",
+                (session_id,),
+            )
+        ).fetchone()
+        return None if row is None else row["seq"]
+
+    async def newest_assistant_kind(self, session_id: uuid.UUID) -> str | None:
+        async with self._pool.connection() as connection:
+            row = await (
+                await connection.execute(
+                    "SELECT kind FROM assistant.messages"
+                    " WHERE session_id = %s AND role = 'assistant' ORDER BY seq DESC LIMIT 1",
+                    (session_id,),
+                )
+            ).fetchone()
+        return None if row is None else row["kind"]
+
+    async def highest_person_seq(self, session_id: uuid.UUID) -> int | None:
+        async with self._pool.connection() as connection:
+            return await self._highest_person_seq(connection, session_id)
+
     async def write_part(
         self,
         lease: Lease,
@@ -216,34 +296,13 @@ class Store:
         agent: str | None,
         kind: str,
         body: dict[str, Any],
+        answers_seq: int | None = None,
     ) -> int:
         async with self._pool.connection() as connection, connection.transaction():
             await self._guard(connection, lease)
-            row = await (
-                await connection.execute(
-                    "UPDATE assistant.sessions SET last_seq = last_seq + 1,"
-                    " last_activity_at = now() WHERE id = %s AND deleted_at IS NULL"
-                    " RETURNING last_seq",
-                    (lease.session_id,),
-                )
-            ).fetchone()
-            if row is None:
-                raise ChatGoneError
-            await connection.execute(
-                "INSERT INTO assistant.messages"
-                " (session_id, seq, workspace_id, turn_id, role, agent, kind, body)"
-                " VALUES (%s, %s, %s, %s, 'assistant', %s, %s, %s)",
-                (
-                    lease.session_id,
-                    row["last_seq"],
-                    lease.workspace_id,
-                    turn_id,
-                    agent,
-                    kind,
-                    Jsonb({"schema": 1, **body}),
-                ),
+            return await self._insert_part(
+                connection, lease.session_id, turn_id, agent, kind, body, answers_seq
             )
-        return int(row["last_seq"])
 
     async def pause(self, lease: Lease, reason: str) -> bool:
         async with self._pool.connection() as connection, connection.transaction():

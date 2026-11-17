@@ -68,6 +68,7 @@ class Turn:
     key: str = field(repr=False)
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
     retry_delays: tuple[float, ...] = RETRY_DELAYS
+    answers_seq: int | None = None
 
     async def check_live(self) -> None:
         chat = await self.store.chat(self.lease.session_id)
@@ -80,7 +81,9 @@ class Turn:
 
     async def part(self, agent: str | None, kind: str, body: dict[str, Any]) -> None:
         try:
-            await self.store.write_part(self.lease, self.turn_id, agent, kind, body)
+            await self.store.write_part(
+                self.lease, self.turn_id, agent, kind, body, self.answers_seq
+            )
         except ChatGoneError:
             raise TurnEndedError("gone") from None
         await self.signals.announce(self.lease.session_id)

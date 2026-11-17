@@ -5932,6 +5932,17 @@
             ],
             "title": "Agent"
           },
+          "answers_seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answers Seq"
+          },
           "body": {
             "additionalProperties": true,
             "title": "Body",
@@ -5978,7 +5989,8 @@
           "agent",
           "kind",
           "body",
-          "created_at"
+          "created_at",
+          "answers_seq"
         ],
         "title": "PartResponse",
         "type": "object"

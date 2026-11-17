@@ -176,7 +176,7 @@ class SqlAlchemyChatRepository(ChatRepository):
     async def parts_after(self, session_id: uuid.UUID, after: int, limit: int) -> list[Part]:
         rows = await self._session.execute(
             text(
-                "SELECT seq, turn_id, role, agent, kind, body, created_at "
+                "SELECT seq, turn_id, role, agent, kind, body, created_at, answers_seq "
                 "FROM assistant.messages WHERE session_id = :id AND seq > :after "
                 "ORDER BY seq LIMIT :limit"
             ),
