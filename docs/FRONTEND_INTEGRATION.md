@@ -1033,6 +1033,16 @@ admin's view of a member's chat, a deleted one, and a chat of a workspace the ca
     destinations above and `params` its allow-listed, string-valued params (every id was returned by a tool).
     **Execute it only when it arrives live over the stream in answer to the person's newest message**, after
     switching the current workspace to the chat's; when read back later show it as a button labelled `label`.
+  - `suggestions {items}` - up to 3 follow-up messages the person may send next (`items`: strings of 3 to 80
+    characters, plain text, links removed like `text`), written by the supervisor after its `text`, before `done`;
+    absent when it offered none. Show them as chips that send the string as a new message.
+  - `chart {kind, title, unit?, x, series, sources}` - `kind` is `bar`, `line`, `area` or `pie` (a pie has one
+    series); `x` is 1 to 200 labels, `series` 1 to 6 of `{name, values}` with exactly one finite number per `x`,
+    every string at most 80 characters. The model composed it from numbers its tools returned: label it as drawn
+    by the assistant from `sources`, the capability names the specialist had called in that turn (never empty).
+  - `table {columns, rows, sources}` - 1 to 12 column names, 1 to 100 rows each with one cell per column, a cell
+    a string (at most 200 characters) or a finite number; `sources` as for `chart`. A chart or table the process
+    refused writes no part.
   - `paused {reason}` - the turn stopped and the chat is `paused`; `reason` is one of the codes above or
     `tool_calls` (40 calls in one turn), `hops` (4 specialist runs in one turn) or `failed` (a turn that lost
     its worker three times). The next message continues the chat from where it stopped.

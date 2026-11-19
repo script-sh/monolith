@@ -540,7 +540,7 @@ returned with the chat header, tool output stays in the calling specialist's scr
 destinations and ids found at `format: uuid` positions of structured outputs (`seen_ids`), a turn is bounded to 4 hops and 40 calls
 (local tools included), and every write runs under its wake-up's lease. The assistant key is minted by the API at the first chat
 (`OpenChat`), sealed under `ASSISTANT_KEY`, and unsealed only inside a turn; it is in no checkpoint, part, log or exception. Models only
-through `POST /assistant/model`. Every assistant part carries `answers_seq` (nullable `messages` column), the highest person `seq` its
+through `POST /assistant/model`. The supervisor's `reply` may carry `suggestions` (a part `suggestions {items}`, at most 3 items of 3-80 characters, links removed, before `done`); `fleet` and `insights` have local `chart` / `table` tools validated in the process like `navigate`, each part carrying `sources` (the capabilities the specialist called this turn; refused when none). Every assistant part carries `answers_seq` (nullable `messages` column), the highest person `seq` its
 turn had read when it wrote it, so a client knows which message a part answers; the reaper that kills a wake-up and pauses the chat as
 `failed` writes the `paused {failed}` part in the same transaction.
 
