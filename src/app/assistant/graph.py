@@ -23,11 +23,28 @@ CONVERSATION_KEEP: Final = 100
 MAX_TASK: Final = 1000
 MAX_REPLY: Final = 4000
 
+
+def card_variants() -> str:
+    lines = []
+    for kind, variants in CARDS.items():
+        shapes = []
+        for variant in variants:
+            fields = [f"{name} ({value})" for name, value in variant.required.items()]
+            fields += [f"{name}? ({value})" for name, value in (variant.optional or {}).items()]
+            shapes.append("{" + ", ".join(fields) + "}")
+        lines.append(f"{kind}: " + " or ".join(shapes))
+    return "; ".join(lines)
+
+
 SHOW_TOOL: Final = {
     "type": "function",
     "function": {
         "name": "show",
-        "description": "Place a card in the chat. Every id must come from a tool result.",
+        "description": (
+            "Place a card in the chat. Every id must come from a tool result. "
+            "params per kind (id = one uuid, ids = a list of uuids, days = 1-90): "
+            + card_variants()
+        ),
         "parameters": {
             "type": "object",
             "properties": {
