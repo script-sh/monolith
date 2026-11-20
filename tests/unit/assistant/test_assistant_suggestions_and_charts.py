@@ -191,3 +191,16 @@ async def test_no_suggestions_or_unusable_ones_write_no_part() -> None:
     assert absent.of("suggestions") == []
     assert unusable.of("suggestions") == []
     assert malformed.of("suggestions") == []
+
+
+async def test_the_supervisor_is_told_what_the_specialist_already_showed() -> None:
+    _, gateway = await run_steps(
+        call("get_playbook_stats", {}, "a"),
+        call("chart", chart_args(), "b"),
+        call("chart", chart_args(series=[{"name": "ok", "values": [1]}]), "c"),
+        said("x"),
+    )
+
+    last = [r for r in gateway.requests if r.agent == "supervisor"][-1]
+    answer = next(m["content"] for m in last.messages if m["content"].startswith("[insights]"))
+    assert answer.endswith("[already shown to the person in the chat: a chart]")
