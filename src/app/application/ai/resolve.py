@@ -39,6 +39,13 @@ class PlatformModel:
     output_usd_per_mtok: Decimal | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class PlatformTranscription:
+    kind: ProviderKind | None
+    model: str
+    usd_per_minute: Decimal | None
+
+
 def workspace_identity(kind: ProviderKind, model: str, provider_id: uuid.UUID) -> str:
     return f"{kind.value}:{model}@{provider_id}"
 
@@ -65,7 +72,9 @@ class ResolveModel:
         fallback: bool,
         providers_enabled: bool,
         agent_fallback: bool = False,
+        transcribe_platform: PlatformTranscription | None = None,
     ) -> None:
+        self._transcribe_platform = transcribe_platform
         self._agent_fallback = agent_fallback
         self._routing = routing
         self._platform = platform
@@ -80,6 +89,8 @@ class ResolveModel:
             return self._workspace_route(workspace_id, purpose, assigned)
         if not platform_allowed:
             return None
+        if purpose is Purpose.TRANSCRIBE:
+            return self._transcription_route(workspace_id)
         if not (self._agent_fallback if purpose is Purpose.AGENT else self._fallback):
             return None
         return self._platform_route(workspace_id, purpose)
@@ -114,6 +125,25 @@ class ResolveModel:
             provider_id=assigned.provider_id,
             input_usd_per_mtok=assigned.input_usd_per_mtok,
             output_usd_per_mtok=assigned.output_usd_per_mtok,
+            usd_per_minute=assigned.usd_per_minute,
+        )
+
+    def _transcription_route(self, workspace_id: WorkspaceId) -> Route | None:
+        platform = self._transcribe_platform
+        if platform is None:
+            return None
+        offline = platform.kind is None
+        if not offline and platform.usd_per_minute is None:
+            return None
+        return Route(
+            source=RouteSource.PLATFORM,
+            workspace_id=workspace_id,
+            purpose=Purpose.TRANSCRIBE,
+            kind=platform.kind,
+            model=FAKE_MODEL if offline else platform.model,
+            max_output_tokens=DEFAULT_OUTPUT_TOKENS,
+            identity=FAKE_IDENTITY if offline else f"openai:{platform.model}",
+            usd_per_minute=None if offline else platform.usd_per_minute,
         )
 
     def _platform_route(self, workspace_id: WorkspaceId, purpose: Purpose) -> Route | None:

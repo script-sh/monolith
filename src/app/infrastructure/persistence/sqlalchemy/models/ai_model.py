@@ -68,7 +68,18 @@ class AiAssignmentModel(Base):
     __tablename__ = "ai_assignments"
     __table_args__ = (
         CheckConstraint(
-            "purpose IN ('generate', 'explain', 'analyze', 'agent')", name="purpose_known"
+            "purpose IN ('generate', 'explain', 'analyze', 'agent', 'transcribe')",
+            name="purpose_known",
+        ),
+        CheckConstraint("usd_per_minute >= 0", name="usd_per_minute_nonnegative"),
+        CheckConstraint(
+            "purpose = 'transcribe' OR usd_per_minute IS NULL",
+            name="usd_per_minute_transcribe_only",
+        ),
+        CheckConstraint(
+            "purpose <> 'transcribe' OR "
+            "(input_usd_per_mtok IS NULL AND output_usd_per_mtok IS NULL)",
+            name="transcribe_priced_per_minute",
         ),
         CheckConstraint("length(model) > 0", name="model_present"),
         CheckConstraint("max_output_tokens BETWEEN 256 AND 32000", name="max_output_tokens_range"),
@@ -97,6 +108,7 @@ class AiAssignmentModel(Base):
     )
     input_usd_per_mtok: Mapped[Decimal | None] = mapped_column(Numeric(10, 4))
     output_usd_per_mtok: Mapped[Decimal | None] = mapped_column(Numeric(10, 4))
+    usd_per_minute: Mapped[Decimal | None] = mapped_column(Numeric(10, 4))
     updated_by: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("users.id", ondelete="SET NULL")
     )
@@ -144,8 +156,10 @@ class AiUsageModel(Base):
     __tablename__ = "ai_usage"
     __table_args__ = (
         CheckConstraint(
-            "purpose IN ('generate', 'explain', 'analyze', 'agent', 'test')", name="purpose_known"
+            "purpose IN ('generate', 'explain', 'analyze', 'agent', 'test', 'transcribe')",
+            name="purpose_known",
         ),
+        CheckConstraint("audio_ms >= 0", name="audio_ms_nonnegative"),
         CheckConstraint("source IN ('workspace', 'platform')", name="source_known"),
         Index("ix_ai_usage_workspace_at", "workspace_id", "at"),
         {"postgresql_partition_by": "RANGE (at)"},
@@ -167,6 +181,7 @@ class AiUsageModel(Base):
     agent: Mapped[str | None] = mapped_column(String(20))
     input_tokens: Mapped[int | None] = mapped_column(Integer)
     output_tokens: Mapped[int | None] = mapped_column(Integer)
+    audio_ms: Mapped[int | None] = mapped_column(Integer)
     cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 6))
     cost_estimated: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false")

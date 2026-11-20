@@ -20,7 +20,7 @@ from src.app.application.ai.providers import (
     RemoveProvider,
     TestProvider,
 )
-from src.app.application.ai.resolve import PlatformModel, ResolveModel
+from src.app.application.ai.resolve import PlatformModel, PlatformTranscription, ResolveModel
 from src.app.application.capabilities.assistant import AssistantModelGate
 from src.app.application.common.ports.agent_model import AgentModel
 from src.app.application.common.ports.ai_allowance import AiAllowance
@@ -31,8 +31,9 @@ from src.app.application.common.ports.cache import Cache
 from src.app.application.common.ports.outbound_addresses import OutboundAddresses
 from src.app.application.common.ports.rate_limiter import RateLimiter
 from src.app.application.common.ports.secret_box import NoSecretBox, SecretBox
+from src.app.application.common.ports.transcriber import TranscriptionProbe
 from src.app.application.common.ports.unit_of_work import UnitOfWork
-from src.app.core.config.settings import Settings
+from src.app.core.config.settings import AiSettings, AssistantSettings, Settings
 from src.app.domain.ai.assignments import AssignmentRepository
 from src.app.domain.ai.budget import BudgetRepository, UsageRepository
 from src.app.domain.ai.providers import ProviderKind, ProviderRepository
@@ -46,6 +47,7 @@ from src.app.infrastructure.ai.balance import OpenRouterBalance
 from src.app.infrastructure.ai.clients import Transport
 from src.app.infrastructure.ai.model_clients import ModelClients, PlatformEndpoint
 from src.app.infrastructure.ai.probe import LangChainProviderProbe
+from src.app.infrastructure.ai.transcription_probe import OpenAiTranscriptionProbe
 from src.app.infrastructure.cache.redis_ai_allowance import RedisAiAllowance
 from src.app.infrastructure.persistence.sqlalchemy.repositories.ai_assignment_repository import (
     SqlAlchemyAiRouting,
@@ -70,6 +72,18 @@ if TYPE_CHECKING:
     from src.app.domain.workspaces.value_objects import WorkspaceId
 
 ProviderKeyBox = NewType("ProviderKeyBox", SecretBox)
+
+
+def platform_transcription(
+    ai: AiSettings, assistant: AssistantSettings
+) -> PlatformTranscription | None:
+    if (
+        ai.platform_transcribe_provider == "fake"
+        and assistant.dictation
+        and ai.platform_fallback_agent
+    ):
+        return PlatformTranscription(None, "fake", None)
+    return None
 
 
 class AiProviderModule(Provider):
@@ -97,6 +111,12 @@ class AiProviderModule(Provider):
             transport, timeout_seconds=settings.generation.timeout_seconds
         )
 
+    @provide(scope=Scope.APP)
+    def transcription_probe(self, transport: Transport, settings: Settings) -> TranscriptionProbe:
+        return OpenAiTranscriptionProbe(
+            transport, timeout_seconds=settings.generation.timeout_seconds
+        )
+
     @provide
     def ai_routing(self, session: AsyncSession) -> AiRouting:
         return SqlAlchemyAiRouting(session)
@@ -121,6 +141,7 @@ class AiProviderModule(Provider):
             providers_enabled=settings.ai.provider_key is not None,
             agent_fallback=settings.ai.platform_fallback_agent
             and settings.assistant.daily_limit_usd > 0,
+            transcribe_platform=platform_transcription(settings.ai, settings.assistant),
         )
 
     @provide(scope=Scope.APP)
@@ -224,6 +245,7 @@ class AiProviderModule(Provider):
         activity: ActivityLog,
         box: ProviderKeyBox,
         probe: ProviderProbe,
+        transcription_probe: TranscriptionProbe,
         limiter: RateLimiter,
         ledger: AiLedger,
     ) -> SetAssignment:
@@ -236,6 +258,7 @@ class AiProviderModule(Provider):
             activity,
             box,
             probe,
+            transcription_probe,
             limiter,
             ledger,
         )

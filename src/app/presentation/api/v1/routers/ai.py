@@ -45,7 +45,7 @@ PROVIDERS = "/workspaces/{workspace_id}/ai/providers"
 ASSIGNMENTS = "/workspaces/{workspace_id}/ai/assignments"
 
 ProviderKindName = Literal["openrouter", "openai", "anthropic", "openai_compatible"]
-PurposeName = Literal["generate", "explain", "analyze", "agent"]
+PurposeName = Literal["generate", "explain", "analyze", "agent", "transcribe"]
 
 
 class ProviderResponse(BaseModel):
@@ -210,6 +210,7 @@ class AssignmentResponse(BaseModel):
     updated_at: datetime
     input_usd_per_mtok: Decimal | None
     output_usd_per_mtok: Decimal | None
+    usd_per_minute: Decimal | None
 
 
 class AssignmentListResponse(BaseModel):
@@ -222,6 +223,7 @@ class AssignmentRequest(BaseModel):
     max_output_tokens: int | None = Field(default=None, ge=MIN_OUTPUT_TOKENS, le=MAX_OUTPUT_TOKENS)
     input_usd_per_mtok: Decimal | None = None
     output_usd_per_mtok: Decimal | None = None
+    usd_per_minute: Decimal | None = None
 
 
 class RouteResponse(BaseModel):
@@ -264,7 +266,9 @@ async def set_assignment(
 ) -> AssignmentResponse:
     """Admin or owner. Runs the connection test with this model first and stores nothing unless
     it passes: `422 ai_test_failed` names the outcome. `409 ai_provider_is_disabled`; `404
-    ai_provider_not_found`; ten tests and saves per minute per workspace."""
+    ai_provider_not_found`; ten tests and saves per minute per workspace. `transcribe` (dictation)
+    takes only an OpenAI or OpenAI-compatible provider (`422 ai_purpose_unsupported`), is priced
+    by `usd_per_minute` instead of tokens, and its test sends one second of silence."""
     saved = await assign.execute(
         actor,
         WorkspaceId(workspace_id),
@@ -274,6 +278,7 @@ async def set_assignment(
         max_output_tokens=payload.max_output_tokens,
         input_usd_per_mtok=payload.input_usd_per_mtok,
         output_usd_per_mtok=payload.output_usd_per_mtok,
+        usd_per_minute=payload.usd_per_minute,
     )
     return _assignment(saved)
 
@@ -330,7 +335,7 @@ class BudgetResponse(BaseModel):
 
 
 class UsageLineResponse(BaseModel):
-    purpose: Literal["generate", "explain", "analyze", "agent", "test"]
+    purpose: Literal["generate", "explain", "analyze", "agent", "test", "transcribe"]
     source: Literal["workspace", "platform"]
     provider_id: UUID | None
     provider_kind: ProviderKindName | None
@@ -340,6 +345,7 @@ class UsageLineResponse(BaseModel):
     output_tokens: int
     cost_usd: Decimal
     unknown_cost_calls: int
+    audio_seconds: int
 
 
 class UsageResponse(BaseModel):

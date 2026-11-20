@@ -488,6 +488,9 @@ class AiSettings(BaseSettings):
     provider_key: SecretStr | None = Field(default=None, alias="PROVIDER_KEY")
     platform_fallback: bool = Field(default=True, alias="PLATFORM_AI_FALLBACK")
     platform_fallback_agent: bool = Field(default=True, alias="PLATFORM_AI_FALLBACK_AGENT")
+    platform_transcribe_provider: Literal["disabled", "fake"] = Field(
+        default="disabled", alias="PLATFORM_TRANSCRIBE_PROVIDER"
+    )
     min_reserve_usd: Decimal = Field(
         default=Decimal("0.05"), alias="AI_MIN_RESERVE_USD", gt=0, le=100
     )
@@ -531,6 +534,7 @@ class AssistantSettings(BaseSettings):
     daily_limit_usd: Decimal = Field(
         default=Decimal("0.50"), alias="ASSISTANT_DAILY_LIMIT_USD", ge=0, le=1000
     )
+    dictation: bool = Field(default=True, alias="ASSISTANT_DICTATION")
 
 
 class OAuthSettings(BaseSettings):

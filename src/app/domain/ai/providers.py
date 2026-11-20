@@ -45,6 +45,8 @@ class ProviderFailure(StrEnum):
     PROVIDER_DOWN = "provider_down"
 
 
+TRANSCRIBING_KINDS: Final = frozenset({ProviderKind.OPENAI, ProviderKind.OPENAI_COMPATIBLE})
+
 FIXED_BASE_URLS: Final = {
     ProviderKind.OPENROUTER: "https://openrouter.ai/api/v1",
     ProviderKind.OPENAI: "https://api.openai.com/v1",

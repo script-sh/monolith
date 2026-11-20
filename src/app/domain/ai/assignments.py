@@ -25,6 +25,7 @@ class Purpose(StrEnum):
     EXPLAIN = "explain"
     ANALYZE = "analyze"
     AGENT = "agent"
+    TRANSCRIBE = "transcribe"
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,6 +39,7 @@ class Assignment:
     updated_at: datetime
     input_usd_per_mtok: Decimal | None = None
     output_usd_per_mtok: Decimal | None = None
+    usd_per_minute: Decimal | None = None
 
 
 @dataclass(frozen=True, slots=True)

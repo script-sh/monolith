@@ -36,6 +36,7 @@ class UsageEntry:
     outcome: str
     session_id: uuid.UUID | None = None
     agent: str | None = None
+    audio_ms: int | None = None
 
 
 class AiLedger(ABC):

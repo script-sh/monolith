@@ -27,7 +27,7 @@ from src.app.domain.ai.assignments import (
     Purpose,
 )
 from src.app.domain.ai.budget import has_cost_source
-from src.app.domain.ai.providers import MAX_MODEL
+from src.app.domain.ai.providers import MAX_MODEL, TRANSCRIBING_KINDS
 from src.app.domain.workspaces.activity import Action
 
 if TYPE_CHECKING:
@@ -40,6 +40,7 @@ if TYPE_CHECKING:
     from src.app.application.common.ports.ai_models import AiRouting, ProviderProbe
     from src.app.application.common.ports.rate_limiter import RateLimiter
     from src.app.application.common.ports.secret_box import SecretBox
+    from src.app.application.common.ports.transcriber import TranscriptionProbe
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.domain.ai.assignments import AssignmentRepository
     from src.app.domain.ai.budget import BudgetRepository
@@ -65,6 +66,27 @@ class InvalidPriceError(ValidationError):
     def __init__(self) -> None:
         super().__init__(
             f"Prices are given together, each from 0 to {MAX_PRICE} dollars per million tokens."
+        )
+
+
+class InvalidMinutePriceError(ValidationError):
+    field = "usd_per_minute"
+
+
+class TokenPricesOnTranscriptionError(ValidationError):
+    field = "input_usd_per_mtok"
+
+    def __init__(self) -> None:
+        super().__init__("Dictation is priced per audio minute, not per token.")
+
+
+class PurposeUnsupportedError(ValidationError):
+    code = "ai_purpose_unsupported"
+    field = "provider_id"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "This kind of provider cannot do dictation: use OpenAI or an OpenAI-compatible server."
         )
 
 
@@ -98,6 +120,7 @@ class AssignmentDTO:
     updated_at: datetime
     input_usd_per_mtok: Decimal | None
     output_usd_per_mtok: Decimal | None
+    usd_per_minute: Decimal | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,6 +149,21 @@ def _check_prices(input_price: Decimal | None, output_price: Decimal | None) -> 
             raise InvalidPriceError
 
 
+def _check_minute_price(price: Decimal | None) -> None:
+    if price is None:
+        return
+    exponent = price.as_tuple().exponent
+    if (
+        not price.is_finite()
+        or not 0 <= price <= MAX_PRICE
+        or not isinstance(exponent, int)
+        or exponent < -4
+    ):
+        raise InvalidMinutePriceError(
+            f"The price is 0 to {MAX_PRICE} dollars per audio minute, up to 4 decimals."
+        )
+
+
 def purpose_of(raw: str) -> Purpose:
     try:
         return Purpose(raw)
@@ -150,6 +188,7 @@ class ListAssignments:
                 updated_at=found.assignment.updated_at,
                 input_usd_per_mtok=found.assignment.input_usd_per_mtok,
                 output_usd_per_mtok=found.assignment.output_usd_per_mtok,
+                usd_per_minute=found.assignment.usd_per_minute,
             )
             for found in await self._assignments.listing(workspace_id)
         ]
@@ -166,9 +205,11 @@ class SetAssignment:
         activity: ActivityLog,
         box: SecretBox,
         probe: ProviderProbe,
+        transcription_probe: TranscriptionProbe,
         limiter: RateLimiter,
         ledger: AiLedger,
     ) -> None:
+        self._transcription_probe = transcription_probe
         self._providers = providers
         self._assignments = assignments
         self._budgets = budgets
@@ -191,10 +232,21 @@ class SetAssignment:
         max_output_tokens: int | None,
         input_usd_per_mtok: Decimal | None = None,
         output_usd_per_mtok: Decimal | None = None,
+        usd_per_minute: Decimal | None = None,
     ) -> AssignmentDTO:
         assert_can(actor, workspace_id, Permission.MANAGE)
-        _check_prices(input_usd_per_mtok, output_usd_per_mtok)
         chosen_purpose = purpose_of(purpose)
+        transcribing = chosen_purpose is Purpose.TRANSCRIBE
+        if transcribing:
+            if input_usd_per_mtok is not None or output_usd_per_mtok is not None:
+                raise TokenPricesOnTranscriptionError
+            if max_output_tokens is not None:
+                raise InvalidMaxOutputTokensError("Dictation has no output token limit.")
+            _check_minute_price(usd_per_minute)
+        else:
+            if usd_per_minute is not None:
+                raise InvalidMinutePriceError("Only dictation is priced per audio minute.")
+            _check_prices(input_usd_per_mtok, output_usd_per_mtok)
         chosen = model.strip()
         if not 1 <= len(chosen) <= MAX_MODEL:
             raise InvalidModelError(f"A model is 1 to {MAX_MODEL} characters.")
@@ -208,19 +260,23 @@ class SetAssignment:
             raise ProviderNotFoundError
         if provider.disabled_at is not None:
             raise ProviderIsDisabledError
+        if transcribing and provider.kind not in TRANSCRIBING_KINDS:
+            raise PurposeUnsupportedError
         await spend_test(self._limiter, workspace_id)
         key = open_key(self._box, provider)
         await self._unit_of_work.rollback()
 
-        result = await self._probe.probe(
-            ProbeTarget(
-                kind=provider.kind,
-                endpoint=provider.endpoint,
-                pinned=True,
-                model=chosen,
-                max_output_tokens=tokens,
-            ),
-            key,
+        target = ProbeTarget(
+            kind=provider.kind,
+            endpoint=provider.endpoint,
+            pinned=True,
+            model=chosen,
+            max_output_tokens=tokens,
+        )
+        result = (
+            await self._transcription_probe.probe(target, key, usd_per_minute)
+            if transcribing
+            else await self._probe.probe(target, key)
         )
         await record_test_usage(
             self._ledger,
@@ -256,7 +312,7 @@ class SetAssignment:
         if current.disabled_at is not None:
             raise ProviderIsDisabledError
         if await self._budgets.get(workspace_id) is not None and not has_cost_source(
-            current.kind, input_usd_per_mtok
+            current.kind, input_usd_per_mtok, chosen_purpose, usd_per_minute
         ):
             await self._unit_of_work.commit()
             raise BudgetNeedsCostError
@@ -271,6 +327,7 @@ class SetAssignment:
                 updated_at=now,
                 input_usd_per_mtok=input_usd_per_mtok,
                 output_usd_per_mtok=output_usd_per_mtok,
+                usd_per_minute=usd_per_minute,
             )
         )
         await self._activity.record(
@@ -295,6 +352,7 @@ class SetAssignment:
             updated_at=now,
             input_usd_per_mtok=input_usd_per_mtok,
             output_usd_per_mtok=output_usd_per_mtok,
+            usd_per_minute=usd_per_minute,
         )
 
 
