@@ -23,7 +23,7 @@ from src.app.application.playbooks.services.gate import SUPPRESSED_CHECKS
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
-_TIMEOUT_SECONDS: Final = 5.0
+_TIMEOUT_SECONDS: Final = 20.0
 
 # The container runs with a read-only root filesystem and /tmp as its only writable mount, a
 # 16 MiB tmpfs. Writing beside the working directory gets EROFS in production while passing every
