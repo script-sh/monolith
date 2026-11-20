@@ -204,3 +204,17 @@ async def test_the_supervisor_is_told_what_the_specialist_already_showed() -> No
     last = [r for r in gateway.requests if r.agent == "supervisor"][-1]
     answer = next(m["content"] for m in last.messages if m["content"].startswith("[insights]"))
     assert answer.endswith("[already shown to the person in the chat: a chart]")
+
+
+async def test_a_refused_capability_hands_its_field_errors_to_the_model() -> None:
+    gateway = ScriptedGateway(insights_script(call("get_playbook_stats", {}, "a"), said("x")))
+    tools = ScriptedTools([spec("get_playbook_stats")])
+    tools.results["get_playbook_stats"] = lambda arguments: ToolResult(
+        False, None, "invalid_input", "no", [{"loc": "steps.0.payload", "msg": "Field required"}]
+    )
+    graph = build_graph(ROSTER, make_turn(gateway, tools, FakeStore()), InMemorySaver())
+    await graph.ainvoke(first_input(), CONFIG)
+
+    last = [r for r in gateway.requests if r.agent == "insights"][-1]
+    reply = next(json.loads(m["content"]) for m in last.messages if m.get("role") == "tool")
+    assert reply["error"]["errors"] == [{"loc": "steps.0.payload", "msg": "Field required"}]

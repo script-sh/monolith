@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 SESSION_HEADER: Final = "X-Assistant-Session"
 MCP_PATH: Final = "/mcp"
 UNAVAILABLE: Final = "tools_unavailable"
+MAX_ERRORS: Final = 20
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,6 +33,7 @@ class ToolResult:
     output: dict[str, Any] | None
     code: str | None = None
     message: str | None = None
+    errors: list[Any] | None = None
 
 
 class Tools(Protocol):
@@ -64,8 +66,13 @@ class McpTools:
             return ToolResult(True, content if isinstance(content, dict) else {})
         error = content.get("error") if isinstance(content, dict) else None
         if isinstance(error, dict):
+            details = error.get("errors")
             return ToolResult(
-                False, None, str(error.get("code", "failed")), str(error.get("message", ""))
+                False,
+                None,
+                str(error.get("code", "failed")),
+                str(error.get("message", "")),
+                details[:MAX_ERRORS] if isinstance(details, list) else None,
             )
         return ToolResult(False, None, "failed", "The call failed.")
 

@@ -29,7 +29,18 @@ if TYPE_CHECKING:
     from src.app.application.playbooks.use_cases.validate_steps import ValidateSteps
     from src.app.domain.change_requests.request import ChangeRequest
 
-_Steps = Annotated[list[dict[str, Any]], Field(min_length=1, max_length=256)]
+_Steps = Annotated[
+    list[dict[str, Any]],
+    Field(
+        min_length=1,
+        max_length=256,
+        description=(
+            'Each item is {"payload": <one typed step>, "context": <optional step context>}, '
+            'for example {"payload": {"module": "package", "name": "curl"}}. '
+            "list_modules describes every step module."
+        ),
+    ),
+]
 _Targets = Annotated[list[str] | None, Field(max_length=3)]
 _Rationale = Annotated[str, Field(min_length=1, max_length=MAX_RATIONALE)]
 

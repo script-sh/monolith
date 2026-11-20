@@ -443,7 +443,13 @@ def specialist_graph(entry: Specialist, turn: Turn) -> Any:
                 update["seen_ids"] = sorted(ids.typed_ids(result.output, schema))
                 content: Any = result.output
             else:
-                content = {"error": {"code": result.code, "message": result.message}}
+                content = {
+                    "error": {
+                        "code": result.code,
+                        "message": result.message,
+                        **({"errors": result.errors} if result.errors else {}),
+                    }
+                }
             return {**update, "scratch": [*scratch, _reply(call, content)]}
         if name in local:
             sources = state.get("called", {}).get(entry.name, [])
