@@ -59,6 +59,16 @@ class SqlAlchemyAiLedger(AiLedger):
         self._min_reserve = min_reserve_usd
 
     async def reserve(self, route: Route, caller: Caller, prompt_chars: int) -> Reservation | None:
+        return await self._reserve(route, caller, None, prompt_chars)
+
+    async def reserve_amount(
+        self, route: Route, caller: Caller, amount_usd: Decimal | None
+    ) -> Reservation | None:
+        return await self._reserve(route, caller, amount_usd, None)
+
+    async def _reserve(
+        self, route: Route, caller: Caller, amount_usd: Decimal | None, prompt_chars: int | None
+    ) -> Reservation | None:
         assert route.kind is not None
         async with self._sessions() as session, session.begin():
             row = await session.scalar(
@@ -68,12 +78,19 @@ class SqlAlchemyAiLedger(AiLedger):
             )
             if row is None:
                 return None
-            if not has_cost_source(route.kind, route.input_usd_per_mtok):
+            if not has_cost_source(
+                route.kind, route.input_usd_per_mtok, route.purpose, route.usd_per_minute
+            ):
                 raise CostUnknownError
             budget = Budget(
                 route.workspace_id, row.monthly_usd, row.daily_usd, None, row.updated_at
             )
-            estimate = await self._estimate(session, route, prompt_chars)
+            if prompt_chars is None:
+                if amount_usd is None:
+                    raise CostUnknownError
+                estimate = amount_usd
+            else:
+                estimate = await self._estimate(session, route, prompt_chars)
             assert_room(budget, await spend_of(session, route.workspace_id), estimate)
             reservation = Reservation(uuid.uuid7(), estimate)
             session.add(
@@ -144,6 +161,7 @@ class SqlAlchemyAiLedger(AiLedger):
                     agent=entry.agent,
                     input_tokens=entry.input_tokens,
                     output_tokens=entry.output_tokens,
+                    audio_ms=entry.audio_ms,
                     cost_usd=entry.cost_usd,
                     cost_estimated=entry.cost_estimated,
                     outcome=entry.outcome,

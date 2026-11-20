@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Final
 
 from src.app.application.ai.providers import open_key
 from src.app.application.common.ports.ai_models import ProviderError
+from src.app.domain.ai.assignments import Purpose
 from src.app.domain.ai.providers import FIXED_BASE_URLS, ProviderFailure, ProviderKind
 from src.app.infrastructure.ai.clients import DEFAULT_TEMPERATURE, ModelSpec, chat_model
 from src.app.infrastructure.ai.ledger import LedgerCallback
@@ -16,6 +17,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable
     from decimal import Decimal
 
+    import httpx
     from langchain_core.language_models import BaseChatModel
 
     from src.app.application.common.ports.ai_allowance import AiAllowance
@@ -67,7 +69,7 @@ class ModelClients:
     async def for_(
         self, route: Route, caller: Caller, *, temperature: float | None = DEFAULT_TEMPERATURE
     ) -> AsyncIterator[BaseChatModel]:
-        spec = await self._spec(route, temperature)
+        spec = await self.spec_for(route, temperature)
         callback = LedgerCallback(
             self._ledger, route, caller, self._balance_check(route, spec), self._allowance
         )
@@ -76,6 +78,9 @@ class ModelClients:
             spec, self._transport, extra_body=extra_body, callbacks=[callback]
         ) as model:
             yield model
+
+    def http_client(self, spec: ModelSpec) -> httpx.AsyncClient:
+        return self._transport.client(spec)
 
     def _balance_check(self, route: Route, spec: ModelSpec) -> Balance | None:
         provider_id = route.provider_id
@@ -87,8 +92,12 @@ class ModelClients:
 
         return remaining
 
-    async def _spec(self, route: Route, temperature: float | None) -> ModelSpec:
+    async def spec_for(
+        self, route: Route, temperature: float | None = DEFAULT_TEMPERATURE
+    ) -> ModelSpec:
         if route.provider_id is None:
+            if route.purpose is Purpose.TRANSCRIBE and not route.offline:
+                raise ProviderError(ProviderFailure.PROVIDER_DOWN)
             return self._platform_spec(route, temperature)
         provider = await self._lookup(route.workspace_id, route.provider_id)
         if provider is None:

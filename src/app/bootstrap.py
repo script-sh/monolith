@@ -10,6 +10,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from src.app.core import telemetry
 from src.app.core.config.settings import get_settings
 from src.app.core.di.container import make_container
+from src.app.domain.assistant.audio import MAX_AUDIO_BYTES
 from src.app.presentation.api.errors.handlers import register_error_handlers
 from src.app.presentation.api.lifespan import lifespan
 from src.app.presentation.api.middleware.body_limit import BodySizeLimitMiddleware
@@ -23,6 +24,8 @@ if TYPE_CHECKING:
 
 # Every method a browser may send cross-origin. A route using one that is missing here works
 # from curl and fails only in the browser, at the preflight - test_cors pins the two together.
+TRANSCRIBE_PATH: Final = "/api/v1/assistant/transcribe"
+TRANSCRIBE_BODY_LIMIT: Final = MAX_AUDIO_BYTES + 64 * 1024
 CORS_METHODS: Final = ("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
 
 
@@ -33,7 +36,11 @@ def _add_middleware(app: FastAPI, platform: PlatformSettings) -> None:
     CORS is outermost so its headers reach responses the inner layers short-circuit -
     a rejected Host or an oversized body. Without that a browser reports an opaque
     network error instead of the status we actually sent."""
-    app.add_middleware(BodySizeLimitMiddleware, max_bytes=platform.max_request_bytes)
+    app.add_middleware(
+        BodySizeLimitMiddleware,
+        max_bytes=platform.max_request_bytes,
+        overrides={TRANSCRIBE_PATH: TRANSCRIBE_BODY_LIMIT},
+    )
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(platform.allowed_hosts))
     app.add_middleware(
         SecurityHeadersMiddleware,

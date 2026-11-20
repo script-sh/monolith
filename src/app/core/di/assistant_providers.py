@@ -1,6 +1,7 @@
 from dishka import Provider, Scope, provide
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.app.application.ai.resolve import ResolveModel
 from src.app.application.assistant.chats import (
     Allotment,
     ManageChats,
@@ -9,7 +10,9 @@ from src.app.application.assistant.chats import (
     ReadChat,
     StreamChat,
 )
-from src.app.application.assistant.throttle import AssistantThrottle
+from src.app.application.assistant.throttle import AssistantThrottle, DictationThrottle
+from src.app.application.assistant.transcribe import TranscribeAudio
+from src.app.application.common.ports.ai_allowance import AiAllowance
 from src.app.application.common.ports.assistant_keys import AssistantKeys, AssistantSealer
 from src.app.application.common.ports.event_bus import EventBus
 from src.app.application.common.ports.rate_limiter import RateLimiter
@@ -18,6 +21,7 @@ from src.app.core.config.settings import Settings
 from src.app.domain.assistant.chat import ChatRepository
 from src.app.domain.operators.operator import OperatorRepository
 from src.app.domain.workspaces.activity import ActivityLog
+from src.app.infrastructure.ai.transcriber import FakeTranscriber, OpenAiTranscriber
 from src.app.infrastructure.persistence.sqlalchemy.repositories.assistant_chats import (
     SqlAlchemyChatRepository,
 )
@@ -46,6 +50,33 @@ class AssistantProvider(Provider):
     @provide
     def throttle(self, limiter: RateLimiter, settings: Settings) -> AssistantThrottle:
         return AssistantThrottle(limiter, limit=settings.assistant.messages_per_minute)
+
+    @provide
+    def dictation_throttle(self, limiter: RateLimiter, settings: Settings) -> DictationThrottle:
+        return DictationThrottle(limiter, limit=settings.assistant.dictations_per_minute)
+
+    @provide
+    def transcribe_audio(
+        self,
+        operators: OperatorRepository,
+        resolve: ResolveModel,
+        throttle: DictationThrottle,
+        allowance: AiAllowance,
+        real: OpenAiTranscriber,
+        offline: FakeTranscriber,
+        unit_of_work: UnitOfWork,
+        settings: Settings,
+    ) -> TranscribeAudio:
+        return TranscribeAudio(
+            operators,
+            resolve,
+            throttle,
+            allowance,
+            real,
+            offline,
+            unit_of_work,
+            enabled=settings.assistant.dictation,
+        )
 
     @provide
     def open_chat(

@@ -483,6 +483,29 @@ budget needs a cost source on every assignment (OpenRouter or entered prices): `
 save, `402 ai_cost_unknown` at call. The provider test and the save test are recorded by their use case, never
 reserved. A call's outcome also moves the provider's status (`record_failure` / `record_success`).
 
+Dictation groundwork (`docs/AI_PROVIDERS_SPEC.md` 4e, X4a of the voice work): a fifth purpose, `transcribe`, assignable only
+to `openai` and `openai_compatible` providers (`TRANSCRIBING_KINDS`, else `422 ai_purpose_unsupported`) and priced per audio
+minute (`ai_assignments.usd_per_minute`; token prices and `max_output_tokens` are refused for it, `usd_per_minute` for every
+other purpose). Its save test is `OpenAiTranscriptionProbe`: a generated one-second silent WAV straight to
+`/audio/transcriptions` through the pinned client, the one model call outside LangChain, recorded as a `test` row with
+`audio_ms`. A workspace assignment wins and never falls back; the platform route is `PLATFORM_TRANSCRIBE_PROVIDER`
+(`disabled` | `fake`, never the `GENERATION_*` endpoint) and exists only while `ASSISTANT_DICTATION` and
+`PLATFORM_AI_FALLBACK_AGENT` are on. `has_cost_source` and `assignment_without_cost_source` are per purpose; usage lines carry
+`audio_seconds`. **Its migration is rolled back by deleting `transcribe` assignments and reservations first** (the previous image
+builds `Purpose(row.purpose)` for every row), then the image; the downgrade also deletes `transcribe` usage rows.
+
+Dictation endpoint (`docs/TRANSCRIPTION_SETUP.md`, `docs/AI_PROVIDERS_SPEC.md` AP42-43, X4b): `POST /api/v1/assistant/transcribe?workspace_id=`
+takes one multipart `audio` part (WebM/Opus without lacing, at most 10 MiB and 2 minutes) and answers `{text, seconds}` for the composer;
+nothing is stored, sent or logged. Two phases like the model gateway: `TranscribeAudio.admit` (kill switch `ASSISTANT_DICTATION`, VIEW,
+assistant on, throttle, `ResolveModel`, allowance pre-check) **rolls back**, the router takes a `DictationSlots` slot and reads the body
+with its own bounded `python-multipart` reader into memory (no `UploadFile`, never the disk) under `DICTATION_UPLOAD_SECONDS`, then `complete`
+sniffs the signature, **measures the length itself** (`domain/assistant/audio.py`: Opus packets by their TOC and cluster timestamps, whichever
+is larger, in `asyncio.to_thread`, bounded in elements and packets), reserves and calls. The money rules of `LedgerCallback` are `CallMeter`
+(`infrastructure/ai/meter.py`), shared with `OpenAiTranscriber`, the second model call outside LangChain (`ModelClients.spec_for` refuses
+a non-offline platform `transcribe` route, so audio never meets the generation key). `BodySizeLimitMiddleware` has an exact-path override for
+this one path; `configure_logging` pins `openai`, `httpx` and `httpcore` to INFO so a debug root cannot dump the audio.
+`GET /workspaces/{id}/assistant` carries `dictation {usable, source, max_seconds, max_bytes}`.
+
 AI over MCP (`docs/AI_PROVIDERS_SPEC.md` 4d): `generate_steps` (propose) and `explain_version` (read) in
 `application/capabilities/ai.py` call the scope-free cores of `GenerateSteps` and `ExplainVersion` with
 `platform_allowed=False` and a `Caller` naming the operator, so an operator spends only its workspace's own model

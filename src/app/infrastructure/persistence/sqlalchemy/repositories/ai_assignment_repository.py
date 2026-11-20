@@ -35,6 +35,7 @@ def _assignment(model: AiAssignmentModel) -> Assignment:
         updated_at=model.updated_at,
         input_usd_per_mtok=model.input_usd_per_mtok,
         output_usd_per_mtok=model.output_usd_per_mtok,
+        usd_per_minute=model.usd_per_minute,
     )
 
 
@@ -67,6 +68,7 @@ class SqlAlchemyAssignmentRepository(AssignmentRepository):
             "max_output_tokens": assignment.max_output_tokens,
             "input_usd_per_mtok": assignment.input_usd_per_mtok,
             "output_usd_per_mtok": assignment.output_usd_per_mtok,
+            "usd_per_minute": assignment.usd_per_minute,
             "updated_by": None if assignment.updated_by is None else assignment.updated_by.value,
             "updated_at": assignment.updated_at,
         }
@@ -126,4 +128,5 @@ class SqlAlchemyAiRouting(AiRouting):
             max_output_tokens=assigned.max_output_tokens,
             input_usd_per_mtok=assigned.input_usd_per_mtok,
             output_usd_per_mtok=assigned.output_usd_per_mtok,
+            usd_per_minute=assigned.usd_per_minute,
         )

@@ -555,6 +555,21 @@
             "format": "uuid",
             "title": "Provider Id",
             "type": "string"
+          },
+          "usd_per_minute": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usd Per Minute"
           }
         },
         "required": [
@@ -622,7 +637,8 @@
               "generate",
               "explain",
               "analyze",
-              "agent"
+              "agent",
+              "transcribe"
             ],
             "title": "Purpose",
             "type": "string"
@@ -631,6 +647,18 @@
             "format": "date-time",
             "title": "Updated At",
             "type": "string"
+          },
+          "usd_per_minute": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usd Per Minute"
           }
         },
         "required": [
@@ -642,7 +670,8 @@
           "max_output_tokens",
           "updated_at",
           "input_usd_per_mtok",
-          "output_usd_per_mtok"
+          "output_usd_per_mtok",
+          "usd_per_minute"
         ],
         "title": "AssignmentResponse",
         "type": "object"
@@ -671,6 +700,9 @@
                 "type": "null"
               }
             ]
+          },
+          "dictation": {
+            "$ref": "#/components/schemas/DictationResponse"
           },
           "enabled": {
             "title": "Enabled",
@@ -719,6 +751,7 @@
           "usable",
           "source",
           "model",
+          "dictation",
           "allowance"
         ],
         "title": "AssistantResponse",
@@ -2474,6 +2507,39 @@
           "value"
         ],
         "title": "DenyRuleBody",
+        "type": "object"
+      },
+      "DictationResponse": {
+        "properties": {
+          "max_bytes": {
+            "title": "Max Bytes",
+            "type": "integer"
+          },
+          "max_seconds": {
+            "title": "Max Seconds",
+            "type": "integer"
+          },
+          "source": {
+            "enum": [
+              "workspace",
+              "platform",
+              "none"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "usable": {
+            "title": "Usable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "usable",
+          "source",
+          "max_seconds",
+          "max_bytes"
+        ],
+        "title": "DictationResponse",
         "type": "object"
       },
       "DirectoryPayload": {
@@ -7345,7 +7411,8 @@
               "generate",
               "explain",
               "analyze",
-              "agent"
+              "agent",
+              "transcribe"
             ],
             "title": "Purpose",
             "type": "string"
@@ -8339,8 +8406,32 @@
         "title": "TokenSubmission",
         "type": "object"
       },
+      "TranscriptionResponse": {
+        "properties": {
+          "seconds": {
+            "minimum": 1.0,
+            "title": "Seconds",
+            "type": "integer"
+          },
+          "text": {
+            "maxLength": 4000,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "seconds"
+        ],
+        "title": "TranscriptionResponse",
+        "type": "object"
+      },
       "UsageLineResponse": {
         "properties": {
+          "audio_seconds": {
+            "title": "Audio Seconds",
+            "type": "integer"
+          },
           "calls": {
             "title": "Calls",
             "type": "integer"
@@ -8397,7 +8488,8 @@
               "explain",
               "analyze",
               "agent",
-              "test"
+              "test",
+              "transcribe"
             ],
             "title": "Purpose",
             "type": "string"
@@ -8425,7 +8517,8 @@
           "input_tokens",
           "output_tokens",
           "cost_usd",
-          "unknown_cost_calls"
+          "unknown_cost_calls",
+          "audio_seconds"
         ],
         "title": "UsageLineResponse",
         "type": "object"
@@ -10452,6 +10545,124 @@
           }
         ],
         "summary": "Follow a chat's parts live (server-sent events)",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
+    "/api/v1/assistant/transcribe": {
+      "post": {
+        "description": "One `audio` part (WebM/Opus, at most 10 MiB and 2 minutes). Answers the text only; nothing\nis stored and nothing is sent as a message. The workspace's `transcribe` model is metered\nagainst its budget by the length measured on the server.",
+        "operationId": "transcribe_api_v1_assistant_transcribe_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "properties": {
+                  "audio": {
+                    "format": "binary",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "audio"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TranscriptionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "A field is already taken."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Rate limited; retry after the Retry-After header."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "A dependency the throttle needs is unavailable."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Turn a short recording into text for the composer",
         "tags": [
           "assistant"
         ]
@@ -19977,7 +20188,8 @@
                 "generate",
                 "explain",
                 "analyze",
-                "agent"
+                "agent",
+                "transcribe"
               ],
               "title": "Purpose",
               "type": "string"
@@ -20050,7 +20262,7 @@
         ]
       },
       "put": {
-        "description": "Admin or owner. Runs the connection test with this model first and stores nothing unless\nit passes: `422 ai_test_failed` names the outcome. `409 ai_provider_is_disabled`; `404\nai_provider_not_found`; ten tests and saves per minute per workspace.",
+        "description": "Admin or owner. Runs the connection test with this model first and stores nothing unless\nit passes: `422 ai_test_failed` names the outcome. `409 ai_provider_is_disabled`; `404\nai_provider_not_found`; ten tests and saves per minute per workspace. `transcribe` (dictation)\ntakes only an OpenAI or OpenAI-compatible provider (`422 ai_purpose_unsupported`), is priced\nby `usd_per_minute` instead of tokens, and its test sends one second of silence.",
         "operationId": "set_assignment_api_v1_workspaces__workspace_id__ai_assignments__purpose__put",
         "parameters": [
           {
@@ -20072,7 +20284,8 @@
                 "generate",
                 "explain",
                 "analyze",
-                "agent"
+                "agent",
+                "transcribe"
               ],
               "title": "Purpose",
               "type": "string"
@@ -21202,7 +21415,7 @@
     },
     "/api/v1/workspaces/{workspace_id}/assistant": {
       "get": {
-        "description": "`allowance` is the caller's free daily allowance in dollars (UTC day) and is set only when\nthe platform's key would answer; null when the workspace has its own model or none.",
+        "description": "`allowance` is the caller's free daily allowance in dollars (UTC day) and is set only when\nthe platform's key would answer the assistant or dictation; null when the workspace has its\nown model or none. `dictation.usable` says whether the composer may offer the microphone.",
         "operationId": "get_assistant_api_v1_workspaces__workspace_id__assistant_get",
         "parameters": [
           {

@@ -6,6 +6,7 @@ import sys
 from src.app.core.logging.context import current_request_id
 
 _LOG_FORMAT = "%(asctime)s %(levelname)-8s %(name)s [%(request_id)s]: %(message)s"
+_PINNED_LOGGERS = ("openai", "httpx", "httpcore")
 _DATE_FORMAT = "%Y-%m-%dT%H:%M:%S%z"
 
 
@@ -24,6 +25,9 @@ def configure_logging(level: str = "INFO") -> None:
     root.handlers.clear()
     root.addHandler(handler)
     root.setLevel(level.upper())
+    pinned = max(logging.INFO, root.level)
+    for name in _PINNED_LOGGERS:
+        logging.getLogger(name).setLevel(pinned)
 
 
 def get_logger(name: str) -> logging.Logger:

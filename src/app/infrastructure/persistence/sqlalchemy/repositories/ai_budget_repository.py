@@ -3,9 +3,10 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
-from sqlalchemy import delete, exists, func, select, text
+from sqlalchemy import and_, delete, exists, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert
 
+from src.app.domain.ai.assignments import Purpose
 from src.app.domain.ai.budget import (
     UNSETTLED,
     Budget,
@@ -91,12 +92,21 @@ class SqlAlchemyBudgetRepository(BudgetRepository):
             select(
                 exists().where(
                     AiAssignmentModel.workspace_id == workspace_id.value,
-                    AiAssignmentModel.input_usd_per_mtok.is_(None),
-                    AiAssignmentModel.provider_id.in_(
-                        select(AiProviderModel.id).where(
-                            AiProviderModel.workspace_id == workspace_id.value,
-                            AiProviderModel.kind != "openrouter",
-                        )
+                    or_(
+                        and_(
+                            AiAssignmentModel.purpose == Purpose.TRANSCRIBE.value,
+                            AiAssignmentModel.usd_per_minute.is_(None),
+                        ),
+                        and_(
+                            AiAssignmentModel.purpose != Purpose.TRANSCRIBE.value,
+                            AiAssignmentModel.input_usd_per_mtok.is_(None),
+                            AiAssignmentModel.provider_id.in_(
+                                select(AiProviderModel.id).where(
+                                    AiProviderModel.workspace_id == workspace_id.value,
+                                    AiProviderModel.kind != "openrouter",
+                                )
+                            ),
+                        ),
                     ),
                 )
             )
@@ -121,6 +131,7 @@ class SqlAlchemyUsageRepository(UsageRepository):
                 func.coalesce(func.sum(AiUsageModel.output_tokens), 0),
                 func.coalesce(func.sum(AiUsageModel.cost_usd), 0),
                 func.count().filter(AiUsageModel.cost_usd.is_(None)),
+                func.coalesce(func.sum(AiUsageModel.audio_ms), 0),
             )
             .where(
                 AiUsageModel.workspace_id == workspace_id.value,
@@ -147,6 +158,7 @@ class SqlAlchemyUsageRepository(UsageRepository):
                 output_tokens=int(output_tokens or 0),
                 cost_usd=Decimal(cost or 0),
                 unknown_cost_calls=int(unknown),
+                audio_ms=int(audio_ms or 0),
             )
             for (
                 purpose,
@@ -159,6 +171,7 @@ class SqlAlchemyUsageRepository(UsageRepository):
                 output_tokens,
                 cost,
                 unknown,
+                audio_ms,
             ) in rows.tuples()
         ]
 

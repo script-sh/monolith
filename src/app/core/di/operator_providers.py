@@ -1,7 +1,7 @@
 from dishka import AsyncContainer, Provider, Scope, provide
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.app.application.ai.agent_route import AgentRoute
+from src.app.application.ai.agent_route import AgentRoute, DictationRoute
 from src.app.application.ai.resolve import ResolveModel
 from src.app.application.capabilities.ai import ExplainVersionCapability, GenerateStepsCapability
 from src.app.application.capabilities.gate import CapabilityGate
@@ -138,14 +138,21 @@ class OperatorProvider(Provider):
         )
 
     @provide
+    def dictation_route(
+        self, resolve: ResolveModel, allowance: AiAllowance, settings: Settings
+    ) -> DictationRoute:
+        return DictationRoute(resolve, allowance, settings.assistant.dictation)
+
+    @provide
     def manage_assistant(
         self,
         operators: OperatorRepository,
         manage: ManageOperators,
         agent: AgentRoute,
         allowance: AiAllowance,
+        dictation: DictationRoute,
     ) -> ManageAssistant:
-        return ManageAssistant(operators, manage, agent, allowance)
+        return ManageAssistant(operators, manage, agent, allowance, dictation)
 
     @provide
     def invoke(

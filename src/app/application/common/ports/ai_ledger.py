@@ -36,12 +36,18 @@ class UsageEntry:
     outcome: str
     session_id: uuid.UUID | None = None
     agent: str | None = None
+    audio_ms: int | None = None
 
 
 class AiLedger(ABC):
     @abstractmethod
     async def reserve(
         self, route: Route, caller: Caller, prompt_chars: int
+    ) -> Reservation | None: ...
+
+    @abstractmethod
+    async def reserve_amount(
+        self, route: Route, caller: Caller, amount_usd: Decimal | None
     ) -> Reservation | None: ...
 
     @abstractmethod

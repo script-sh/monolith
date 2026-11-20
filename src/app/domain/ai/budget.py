@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import TYPE_CHECKING, Final
 
+from src.app.domain.ai.assignments import Purpose
 from src.app.domain.ai.providers import ProviderKind
 
 if TYPE_CHECKING:
@@ -22,7 +23,14 @@ TEST_PURPOSE: Final = "test"
 UNSETTLED: Final = "unsettled"
 
 
-def has_cost_source(kind: ProviderKind, input_usd_per_mtok: Decimal | None) -> bool:
+def has_cost_source(
+    kind: ProviderKind,
+    input_usd_per_mtok: Decimal | None,
+    purpose: Purpose,
+    usd_per_minute: Decimal | None,
+) -> bool:
+    if purpose is Purpose.TRANSCRIBE:
+        return usd_per_minute is not None
     return kind is ProviderKind.OPENROUTER or input_usd_per_mtok is not None
 
 
@@ -54,6 +62,11 @@ class UsageLine:
     output_tokens: int
     cost_usd: Decimal
     unknown_cost_calls: int
+    audio_ms: int = 0
+
+    @property
+    def audio_seconds(self) -> int:
+        return -(-self.audio_ms // 1000)
 
 
 class BudgetRepository(ABC):

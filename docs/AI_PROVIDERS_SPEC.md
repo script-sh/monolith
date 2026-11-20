@@ -185,6 +185,22 @@ Activity: `ai_assignment.set {purpose, provider_id, model}`, `ai_assignment.remo
 | **AP35** | DI: `AppProvider` gains `ProviderKeyBox`, `OutboundAddresses`, `AiRouting`, `ResolveModel`, `ModelClients`, `AiAdapters`, `AiLedger` (4c); it loses `StepGenerator`, `ScriptExplainer`, `VersionAnalyzer`. `test_blob_lru.py`'s `PROCESS_WIDE` changes accordingly (each is stateless or pool-backed). A new `AiProviderModule(Provider)` in `core/di/ai_providers.py` (REQUEST: the repositories and the admin use cases) is added to `make_container` | `SPEED_AND_SIGHT_SPEC.md` |
 | **AP36** | Layout: `domain/ai/` (`ProviderKind`, `ProviderStatus`, `Funding`, `Purpose`, `key_hint`, errors); `application/ai/` (providers, assignments, resolve, budget, usage use cases); ports in `application/common/ports/ai_models.py` and `outbound_addresses.py`; `infrastructure/ai/` (model clients, pinned transport, adapters, ledger, error mapping, OpenRouter balance); `models/ai_model.py`, `repositories/ai_repository.py` | The hexagonal rule |
 
+### 4e - dictation (`.plans/VOICE_SPEC.md` X4a)
+
+A fifth purpose, `transcribe`, resolved like the others; the endpoint that uses it (X4b) is described below. Decisions of
+`VOICE_SPEC.md` that live here:
+
+| # | Decision | Reason |
+|---|---|---|
+| **AP37** | `Purpose.TRANSCRIBE = "transcribe"`; `TRANSCRIBING_KINDS` = `openai`, `openai_compatible`. Saving it on another kind is `422 ai_purpose_unsupported` (field `provider_id`) before any test call. A workspace assignment wins and never falls back | OpenRouter has no verified `/audio/transcriptions`; Anthropic has no speech-to-text |
+| **AP38** | Priced per audio minute: `ai_assignments.usd_per_minute numeric(10,4)`, 0 to 999999.9999, four decimals. For `transcribe` the token prices and `max_output_tokens` must be absent (422); for any other purpose `usd_per_minute` must be absent. `has_cost_source` for `transcribe` is `usd_per_minute is not None`; `assignment_without_cost_source` is per purpose | No kind reports a transcription cost; the per-minute price is the workspace's own measure |
+| **AP39** | The save test sends a generated one-second silent WAV (16 kHz, mono, 16-bit) straight to `/audio/transcriptions` through the pinned client, never through the chat probe; a `200` without a string `text` is `no_structured_output`. It is recorded as a `test` row with `audio_ms = 1000` and the cost of one second at the entered price | `OpenAiTranscriptionProbe`, the one model call outside LangChain |
+| **AP40** | Platform route: `PLATFORM_TRANSCRIBE_PROVIDER = disabled \| fake` (default `disabled`), present only while `ASSISTANT_DICTATION` and `PLATFORM_AI_FALLBACK_AGENT` are on and the caller is a person. `ResolveModel` takes it as `PlatformTranscription` and never reads `GENERATION_*` or `PLATFORM_AI_FALLBACK` for `transcribe` | Audio never reaches the generation endpoint |
+| **AP41** | `ai_usage.audio_ms` (nullable) and `GET …/ai/usage` lines carry `audio_seconds`, the sum rounded up. Rollback: delete `transcribe` rows from `ai_assignments` and `ai_reservations`, then roll the image back; the downgrade also deletes `transcribe` rows of `ai_usage` | The previous image builds `Purpose(row.purpose)` for every row |
+
+| **AP42** | X4b: the money rules of `LedgerCallback` live in `infrastructure/ai/meter.py` (`CallMeter`: R12 reservation, allowance hold, R25 failure costing, R26 settle-once, provider status); `LedgerCallback` is a thin wrapper, and `OpenAiTranscriber` (`infrastructure/ai/transcriber.py`, the second model call outside LangChain) calls the meter directly. `AiLedger.reserve_amount` reserves a known amount under the same `FOR UPDATE`. The cost of a transcription is `ceil(billed_ms / 1000) x usd_per_minute / 60`, billed at the **server-measured** length, or the provider's when it reports a longer duration; tokens a provider reports are stored, not billed. The allowance draw covers a non-offline platform `transcribe` route (none exists yet) | One place for money rules |
+| **AP43** | `ModelClients.spec_for` (the former `_spec`) refuses a non-offline platform `transcribe` route, so audio never reaches the `GENERATION_*` endpoint or key | Audio and the generation key never meet |
+
 ## Revisions r2 (override the decisions they name)
 
 | # | Revision | Answers |

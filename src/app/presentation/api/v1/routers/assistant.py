@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import AsyncIterator
 from datetime import datetime
 from decimal import Decimal
@@ -5,9 +6,12 @@ from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
-from fastapi import APIRouter, Header, Query, Response, status
+from fastapi import APIRouter, Header, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+from python_multipart.exceptions import MultipartParseError
+from python_multipart.multipart import MultipartParser, parse_options_header
+from starlette.requests import ClientDisconnect
 
 from src.app.application.assistant.chats import (
     ManageChats,
@@ -16,9 +20,18 @@ from src.app.application.assistant.chats import (
     ReadChat,
     StreamChat,
 )
+from src.app.application.assistant.transcribe import TranscribeAudio
+from src.app.core.config.settings import Settings
+from src.app.domain.assistant.audio import MAX_AUDIO_BYTES
 from src.app.domain.assistant.chat import MAX_TEXT, MAX_TITLE, PAGE_MAX, PARTS_PAGE, Chat, Part
+from src.app.domain.assistant.errors import (
+    AudioTooLargeError,
+    AudioUploadTimeoutError,
+    InvalidAudioFormError,
+)
 from src.app.domain.workspaces.value_objects import WorkspaceId
 from src.app.presentation.api.v1.dependencies.auth import CurrentPrincipal
+from src.app.presentation.api.v1.dependencies.dictation import DictationSlots
 from src.app.presentation.api.v1.responses import (
     COMMON_ERRORS,
     CONFLICTS,
@@ -263,3 +276,120 @@ async def stop_session(
 ) -> Response:
     await chats.stop(actor, session_id)
     return Response(status_code=status.HTTP_202_ACCEPTED)
+
+
+class TranscriptionResponse(BaseModel):
+    text: str = Field(max_length=MAX_TEXT)
+    seconds: int = Field(ge=1)
+
+
+_AUDIO_FORM = {
+    "requestBody": {
+        "required": True,
+        "content": {
+            "multipart/form-data": {
+                "schema": {
+                    "type": "object",
+                    "required": ["audio"],
+                    "properties": {"audio": {"type": "string", "format": "binary"}},
+                }
+            }
+        },
+    }
+}
+_FORM_PREFIX = b"multipart/form-data"
+
+
+class _AudioForm:
+    def __init__(self) -> None:
+        self.audio = bytearray()
+        self.headers: dict[bytes, bytes] = {}
+        self.field = b""
+        self.parts = 0
+        self.ended = False
+
+    def part_begin(self) -> None:
+        self.parts += 1
+        if self.parts > 1:
+            raise InvalidAudioFormError
+        self.headers.clear()
+
+    def header_field(self, data: bytes, start: int, end: int) -> None:
+        self.field += data[start:end]
+
+    def header_value(self, data: bytes, start: int, end: int) -> None:
+        name = self.field.lower()
+        self.headers[name] = self.headers.get(name, b"") + data[start:end]
+
+    def header_end(self) -> None:
+        self.field = b""
+
+    def headers_finished(self) -> None:
+        _, params = parse_options_header(self.headers.get(b"content-disposition", b""))
+        if params.get(b"name") != b"audio" or not self.headers.get(b"content-type"):
+            raise InvalidAudioFormError
+
+    def part_data(self, data: bytes, start: int, end: int) -> None:
+        if len(self.audio) + end - start > MAX_AUDIO_BYTES:
+            raise AudioTooLargeError
+        self.audio.extend(data[start:end])
+
+    def end(self) -> None:
+        self.ended = True
+
+
+async def _read_audio(request: Request) -> tuple[str, bytes]:
+    kind, options = parse_options_header(request.headers.get("content-type", ""))
+    boundary = options.get(b"boundary")
+    if kind != _FORM_PREFIX or not boundary:
+        raise InvalidAudioFormError
+    form = _AudioForm()
+    parser = MultipartParser(
+        boundary,
+        {
+            "on_part_begin": form.part_begin,
+            "on_header_field": form.header_field,
+            "on_header_value": form.header_value,
+            "on_header_end": form.header_end,
+            "on_headers_finished": form.headers_finished,
+            "on_part_data": form.part_data,
+            "on_end": form.end,
+        },
+    )
+    try:
+        async for chunk in request.stream():
+            parser.write(chunk)
+        parser.finalize()
+    except MultipartParseError, ClientDisconnect:
+        raise InvalidAudioFormError from None
+    if not form.ended or form.parts != 1:
+        raise InvalidAudioFormError
+    return form.headers[b"content-type"].decode("latin-1"), bytes(form.audio)
+
+
+@router.post(
+    "/assistant/transcribe",
+    responses=FORBIDDEN | CONFLICTS | THROTTLED,
+    summary="Turn a short recording into text for the composer",
+    openapi_extra=_AUDIO_FORM,
+)
+async def transcribe(
+    request: Request,
+    workspace_id: Annotated[UUID, Query()],
+    actor: CurrentPrincipal,
+    use_case: FromDishka[TranscribeAudio],
+    slots: FromDishka[DictationSlots],
+    settings: FromDishka[Settings],
+) -> TranscriptionResponse:
+    """One `audio` part (WebM/Opus, at most 10 MiB and 2 minutes). Answers the text only; nothing
+    is stored and nothing is sent as a message. The workspace's `transcribe` model is metered
+    against its budget by the length measured on the server."""
+    admission = await use_case.admit(actor, WorkspaceId(workspace_id))
+    async with slots.take():
+        try:
+            async with asyncio.timeout(settings.assistant.dictation_upload_seconds):
+                content_type, data = await _read_audio(request)
+        except TimeoutError:
+            raise AudioUploadTimeoutError from None
+        done = await use_case.complete(admission, content_type, data)
+    return TranscriptionResponse(text=done.text, seconds=done.seconds)
