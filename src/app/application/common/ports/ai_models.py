@@ -54,6 +54,7 @@ class ProbeResult:
     balance_usd: Decimal | None
     input_tokens: int | None = None
     output_tokens: int | None = None
+    audio_ms: int | None = None
 
 
 class ProviderProbe(ABC):
@@ -78,6 +79,7 @@ class Route:
     provider_id: uuid.UUID | None = None
     input_usd_per_mtok: Decimal | None = None
     output_usd_per_mtok: Decimal | None = None
+    usd_per_minute: Decimal | None = None
 
     @property
     def offline(self) -> bool:
@@ -103,6 +105,7 @@ class AssignedModel:
     max_output_tokens: int
     input_usd_per_mtok: Decimal | None = None
     output_usd_per_mtok: Decimal | None = None
+    usd_per_minute: Decimal | None = None
 
 
 class AiRouting(ABC):

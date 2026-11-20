@@ -1132,10 +1132,11 @@ provider of another workspace is `404`.
 **Assignments and routes** (4b). A provider serves nothing until a purpose is assigned to it; a purpose
 without an assignment is served by the platform's own model while the deployment allows it
 (`source: platform`) and is `none` otherwise. Purposes: `generate`, `explain`, `analyze` (the safety
-review), `agent` (no consumer yet; never falls back to the platform).
+review), `agent` (no consumer yet; never falls back to the platform), `transcribe` (dictation in the assistant
+composer; the endpoint arrives later, the assignment is ready).
 
 - `GET /api/v1/workspaces/{id}/ai/assignments` (admin+) → `{items: [{purpose, provider_id, provider_name,
-  kind, model, max_output_tokens, updated_at, input_usd_per_mtok, output_usd_per_mtok}]}`.
+  kind, model, max_output_tokens, updated_at, input_usd_per_mtok, output_usd_per_mtok, usd_per_minute}]}`.
 - `PUT …/ai/assignments/{purpose} {provider_id, model (1-120), max_output_tokens? (256-32000, 4096),
   input_usd_per_mtok?, output_usd_per_mtok?}` → the assignment. The two prices (dollars per million
   tokens, 0 to 999999.9999, four decimals) go **together or not at all** (`422 validation_error`); omitting
@@ -1146,6 +1147,13 @@ review), `agent` (no consumer yet; never falls back to the platform).
   test above), so show the outcome next to the model field. `409 ai_provider_is_disabled`, `404
   ai_provider_not_found`, `503 ai_providers_disabled`; shares the ten-per-minute allowance of the
   provider test (`429 ai_test_rate_limited`). The test also updates the provider's `status`.
+- **`transcribe`** takes only an `openai` or `openai_compatible` provider (`422 ai_purpose_unsupported`, `fields`
+  names `provider_id`: offer no other kind in its select), is priced by `usd_per_minute?` (dollars per audio
+  minute, same range and four decimals) instead of tokens, and any token price or `max_output_tokens` on it is
+  `422 validation_error`; the reverse holds for every other purpose (`usd_per_minute` is `422`, and `null` in
+  the answer). Its test sends one second of silence; `ai_budget_needs_cost` applies when a budget exists and
+  `usd_per_minute` is absent. Without an assignment it is `none` in the routes (the platform offers no
+  dictation in this release). Local runs may set `PLATFORM_TRANSCRIBE_PROVIDER=fake`.
 - `DELETE …/ai/assignments/{purpose}` → `204`, idempotent; the purpose returns to the platform.
 - `DELETE …/ai/providers/{pid}` is `409 ai_provider_in_use` while any purpose points at it.
 - `GET /api/v1/workspaces/{id}/ai/routes` (any member) → `{items: [{purpose, source: "workspace" |
@@ -1171,8 +1179,9 @@ review), `agent` (no consumer yet; never falls back to the platform).
   budget. `422 ai_budget_needs_cost` when an assigned model is neither OpenRouter nor priced: show it with a
   link to the assignment's price fields.
 - `GET …/ai/usage?days=` (1-90, default 30) → `{items: [{purpose: generate | explain | analyze | agent |
-  test, source: workspace | platform, provider_id, provider_kind, model, calls, input_tokens,
-  output_tokens, cost_usd, unknown_cost_calls}], total_cost_usd}`. `unknown_cost_calls` are calls whose cost
+  test | transcribe, source: workspace | platform, provider_id, provider_kind, model, calls, input_tokens,
+  output_tokens, cost_usd, unknown_cost_calls, audio_seconds}], total_cost_usd}`. `audio_seconds` is the
+  audio of the line rounded up (0 unless dictation or a dictation test). `unknown_cost_calls` are calls whose cost
   could not be measured; show them as "n calls of unknown cost" rather than as zero.
 - New errors on a call that spends a workspace's money (`POST /playbooks/generate`, `POST
   /versions/{id}/explain`): `402 ai_budget_exceeded` (the cap has no room for this call; nothing was sent and

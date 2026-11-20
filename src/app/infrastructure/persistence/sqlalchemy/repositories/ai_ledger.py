@@ -68,7 +68,9 @@ class SqlAlchemyAiLedger(AiLedger):
             )
             if row is None:
                 return None
-            if not has_cost_source(route.kind, route.input_usd_per_mtok):
+            if not has_cost_source(
+                route.kind, route.input_usd_per_mtok, route.purpose, route.usd_per_minute
+            ):
                 raise CostUnknownError
             budget = Budget(
                 route.workspace_id, row.monthly_usd, row.daily_usd, None, row.updated_at
@@ -144,6 +146,7 @@ class SqlAlchemyAiLedger(AiLedger):
                     agent=entry.agent,
                     input_tokens=entry.input_tokens,
                     output_tokens=entry.output_tokens,
+                    audio_ms=entry.audio_ms,
                     cost_usd=entry.cost_usd,
                     cost_estimated=entry.cost_estimated,
                     outcome=entry.outcome,

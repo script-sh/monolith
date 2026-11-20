@@ -483,6 +483,17 @@ budget needs a cost source on every assignment (OpenRouter or entered prices): `
 save, `402 ai_cost_unknown` at call. The provider test and the save test are recorded by their use case, never
 reserved. A call's outcome also moves the provider's status (`record_failure` / `record_success`).
 
+Dictation groundwork (`docs/AI_PROVIDERS_SPEC.md` 4e, X4a of the voice work): a fifth purpose, `transcribe`, assignable only
+to `openai` and `openai_compatible` providers (`TRANSCRIBING_KINDS`, else `422 ai_purpose_unsupported`) and priced per audio
+minute (`ai_assignments.usd_per_minute`; token prices and `max_output_tokens` are refused for it, `usd_per_minute` for every
+other purpose). Its save test is `OpenAiTranscriptionProbe`: a generated one-second silent WAV straight to
+`/audio/transcriptions` through the pinned client, the one model call outside LangChain, recorded as a `test` row with
+`audio_ms`. A workspace assignment wins and never falls back; the platform route is `PLATFORM_TRANSCRIBE_PROVIDER`
+(`disabled` | `fake`, never the `GENERATION_*` endpoint) and exists only while `ASSISTANT_DICTATION` and
+`PLATFORM_AI_FALLBACK_AGENT` are on. `has_cost_source` and `assignment_without_cost_source` are per purpose; usage lines carry
+`audio_seconds`. **Its migration is rolled back by deleting `transcribe` assignments and reservations first** (the previous image
+builds `Purpose(row.purpose)` for every row), then the image; the downgrade also deletes `transcribe` usage rows.
+
 AI over MCP (`docs/AI_PROVIDERS_SPEC.md` 4d): `generate_steps` (propose) and `explain_version` (read) in
 `application/capabilities/ai.py` call the scope-free cores of `GenerateSteps` and `ExplainVersion` with
 `platform_allowed=False` and a `Caller` naming the operator, so an operator spends only its workspace's own model

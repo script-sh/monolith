@@ -35,6 +35,7 @@ logger = logging.getLogger(__name__)
 
 CHARS_PER_TOKEN: Final = 3
 PER_MILLION: Final = Decimal(1_000_000)
+SECONDS_PER_MINUTE: Final = Decimal(60)
 MONEY_STEP: Final = Decimal("0.000001")
 CENTS_EXPONENT: Final = -2
 _RANGE_MESSAGE: Final = f"A budget is {MIN_BUDGET} to {MAX_BUDGET} in whole cents."
@@ -111,6 +112,12 @@ def cost_of_tokens(
     return money(
         (input_tokens * input_usd_per_mtok + output_tokens * output_usd_per_mtok) / PER_MILLION
     )
+
+
+def cost_of_audio(billed_ms: int, usd_per_minute: Decimal | None) -> Decimal | None:
+    if usd_per_minute is None:
+        return None
+    return money(Decimal(-(-billed_ms // 1000)) * usd_per_minute / SECONDS_PER_MINUTE)
 
 
 def unpriced_estimate(minimum: Decimal, recent_highest: Decimal | None) -> Decimal:
@@ -270,6 +277,7 @@ async def record_test_usage(
         operator_id=None,
         input_tokens=result.input_tokens,
         output_tokens=result.output_tokens,
+        audio_ms=result.audio_ms,
         cost_usd=cost,
         cost_estimated=False,
         outcome=result.outcome.value,

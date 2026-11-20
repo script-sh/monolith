@@ -229,6 +229,8 @@ services:
       PLATFORM_AI_INPUT_USD_PER_MTOK: ${PLATFORM_AI_INPUT_USD_PER_MTOK:-}
       PLATFORM_AI_OUTPUT_USD_PER_MTOK: ${PLATFORM_AI_OUTPUT_USD_PER_MTOK:-}
       ASSISTANT_DAILY_LIMIT_USD: ${ASSISTANT_DAILY_LIMIT_USD:-0.50}
+      ASSISTANT_DICTATION: ${ASSISTANT_DICTATION:-true}
+      PLATFORM_TRANSCRIBE_PROVIDER: ${PLATFORM_TRANSCRIBE_PROVIDER:-disabled}
       # docs/OAUTH_SETUP.md: a provider is offered only with both halves of its app. The ids
       # are public; the secrets are the two files below.
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
