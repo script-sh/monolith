@@ -456,6 +456,14 @@ closes it.
 
 ---
 
+## Assistant-chat findings (added 2026-11-17)
+
+| # | Finding | What breaks | Frontend workaround / fix |
+|---|---|---|---|
+| A-1 | **`AllowanceResponse.limit_usd` and `spent_usd` are JSON numbers** (`openapi.json`), unlike every other amount of money, which is a decimal string | A float cannot carry a micro-dollar exactly; rounding to the nearest cent can show more than is left | Workaround: `allowanceLeft` works in integer micro-dollars and floors to whole cents. Fix: decimal strings, and a `left_usd` |
+| A-2 | **`GET /workspaces/{id}/assistant/sessions?before=` is strict on `last_activity_at`** | Two chats with the same timestamp on a page boundary lose one | Fix: a `(last_activity_at, id)` cursor |
+| A-3 ✅ | Parts did not say which message they answer, and the reaper's `failed` pause wrote no part | The client could not tell a turn's answer from another's | Fixed by `ASSISTANT_PARTS_FIX.md` (`answers_seq`, the `paused {failed}` part); the client reads `answers_seq` when present and works per part without it |
+
 ## Summary of asks on the backend
 
 Only what is still open. Everything else is ✅ above.
