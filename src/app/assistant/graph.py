@@ -9,6 +9,7 @@ from langgraph.types import interrupt
 
 from src.app.assistant import ids
 from src.app.assistant.destinations import CARDS, DESTINATIONS, RefusedError
+from src.app.assistant.displays import CHART_KINDS
 from src.app.assistant.roster import SUPERVISOR, names, prompt_of, supervisor_prompt
 from src.app.assistant.turn import TurnEndedError, shown, stored_input
 
@@ -22,11 +23,28 @@ CONVERSATION_KEEP: Final = 100
 MAX_TASK: Final = 1000
 MAX_REPLY: Final = 4000
 
+
+def card_variants() -> str:
+    lines = []
+    for kind, variants in CARDS.items():
+        shapes = []
+        for variant in variants:
+            fields = [f"{name} ({value})" for name, value in variant.required.items()]
+            fields += [f"{name}? ({value})" for name, value in (variant.optional or {}).items()]
+            shapes.append("{" + ", ".join(fields) + "}")
+        lines.append(f"{kind}: " + " or ".join(shapes))
+    return "; ".join(lines)
+
+
 SHOW_TOOL: Final = {
     "type": "function",
     "function": {
         "name": "show",
-        "description": "Place a card in the chat. Every id must come from a tool result.",
+        "description": (
+            "Place a card in the chat. Every id must come from a tool result. "
+            "params per kind (id = one uuid, ids = a list of uuids, days = 1-90): "
+            + card_variants()
+        ),
         "parameters": {
             "type": "object",
             "properties": {
@@ -53,15 +71,83 @@ NAVIGATE_TOOL: Final = {
         },
     },
 }
-LOCAL_DEFINITIONS: Final = {"show": SHOW_TOOL, "navigate": NAVIGATE_TOOL}
+CHART_TOOL: Final = {
+    "type": "function",
+    "function": {
+        "name": "chart",
+        "description": (
+            "Draw numbers you read from tool results. Call it only after reading data;"
+            " one value per x in every series."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": list(CHART_KINDS)},
+                "title": {"type": "string", "maxLength": 80},
+                "unit": {"type": "string", "maxLength": 80},
+                "x": {"type": "array", "items": {"type": "string", "maxLength": 80}},
+                "series": {
+                    "type": "array",
+                    "maxItems": 6,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string", "maxLength": 80},
+                            "values": {"type": "array", "items": {"type": "number"}},
+                        },
+                        "required": ["name", "values"],
+                    },
+                },
+            },
+            "required": ["kind", "title", "x", "series"],
+        },
+    },
+}
+TABLE_TOOL: Final = {
+    "type": "function",
+    "function": {
+        "name": "table",
+        "description": (
+            "Show exact figures you read from tool results as a table of at most 12 columns"
+            " and 100 rows. Call it only after reading data."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "columns": {"type": "array", "items": {"type": "string", "maxLength": 80}},
+                "rows": {
+                    "type": "array",
+                    "items": {"type": "array", "items": {"type": ["string", "number"]}},
+                },
+            },
+            "required": ["columns", "rows"],
+        },
+    },
+}
+LOCAL_DEFINITIONS: Final = {
+    "show": SHOW_TOOL,
+    "navigate": NAVIGATE_TOOL,
+    "chart": CHART_TOOL,
+    "table": TABLE_TOOL,
+}
 REPLY_TOOL: Final = {
     "type": "function",
     "function": {
         "name": "reply",
-        "description": "Answer the person. An empty text adds nothing.",
+        "description": (
+            "Answer the person. An empty text adds nothing."
+            " Optionally add up to 3 short follow-ups."
+        ),
         "parameters": {
             "type": "object",
-            "properties": {"text": {"type": "string", "maxLength": MAX_REPLY}},
+            "properties": {
+                "text": {"type": "string", "maxLength": MAX_REPLY},
+                "suggestions": {
+                    "type": "array",
+                    "maxItems": 3,
+                    "items": {"type": "string", "minLength": 3, "maxLength": 80},
+                },
+            },
         },
     },
 }
@@ -106,6 +192,7 @@ class State(TypedDict, total=False):
     hops: int
     tool_calls: int
     seen_ids: Annotated[list[str], union_ids]
+    called: dict[str, list[str]]
     consumed_seq: int
 
 
@@ -235,6 +322,7 @@ def supervisor_node(roster: Roster, turn: Turn) -> Any:
                 update["conversation"] = [
                     {"role": "assistant", "name": SUPERVISOR, "content": sent}
                 ]
+            await turn.suggestions_part(arguments.get("suggestions"))
             return update
         agent = arguments.get("agent")
         task = arguments.get("task")
@@ -317,6 +405,11 @@ def specialist_graph(entry: Specialist, turn: Turn) -> Any:
                     **({} if result.ok else {"code": result.code}),
                 },
             )
+            known = state.get("called", {}).get(entry.name, [])
+            update["called"] = {
+                **state.get("called", {}),
+                entry.name: [*known, *([] if name in known else [name])],
+            }
             if result.ok:
                 schema = turn.specs[name].output_schema or {}
                 update["seen_ids"] = sorted(ids.typed_ids(result.output, schema))
@@ -325,21 +418,35 @@ def specialist_graph(entry: Specialist, turn: Turn) -> Any:
                 content = {"error": {"code": result.code, "message": result.message}}
             return {**update, "scratch": [*scratch, _reply(call, content)]}
         if name in local:
-            return {**update, "scratch": [*scratch, await _local(call, name, arguments, seen)]}
+            sources = state.get("called", {}).get(entry.name, [])
+            reply = await _local(call, name, arguments, seen, sources)
+            return {**update, "scratch": [*scratch, reply]}
         return {**update, "scratch": [*scratch, _reply(call, {"error": "unknown_tool"})]}
 
     async def _local(
-        call: dict[str, Any], name: str, arguments: dict[str, Any], seen: list[str]
+        call: dict[str, Any],
+        name: str,
+        arguments: dict[str, Any],
+        seen: list[str],
+        sources: list[str],
     ) -> dict[str, Any]:
         try:
             if name == "navigate":
                 body = turn.navigation(arguments, seen)
                 await turn.part(entry.name, "navigate", body)
+            elif name == "chart":
+                body = turn.chart(arguments, sources)
+                await turn.part(entry.name, "chart", body)
+            elif name == "table":
+                body = turn.table(arguments, sources)
+                await turn.part(entry.name, "table", body)
             else:
                 body = turn.card(arguments, seen)
                 await turn.part(entry.name, "card", body)
         except RefusedError as refused:
-            code = "card_dropped" if name == "show" else "navigation_refused"
+            code = {"show": "card_dropped", "navigate": "navigation_refused"}.get(
+                name, "display_refused"
+            )
             return _reply(call, {"error": {"code": code, "reason": refused.code}})
         return _reply(call, {"ok": True})
 

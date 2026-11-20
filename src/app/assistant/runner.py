@@ -160,12 +160,13 @@ class TurnRunner:
         consumed = int(snapshot.values.get("consumed_seq", 0))
         fresh = await self._store.person_messages(lease.session_id, consumed)
         consumed_now = fresh[-1][0] if fresh else consumed
-        update = {
+        update: dict[str, Any] = {
             "conversation": [person_message(seq, body) for seq, body in fresh],
             "scratch": [],
             "route": None,
             "hops": 0,
             "tool_calls": 0,
+            "called": {},
             "consumed_seq": consumed_now,
         }
         payload: Any

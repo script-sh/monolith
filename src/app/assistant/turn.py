@@ -8,9 +8,10 @@ from typing import TYPE_CHECKING, Any, Final
 
 from langgraph.types import interrupt
 
-from src.app.assistant import destinations
+from src.app.assistant import destinations, displays
 from src.app.assistant.gateway import GatewayRefusedError
 from src.app.assistant.links import clean_text
+from src.app.assistant.roster import SUPERVISOR
 from src.app.assistant.store import ChatGoneError
 
 if TYPE_CHECKING:
@@ -93,6 +94,17 @@ class Turn:
         if cleaned:
             await self.part(agent, "text", {"text": cleaned})
         return cleaned
+
+    async def suggestions_part(self, raw: object) -> None:
+        items = displays.suggestions(raw)
+        if items:
+            await self.part(SUPERVISOR, "suggestions", {"items": items})
+
+    def chart(self, params: dict[str, Any], sources: list[str]) -> dict[str, Any]:
+        return displays.chart(params, sources)
+
+    def table(self, params: dict[str, Any], sources: list[str]) -> dict[str, Any]:
+        return displays.table(params, sources)
 
     async def model(
         self,

@@ -6,7 +6,7 @@ from typing import Final
 
 PROMPTS: Final = Path(__file__).resolve().parent / "prompts"
 SUPERVISOR: Final = "supervisor"
-LOCAL_TOOLS: Final = frozenset({"show", "navigate"})
+LOCAL_TOOLS: Final = frozenset({"show", "navigate", "chart", "table"})
 MAX_CAPABILITIES: Final = 14
 
 
@@ -70,7 +70,7 @@ ROSTER: Final = (
             "list_change_requests",
             "get_change_request",
         ),
-        local_tools=("show",),
+        local_tools=("show", "chart", "table"),
     ),
     Specialist(
         name="insights",
@@ -86,7 +86,7 @@ ROSTER: Final = (
             "list_vulnerabilities",
             "explain_version",
         ),
-        local_tools=("show",),
+        local_tools=("show", "chart", "table"),
     ),
 )
 
