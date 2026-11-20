@@ -177,6 +177,34 @@ def keep_recent(current: list[dict[str, Any]] | None, update: list[dict[str, Any
     return [*(current or []), *fresh][-CONVERSATION_KEEP:]
 
 
+DISPLAY_TOOLS: Final = {
+    "show": "a card",
+    "chart": "a chart",
+    "table": "a table",
+    "navigate": "a page",
+}
+DONE_REPLY: Final = json.dumps({"ok": True})
+
+
+def displayed_note(scratch: list[dict[str, Any]]) -> str:
+    names: dict[str, str] = {}
+    for message in scratch:
+        for call in message.get("tool_calls") or ():
+            name = str((call.get("function") or {}).get("name", ""))
+            if name in DISPLAY_TOOLS:
+                names[str(call.get("id"))] = name
+    shown = [
+        DISPLAY_TOOLS[names[str(message.get("tool_call_id"))]]
+        for message in scratch
+        if message.get("role") == "tool"
+        and str(message.get("tool_call_id")) in names
+        and message.get("content") == DONE_REPLY
+    ]
+    if not shown:
+        return ""
+    return " [already shown to the person in the chat: " + ", ".join(shown) + "]"
+
+
 def answer_entry(name: str, content: str) -> dict[str, Any]:
     return {"id": uuid.uuid4().hex, "role": "assistant", "name": name, "content": content}
 
@@ -370,7 +398,7 @@ def specialist_graph(entry: Specialist, turn: Turn) -> Any:
         if message.get("tool_calls"):
             return {"scratch": [*state.get("scratch", []), message]}
         sent = await turn.text_part(entry.name, message["content"])
-        summary = sent or "(no answer)"
+        summary = (sent or "(no answer)") + displayed_note(state.get("scratch", []))
         return {
             "scratch": [],
             "conversation": [answer_entry(entry.name, summary)],
