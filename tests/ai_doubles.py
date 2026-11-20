@@ -33,6 +33,7 @@ from tests.unit.application.fakes import FakeCache
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
+    from decimal import Decimal
 
     from src.app.application.common.ports.ai_models import Caller
     from src.app.application.common.ports.script_explainer import (
@@ -155,12 +156,21 @@ class RecordingLedger(AiLedger):
         self.settle_failure = settle_failure
         self.converted = converted
         self.reserved: list[tuple[Route, Caller, int]] = []
+        self.reserved_amounts: list[tuple[Route, Caller, Decimal | None]] = []
         self.settled: list[tuple[UsageEntry, uuid.UUID | None]] = []
         self.failed: list[tuple[uuid.UUID, ProviderFailure]] = []
         self.succeeded: list[uuid.UUID] = []
 
     async def reserve(self, route: Route, caller: Caller, prompt_chars: int) -> Reservation | None:
         self.reserved.append((route, caller, prompt_chars))
+        if self.refusal is not None:
+            raise self.refusal
+        return self.reservation
+
+    async def reserve_amount(
+        self, route: Route, caller: Caller, amount_usd: Decimal | None
+    ) -> Reservation | None:
+        self.reserved_amounts.append((route, caller, amount_usd))
         if self.refusal is not None:
             raise self.refusal
         return self.reservation

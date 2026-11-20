@@ -59,6 +59,16 @@ class SqlAlchemyAiLedger(AiLedger):
         self._min_reserve = min_reserve_usd
 
     async def reserve(self, route: Route, caller: Caller, prompt_chars: int) -> Reservation | None:
+        return await self._reserve(route, caller, None, prompt_chars)
+
+    async def reserve_amount(
+        self, route: Route, caller: Caller, amount_usd: Decimal | None
+    ) -> Reservation | None:
+        return await self._reserve(route, caller, amount_usd, None)
+
+    async def _reserve(
+        self, route: Route, caller: Caller, amount_usd: Decimal | None, prompt_chars: int | None
+    ) -> Reservation | None:
         assert route.kind is not None
         async with self._sessions() as session, session.begin():
             row = await session.scalar(
@@ -75,7 +85,12 @@ class SqlAlchemyAiLedger(AiLedger):
             budget = Budget(
                 route.workspace_id, row.monthly_usd, row.daily_usd, None, row.updated_at
             )
-            estimate = await self._estimate(session, route, prompt_chars)
+            if prompt_chars is None:
+                if amount_usd is None:
+                    raise CostUnknownError
+                estimate = amount_usd
+            else:
+                estimate = await self._estimate(session, route, prompt_chars)
             assert_room(budget, await spend_of(session, route.workspace_id), estimate)
             reservation = Reservation(uuid.uuid7(), estimate)
             session.add(

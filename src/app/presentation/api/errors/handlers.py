@@ -13,10 +13,13 @@ from src.app.core.errors.base import (
     FieldError,
     ForbiddenError,
     NotFoundError,
+    PayloadTooLargeError,
     PaymentRequiredError,
+    RequestTimeoutError,
     ServiceUnavailableError,
     TooManyRequestsError,
     UnauthorizedError,
+    UnsupportedMediaTypeError,
     ValidationError,
 )
 from src.app.core.logging.logger import get_logger
@@ -33,6 +36,9 @@ _STATUS_BY_ERROR: list[tuple[type[AppError], int]] = [
     (PaymentRequiredError, 402),
     (UnauthorizedError, 401),
     (ForbiddenError, 403),
+    (RequestTimeoutError, 408),
+    (PayloadTooLargeError, 413),
+    (UnsupportedMediaTypeError, 415),
     (TooManyRequestsError, 429),
     (ServiceUnavailableError, 503),
 ]
@@ -49,8 +55,12 @@ def _headers_for(error: AppError, status_code: int) -> dict[str, str] | None:
     # RFC 9110 requires this on a 401, and it is what tells a client to authenticate.
     if status_code == 401:
         return {"WWW-Authenticate": "Bearer"}
-    if isinstance(error, TooManyRequestsError):
-        return {"Retry-After": str(error.retry_after_seconds)}
+    retry_after = getattr(error, "retry_after_seconds", None)
+    if (
+        isinstance(error, TooManyRequestsError | ServiceUnavailableError)
+        and retry_after is not None
+    ):
+        return {"Retry-After": str(retry_after)}
     return None
 
 

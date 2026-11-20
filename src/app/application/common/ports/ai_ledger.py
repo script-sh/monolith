@@ -46,6 +46,11 @@ class AiLedger(ABC):
     ) -> Reservation | None: ...
 
     @abstractmethod
+    async def reserve_amount(
+        self, route: Route, caller: Caller, amount_usd: Decimal | None
+    ) -> Reservation | None: ...
+
+    @abstractmethod
     async def settle(self, entry: UsageEntry, reservation_id: uuid.UUID | None) -> bool: ...
 
     @abstractmethod

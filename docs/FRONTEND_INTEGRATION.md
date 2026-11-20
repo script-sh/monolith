@@ -959,14 +959,39 @@ owner is the admin.
   {enabled: false}` (admin+) mean the same thing: the operator and its key are revoked, every chat is
   `ended` and the workspace stays off. `{enabled: true}` clears that and creates a **new** operator
   (a different `operator_id`) at once. `GET /api/v1/workspaces/{id}/assistant` (viewer+) → `{enabled,
-  operator_id | null, usable, source: workspace|platform|none, model | null, allowance: {limit_usd,
-  spent_usd} | null}`; `usable` means a model would answer: the workspace's own `agent` assignment, or
+  operator_id | null, usable, source: workspace|platform|none, model | null, dictation: {usable,
+  source: workspace|platform|none, max_seconds, max_bytes}, allowance: {limit_usd, spent_usd} | null}`
+  (`PUT` answers the same; `dictation` is in "Dictation" below); `usable` means a model would answer: the workspace's own `agent` assignment, or
   else the platform's key while `PLATFORM_AI_FALLBACK_AGENT` is on and the free allowance is above 0.
   `allowance` is the **caller's** free daily allowance in dollars (limit 0.50 by default, counted per UTC
   day across every workspace, platform route only) and is `null` when the workspace has its own model, no
   model, or the platform route is the offline `fake`. A workspace with its own `agent` assignment spends
   its own key and budget and is not bound by it; an organisation that wants a hard money bound sets a
   budget. A viewer may read it, only an admin changes it.
+- **Dictation** (`POST /api/v1/assistant/transcribe?workspace_id=<uuid>`, X4b). A person's access token
+  (viewer+, the assistant on; never an operator key). `multipart/form-data` with exactly one file field
+  `audio` carrying its own `Content-Type`: **WebM/Opus** (`audio/webm`, parameters ignored), at most
+  10 MiB (`dictation.max_bytes`) and 2 minutes (`dictation.max_seconds`) as the **server** measures it
+  from the Opus packets, never from a claim; laced blocks are refused. Answers `200 {text (0-4000
+  chars), seconds}`: the text is for the composer's box, never sent as a message, stored or logged;
+  `seconds` is the billed length rounded up (normally 1-121, larger only when the provider reported
+  more). It uses the workspace's `transcribe` assignment and spends that workspace's budget (no
+  assignment: `503 transcription_unavailable`, never a fallback). Errors, in the order they happen
+  (rows before `408` are decided before the body is read): `413 payload_too_large` (declared length over
+  10 MiB + 64 KiB, answered before authentication), `401`, `422 validation_error` (`workspace_id`),
+  `503 transcription_unavailable` (kill switch `ASSISTANT_DICTATION` or no route), `403`/`410`, `409
+  assistant_disabled`, `429 dictation_rate_limited` (6 a minute per person, `Retry-After`), `503
+  ai_provider_disabled` / `ai_providers_disabled` / `ai_invalid_key`, `402 ai_insufficient_funds`,
+  `503 dictation_busy` (`Retry-After: 5`, retryable), `413`, `408 audio_upload_timeout` (the part must
+  arrive within 30 s of admission; retryable), `422 invalid_audio_form`, `415 unsupported_audio`, `422
+  audio_unreadable` / `audio_too_short` (under 0.5 s) / `audio_too_long`, `402 ai_budget_exceeded` /
+  `ai_cost_unknown` / `ai_allowance_spent`, `503 ai_allowance_unavailable` (retryable), `429
+  ai_rate_limited` (`Retry-After`), `503 ai_provider_down` (retryable). **A client-side timeout is not
+  retryable**: the server may already have called and billed the provider, so discard the clip. `dictation`
+  in the assistant state: `usable` is true only with the kill switch on, the assistant enabled and a
+  `transcribe` route a model would answer; show the microphone only then. Today's platform route is
+  `PLATFORM_TRANSCRIBE_PROVIDER=fake` (offline text naming the seconds) or none, so dictation needs a
+  workspace's own OpenAI or OpenAI-compatible key (`docs/TRANSCRIPTION_SETUP.md`).
 - In a chat the assistant works **as the person**: a viewer's chat may only read, an editor's or an
   admin's may also propose, and a person who left the workspace stops it at once. Change requests it opens
   carry `requested_for: {user_id, username} | null` (*Asked by*); a person's chat may withdraw or
@@ -1133,7 +1158,7 @@ provider of another workspace is `404`.
 without an assignment is served by the platform's own model while the deployment allows it
 (`source: platform`) and is `none` otherwise. Purposes: `generate`, `explain`, `analyze` (the safety
 review), `agent` (no consumer yet; never falls back to the platform), `transcribe` (dictation in the assistant
-composer; the endpoint arrives later, the assignment is ready).
+composer, `POST /api/v1/assistant/transcribe`).
 
 - `GET /api/v1/workspaces/{id}/ai/assignments` (admin+) → `{items: [{purpose, provider_id, provider_name,
   kind, model, max_output_tokens, updated_at, input_usd_per_mtok, output_usd_per_mtok, usd_per_minute}]}`.
@@ -1220,7 +1245,7 @@ reports both at once, so the form is corrected in one round trip.
 | `403` | not allowed to touch the resource | |
 | `404` | missing resource | |
 | `409` | email taken; the handle is taken, look-alike, reserved, or retired; or a version is unchanged | `fields` names which |
-| `413` | body over `MAX_REQUEST_BYTES` (1 MiB) | fires **before** any per-step check — see below |
+| `413` | body over `MAX_REQUEST_BYTES` (1 MiB), or over 10 MiB + 64 KiB on `POST /assistant/transcribe` (the one exception) | fires **before** any per-step check — see below |
 | `422` | schema or domain validation | `fields` names each one |
 | `429` | throttled | carries **`Retry-After`** in seconds |
 | `500` | unexpected | message is always generic, by design |
@@ -1262,7 +1287,7 @@ what you need rather than matching the whole path.
 answer, the same kind as taken or retired — not a malformed input. If you were branching
 on `422 invalid_username` to cover reserved words, move that branch.
 
-**The 1 MiB cap is enforced by middleware before any per-step validation runs**, so an
+**The 1 MiB cap** (10 MiB + 64 KiB on the one dictation path, `/api/v1/assistant/transcribe`) **is enforced by middleware before any per-step validation runs**, so an
 over-size save answers `413` with no `fields` array and nothing naming a step — you cannot
 tell the user which step was the problem, because the server never looked. Check the
 serialised body size client-side before posting a large step array. The per-step limits

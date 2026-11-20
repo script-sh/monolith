@@ -45,7 +45,7 @@ from src.app.domain.workspaces.activity import Action
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from src.app.application.ai.agent_route import AgentRoute
+    from src.app.application.ai.agent_route import AgentRoute, DictationRoute, DictationView
     from src.app.application.common.policies.access_policy import Principal
     from src.app.application.common.ports.ai_allowance import AiAllowance
     from src.app.application.common.ports.ai_models import Route
@@ -394,6 +394,7 @@ class AssistantStatus:
     usable: bool
     source: Literal["workspace", "platform", "none"]
     model: str | None
+    dictation: DictationView
     allowance: AllowanceView | None = None
 
 
@@ -404,11 +405,13 @@ class ManageAssistant:
         manage: ManageOperators,
         agent: AgentRoute,
         allowance: AiAllowance,
+        dictation: DictationRoute,
     ) -> None:
         self._allowance = allowance
         self._operators = operators
         self._manage = manage
         self._agent = agent
+        self._dictation = dictation
 
     async def status(self, actor: Principal, workspace_id: WorkspaceId) -> AssistantStatus:
         assert_can(actor, workspace_id, Permission.VIEW)
@@ -428,18 +431,25 @@ class ManageAssistant:
         enabled = not await self._operators.assistant_off(workspace_id)
         assistant = await self._operators.live_assistant(workspace_id)
         route = await self._agent.route(workspace_id)
+        dictation = await self._dictation.view(actor, workspace_id, assistant_enabled=enabled)
         return AssistantStatus(
             enabled=enabled,
             operator_id=None if assistant is None else assistant.id,
             usable=enabled and route is not None,
             source="none" if route is None else route.source.value,
             model=None if route is None else route.model,
-            allowance=await self._view(actor, route),
+            dictation=dictation,
+            allowance=await self._view(actor, route, dictation),
         )
 
-    async def _view(self, actor: Principal, route: Route | None) -> AllowanceView | None:
+    async def _view(
+        self, actor: Principal, route: Route | None, dictation: DictationView
+    ) -> AllowanceView | None:
         limit = self._allowance.limit_usd
-        if route is None or route.source is not RouteSource.PLATFORM or route.offline or limit <= 0:
+        agent_billed = (
+            route is not None and route.source is RouteSource.PLATFORM and not route.offline
+        )
+        if not (agent_billed or dictation.platform_billed) or limit <= 0:
             return None
         spent = await self._allowance.spent(actor.user_id.value)
         return AllowanceView(limit, Decimal(0) if spent is None else spent)

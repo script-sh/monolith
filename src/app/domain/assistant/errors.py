@@ -5,8 +5,11 @@ from typing import ClassVar
 from src.app.core.errors.base import (
     ConflictError,
     NotFoundError,
+    PayloadTooLargeError,
+    RequestTimeoutError,
     ServiceUnavailableError,
     TooManyRequestsError,
+    UnsupportedMediaTypeError,
     ValidationError,
 )
 
@@ -68,3 +71,74 @@ class InvalidTitleError(ValidationError):
 
     def __init__(self) -> None:
         super().__init__("A title needs 1 to 200 characters.")
+
+
+class TranscriptionUnavailableError(ServiceUnavailableError):
+    code = "transcription_unavailable"
+
+    def __init__(self) -> None:
+        super().__init__("Dictation is not available here.")
+
+
+class DictationRateLimitedError(TooManyRequestsError):
+    code = "dictation_rate_limited"
+
+    def __init__(self, retry_after_seconds: int) -> None:
+        super().__init__("Too many dictations; wait before sending another.", retry_after_seconds)
+
+
+class DictationBusyError(ServiceUnavailableError):
+    code = "dictation_busy"
+    retry_after_seconds = 5
+
+    def __init__(self) -> None:
+        super().__init__("Dictation is busy; try again in a few seconds.")
+
+
+class AudioUploadTimeoutError(RequestTimeoutError):
+    code = "audio_upload_timeout"
+
+    def __init__(self) -> None:
+        super().__init__("The recording did not arrive in time.")
+
+
+class AudioTooLargeError(PayloadTooLargeError):
+    code = "payload_too_large"
+
+    def __init__(self) -> None:
+        super().__init__("The recording is too large.")
+
+
+class InvalidAudioFormError(ValidationError):
+    code = "invalid_audio_form"
+
+    def __init__(self) -> None:
+        super().__init__("Send one audio file in a field named audio.")
+
+
+class UnsupportedAudioError(UnsupportedMediaTypeError):
+    code = "unsupported_audio"
+
+    def __init__(self) -> None:
+        super().__init__("This kind of recording is not supported.")
+
+
+class AudioUnreadableError(ValidationError):
+    code = "audio_unreadable"
+
+    def __init__(self) -> None:
+        super().__init__("The recording could not be read.")
+
+
+class AudioTooShortError(ValidationError):
+    code = "audio_too_short"
+
+    def __init__(self) -> None:
+        super().__init__("The recording is too short.")
+
+
+class AudioTooLongError(ValidationError):
+    code = "audio_too_long"
+
+    def __init__(self) -> None:
+        super().__init__("Recordings are limited to 2 minutes.")
