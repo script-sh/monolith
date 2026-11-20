@@ -24,6 +24,8 @@ from src.app.application.catalog.use_cases import (
     ReadCatalogEntry,
 )
 from src.app.application.common.ports.advisory_lock import AdvisoryLock
+from src.app.application.common.ports.ai_allowance import AiAllowance
+from src.app.application.common.ports.ai_ledger import AiLedger
 from src.app.application.common.ports.ai_models import AiAdapters
 from src.app.application.common.ports.blob_store import BlobStore, BlobSweep
 from src.app.application.common.ports.cache import Cache
@@ -218,6 +220,8 @@ from src.app.domain.workspaces.machine_tokens import MachineTokenRepository
 from src.app.domain.workspaces.notifications import NotificationRepository
 from src.app.domain.workspaces.policy import WorkspacePolicyRepository
 from src.app.domain.workspaces.repositories import WorkspaceRepository
+from src.app.infrastructure.ai.model_clients import ModelClients
+from src.app.infrastructure.ai.transcriber import FakeTranscriber, OpenAiTranscriber
 from src.app.infrastructure.blobs.blob_lru import BlobLru
 from src.app.infrastructure.blobs.cached_blob_store import CachedBlobStore
 from src.app.infrastructure.blobs.postgres_blob_store import PostgresBlobStore
@@ -325,6 +329,7 @@ from src.app.infrastructure.security.jwt_provider import JwtTokenService
 from src.app.infrastructure.security.minisign import MinisignSigner
 from src.app.infrastructure.security.password_hasher import BcryptPasswordHasher
 from src.app.infrastructure.validation.shellcheck_adapter import ShellcheckAdapter
+from src.app.presentation.api.v1.dependencies.dictation import DictationSlots
 
 
 class AppProvider(Provider):
@@ -805,6 +810,25 @@ class RequestProvider(Provider):
     @provide
     def package_scans(self, session: AsyncSession) -> PackageScanRepository:
         return SqlAlchemyPackageScanRepository(session)
+
+    @provide(scope=Scope.APP)
+    def dictation_slots(self, settings: Settings) -> DictationSlots:
+        return DictationSlots(settings.assistant.dictation_concurrency)
+
+    @provide(scope=Scope.APP)
+    def openai_transcriber(
+        self, clients: ModelClients, ledger: AiLedger, allowance: AiAllowance, settings: Settings
+    ) -> OpenAiTranscriber:
+        return OpenAiTranscriber(
+            clients,
+            ledger,
+            allowance,
+            timeout_seconds=settings.assistant.dictation_provider_timeout_seconds,
+        )
+
+    @provide(scope=Scope.APP)
+    def fake_transcriber(self) -> FakeTranscriber:
+        return FakeTranscriber()
 
     @provide(scope=Scope.APP)
     def vulnerability_database(self, settings: Settings) -> VulnerabilityDatabase:

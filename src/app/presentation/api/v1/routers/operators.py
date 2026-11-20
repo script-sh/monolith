@@ -131,12 +131,20 @@ class AllowanceResponse(BaseModel):
     spent_usd: float
 
 
+class DictationResponse(BaseModel):
+    usable: bool
+    source: Literal["workspace", "platform", "none"]
+    max_seconds: int
+    max_bytes: int
+
+
 class AssistantResponse(BaseModel):
     enabled: bool
     operator_id: UUID | None
     usable: bool
     source: Literal["workspace", "platform", "none"]
     model: str | None
+    dictation: DictationResponse
     allowance: AllowanceResponse | None
 
 
@@ -342,6 +350,12 @@ def _assistant(status_: AssistantStatus) -> AssistantResponse:
         usable=status_.usable,
         source=status_.source,
         model=status_.model,
+        dictation=DictationResponse(
+            usable=status_.dictation.usable,
+            source=status_.dictation.source,
+            max_seconds=status_.dictation.max_seconds,
+            max_bytes=status_.dictation.max_bytes,
+        ),
         allowance=None
         if status_.allowance is None
         else AllowanceResponse(
@@ -360,7 +374,8 @@ async def get_assistant(
     workspace_id: UUID, actor: CurrentPrincipal, assistant: FromDishka[ManageAssistant]
 ) -> AssistantResponse:
     """`allowance` is the caller's free daily allowance in dollars (UTC day) and is set only when
-    the platform's key would answer; null when the workspace has its own model or none."""
+    the platform's key would answer the assistant or dictation; null when the workspace has its
+    own model or none. `dictation.usable` says whether the composer may offer the microphone."""
     return _assistant(await assistant.status(actor, WorkspaceId(workspace_id)))
 
 

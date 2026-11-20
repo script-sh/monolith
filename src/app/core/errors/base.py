@@ -76,3 +76,15 @@ class TooManyRequestsError(AppError):
 
 class ServiceUnavailableError(AppError):
     code = "service_unavailable"
+
+
+class RequestTimeoutError(AppError):
+    code = "request_timeout"
+
+
+class PayloadTooLargeError(AppError):
+    code = "payload_too_large"
+
+
+class UnsupportedMediaTypeError(AppError):
+    code = "unsupported_media_type"

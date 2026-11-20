@@ -31,6 +31,7 @@ dependencies = [
     "psycopg-pool>=3.3.3",
     "pydantic-settings>=2.14.2",
     "pyjwt>=2.13.0",
+    "python-multipart>=0.0.32",
     "pyyaml>=6.0.3",
     "redis>=8.1.0",
     # A runtime dependency, not a dev tool: the publish gate shells out to it, and the

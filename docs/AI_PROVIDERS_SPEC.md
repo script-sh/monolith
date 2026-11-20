@@ -187,7 +187,7 @@ Activity: `ai_assignment.set {purpose, provider_id, model}`, `ai_assignment.remo
 
 ### 4e - dictation (`.plans/VOICE_SPEC.md` X4a)
 
-A fifth purpose, `transcribe`, resolved like the others; the endpoint that uses it ships in X4b. Decisions of
+A fifth purpose, `transcribe`, resolved like the others; the endpoint that uses it (X4b) is described below. Decisions of
 `VOICE_SPEC.md` that live here:
 
 | # | Decision | Reason |
@@ -197,6 +197,9 @@ A fifth purpose, `transcribe`, resolved like the others; the endpoint that uses 
 | **AP39** | The save test sends a generated one-second silent WAV (16 kHz, mono, 16-bit) straight to `/audio/transcriptions` through the pinned client, never through the chat probe; a `200` without a string `text` is `no_structured_output`. It is recorded as a `test` row with `audio_ms = 1000` and the cost of one second at the entered price | `OpenAiTranscriptionProbe`, the one model call outside LangChain |
 | **AP40** | Platform route: `PLATFORM_TRANSCRIBE_PROVIDER = disabled \| fake` (default `disabled`), present only while `ASSISTANT_DICTATION` and `PLATFORM_AI_FALLBACK_AGENT` are on and the caller is a person. `ResolveModel` takes it as `PlatformTranscription` and never reads `GENERATION_*` or `PLATFORM_AI_FALLBACK` for `transcribe` | Audio never reaches the generation endpoint |
 | **AP41** | `ai_usage.audio_ms` (nullable) and `GET …/ai/usage` lines carry `audio_seconds`, the sum rounded up. Rollback: delete `transcribe` rows from `ai_assignments` and `ai_reservations`, then roll the image back; the downgrade also deletes `transcribe` rows of `ai_usage` | The previous image builds `Purpose(row.purpose)` for every row |
+
+| **AP42** | X4b: the money rules of `LedgerCallback` live in `infrastructure/ai/meter.py` (`CallMeter`: R12 reservation, allowance hold, R25 failure costing, R26 settle-once, provider status); `LedgerCallback` is a thin wrapper, and `OpenAiTranscriber` (`infrastructure/ai/transcriber.py`, the second model call outside LangChain) calls the meter directly. `AiLedger.reserve_amount` reserves a known amount under the same `FOR UPDATE`. The cost of a transcription is `ceil(billed_ms / 1000) x usd_per_minute / 60`, billed at the **server-measured** length, or the provider's when it reports a longer duration; tokens a provider reports are stored, not billed. The allowance draw covers a non-offline platform `transcribe` route (none exists yet) | One place for money rules |
+| **AP43** | `ModelClients.spec_for` (the former `_spec`) refuses a non-offline platform `transcribe` route, so audio never reaches the `GENERATION_*` endpoint or key | Audio and the generation key never meet |
 
 ## Revisions r2 (override the decisions they name)
 

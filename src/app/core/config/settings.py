@@ -535,6 +535,24 @@ class AssistantSettings(BaseSettings):
         default=Decimal("0.50"), alias="ASSISTANT_DAILY_LIMIT_USD", ge=0, le=1000
     )
     dictation: bool = Field(default=True, alias="ASSISTANT_DICTATION")
+    dictations_per_minute: int = Field(default=6, alias="ASSISTANT_DICTATIONS_PER_MINUTE", gt=0)
+    dictation_concurrency: int = Field(
+        default=2,
+        alias="DICTATION_CONCURRENCY",
+        ge=1,
+        le=8,
+        description=(
+            "Dictations held per API process at once. Each holds at most 30 MiB (the reader's "
+            "buffer, its bytes, the SDK's encoded body); 2 slots x 2 processes = 120 MiB beside "
+            "two 64 MiB blob caches, of the api service's 768 MiB. Redo this sum before raising it."
+        ),
+    )
+    dictation_upload_seconds: float = Field(
+        default=30, alias="DICTATION_UPLOAD_SECONDS", ge=5, le=120
+    )
+    dictation_provider_timeout_seconds: float = Field(
+        default=45, alias="DICTATION_PROVIDER_TIMEOUT_SECONDS", ge=5, le=120
+    )
 
 
 class OAuthSettings(BaseSettings):
