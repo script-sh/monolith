@@ -1058,6 +1058,10 @@ admin's view of a member's chat, a deleted one, and a chat of a workspace the ca
     destinations above and `params` its allow-listed, string-valued params (every id was returned by a tool).
     **Execute it only when it arrives live over the stream in answer to the person's newest message**, after
     switching the current workspace to the chat's; when read back later show it as a button labelled `label`.
+    It may carry `focus`, one section of that page (`FOCUS` in `src/app/assistant/destinations.py`: e.g.
+    `account_settings` `two_factor`, `workspace_settings` `invitations`, `playbook` `run_command`); `params.tab`
+    is already the tab the section lives on. After navigating, scroll to that section and highlight it; an
+    unknown `focus` navigates without it.
   - `suggestions {items}` - up to 3 follow-up messages the person may send next (`items`: strings of 3 to 80
     characters, plain text, links removed like `text`), written by the supervisor after its `text`, before `done`;
     absent when it offered none. Show them as chips that send the string as a new message.

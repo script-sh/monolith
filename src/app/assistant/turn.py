@@ -167,7 +167,11 @@ class Turn:
 
     def navigation(self, params: dict[str, Any], seen: list[str]) -> dict[str, Any]:
         return destinations.navigation(
-            params.get("destination"), params.get("params"), params.get("label"), seen
+            params.get("destination"),
+            params.get("params"),
+            params.get("label"),
+            seen,
+            params.get("focus"),
         )
 
     def card(self, params: dict[str, Any], seen: list[str]) -> dict[str, Any]:
