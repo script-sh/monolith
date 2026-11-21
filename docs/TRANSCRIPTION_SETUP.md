@@ -27,7 +27,9 @@ where the length is **measured by the server** from the audio, never taken from 
 | Variable | Default | |
 |---|---|---|
 | `ASSISTANT_DICTATION` | `true` | the kill switch: `false` answers `503 transcription_unavailable` and hides the microphone without touching any assignment |
-| `PLATFORM_TRANSCRIBE_PROVIDER` | `disabled` | `fake` answers an offline sentence naming the length, for local runs and tests; there is no paid platform value |
+| `PLATFORM_TRANSCRIBE_PROVIDER` | `disabled` | `fake` answers an offline sentence naming the length, for local runs and tests; `openrouter` transcribes for everyone through `GENERATION_BASE_URL` (only when its host is `openrouter.ai`) with the generation key, billed to the free daily allowance |
+| `PLATFORM_TRANSCRIBE_MODEL` | `openai/whisper-large-v3` | the OpenRouter model for `openrouter`; it is not in OpenRouter's `/models` list, so it is verified by calling `POST /audio/transcriptions` |
+| `PLATFORM_TRANSCRIBE_USD_PER_MINUTE` | `0.001` | what one audio minute costs the allowance; OpenRouter's own report (`usage.cost`, about $0.00045 a minute in November 2026) is billed instead when it is larger, and `usage.seconds` when it is longer |
 | `ASSISTANT_DICTATIONS_PER_MINUTE` | `6` | per person |
 | `DICTATION_CONCURRENCY` | `2` | dictations held per API process; each may hold 30 MiB, so raising it means redoing the memory sum against `mem_limit: 768m` (2 slots x 2 processes = 120 MiB beside two 64 MiB blob caches) |
 | `DICTATION_UPLOAD_SECONDS` | `30` | the recording must finish uploading within this, else `408` |

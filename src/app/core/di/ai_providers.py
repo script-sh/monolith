@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, NewType
+from typing import TYPE_CHECKING, Final, NewType
+from urllib.parse import urlsplit
 
 from dishka import Provider, Scope, provide
 from redis.asyncio import Redis
@@ -33,7 +34,12 @@ from src.app.application.common.ports.rate_limiter import RateLimiter
 from src.app.application.common.ports.secret_box import NoSecretBox, SecretBox
 from src.app.application.common.ports.transcriber import TranscriptionProbe
 from src.app.application.common.ports.unit_of_work import UnitOfWork
-from src.app.core.config.settings import AiSettings, AssistantSettings, Settings
+from src.app.core.config.settings import (
+    AiSettings,
+    AssistantSettings,
+    GenerationSettings,
+    Settings,
+)
 from src.app.domain.ai.assignments import AssignmentRepository
 from src.app.domain.ai.budget import BudgetRepository, UsageRepository
 from src.app.domain.ai.providers import ProviderKind, ProviderRepository
@@ -74,15 +80,35 @@ if TYPE_CHECKING:
 ProviderKeyBox = NewType("ProviderKeyBox", SecretBox)
 
 
+OPENROUTER_HOST: Final = "openrouter.ai"
+
+
+def on_openrouter(generation: GenerationSettings) -> bool:
+    host = urlsplit(generation.base_url or "").hostname or ""
+    return (
+        generation.provider == "openai"
+        and generation.api_key is not None
+        and (host == OPENROUTER_HOST or host.endswith(f".{OPENROUTER_HOST}"))
+    )
+
+
+def platform_kind(generation: GenerationSettings) -> ProviderKind:
+    return ProviderKind.OPENROUTER if on_openrouter(generation) else ProviderKind.OPENAI
+
+
 def platform_transcription(
-    ai: AiSettings, assistant: AssistantSettings
+    ai: AiSettings, assistant: AssistantSettings, generation: GenerationSettings
 ) -> PlatformTranscription | None:
-    if (
-        ai.platform_transcribe_provider == "fake"
-        and assistant.dictation
-        and ai.platform_fallback_agent
-    ):
+    if not (assistant.dictation and ai.platform_fallback_agent):
+        return None
+    if ai.platform_transcribe_provider == "fake":
         return PlatformTranscription(None, "fake", None)
+    if ai.platform_transcribe_provider == "openrouter" and on_openrouter(generation):
+        return PlatformTranscription(
+            ProviderKind.OPENROUTER,
+            ai.platform_transcribe_model,
+            ai.platform_transcribe_usd_per_minute,
+        )
     return None
 
 
@@ -127,7 +153,7 @@ class AiProviderModule(Provider):
         platform: PlatformModel | None = None
         if generation.provider == "openai":
             platform = PlatformModel(
-                ProviderKind.OPENAI,
+                platform_kind(generation),
                 generation.model,
                 settings.ai.platform_input_usd_per_mtok,
                 settings.ai.platform_output_usd_per_mtok,
@@ -141,7 +167,9 @@ class AiProviderModule(Provider):
             providers_enabled=settings.ai.provider_key is not None,
             agent_fallback=settings.ai.platform_fallback_agent
             and settings.assistant.daily_limit_usd > 0,
-            transcribe_platform=platform_transcription(settings.ai, settings.assistant),
+            transcribe_platform=platform_transcription(
+                settings.ai, settings.assistant, settings.generation
+            ),
         )
 
     @provide(scope=Scope.APP)

@@ -10,7 +10,7 @@ import pytest
 from src.app.application.ai.errors import AiProviderDisabledError
 from src.app.application.ai.resolve import PlatformModel, PlatformTranscription, ResolveModel
 from src.app.application.common.ports.ai_models import RouteSource
-from src.app.core.config.settings import AiSettings, AssistantSettings
+from src.app.core.config.settings import AiSettings, AssistantSettings, GenerationSettings
 from src.app.core.di.ai_providers import platform_transcription
 from src.app.domain.ai.assignments import Purpose
 from src.app.domain.ai.budget import has_cost_source
@@ -107,7 +107,7 @@ def test_the_platform_dictation_route_follows_its_own_three_switches(
     )
     assistant = AssistantSettings(_env_file=None, ASSISTANT_DICTATION=dictation)
 
-    assert platform_transcription(ai, assistant) == expected
+    assert platform_transcription(ai, assistant, GenerationSettings(_env_file=None)) == expected
 
 
 def test_a_dictation_price_per_minute_is_its_only_cost_source() -> None:
@@ -128,3 +128,37 @@ def test_the_probe_clip_is_one_second_of_16_khz_mono_16_bit_silence() -> None:
         silent = not any(reader.readframes(frames))
 
     assert (len(clip), shape, frames, silent) == (32044, (16000, 1, 2), 16000, True)
+
+
+@pytest.mark.parametrize(
+    ("base_url", "routed"),
+    [
+        ("https://openrouter.ai/api/v1", True),
+        ("https://eu.openrouter.ai/api/v1", True),
+        ("https://notopenrouter.ai/api/v1", False),
+        ("https://openrouter.ai.attacker.example/v1", False),
+        ("https://api.openai.com/v1", False),
+    ],
+)
+def test_platform_dictation_through_openrouter_only_on_openrouters_own_host(
+    base_url: str, routed: bool
+) -> None:
+    ai = AiSettings(_env_file=None, PLATFORM_TRANSCRIBE_PROVIDER="openrouter")
+    assistant = AssistantSettings(_env_file=None, ASSISTANT_DICTATION=True)
+    generation = GenerationSettings(
+        _env_file=None,
+        GENERATION_PROVIDER="openai",
+        GENERATION_BASE_URL=base_url,
+        GENERATION_API_KEY="sk-or-test-key-0000000000",
+        GENERATION_MODEL="m",
+    )
+
+    route = platform_transcription(ai, assistant, generation)
+
+    assert (route is not None) is routed
+    if route is not None:
+        assert (route.kind, route.model, route.usd_per_minute) == (
+            ProviderKind.OPENROUTER,
+            "openai/whisper-large-v3",
+            Decimal("0.001"),
+        )

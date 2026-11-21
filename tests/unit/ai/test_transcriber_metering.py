@@ -413,3 +413,60 @@ def test_no_usage_column_could_hold_audio_or_text() -> None:
     kinds = {type(column.type) for column in AiUsageModel.__table__.columns}
 
     assert not kinds & {LargeBinary, Text, JSON}
+
+
+@respx.mock(assert_all_mocked=True)
+async def test_openrouter_reports_seconds_without_a_type_and_its_larger_cost_is_billed(
+    respx_mock: respx.MockRouter,
+) -> None:
+    found = compatible()
+    ledger = ledger_with_room()
+    respx_mock.post(URL).respond(json={"text": SENTENCE, "usage": {"seconds": 90, "cost": 0.5}})
+
+    done = await dictate(found, ledger)
+
+    entry, _ = ledger.settled[0]
+    assert done.billed_ms == 90_000
+    assert entry.cost_usd == Decimal("0.5")
+
+
+@respx.mock(assert_all_mocked=True)
+async def test_a_platform_openrouter_dictation_reaches_its_transcription_endpoint(
+    respx_mock: respx.MockRouter,
+) -> None:
+    called = respx_mock.post(URL).respond(json={"text": SENTENCE, "usage": {"seconds": 3}})
+    ledger = RecordingLedger()
+    transport = Transport(
+        allow_private=False, resolver=resolving(PUBLIC), is_public=lambda seen: seen == PUBLIC
+    )
+
+    async def nothing(workspace_id: WorkspaceId, provider_id: uuid.UUID) -> None:
+        return None
+
+    clients = ModelClients(
+        nothing,
+        BOX,
+        transport,
+        PlatformEndpoint(f"https://{PUBLIC}/v1", "sk-generation-key"),
+        ledger,
+        OpenRouterBalance(FakeCache(), transport),
+        timeout_seconds=5,
+    )
+    platform = Route(
+        source=RouteSource.PLATFORM,
+        workspace_id=WORKSPACE,
+        purpose=Purpose.TRANSCRIBE,
+        kind=ProviderKind.OPENROUTER,
+        model="openai/whisper-large-v3",
+        max_output_tokens=4096,
+        identity="openai:openai/whisper-large-v3",
+        usd_per_minute=PER_MINUTE,
+    )
+    allowance = Allowance(Decimal("1"))
+
+    done = await OpenAiTranscriber(clients, ledger, allowance, timeout_seconds=5).transcribe(
+        platform, Caller(user_id=1), Audio(CLIP, AudioContainer.WEBM, 3000)
+    )
+
+    assert (done.text, called.call_count) == (SENTENCE, 1)
+    assert allowance.held == [Decimal("0.000300")]
