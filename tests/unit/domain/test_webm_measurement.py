@@ -136,3 +136,17 @@ def test_a_transcript_loses_control_characters_and_is_cut_on_a_word_boundary() -
     assert len(cut) <= 4000
     assert cut.endswith("word")
     assert clean_transcript("x" * 4500) == "x" * 4000
+
+
+@pytest.mark.parametrize(
+    ("raw", "kept"),
+    [
+        ("[tone]", ""),
+        ("установи утилиту ripgrep [background noise]", "установи утилиту ripgrep"),
+        ("list [1, 2] and arr[0]", "list [1, 2] and arr[0]"),
+        ("arr[i] stays", "arr[i] stays"),
+        ("[смех] ок", "ок"),
+    ],
+)
+def test_sound_tags_leave_the_transcript_and_short_code_brackets_stay(raw: str, kept: str) -> None:
+    assert clean_transcript(raw) == kept
