@@ -98,8 +98,76 @@ def _checked(name: str, param: Param, value: object, seen: Collection[str]) -> s
     return text
 
 
+_OVERVIEW: Final = (None, "steps")
+
+FOCUS: Final[dict[str, dict[str, tuple[str | None, ...]]]] = {
+    "account_settings": {
+        "username": (None,),
+        "sign_in_methods": (None,),
+        "two_factor": (None,),
+        "access_tokens": (None,),
+    },
+    "workspace_settings": {
+        "members": ("members",),
+        "invitations": ("members",),
+        "rename": ("general",),
+        "danger_zone": ("general",),
+        "machine_tokens": ("machines",),
+        "pending_approvals": ("policy",),
+        "policy": ("policy",),
+        "network_rules": ("policy",),
+        "notifications": ("notifications",),
+        "activity": ("activity",),
+    },
+    "playbook": {
+        "steps": _OVERVIEW,
+        "explain": _OVERVIEW,
+        "safety_review": _OVERVIEW,
+        "run_command": ("run",),
+        "dispatch": ("run",),
+        "link": ("run",),
+        "rename": ("settings",),
+        "tags": ("settings",),
+        "access": ("settings",),
+        "listing": ("settings",),
+        "ip_rules": ("settings",),
+        "move": ("settings",),
+        "danger_zone": ("settings",),
+    },
+    "machine": {
+        "playbooks": (None, "overview"),
+        "system": (None, "overview"),
+        "packages": ("packages",),
+        "services": ("services",),
+    },
+}
+
+
+def focus_guide() -> str:
+    return "; ".join(f"{destination}: {', '.join(keys)}" for destination, keys in FOCUS.items())
+
+
+def _focused(destination: str, focus: object, checked: dict[str, str]) -> str:
+    sections = FOCUS.get(destination, {})
+    if not isinstance(focus, str) or focus not in sections:
+        raise RefusedError(
+            "invalid_params", f"focus for {destination} is one of {sorted(sections)}"
+        )
+    tabs = sections[focus]
+    tab = checked.get("tab")
+    if tab is None and None not in tabs:
+        checked["tab"] = next(t for t in tabs if t is not None)
+    elif tab is not None and tab not in tabs:
+        raise RefusedError("invalid_params", f"{focus} is not on the {tab} tab")
+    return focus
+
+
 def navigation(
-    destination: object, params: object, label: object, seen: Collection[str]
+    destination: object,
+    params: object,
+    label: object,
+    seen: Collection[str],
+    focus: object = None,
 ) -> dict[str, Any]:
     if not isinstance(destination, str) or destination not in DESTINATIONS:
         raise RefusedError("unknown_destination", "that destination does not exist")
@@ -113,11 +181,20 @@ def navigation(
         if param is None:
             raise RefusedError("invalid_params", f"{destination} takes no {name}")
         checked[name] = _checked(name, param, value, seen)
+    focused = None if focus is None else _focused(destination, focus, checked)
     for name, param in allowed.items():
         if param.required and name not in checked:
             raise RefusedError("invalid_params", f"{destination} needs {name}")
     shown = _text("label", label)[:MAX_LABEL]
-    return {"schema": 1, "destination": destination, "params": checked, "label": shown}
+    body: dict[str, Any] = {
+        "schema": 1,
+        "destination": destination,
+        "params": checked,
+        "label": shown,
+    }
+    if focused is not None:
+        body["focus"] = focused
+    return body
 
 
 @dataclass(frozen=True, slots=True)

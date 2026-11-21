@@ -8,7 +8,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
 from src.app.assistant import ids
-from src.app.assistant.destinations import CARDS, DESTINATIONS, RefusedError
+from src.app.assistant.destinations import CARDS, DESTINATIONS, RefusedError, focus_guide
 from src.app.assistant.displays import CHART_KINDS
 from src.app.assistant.roster import SUPERVISOR, names, prompt_of, supervisor_prompt
 from src.app.assistant.turn import TurnEndedError, shown, stored_input
@@ -59,13 +59,18 @@ NAVIGATE_TOOL: Final = {
     "type": "function",
     "function": {
         "name": "navigate",
-        "description": "Move the person's screen to a page. Never write a URL.",
+        "description": (
+            "Move the person's screen to a page. Never write a URL. When the person looks for one"
+            " part of a page, pass focus to scroll to it and highlight it; the tab follows from"
+            f" focus. Focus keys: {focus_guide()}."
+        ),
         "parameters": {
             "type": "object",
             "properties": {
                 "destination": {"type": "string", "enum": sorted(DESTINATIONS)},
                 "params": {"type": "object"},
                 "label": {"type": "string", "maxLength": 80},
+                "focus": {"type": "string"},
             },
             "required": ["destination", "label"],
         },
