@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import unicodedata
 from enum import StrEnum
 from typing import Final
@@ -232,7 +233,11 @@ def _block(data: bytes, start: int, end: int) -> tuple[int, int, bytes]:
 MAX_TRANSCRIPT_CHARS: Final = 4000
 
 
+AUDIO_EVENT: Final = re.compile(r"\[[^\W\d_][^\W\d]{2,}(?: [^\W\d]+){0,4}\]")
+
+
 def clean_transcript(raw: str) -> str:
+    raw = AUDIO_EVENT.sub(" ", raw)
     kept = "".join(
         " " if char == "\t" else char
         for char in raw

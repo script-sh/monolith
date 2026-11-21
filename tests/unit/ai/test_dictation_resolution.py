@@ -159,6 +159,6 @@ def test_platform_dictation_through_openrouter_only_on_openrouters_own_host(
     if route is not None:
         assert (route.kind, route.model, route.usd_per_minute) == (
             ProviderKind.OPENROUTER,
-            "openai/whisper-large-v3",
-            Decimal("0.001"),
+            "elevenlabs/scribe-v2",
+            Decimal("0.005"),
         )

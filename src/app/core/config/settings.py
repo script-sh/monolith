@@ -492,10 +492,10 @@ class AiSettings(BaseSettings):
         default="disabled", alias="PLATFORM_TRANSCRIBE_PROVIDER"
     )
     platform_transcribe_model: str = Field(
-        default="openai/whisper-large-v3", alias="PLATFORM_TRANSCRIBE_MODEL", min_length=1
+        default="elevenlabs/scribe-v2", alias="PLATFORM_TRANSCRIBE_MODEL", min_length=1
     )
     platform_transcribe_usd_per_minute: Decimal = Field(
-        default=Decimal("0.001"), alias="PLATFORM_TRANSCRIBE_USD_PER_MINUTE", gt=0, le=100
+        default=Decimal("0.005"), alias="PLATFORM_TRANSCRIBE_USD_PER_MINUTE", gt=0, le=100
     )
     min_reserve_usd: Decimal = Field(
         default=Decimal("0.05"), alias="AI_MIN_RESERVE_USD", gt=0, le=100
