@@ -23,10 +23,16 @@ def test_focus_on_another_tab_than_the_one_asked_for_is_refused() -> None:
         )
 
 
-def test_focus_on_the_tabless_page_leaves_the_params_alone() -> None:
+def test_focus_on_a_tabless_page_leaves_the_params_alone() -> None:
+    body = navigation("account_settings", None, "Settings", [], "two_factor")
+
+    assert body["params"] == {}
+
+
+def test_the_steps_of_a_playbook_open_its_steps_tab_not_the_overview() -> None:
     body = navigation("playbook", {"playbook_id": PLAYBOOK}, "Steps", [PLAYBOOK], "steps")
 
-    assert body["params"] == {"playbook_id": PLAYBOOK}
+    assert body["params"] == {"playbook_id": PLAYBOOK, "tab": "steps"}
 
 
 @pytest.mark.parametrize(

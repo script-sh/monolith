@@ -98,8 +98,6 @@ def _checked(name: str, param: Param, value: object, seen: Collection[str]) -> s
     return text
 
 
-_OVERVIEW: Final = (None, "steps")
-
 FOCUS: Final[dict[str, dict[str, tuple[str | None, ...]]]] = {
     "account_settings": {
         "username": (None,),
@@ -120,9 +118,9 @@ FOCUS: Final[dict[str, dict[str, tuple[str | None, ...]]]] = {
         "activity": ("activity",),
     },
     "playbook": {
-        "steps": _OVERVIEW,
-        "explain": _OVERVIEW,
-        "safety_review": _OVERVIEW,
+        "steps": ("steps",),
+        "explain": ("steps",),
+        "safety_review": ("steps",),
         "run_command": ("run",),
         "dispatch": ("run",),
         "link": ("run",),
