@@ -63,12 +63,10 @@ async def test_dictation_goes_only_to_a_transcribing_kind_and_is_refused_before_
     chats: list[ProbeTarget] = []
     monkeypatch.setattr(OpenAiTranscriptionProbe, "_transcribe", transcribing("", specs))
     monkeypatch.setattr(LangChainProviderProbe, "probe", probing(ProbeOutcome.OK, targets=chats))
-    refused = []
-    for kind in ("anthropic", "openrouter"):
-        provider = await dictation_provider(client, owner, workspace, kind)
-        refused.append(await assign(client, owner, workspace, provider, "transcribe"))
+    provider = await dictation_provider(client, owner, workspace, "anthropic")
+    refused = [await assign(client, owner, workspace, provider, "transcribe")]
 
-    assert [answer.status_code for answer in refused] == [422, 422]
+    assert [answer.status_code for answer in refused] == [422]
     assert {answer.json()["error"]["code"] for answer in refused} == {"ai_purpose_unsupported"}
     assert {answer.json()["error"]["fields"][0]["field"] for answer in refused} == {"provider_id"}
     assert (specs, chats) == ([], [])

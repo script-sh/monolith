@@ -488,8 +488,14 @@ class AiSettings(BaseSettings):
     provider_key: SecretStr | None = Field(default=None, alias="PROVIDER_KEY")
     platform_fallback: bool = Field(default=True, alias="PLATFORM_AI_FALLBACK")
     platform_fallback_agent: bool = Field(default=True, alias="PLATFORM_AI_FALLBACK_AGENT")
-    platform_transcribe_provider: Literal["disabled", "fake"] = Field(
+    platform_transcribe_provider: Literal["disabled", "fake", "openrouter"] = Field(
         default="disabled", alias="PLATFORM_TRANSCRIBE_PROVIDER"
+    )
+    platform_transcribe_model: str = Field(
+        default="openai/whisper-large-v3", alias="PLATFORM_TRANSCRIBE_MODEL", min_length=1
+    )
+    platform_transcribe_usd_per_minute: Decimal = Field(
+        default=Decimal("0.001"), alias="PLATFORM_TRANSCRIBE_USD_PER_MINUTE", gt=0, le=100
     )
     min_reserve_usd: Decimal = Field(
         default=Decimal("0.05"), alias="AI_MIN_RESERVE_USD", gt=0, le=100

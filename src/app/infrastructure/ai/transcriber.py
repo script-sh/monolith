@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import replace
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Final
 
 import openai
@@ -25,6 +27,13 @@ logger = logging.getLogger(__name__)
 
 DURATION_SLACK_MS: Final = 1000
 FILENAME_STEM: Final = "dictation"
+
+
+def reported_cost(usage: Any) -> Decimal | None:
+    cost = getattr(usage, "cost", None)
+    if isinstance(cost, bool) or not isinstance(cost, int | float) or not math.isfinite(cost):
+        return None
+    return Decimal(str(cost)) if cost >= 0 else None
 
 
 class OpenAiTranscriber(Transcriber):
@@ -57,10 +66,13 @@ class OpenAiTranscriber(Transcriber):
         except Exception as failure:
             await meter.failed(flight, failure)
             raise provider_error(failure, spec.kind.value) from None
-        billed_ms, usage = self._billed(route, audio, getattr(answer, "usage", None))
-        await meter.succeeded(
-            flight, usage, cost_of_audio(billed_ms, route.usd_per_minute), False, billed_ms
-        )
+        reported = getattr(answer, "usage", None)
+        billed_ms, usage = self._billed(route, audio, reported)
+        cost = cost_of_audio(billed_ms, route.usd_per_minute)
+        provider_cost = reported_cost(reported)
+        if provider_cost is not None and (cost is None or provider_cost > cost):
+            cost = provider_cost
+        await meter.succeeded(flight, usage, cost, False, billed_ms)
         return Transcribed(text, billed_ms)
 
     async def _call(self, spec: ModelSpec, audio: Audio) -> Any:
@@ -86,7 +98,7 @@ class OpenAiTranscriber(Transcriber):
     @staticmethod
     def _billed(route: Route, audio: Audio, usage: Any) -> tuple[int, TokenUsage]:
         kind = getattr(usage, "type", None)
-        if kind == "duration":
+        if kind == "duration" or (kind is None and getattr(usage, "seconds", None) is not None):
             seconds = getattr(usage, "seconds", None)
             reported = (
                 int(seconds * 1000) if isinstance(seconds, int | float) and seconds >= 0 else 0

@@ -96,7 +96,11 @@ class ModelClients:
         self, route: Route, temperature: float | None = DEFAULT_TEMPERATURE
     ) -> ModelSpec:
         if route.provider_id is None:
-            if route.purpose is Purpose.TRANSCRIBE and not route.offline:
+            if (
+                route.purpose is Purpose.TRANSCRIBE
+                and not route.offline
+                and route.kind is not ProviderKind.OPENROUTER
+            ):
                 raise ProviderError(ProviderFailure.PROVIDER_DOWN)
             return self._platform_spec(route, temperature)
         provider = await self._lookup(route.workspace_id, route.provider_id)

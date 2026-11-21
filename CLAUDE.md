@@ -484,7 +484,7 @@ save, `402 ai_cost_unknown` at call. The provider test and the save test are rec
 reserved. A call's outcome also moves the provider's status (`record_failure` / `record_success`).
 
 Dictation groundwork (`docs/AI_PROVIDERS_SPEC.md` 4e, X4a of the voice work): a fifth purpose, `transcribe`, assignable only
-to `openai` and `openai_compatible` providers (`TRANSCRIBING_KINDS`, else `422 ai_purpose_unsupported`) and priced per audio
+to `openai`, `openai_compatible` and `openrouter` providers (`TRANSCRIBING_KINDS`, else `422 ai_purpose_unsupported`) and priced per audio
 minute (`ai_assignments.usd_per_minute`; token prices and `max_output_tokens` are refused for it, `usd_per_minute` for every
 other purpose). Its save test is `OpenAiTranscriptionProbe`: a generated one-second silent WAV straight to
 `/audio/transcriptions` through the pinned client, the one model call outside LangChain, recorded as a `test` row with
@@ -504,7 +504,7 @@ is larger, in `asyncio.to_thread`, bounded in elements and packets), reserves an
 (`infrastructure/ai/meter.py`), shared with `OpenAiTranscriber`, the second model call outside LangChain (`ModelClients.spec_for` refuses
 a non-offline platform `transcribe` route, so audio never meets the generation key). `BodySizeLimitMiddleware` has an exact-path override for
 this one path; `configure_logging` pins `openai`, `httpx` and `httpcore` to INFO so a debug root cannot dump the audio.
-`GET /workspaces/{id}/assistant` carries `dictation {usable, source, max_seconds, max_bytes}`.
+`GET /workspaces/{id}/assistant` carries `dictation {usable, source, max_seconds, max_bytes}`. The platform route may be `openrouter` (`PLATFORM_TRANSCRIBE_PROVIDER`): `openai/whisper-large-v3` through the generation key and `GENERATION_BASE_URL`, built only when that host is `openrouter.ai` (`on_openrouter`), billed to the free allowance at `PLATFORM_TRANSCRIBE_USD_PER_MINUTE` or OpenRouter's `usage.cost` / `usage.seconds` when larger; `spec_for` lets exactly this platform transcription through. A workspace may assign its own OpenRouter key to `transcribe` too. When `GENERATION_BASE_URL` is OpenRouter, the platform `Route.kind` is `openrouter`, so a call settles at the cost OpenRouter reports.
 
 AI over MCP (`docs/AI_PROVIDERS_SPEC.md` 4d): `generate_steps` (propose) and `explain_version` (read) in
 `application/capabilities/ai.py` call the scope-free cores of `GenerateSteps` and `ExplainVersion` with
