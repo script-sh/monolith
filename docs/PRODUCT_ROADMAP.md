@@ -46,6 +46,37 @@ rollback on failure, and a canary before the fleet.
 | **P6** | **Fleet data from day one.** Anonymised outcomes of steps (module, OS, version, result, duration) are recorded now, even before they are shown. |
 | **P7** | **The machine's agent stays open source**, so anyone can read what runs on their servers. |
 
+## Next, as the owner ordered it (2026-11-21)
+
+The phases below stay the map; this is the order of work from here. Phase 1 is done (the chat, cards,
+navigation with spotlight, voice). Each line gets its own spec.
+
+| # | Item | Phase items it covers | Why for developers and vibe coders |
+|---|---|---|---|
+| N1 | **Plan per server** - `SERVER_PLAN_SPEC.md` | 2.2 | See on each machine what will change before approving |
+| N2 | **"Why is my site down?"** - a read-only diagnostic job (service status, recent logs, disk, memory, listening ports, certificate expiry) on the plan's read-only machinery; the assistant explains it and proposes a fix as a change request | 7.3 | The first answer is on screen in seconds, not after an SSH session |
+| N3 | **"Deploy my repository"** - from a GitHub URL the assistant detects the stack (Dockerfile, Node / Next.js, Python, Go) and proposes a playbook: runtime, build, a systemd or Docker service, Caddy with HTTPS; later "update my-shop" redeploys | 7.1, 7.2, 4.3 | From vibe-coded app to production in one sentence |
+| N3a | **Domain and HTTPS** inside N3: the DNS record to add, a check that it already points at the server, the certificate, and a drift check that warns before it expires | 6.4 | The most common "it does not open / not secure" pain |
+| N3b | **`.env` import** inside N3: drop the file in; the playbook gets `${NAME}` placeholders, the values are sealed and delivered only to the machine at run time, never to a model | P1, 3.4 | No hand-made secret files on servers; the assistant never sees keys |
+| N4 | **Service logs in the UI** - a live tail per service, with "ask the assistant about this error" | 7.3 | Logs without SSH |
+| N5 | **Weekly digest** - what changed, where drift appeared, vulnerabilities, expiring certificates | 7.6 | One email instead of watching dashboards |
+| N6 | **Recipes with a form** - "Postgres with daily S3 backups and a restore check", "Node / Next + HTTPS", "Redis", "SSH keys only + fail2ban": three fields, a checked playbook | 7.1 | Known-good setups without writing steps |
+| N7 | **`scriptsh up`** - run a playbook locally in a container before production | 5.1 | Catch a broken step on the laptop |
+| N8 | **GitHub Action** - a pull request that changes a playbook gets the plan per server as a comment; merging applies it | 6.3 | Servers change only through review, like code |
+| N9 | **Approval from the phone** (Telegram, then Slack) - deferred by the owner | 6.1 | |
+
+### Direction: a connector to the host
+
+N2 is the first step of a wider direction the owner named: script.sh as **the one client and connector to a
+person's hosts**, which helps solve any problem on them, not only configuration. After N2:
+
+| # | Item |
+|---|---|
+| H1 | **Metrics** collected by the agent (CPU, memory, disk, network, per-service), charts in the UI and in the chat, alerts that open a triage chat (7.3) |
+| H2 | **Cloud metrics** through integrations (P5): AWS CloudWatch, Azure Monitor, GCP Cloud Monitoring |
+| H3 | **Grafana and Prometheus** as sources: the assistant reads existing dashboards and series instead of asking for a second agent |
+| H4 | **Listening ports in facts** - also the deferred "ports" of the server plan (`SERVER_PLAN_SPEC.md` Q5) |
+
 ## Order
 
 Each phase ends usable on its own. Within a phase, order is the recommendation.
