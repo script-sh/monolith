@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from datetime import datetime
 
-    from src.app.domain.playbooks.value_objects.identifiers import VersionId
+    from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
     from src.app.domain.playbooks.value_objects.link_limits import LinkLimits
     from src.app.domain.users.value_objects.user_id import UserId
 
@@ -38,6 +38,10 @@ class VersionPolicyRepository(ABC):
 
     @abstractmethod
     async def remove_release(self, version_id: VersionId) -> bool: ...
+
+    @abstractmethod
+    async def remove_releases_of(self, playbook_id: PlaybookId) -> None:
+        """Every version of the playbook: a release is one workspace's decision."""
 
     @abstractmethod
     async def payloads(self, version_id: VersionId) -> list[tuple[int, dict[str, Any]]]:

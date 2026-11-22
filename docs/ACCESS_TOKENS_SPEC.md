@@ -19,6 +19,7 @@ says *who* is pulling, which is what "private" means to most people.
 | **T7** | At most 20 active tokens per account; revoking is `revoked_at`, not delete | The list keeps what existed and when it last worked |
 | **T8** | `last_used_at` is written on a successful pull, in its own transaction, failing open | Same reasoning as pull counts: bookkeeping must never cost a response |
 | **T9** | Tokens cascade with the user row | The purge hard-deletes the user; a token outliving its owner would be a key to nothing - or to the ghost |
+| **T10** | Creating one needs proof of ownership (`AUTH_HARDENING.md` D22: `password`, or `code` for a passwordless account). A password **reset** revokes every token; a password change does not (D24) | A token outlives every session, so a stolen access token must not be able to mint one, and a reset must end the ones an intruder made |
 
 ## Endpoints `A`
 

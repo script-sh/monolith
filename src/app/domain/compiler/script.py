@@ -46,9 +46,16 @@ if TYPE_CHECKING:
 # Bumped by hand when the emitted text changes in any way. Stored beside every compiled script, so
 # a row can always say which compiler produced it; a bump reaches new versions only, because an
 # already-stored script is never rewritten.
-COMPILER_VERSION: Final = 10
+COMPILER_VERSION: Final = 11
 
 _INDENT: Final = "  "
+
+# The two switches that make a run a check and make it report are frozen before any step, so a
+# step's `export SCRIPTSH_CHECK=` fails instead of turning a drift check into an apply (the gate
+# also refuses those names; this holds for a script whatever reached it).
+_FROZEN_SWITCHES: Final = (
+    'readonly SCRIPTSH_CHECK="${SCRIPTSH_CHECK:-}" SCRIPTSH_STATUS_FILE="${SCRIPTSH_STATUS_FILE:-}"'
+)
 
 
 def _header(version_id: VersionId, version_number: int, targets: Targets) -> list[str]:
@@ -422,6 +429,7 @@ def compile_version(
     # Progress goes to stderr, so stdout stays whatever the steps themselves print.
     sections = [
         "\n".join(_header(version_id, version_number, targets)),
+        _FROZEN_SWITCHES,
         '_drifted=""\n_unchecked=""',
         _packages_function(targets, payloads),
         _report_prologue(version_id, total),

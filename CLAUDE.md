@@ -583,4 +583,11 @@ gate refuses an `assert` that requires a package manager some target's family la
 an install of a package known under another name in a target's family without `names` (`package_name_differs`,
 `_NAMED_DIFFERENTLY` in `services/gate.py` - curated, so absence from it proves nothing).
 
+Check integrity (compiler v11, security audit `AUDIT-agent-trust` F2/F3): every script freezes `SCRIPTSH_CHECK` and
+`SCRIPTSH_STATUS_FILE` with `readonly` before step 1, so a step that sets either fails instead of turning a drift check into
+an apply; the gate refuses step env names the script or the shell relies on (`SCRIPTSH_*`, `_*`, `LD_*`, `BASH_FUNC_*`,
+`PATH`, `IFS`, `ENV`, `BASH_ENV`, `SHELLOPTS`, `BASHOPTS`, `PS4`, `PROMPT_COMMAND`, `GLOBIGNORE`, `CDPATH` -
+`context_name_reserved`) and `${SCRIPTSH_*}` placeholders in env values and template content (`placeholder_reserved`).
+The `assert` module's free-space message goes through `literal()`; it was the one operand emitted unquoted.
+
 The MVP build-out follows `DESIGN.md` §5–§8.

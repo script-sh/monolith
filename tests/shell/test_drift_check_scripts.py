@@ -7,7 +7,9 @@ from typing import TYPE_CHECKING
 import pytest
 
 from src.app.domain.playbooks.value_objects.os_target import OsTarget, Targets
+from src.app.domain.steps.payloads.context import StepContext
 from src.app.domain.steps.payloads.modules import (
+    AssertPayload,
     DirectoryPayload,
     FilePayload,
     PackagePayload,
@@ -75,3 +77,31 @@ def test_an_ordinary_run_still_stops_at_a_failing_command_inside_a_step(
     assert ran.returncode == 1
     assert "stopped at step 1 of 1" in ran.stderr
     assert machine.sh("test -e /srv-after-false && echo yes || echo no") == "no"
+
+
+def test_a_step_cannot_switch_a_check_off_and_apply(box: Callable[[str], Box]) -> None:
+    """The gate refuses these names; this is the script holding even when one reaches it."""
+    machine = box(DEBIAN)
+    script = compile_steps(
+        FilePayload(module="file", path="/srv/written", content="x\n", mode="0644"),
+        step_contexts={0: StepContext(env={"SCRIPTSH_CHECK": ""})},
+    )
+
+    checked = machine.run(script, env=CHECK)
+
+    assert checked.returncode != 0
+    assert machine.sh("test -e /srv/written && echo present || echo absent") == "absent"
+
+
+def test_an_assert_path_is_text_and_never_runs(box: Callable[[str], Box]) -> None:
+    machine = box(DEBIAN)
+    path = "/srv/$(touch /srv/ran)"
+    machine.sh(f"mkdir -p '{path}'")
+    script = compile_steps(
+        AssertPayload(module="assert", path=path, min_free_mb=10_000_000),
+    )
+
+    for env in (CHECK, {}):
+        machine.run(script, env=env)
+
+    assert machine.sh("test -e /srv/ran && echo present || echo absent") == "absent"

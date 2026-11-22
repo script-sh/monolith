@@ -26,6 +26,7 @@ from src.app.domain.users.value_objects.password import PasswordHash
 
 if TYPE_CHECKING:
     from src.app.application.users.services.auth_throttle import AuthThrottle
+    from src.app.application.users.services.first_verification import FirstVerification
     from src.app.application.users.services.second_factor import SecondFactor
     from tests.unit.application.conftest import RecordingEmailSender
     from tests.unit.application.fakes import FakeCache, FakeUnitOfWork, FakeUserRepository
@@ -50,7 +51,15 @@ class FakeLoginCodes(LoginCodes):
         self.pending[subject] = f"{self.issues:06d}"
         return self.pending[subject]
 
-    async def redeem(self, subject: str, code: str, max_attempts: int) -> bool:
+    async def redeem(
+        self,
+        subject: str,
+        code: str,
+        max_attempts: int,
+        *,
+        max_failures: int,
+        failure_window_seconds: int,
+    ) -> bool:
         if self.unavailable:
             raise LoginCodeUnavailableError("fake store is unavailable")
         self.redeems += 1
@@ -94,9 +103,12 @@ def sign_in(
     second_factor: SecondFactor,
     throttle: AuthThrottle,
     settings: LoginCodeSettings,
+    first_verification: FirstVerification,
     unit_of_work: FakeUnitOfWork,
 ) -> LoginWithCode:
-    return LoginWithCode(users, codes, second_factor, throttle, settings, unit_of_work)
+    return LoginWithCode(
+        users, codes, second_factor, throttle, settings, first_verification, unit_of_work
+    )
 
 
 async def store_user(users: FakeUserRepository, *, deleted: bool = False) -> User:

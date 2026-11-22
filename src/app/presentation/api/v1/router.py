@@ -9,6 +9,7 @@ from src.app.presentation.api.v1.routers.catalog import router as catalog_router
 from src.app.presentation.api.v1.routers.change_requests import router as change_requests_router
 from src.app.presentation.api.v1.routers.fleet import router as fleet_router
 from src.app.presentation.api.v1.routers.generation import router as generation_router
+from src.app.presentation.api.v1.routers.health import ready_router
 from src.app.presentation.api.v1.routers.health import router as health_router
 from src.app.presentation.api.v1.routers.jobs import router as jobs_router
 from src.app.presentation.api.v1.routers.machines import router as machines_router
@@ -28,6 +29,7 @@ from src.app.presentation.api.v1.routers.workspaces import router as workspaces_
 router = APIRouter()
 # Health stays at the root so probes do not depend on an API version.
 router.include_router(health_router)
+router.include_router(ready_router)
 # So does /pull: the URL is embedded in other people's deploy scripts forever, and /api/v1 in
 # it would be a promise we do not intend to keep.
 router.include_router(pull_router)

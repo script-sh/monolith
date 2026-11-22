@@ -18,7 +18,12 @@ ROUTES: Final = (
     re.compile(rf"^/workspaces/{_ID}/operators/{_ID}{_TAIL}$"),
     re.compile(rf"^/settings{_TAIL}$"),
 )
-_MARKDOWN: Final = re.compile(r"!?\[([^\]]*)\]\(\s*([^)\s]*)[^)]*\)")
+# Linear. The old pattern, `[^)\s]*` followed by `[^)]*`, matched the same run in every possible
+# split, and `[](a` repeated was cubic (15 s for 8 KB). Here the target stops at whitespace, the
+# title needs that whitespace to begin, and every group is bounded, so a start position costs a
+# constant. The closing parenthesis is optional on purpose: a link whose title outgrows the bound
+# is still neutralised at its target rather than left whole.
+_MARKDOWN: Final = re.compile(r"!?\[([^\]]{0,300})\]\(\s*([^\s)]{0,500})(?:\s[^)]{0,200})?\)?")
 _ABSOLUTE: Final = re.compile(
     r"(?:\b[A-Za-z][A-Za-z0-9+.-]*://\S+|\bwww\.\S+|(?<!\S)//\S+|\b[Jj]avascript:\S+|\b[Dd]ata:\S+)"
 )

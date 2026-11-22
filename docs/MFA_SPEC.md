@@ -18,8 +18,11 @@ from an authenticator app closes both.
 | **M5** | **A code works once**: the step it belongs to is stored, and that step or an earlier one is refused | Inside the 90-second window a code seen over a shoulder would otherwise work again |
 | **M6** | Recovery codes: ten, each 80 random bits written `xxxx-xxxx-xxxx-xxxx` (base32, case and dashes ignored on entry), stored as SHA-256, each usable once, accepted wherever a code is. `POST /auth/mfa/recovery-codes {code}` replaces the set | 80 bits make a stored hash safe, which 6-digit codes are not (`OTP_SPEC.md`) |
 | **M7** | `POST /auth/mfa/disable {code}` turns it off with an app code or a recovery code. `GET /auth/mfa` → `{enabled, enabled_at, recovery_codes_left}` | Possession of the factor is what removing it should cost |
-| **M8** | A password reset, an email verification and a reactivation **do not touch** the second factor | Otherwise the factor is only as strong as the mailbox, which is the thing it protects against |
+| **M8** | A password reset, an email verification and a reactivation **do not touch** the second factor of an account whose address is already verified - with one exception: the **first** proof of an address deletes a factor enrolled before it (`AUTH_HARDENING.md` D23) | Otherwise the factor is only as strong as the mailbox, which is the thing it protects against; before the first proof, whoever registered the address may have enrolled it |
 | **M9** | A refresh does not ask again: a session that passed the second factor stays passed until it ends. Enabling does not end other sessions; the session list can | The second factor guards how a session starts |
+
+| **M10** | `POST /auth/mfa/setup` asks for proof of ownership (`AUTH_HARDENING.md` D22): `password`, or for a passwordless account a `code` mailed by `/auth/otp/request`. `403 reauthentication_required`, `401 invalid_credentials` | A factor enrolled with a stolen access token would be kept after the owner changes the password and the owner could not remove it |
+| **M11** | A wrong code at `disable` and `recovery-codes` is a login failure of the account, and a blocked account is refused with `429` before the code is looked at | Unlimited guesses there, with a stolen token, were a second factor kept for good |
 
 ## As built
 

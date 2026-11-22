@@ -57,6 +57,9 @@ class IdentityRepository(ABC):
     @abstractmethod
     async def remove(self, user_id: UserId, provider: Provider) -> bool: ...
 
+    @abstractmethod
+    async def remove_all(self, user_id: UserId) -> int: ...
+
 
 _SEPARATORS: Final = re.compile(r"[^a-z0-9]+")
 _ROOM_FOR_SUFFIX: Final = 5

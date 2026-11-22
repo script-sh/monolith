@@ -58,8 +58,14 @@ class Enrolled:
         return totp.code_at(self.secret, step)
 
 
-async def enrol(client: httpx.AsyncClient, headers: dict[str, str]) -> Enrolled:
-    started = await client.post(f"{MFA}/setup", headers=headers)
+async def enrol(
+    client: httpx.AsyncClient,
+    headers: dict[str, str],
+    proof: dict[str, str] | None = None,
+) -> Enrolled:
+    started = await client.post(
+        f"{MFA}/setup", headers=headers, json=proof or {"password": PASSWORD}
+    )
     assert started.status_code == 200, started.text
     secret = started.json()["secret"]
     enrolled = Enrolled(secret, totp.step_at(time.time()), [])
@@ -85,7 +91,9 @@ async def verify(client: httpx.AsyncClient, token: str, code: str) -> httpx.Resp
 async def test_both_sign_ins_ask_for_a_code_and_a_used_code_is_refused(
     mfa: httpx.AsyncClient, mailbox: Mailbox
 ) -> None:
-    enrolled = await enrol(mfa, await sign_in(mfa))
+    headers = await sign_in(mfa)
+    await mfa.post(f"{AUTH}/verify-email/confirm", json={"token": mailbox.last_token()})
+    enrolled = await enrol(mfa, headers)
 
     token = await challenge(mfa)
     replayed = await verify(mfa, token, enrolled.code(enrolled.step))
@@ -137,7 +145,9 @@ async def test_a_recovery_code_works_once(mfa: httpx.AsyncClient) -> None:
 async def test_a_password_reset_leaves_the_second_factor_on(
     mfa: httpx.AsyncClient, mailbox: Mailbox
 ) -> None:
-    await enrol(mfa, await sign_in(mfa))
+    headers = await sign_in(mfa)
+    await mfa.post(f"{AUTH}/verify-email/confirm", json={"token": mailbox.last_token()})
+    await enrol(mfa, headers)
     new_password = "a-brand-new-passphrase"
 
     await mfa.post(f"{AUTH}/password/forgot", json={"email": EMAIL})
@@ -173,7 +183,7 @@ async def test_without_a_key_setup_and_an_enrolled_sign_in_fail_closed(
     headers = await sign_in(mfa)
     await enrol(mfa, headers)
 
-    setup = await client.post(f"{MFA}/setup", headers=headers)
+    setup = await client.post(f"{MFA}/setup", headers=headers, json={"password": PASSWORD})
     signed = await client.post(f"{AUTH}/login", json={"email": EMAIL, "password": PASSWORD})
 
     assert setup.status_code == 409
@@ -182,7 +192,9 @@ async def test_without_a_key_setup_and_an_enrolled_sign_in_fail_closed(
 
 
 async def test_setup_without_a_key_is_unavailable(client: httpx.AsyncClient) -> None:
-    setup = await client.post(f"{MFA}/setup", headers=await sign_in(client))
+    setup = await client.post(
+        f"{MFA}/setup", headers=await sign_in(client), json={"password": PASSWORD}
+    )
 
     assert setup.status_code == 503
     assert setup.json()["error"]["code"] == "mfa_unavailable"
@@ -203,3 +215,27 @@ async def test_a_password_alone_cannot_reset_the_block_on_guessed_codes(
     locked = await mfa.post(f"{AUTH}/login", json={"email": EMAIL, "password": PASSWORD})
 
     assert locked.status_code == 429
+
+
+async def test_guessing_codes_at_disable_and_replace_is_throttled_like_a_login(
+    mfa: httpx.AsyncClient,
+) -> None:
+    """W8: a stolen access token could guess authenticator codes here without limit, and a hit
+    on replacing the recovery codes is a second factor kept for good."""
+    headers = await sign_in(mfa)
+    enrolled = await enrol(mfa, headers)
+    wrong = "000000" if enrolled.code(enrolled.step + 1) != "000000" else "111111"
+
+    for _ in range(3):
+        await mfa.post(f"{MFA}/disable", headers=headers, json={"code": wrong})
+    for _ in range(2):
+        await mfa.post(f"{MFA}/recovery-codes", headers=headers, json={"code": wrong})
+    disable = await mfa.post(
+        f"{MFA}/disable", headers=headers, json={"code": enrolled.recovery_codes[0]}
+    )
+    replace = await mfa.post(
+        f"{MFA}/recovery-codes", headers=headers, json={"code": enrolled.recovery_codes[1]}
+    )
+
+    assert disable.status_code == 429
+    assert replace.status_code == 429

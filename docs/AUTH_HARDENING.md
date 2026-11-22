@@ -231,6 +231,70 @@ above 8 bytes; NIST 800-63B prefers breach screening to composition rules.
 *Rejected for the audit sink:* a `security_events` table, which would add a DB
 write to every **failed** login — exactly the traffic an attacker floods.
 
+**D22 — Re-authentication for what a stolen access token must not be able to do** (audit
+W2). Connecting a provider (`link/start`), enrolling a second factor (`mfa/setup`), removing a
+sign-in method (`DELETE /users/me/identities/{p}`) and creating a personal access token ask for
+proof in the same request: the **current password** (the proof `ChangePassword` and
+`DeactivateAccount` already ask for, body field `password`), or for an account **without a
+password** a `code` - a current authenticator or recovery code when two-factor is on, else a
+sign-in code mailed by `/auth/otp/request`. Nothing sent is `403 reauthentication_required`
+(a client asks); a wrong proof is `401 invalid_credentials` and counts as a failure of the
+account (D4a), so a thief gets five guesses per address, not unlimited ones. Gated at the *start*
+of an OAuth link, not the finish, which comes back from the provider with nothing of the user's;
+at `setup`, not `enable`, which needs the secret only `setup` shows; `disable` and
+`recovery-codes` already cost a fresh second factor (M7) and now also a throttle (M11). One service,
+`Reauthentication`, so there is one mechanism. *Rejected:* an `auth_time` claim ("signed in
+within ten minutes"): it proves the session is young, not that its holder is the owner, and the
+audit's own scenario is a token stolen minutes after sign-in.
+
+**D23 — The first proof of an address removes what was set up before it** (audit W1).
+Registering never proves the address (D2), so whoever registered it may not own it. Linking a
+provider needs a verified address (`403 email_unverified`, `OAUTH_SPEC.md` O13), and the first time
+an address becomes verified - by the verification link, by an emailed sign-in code, or by a
+password reset - `FirstVerification` removes the linked identities, revokes the personal access
+tokens and deletes any second factor enrolled before the proof (M8 amended). Proven by an **emailed
+code**, the password is cleared as well and every session ends: the person has just shown they do
+not need it. Proven by a **link**, the password and sessions stay: the registrant and the owner
+cannot be told apart, and ending them would punish everyone who registers honestly and clicks the
+mail. *Residual:* a victim who verifies by link keeps the attacker's password until a password reset,
+which ends every session and token. *Rejected:* refusing every capability until verified (D2's
+reason stands).
+
+**D24 — Credentials that outlive a session.** A password **reset** revokes every personal access
+token (W10): it arrives unauthenticated, usually because the account is thought compromised, and a
+token outlives every session. A password **change** does not: it needs the current password, which a
+thief of an access token lacks (D22 keeps one from minting a token), and revoking would break the
+owner's pipelines at every routine rotation. The per-account access-token cutoff written by
+`revoke_all_for` is now **read** (W3): `get_current_user` and the session probe refuse a token whose
+`iat` precedes it (`TokenDenylist.refuses`, failing open like the jti check; the cutoff is floored to
+the whole second `iat` has). Logout-everywhere writes it too. *Not done:* the refresh-replay branch
+still writes no cutoff.
+
+**D4a — The per-account block is per account and address, plus a looser cap** (audit W6, W7, AV-9).
+D4's own rationale says backoff exists so that knowing an address cannot lock its owner out; the
+per-account block, capped at 15 minutes and refreshed by five wrong passwords, was exactly that
+lockout. Failures are now counted per **(account, address)** - five of them block that address -
+and per account across addresses at `LOGIN_MAX_GLOBAL_ACCOUNT_FAILURES` (default 50 per window), the
+number a guess spread over many addresses meets. Unknown addresses are counted identically, so the
+`429` still reveals nothing. A correct credential resets the account's overall count and its own
+address's. *Why not "verify the password before applying the block":* a correct guess would then
+pass during a block, so the block would stop limiting guesses at all (every request would be an
+unthrottled guess, bounded only by the per-IP window, and the 429-versus-success answer would be an
+oracle). *Residual:* a botnet of ~10 addresses holds the global cap for a while; that is the price of
+having a per-account bound on distributed guessing. Emailed codes (OTP_SPEC D5 amended): a re-issued
+code **keeps the tries spent on the one it replaces**, and wrong guesses are also counted per account
+across codes - `LOGIN_CODE_MAX_FAILURES` (20) per `LOGIN_CODE_FAILURE_WINDOW_SECONDS` (a day), after
+which no code redeems until the window ends; the password and a provider still sign in.
+
+**D25 — A provider's key is sealed for its endpoint** (audit W5). Changing a provider's
+`base_url` needs `api_key` in the same request (`422 ai_key_required`); new seals bind the id, the
+kind and the base URL into the AES-GCM associated data (`bound_sealing_context`). Rows sealed before
+(id only) still open and are re-sealed the next time their key is sent - no migration; a row whose
+address is changed behind the application's back no longer opens when it was sealed bound.
+
+**D26 — `Cache-Control: no-store` on `/api/*`** (audit W12): the security-headers middleware sets it
+unless the route sets its own (modules, signing key, `/pull` and the assistant stream do).
+
 **D20 — MFA/TOTP deferred.** `SessionIssuer` is already the correct seam to insert
 a second factor, so deferring costs nothing structurally. FEATURES.md Phase 4
 keeps it. **Built** 2026-10-31 (`MFA_SPEC.md`), through `SecondFactor.sign_in` beside

@@ -11,6 +11,7 @@ a table of immutable facts and make `version_number` count failures.
 
 from __future__ import annotations
 
+import asyncio
 import re
 import uuid
 from typing import TYPE_CHECKING, Final
@@ -36,6 +37,7 @@ from src.app.domain.steps.payloads.modules import (
     PackagePayload,
     RawShellPayload,
     StepPayload,
+    TemplatePayload,
 )
 
 if TYPE_CHECKING:
@@ -93,6 +95,11 @@ _FORBIDDEN_CONTROL: Final = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 _SHELLCHECK_DIRECTIVE: Final = re.compile(r"#[ \t]*shellcheck\b")
 
 _ASSEMBLY: Final = "assembly"
+
+# bashlex costs about 7 microseconds a byte (4.9 s for 700 KB, measured), so the size of what it is
+# shown is the bound on how long one publish can occupy a worker thread. A single-file playbook of
+# a quarter of a megabyte is already far past anything a person writes.
+MAX_SCRIPT_BYTES: Final = 256 * 1024
 
 # Dropped from the **assembly** only, where both are false by construction rather than by
 # measurement of a corner case. Every step is emitted inside its own `( … )` so that one step's
@@ -190,8 +197,46 @@ def gate_version(checker_version: str) -> str:
     )
 
 
+_RESERVED_ENV: Final = frozenset(
+    {
+        "PATH",
+        "IFS",
+        "ENV",
+        "BASH_ENV",
+        "SHELLOPTS",
+        "BASHOPTS",
+        "PS4",
+        "PROMPT_COMMAND",
+        "GLOBIGNORE",
+        "CDPATH",
+    }
+)
+_RESERVED_PLACEHOLDER: Final = re.compile(r"\$\{SCRIPTSH_[A-Za-z0-9_]*\}")
+
+
+def _reserved_env_name(name: str) -> bool:
+    return name in _RESERVED_ENV or name.startswith(
+        ("SCRIPTSH_", "_", "LD_", "BASH_FUNC_", "DYLD_")
+    )
+
+
 def _env_findings(prefix: str, context: StepContext) -> Iterable[FieldError]:
     for name, value in (context.env or {}).items():
+        if _reserved_env_name(name):
+            yield FieldError(
+                field=f"{prefix}.env.{name}",
+                code="context_name_reserved",
+                message=(
+                    f"{name} is reserved: the script and the shell rely on it, so a step may "
+                    "not set it."
+                ),
+            )
+        if _RESERVED_PLACEHOLDER.search(value):
+            yield FieldError(
+                field=f"{prefix}.env.{name}",
+                code="placeholder_reserved",
+                message="${SCRIPTSH_...} names belong to script.sh and are never a variable.",
+            )
         if _ENV_VALUE.fullmatch(value) is None:
             yield FieldError(
                 field=f"{prefix}.env.{name}",
@@ -328,6 +373,15 @@ def _payload_findings(index: int, payload: StepPayload, targets: Targets) -> lis
                     )
                 )
 
+    if isinstance(payload, TemplatePayload) and _RESERVED_PLACEHOLDER.search(payload.content):
+        findings.append(
+            FieldError(
+                field=f"steps.{index}.content",
+                code="placeholder_reserved",
+                message="${SCRIPTSH_...} names belong to script.sh and are never a variable.",
+            )
+        )
+
     if isinstance(payload, RawShellPayload) and _SHELLCHECK_DIRECTIVE.search(payload.script):
         findings.append(
             FieldError(
@@ -357,6 +411,10 @@ def _payload_findings(index: int, payload: StepPayload, targets: Targets) -> lis
 
 
 _PAYLOADS: Final = TypeAdapter[StepPayload](StepPayload)
+
+
+def _parse_shell(script: str) -> None:
+    bashlex.parse(bashlex_view(script))
 
 
 class PublishGate:
@@ -438,6 +496,17 @@ class PublishGate:
             steps=ordered,
         )
 
+        if len(script.encode()) > MAX_SCRIPT_BYTES:
+            raise GateFailedError(
+                [
+                    FieldError(
+                        field="steps",
+                        code="compiled_script_too_large",
+                        message=f"The compiled script exceeds {MAX_SCRIPT_BYTES // 1024} KiB.",
+                    )
+                ]
+            )
+
         findings = self._emitted_findings(targets, version_context, ordered)
         findings.extend(await self._checked_findings(script, targets, version_context, ordered))
         if findings:
@@ -484,7 +553,9 @@ class PublishGate:
         ordered: Sequence[tuple[VersionStep, StepPayload]],
     ) -> list[FieldError]:
         try:
-            bashlex.parse(bashlex_view(script))
+            # CPU-bound and pure Python: on the loop it would stall every other request of this
+            # worker, /pull included, for as long as the parse takes.
+            await asyncio.to_thread(_parse_shell, script)
         except Exception as cause:
             return [
                 FieldError(

@@ -20,6 +20,13 @@ REQUIRES_TOKEN: Final[Responses] = {401: _described("Missing, invalid or expired
 REJECTS_CREDENTIALS: Final[Responses] = {
     401: _described("The credentials or token presented were not accepted.")
 }
+REQUIRES_REAUTH: Final[Responses] = {
+    401: _described("Missing, invalid or expired access token, or a wrong proof of ownership."),
+    403: _described(
+        "`reauthentication_required`: send `password`, or for an account without a password a "
+        "`code`; `email_unverified` where the address must be verified first."
+    ),
+}
 THROTTLED: Final[Responses] = {
     429: _described("Rate limited; retry after the Retry-After header."),
     503: _described("A dependency the throttle needs is unavailable."),

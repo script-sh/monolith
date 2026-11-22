@@ -22,4 +22,12 @@ printf '%s\n%s\n%s\n' \
   > "$acl"
 chown redis:redis "$directory" "$acl"
 
-exec docker-entrypoint.sh redis-server --appendonly yes --appendfsync everysec --aclfile "$acl"
+# noeviction, not an LRU or TTL policy: every key here has a TTL, but they are not interchangeable.
+# The access-token denylist is a revocation (evicting an entry un-revokes a token), the login block
+# and the AI allowance are the counters an attacker would gain by having them dropped, and
+# volatile-ttl evicts the shortest-lived first. With noeviction a full Redis refuses writes, which
+# the limiters already map to fail-closed (login, register, generation) or fail-open (pull) per
+# endpoint, instead of silently forgetting a limit. 160mb leaves the 256 MiB container room for
+# the AOF rewrite and the client buffers, which maxmemory does not count.
+exec docker-entrypoint.sh redis-server --appendonly yes --appendfsync everysec \
+  --maxmemory 160mb --maxmemory-policy noeviction --aclfile "$acl"

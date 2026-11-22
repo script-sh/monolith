@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from src.app.application.common.ports.one_time_token import TokenPurpose
@@ -20,6 +21,8 @@ if TYPE_CHECKING:
     from src.app.application.users.services.access_revoker import AccessRevoker
     from src.app.application.users.services.account_mailer import AccountMailer
     from src.app.application.users.services.auth_throttle import AuthThrottle
+    from src.app.application.users.services.first_verification import FirstVerification
+    from src.app.domain.users.repositories.api_token_repository import ApiTokenRepository
     from src.app.domain.users.repositories.refresh_token_repository import (
         RefreshTokenRepository,
     )
@@ -60,9 +63,13 @@ class ResetPassword:
         tokens: OneTimeTokens,
         hasher: PasswordHasher,
         access_revoker: AccessRevoker,
+        first_verification: FirstVerification,
+        api_tokens: ApiTokenRepository,
         unit_of_work: UnitOfWork,
     ) -> None:
         self._users = users
+        self._first_verification = first_verification
+        self._api_tokens = api_tokens
         self._refresh_tokens = refresh_tokens
         self._tokens = tokens
         self._hasher = hasher
@@ -71,7 +78,13 @@ class ResetPassword:
 
     async def execute(self, token: str, new_password: str) -> None:
         """Every session dies: refresh tokens are revoked and access tokens issued before
-        now are refused, or a reset would leave the very holder it was meant to lock out."""
+        now are refused, or a reset would leave the very holder it was meant to lock out. So do
+        the personal access tokens (D24): a reset arrives unauthenticated, usually because the
+        account is thought to be in somebody else's hands, and a token is a credential that
+        outlives every session. A password *change* leaves them: it needs the current password,
+        which a thief of an access token lacks, and revoking would break the owner's pipelines
+        at every routine rotation. A reset of an account whose address was never verified also
+        removes what was attached before the mailbox was proven (D23); the link proves it."""
         raw_password = RawPassword(new_password)
         subject = await self._tokens.consume(TokenPurpose.PASSWORD_RESET, token)
         if subject is None:
@@ -81,9 +94,11 @@ class ResetPassword:
         if user is None:
             raise InvalidResetTokenError
 
+        await self._first_verification.apply(user, by_emailed_code=False)
         user.change_password(await self._hasher.hash(raw_password))
         await self._users.update(user)
         assert user.id is not None
+        await self._api_tokens.revoke_all(user.id, datetime.now(UTC))
         await self._refresh_tokens.revoke_all_for_user(user.id, RevocationReason.LOGOUT)
         await self._access_revoker.revoke_all_for(user.id)
         await self._unit_of_work.commit()
