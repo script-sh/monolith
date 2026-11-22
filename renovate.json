@@ -12,15 +12,12 @@
   ],
   "minimumReleaseAge": "3 days",
   "internalChecksFilter": "strict",
-  "prConcurrentLimit": 5,
+  "prConcurrentLimit": 0,
   "labels": [
     "dependencies"
   ],
   "lockFileMaintenance": {
-    "enabled": true,
-    "schedule": [
-      "before 6am on the first day of the month"
-    ]
+    "enabled": false
   },
   "vulnerabilityAlerts": {
     "enabled": true,
@@ -35,22 +32,26 @@
   },
   "packageRules": [
     {
-      "description": "One weekly PR for every non-major update",
+      "description": "Every minor, patch and digest update of the week in one PR",
+      "matchPackageNames": [
+        "*"
+      ],
+      "groupName": "all dependencies",
+      "groupSlug": "all",
       "matchUpdateTypes": [
         "minor",
         "patch",
         "digest",
-        "pin"
-      ],
-      "groupName": "non-major dependencies",
-      "groupSlug": "non-major"
+        "pin",
+        "pinDigest"
+      ]
     },
     {
-      "description": "Major updates one by one, never grouped",
+      "description": "A major waits for a tick on the dependency dashboard: toolchain majors break the build, not the code",
       "matchUpdateTypes": [
         "major"
       ],
-      "groupName": null
+      "dependencyDashboardApproval": true
     },
     {
       "description": "A Postgres or Redis major needs a data migration: by hand, never a bot PR",
@@ -72,5 +73,7 @@
   ],
   "ignoreDeps": [
     "monolith-api"
-  ]
+  ],
+  "separateMajorMinor": false,
+  "separateMultipleMajor": false
 }

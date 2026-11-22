@@ -22,6 +22,7 @@ from src.app.application.users.use_cases.oauth import (
     LinkProvider,
     OAuthGate,
     SignInWithProvider,
+    StartProviderLink,
 )
 from src.app.application.users.use_cases.refresh_session import RefreshSession
 from src.app.application.users.use_cases.register_user import RegisterUser
@@ -51,6 +52,7 @@ from src.app.presentation.api.v1.responses import (
     CONFLICTS,
     MAY_BE_MISSING,
     REJECTS_CREDENTIALS,
+    REQUIRES_REAUTH,
     REQUIRES_TOKEN,
     THROTTLED,
     Responses,
@@ -67,6 +69,7 @@ from src.app.presentation.api.v1.schemas.auth_schemas import (
     OAuthStartResponse,
     PasswordChangeRequest,
     PasswordResetRequest,
+    ReauthenticationRequest,
     RefreshRequest,
     SessionResponse,
     SessionStatusResponse,
@@ -545,7 +548,7 @@ async def finish_oauth(
 
 @router.post(
     "/oauth/{provider}/link/start",
-    responses=REQUIRES_TOKEN | OAUTH_FAILURES | THROTTLED,
+    responses=REQUIRES_REAUTH | OAUTH_FAILURES | THROTTLED,
     summary="Begin connecting a provider to this account",
 )
 async def start_oauth_link(
@@ -553,13 +556,19 @@ async def start_oauth_link(
     request: Request,
     response: Response,
     current_user: CurrentUser,
-    gate: FromDishka[OAuthGate],
+    start: FromDishka[StartProviderLink],
     settings: FromDishka[Settings],
+    payload: ReauthenticationRequest | None = None,
 ) -> OAuthStartResponse:
-    started = await gate.start(
+    """D22, O13: needs `password` (or `code` for an account without one) and a verified
+    address - `403 reauthentication_required`, `403 email_unverified`, `401 invalid_credentials`
+    for a wrong proof."""
+    proof = payload or ReauthenticationRequest()
+    started = await start.execute(
+        UserId(current_user.id),
         provider,
-        OAuthIntent.LINK,
-        user_id=UserId(current_user.id),
+        password=proof.password,
+        code=proof.code,
         client_ip=resolve_client_ip(request, settings.platform.trusted_proxy_hops),
     )
     set_oauth_state_cookie(response, settings.cookies, started.state, FLOW_TTL_SECONDS)
@@ -568,7 +577,7 @@ async def start_oauth_link(
 
 @router.post(
     "/oauth/{provider}/link",
-    responses=REQUIRES_TOKEN | OAUTH_FAILURES | THROTTLED | CONFLICTS,
+    responses=REQUIRES_REAUTH | OAUTH_FAILURES | THROTTLED | CONFLICTS,
     status_code=status.HTTP_201_CREATED,
     summary="Finish connecting a provider to this account",
 )
@@ -583,7 +592,8 @@ async def finish_oauth_link(
     browser_state: OAuthStateCookie = None,
 ) -> IdentityResponse:
     """O10: `409 oauth_identity_taken` when another account holds it, `409
-    oauth_provider_linked` when this one already has an account at the provider."""
+    oauth_provider_linked` when this one already has an account at the provider; `403
+    email_unverified` for an account whose address was never verified (O13)."""
     identity = await link.execute(
         UserId(current_user.id),
         provider,

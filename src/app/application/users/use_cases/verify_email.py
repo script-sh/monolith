@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.application.users.services.account_mailer import AccountMailer
     from src.app.application.users.services.auth_throttle import AuthThrottle
+    from src.app.application.users.services.first_verification import FirstVerification
     from src.app.domain.users.repositories.user_repository import UserRepository
 
 
@@ -40,9 +41,11 @@ class ConfirmEmailVerification:
         self,
         users: UserRepository,
         tokens: OneTimeTokens,
+        first_verification: FirstVerification,
         unit_of_work: UnitOfWork,
     ) -> None:
         self._users = users
+        self._first_verification = first_verification
         self._tokens = tokens
         self._unit_of_work = unit_of_work
 
@@ -54,7 +57,7 @@ class ConfirmEmailVerification:
         user = await self._users.get_by_id(_parsed_subject(subject))
         if user is None:
             raise InvalidVerificationTokenError
-        user.verify_email()
+        await self._first_verification.apply(user, by_emailed_code=False)
         await self._users.update(user)
         await self._unit_of_work.commit()
 

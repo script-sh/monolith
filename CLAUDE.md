@@ -24,6 +24,15 @@ Bash for a target OS, served over an immutable, revocable URL run as
 Read `DESIGN.md` before touching data models, the compiler, validation, or the
 pull endpoint.
 
+**Secrets and privileges** (`docs/DEPLOY_SPEC.md` P13-P16): a compose service mounts only the
+secrets its process reads, so a settings class must not demand a secret only one service holds
+(check it where the dependency is built, as the JWT key, SMTP password and OAuth apps are); the
+runtime database role cannot `UPDATE`/`DELETE` the content store or the audit tables, so a new
+retention or maintenance delete on them is a SECURITY DEFINER function listed in
+`docker/postgres-init/app-grants.sql`; migrations run as a non-superuser owner; the application's
+Redis user is `app`, with no admin or dangerous commands; `APP_ENV=production` refuses the
+console mail backend.
+
 ## Stack
 
 Python **3.14** · FastAPI · Pydantic v2 · SQLAlchemy 2.0 · Alembic · psycopg 3 ·

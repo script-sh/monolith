@@ -4,7 +4,7 @@ Expand only: a new insert-only table and a nullable column, so the previous imag
 Rolled back by the downgrade (nothing else reads either).
 
 Revision ID: d2f6a9c3e7b1
-Revises: c4e8a2d6b9f3
+Revises: e1a5c9d3f7b2
 """
 
 import os
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "d2f6a9c3e7b1"
-down_revision: str | None = "c4e8a2d6b9f3"
+down_revision: str | None = "e1a5c9d3f7b2"
 branch_labels = None
 depends_on = None
 

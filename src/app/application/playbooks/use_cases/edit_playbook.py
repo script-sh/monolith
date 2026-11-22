@@ -10,6 +10,7 @@ from src.app.domain.playbooks.errors.playbook_errors import (
     ConfirmationMismatchError,
     PlaybookNotFoundError,
 )
+from src.app.domain.playbooks.repositories.approval_repository import ApprovalState
 from src.app.domain.playbooks.value_objects.os_target import Visibility
 from src.app.domain.playbooks.value_objects.playbook_title import PlaybookTitle
 from src.app.domain.playbooks.value_objects.tag import normalize_tags
@@ -26,6 +27,7 @@ if TYPE_CHECKING:
     from src.app.domain.catalog.listing import ListingRepository
     from src.app.domain.change_requests.request import ChangeRequestRepository
     from src.app.domain.playbooks.entities.playbook import Playbook
+    from src.app.domain.playbooks.repositories.approval_repository import ApprovalRepository
     from src.app.domain.playbooks.repositories.compiled_script_repository import (
         CompiledScriptRepository,
     )
@@ -235,6 +237,11 @@ class MovePlaybook:
 
     Manage in the source, because moving out is how a playbook stops being the source's to
     govern; edit in the target, because moving in is authoring there.
+
+    What the source decided does not travel (FOUR_EYES_SPEC F10): a release of the analysis gate
+    is dropped, and into a workspace with four-eyes the current version waits for one of that
+    workspace's admins like any version minted there - an approval given in the source was
+    somebody else's. A rejection is kept: a move does not wash it.
     """
 
     def __init__(
@@ -249,10 +256,12 @@ class MovePlaybook:
         version_policy: VersionPolicyRepository,
         activity: ActivityLog,
         requests: ChangeRequestRepository,
-        approvals: ApprovalRequests,
+        approvals: ApprovalRepository,
+        approval_requests: ApprovalRequests,
     ) -> None:
         self._requests = requests
         self._approvals = approvals
+        self._approval_requests = approval_requests
         self._policies = policies
         self._version_policy = version_policy
         self._activity = activity
@@ -282,6 +291,9 @@ class MovePlaybook:
             now = datetime.now(UTC)
             source = playbook.workspace_id
             await self._playbooks.move(playbook_id, target, now)
+            await self._version_policy.remove_releases_of(playbook_id)
+            if target_policy.four_eyes:
+                await self._await_approval(playbook, target, actor, now)
             moved = {"playbook_id": str(playbook_id.value), "title": playbook.title.value}
             await self._activity.record(
                 source, actor.user_id, Action.PLAYBOOK_MOVED_OUT, moved, now
@@ -292,7 +304,26 @@ class MovePlaybook:
             await self._machine_tokens.unscope(playbook_id)
             await self._requests.withdraw_pending(playbook_id=playbook_id.value)
             if not target_policy.four_eyes:
-                await self._approvals.release(playbook_id=playbook_id, by=actor.user_id, at=now)
+                await self._approval_requests.release(
+                    playbook_id=playbook_id, by=actor.user_id, at=now
+                )
             await self._unit_of_work.commit()
             playbook.move_to(target, now)
         return await _summary(self._versions, self._compiled, self._insights, playbook)
+
+    async def _await_approval(
+        self, playbook: Playbook, target: WorkspaceId, actor: Principal, at: datetime
+    ) -> None:
+        version = await self._versions.get_current(playbook.id)
+        if version is None:
+            raise PlaybookNotFoundError
+        decided = await self._approvals.get(version.id)
+        if decided is not None and decided.state is ApprovalState.REJECTED:
+            return
+        await self._approval_requests.request(
+            version,
+            workspace_id=target,
+            title=playbook.title.value,
+            by=actor.user_id,
+            at=at,
+        )

@@ -42,6 +42,8 @@ class DatabaseSettings(BaseSettings):
     sslmode: SslMode = Field(default="prefer", alias="POSTGRES_SSLMODE")
     migrator_user: str | None = Field(default=None, alias="POSTGRES_MIGRATOR_USER")
     migrator_password: SecretStr | None = Field(default=None, alias="POSTGRES_MIGRATOR_PASSWORD")
+    connect_timeout_seconds: int = Field(default=5, alias="POSTGRES_CONNECT_TIMEOUT_SECONDS", gt=0)
+    pool_timeout_seconds: float = Field(default=5.0, alias="POSTGRES_POOL_TIMEOUT_SECONDS", gt=0)
 
     @property
     def url(self) -> str:
@@ -67,22 +69,30 @@ class RedisSettings(BaseSettings):
 
     host: str = Field(default="localhost", alias="REDIS_HOST")
     port: int = Field(default=6379, alias="REDIS_PORT")
+    username: str | None = Field(default=None, alias="REDIS_USERNAME")
     password: SecretStr | None = Field(default=None, alias="REDIS_PASSWORD")
     db: int = Field(default=0, alias="REDIS_DB", ge=0)
     ssl: bool = Field(default=False, alias="REDIS_SSL")
+    socket_timeout_seconds: float = Field(default=0.5, alias="REDIS_SOCKET_TIMEOUT_SECONDS", gt=0)
+    connect_timeout_seconds: float = Field(default=1.0, alias="REDIS_CONNECT_TIMEOUT_SECONDS", gt=0)
+    health_check_interval_seconds: int = Field(
+        default=30, alias="REDIS_HEALTH_CHECK_INTERVAL_SECONDS", ge=0
+    )
 
     @property
     def url(self) -> str:
         scheme = "rediss" if self.ssl else "redis"
+        user = quote(self.username, safe="") if self.username else ""
         credentials = (
-            f":{quote(self.password.get_secret_value(), safe='')}@" if self.password else ""
+            f"{user}:{quote(self.password.get_secret_value(), safe='')}@" if self.password else ""
         )
         return f"{scheme}://{credentials}{self.host}:{self.port}/{self.db}"
 
 
 class ThrottleSettings(BaseSettings):
-    """Per-IP windows bound spray; the per-account counter bounds stuffing against one
-    address. Backoff rather than lockout, so knowing an address cannot lock its owner out."""
+    """Per-IP windows bound spray; the per-account counters bound stuffing against one address,
+    once per source address and once, looser, across all of them. Backoff rather than lockout, so
+    knowing an address cannot lock its owner out from the owner's own address."""
 
     model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
 
@@ -95,9 +105,16 @@ class ThrottleSettings(BaseSettings):
     validate_window_seconds: int = Field(
         default=600, alias="VALIDATE_RATE_LIMIT_WINDOW_SECONDS", gt=0
     )
+    publish_per_user: int = Field(default=30, alias="PUBLISH_RATE_LIMIT_PER_USER", gt=0)
+    publish_window_seconds: int = Field(
+        default=600, alias="PUBLISH_RATE_LIMIT_WINDOW_SECONDS", gt=0
+    )
     login_per_ip: int = Field(default=20, alias="LOGIN_RATE_LIMIT_PER_IP", gt=0)
     login_window_seconds: int = Field(default=900, alias="LOGIN_RATE_LIMIT_WINDOW_SECONDS", gt=0)
     login_max_account_failures: int = Field(default=5, alias="LOGIN_MAX_ACCOUNT_FAILURES", gt=0)
+    login_max_global_account_failures: int = Field(
+        default=50, alias="LOGIN_MAX_GLOBAL_ACCOUNT_FAILURES", gt=0
+    )
     login_backoff_base_seconds: int = Field(default=1, alias="LOGIN_BACKOFF_BASE_SECONDS", gt=0)
     login_backoff_max_seconds: int = Field(default=900, alias="LOGIN_BACKOFF_MAX_SECONDS", gt=0)
     register_per_ip: int = Field(default=5, alias="REGISTER_RATE_LIMIT_PER_IP", gt=0)
@@ -122,6 +139,15 @@ class ThrottleSettings(BaseSettings):
     oauth_window_seconds: int = Field(default=900, alias="OAUTH_RATE_LIMIT_WINDOW_SECONDS", gt=0)
 
     @model_validator(mode="after")
+    def _global_failure_cap_must_be_looser(self) -> Self:
+        if self.login_max_global_account_failures < self.login_max_account_failures:
+            raise ValueError(
+                "LOGIN_MAX_GLOBAL_ACCOUNT_FAILURES must not be below LOGIN_MAX_ACCOUNT_FAILURES: "
+                "the per-address block is what is meant to trip first."
+            )
+        return self
+
+    @model_validator(mode="after")
     def _backoff_must_not_exceed_its_cap(self) -> Self:
         if self.login_backoff_base_seconds > self.login_backoff_max_seconds:
             raise ValueError(
@@ -134,7 +160,8 @@ class ThrottleSettings(BaseSettings):
 
 class EmailSettings(BaseSettings):
     """The console backend is the default so a local run never tries to reach an SMTP
-    server, and a misconfigured deployment cannot silently fall back to sending nothing."""
+    server. It logs whole messages, reset links and sign-in codes included, so `Settings`
+    refuses it when `APP_ENV=production`."""
 
     model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
 
@@ -155,14 +182,15 @@ class EmailSettings(BaseSettings):
     def _strip_trailing_slash(cls, value: str) -> str:
         return value.rstrip("/")
 
-    @model_validator(mode="after")
-    def _smtp_needs_credentials(self) -> Self:
-        if self.backend == "smtp" and (self.smtp_user is None or self.smtp_password is None):
+    def require_smtp_credentials(self) -> tuple[str, SecretStr]:
+        """Checked where the SMTP sender is built, so a service that never sends mail does not
+        need the password mounted."""
+        if self.smtp_user is None or self.smtp_password is None:
             raise ValueError(
                 "EMAIL_BACKEND=smtp requires SMTP_USER and SMTP_PASSWORD: without them the "
                 "app would start and then fail to deliver every verification and reset mail."
             )
-        return self
+        return self.smtp_user, self.smtp_password
 
 
 class TokenTtlSettings(BaseSettings):
@@ -197,10 +225,17 @@ class LoginCodeSettings(BaseSettings):
     resend_cooldown_seconds: int = Field(
         default=60, alias="LOGIN_CODE_RESEND_COOLDOWN_SECONDS", gt=0
     )
+    # Across every code of one account: re-issuing a code every minute would otherwise hand a
+    # guesser a fresh five tries each time. Past this, only a password or a provider gets in.
+    max_failures_per_account: int = Field(default=20, alias="LOGIN_CODE_MAX_FAILURES", gt=0)
+    failure_window_seconds: int = Field(
+        default=86400, alias="LOGIN_CODE_FAILURE_WINDOW_SECONDS", gt=0
+    )
 
 
 class SecuritySettings(BaseSettings):
-    """A signing key has no default: a missing secret must crash startup, not fall back."""
+    """A signing key has no default: the process that issues tokens refuses to start without
+    one (`require_keyring`), and no process falls back to a built-in key."""
 
     model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
 
@@ -242,8 +277,10 @@ class SecuritySettings(BaseSettings):
             return self.jwt_active_kid
         return next(iter(self.keyring), DEFAULT_KID)
 
-    @model_validator(mode="after")
-    def _a_signing_key_must_be_configured(self) -> Self:
+    def require_keyring(self) -> dict[str, str]:
+        """The keyring, or a refusal to build anything that signs. Checked where the token
+        service is built, not when settings load: only the process that issues tokens holds
+        the key, and a process that never signs must not need it to start."""
         keys = self.keyring
         if not keys:
             raise ValueError(
@@ -251,6 +288,13 @@ class SecuritySettings(BaseSettings):
                 "the source is not a secret: any environment that failed to inject the real "
                 "one would boot happily and sign tokens anyone reading the repo could forge."
             )
+        return keys
+
+    @model_validator(mode="after")
+    def _configured_keys_must_be_usable(self) -> Self:
+        keys = self.keyring
+        if not keys:
+            return self
         for kid, secret in keys.items():
             if not _KID_PATTERN.match(kid):
                 raise ValueError(
@@ -324,6 +368,11 @@ class PlatformSettings(BaseSettings):
     # Credentialed CORS forbids a wildcard, so browser origins are an explicit list.
     allowed_origins: Annotated[tuple[str, ...], NoDecode] = Field(
         default=("http://localhost:3000",), alias="CORS_ALLOWED_ORIGINS"
+    )
+    # "production" turns on the refusals that a local run must not trip over, such as logging
+    # mail to the console. The production overlay sets it on every service.
+    environment: Literal["development", "production"] = Field(
+        default="development", alias="APP_ENV"
     )
     enable_api_docs: bool = Field(default=False, alias="ENABLE_API_DOCS")
     enable_hsts: bool = Field(default=True, alias="ENABLE_HSTS")
@@ -563,7 +612,7 @@ class AssistantSettings(BaseSettings):
 
 class OAuthSettings(BaseSettings):
     """`OAUTH_SPEC.md` O1: a provider is on when both halves of its app are set. Half of one is
-    a startup failure, not a button that cannot work."""
+    a startup failure of the API (`require_whole_apps`), not a button that cannot work."""
 
     model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
 
@@ -585,15 +634,15 @@ class OAuthSettings(BaseSettings):
             return None
         return value
 
-    @model_validator(mode="after")
-    def _both_halves(self) -> Self:
+    def require_whole_apps(self) -> None:
+        """Checked where the identity providers are built, so a service that never signs anyone
+        in does not need the secrets mounted."""
         for name, client_id, secret in (
             ("GITHUB", self.github_client_id, self.github_client_secret),
             ("GOOGLE", self.google_client_id, self.google_client_secret),
         ):
             if (client_id is None) != (secret is None):
                 raise ValueError(f"{name}_CLIENT_ID and {name}_CLIENT_SECRET must be set together.")
-        return self
 
 
 class WorkerSettings(BaseSettings):
@@ -649,6 +698,16 @@ class Settings(BaseSettings):
     oauth: OAuthSettings = Field(default_factory=OAuthSettings)
     worker: WorkerSettings = Field(default_factory=WorkerSettings)
     mcp: McpSettings = Field(default_factory=McpSettings)
+
+    @model_validator(mode="after")
+    def _production_mail_is_not_logged(self) -> Self:
+        if self.platform.environment == "production" and self.email.backend == "console":
+            raise ValueError(
+                "EMAIL_BACKEND=console is refused when APP_ENV=production: it writes whole "
+                "messages, password-reset links and sign-in codes included, to the log. "
+                "Set EMAIL_BACKEND=smtp."
+            )
+        return self
 
 
 @lru_cache(maxsize=1)

@@ -71,6 +71,7 @@ from src.app.application.playbooks.services.approval_requests import (
 from src.app.application.playbooks.services.gate import PublishGate
 from src.app.application.playbooks.services.generation_quota import GenerationQuota
 from src.app.application.playbooks.services.insights import PlaybookInsights
+from src.app.application.playbooks.services.publish_throttle import PublishThrottle
 from src.app.application.playbooks.services.pull_identity import PullIdentity
 from src.app.application.playbooks.services.pull_throttle import (
     CatalogThrottle,
@@ -138,8 +139,10 @@ from src.app.application.playbooks.use_cases.validate_steps import ValidateSteps
 from src.app.application.users.services.access_revoker import AccessRevoker
 from src.app.application.users.services.account_mailer import AccountMailer
 from src.app.application.users.services.auth_throttle import AuthThrottle
+from src.app.application.users.services.first_verification import FirstVerification
 from src.app.application.users.services.handle_generator import HandleGenerator
 from src.app.application.users.services.login_code_mailer import LoginCodeMailer
+from src.app.application.users.services.reauthentication import Reauthentication
 from src.app.application.users.services.second_factor import SecondFactor
 from src.app.application.users.services.session_issuer import SessionIssuer
 from src.app.application.users.services.username_policy import UsernamePolicy
@@ -169,6 +172,7 @@ from src.app.application.users.use_cases.oauth import (
     ListIdentities,
     OAuthGate,
     SignInWithProvider,
+    StartProviderLink,
     UnlinkIdentity,
 )
 from src.app.application.users.use_cases.refresh_session import RefreshSession
@@ -352,7 +356,12 @@ class AppProvider(Provider):
         created = create_async_engine(
             settings.database.url,
             pool_pre_ping=True,
-            connect_args={"prepare_threshold": None},
+            hide_parameters=True,
+            pool_timeout=settings.database.pool_timeout_seconds,
+            connect_args={
+                "prepare_threshold": None,
+                "connect_timeout": settings.database.connect_timeout_seconds,
+            },
         )
         yield created
         await created.dispose()
@@ -395,7 +404,17 @@ class AppProvider(Provider):
     async def redis_client(self, settings: Settings) -> AsyncIterator[Redis]:
         """decode_responses so the cache port can deal in str; the pool lives and dies with
         the container, exactly as the database engine does."""
-        created: Redis = Redis.from_url(settings.redis.url, decode_responses=True)
+        # Without these a Redis that accepts the connection and never answers would hold every
+        # request on the denylist check and every pull on its throttle: the fail-open paths only
+        # trigger on an error, and a hang never raises one. A pub/sub `listen()` blocks without a
+        # read timeout, so the signal listener is unaffected.
+        created: Redis = Redis.from_url(
+            settings.redis.url,
+            decode_responses=True,
+            socket_timeout=settings.redis.socket_timeout_seconds,
+            socket_connect_timeout=settings.redis.connect_timeout_seconds,
+            health_check_interval=settings.redis.health_check_interval_seconds,
+        )
         yield created
         await created.aclose()
 
@@ -450,6 +469,7 @@ class AppProvider(Provider):
     @provide
     def identity_providers(self, settings: Settings) -> IdentityProviders:
         oauth = settings.oauth
+        oauth.require_whole_apps()
         providers: list[IdentityProvider] = []
         if oauth.github_client_id and oauth.github_client_secret:
             providers.append(
@@ -475,13 +495,14 @@ class AppProvider(Provider):
         """Keyed with the active signing key, so there is one secret to manage. Rotating it
         invalidates codes in flight, which live at most ten minutes."""
         security = settings.security
-        return RedisLoginCodes(client, security.keyring[security.active_kid].encode())
+        return RedisLoginCodes(client, security.require_keyring()[security.active_kid].encode())
 
     @provide
     def email_sender(self, settings: Settings) -> EmailSender:
         """The console backend keeps a local run from needing an SMTP server; swapping in a
         transactional provider later is one more branch here."""
         if settings.email.backend == "smtp":
+            settings.email.require_smtp_credentials()
             return SmtpEmailSender(settings.email)
         return ConsoleEmailSender()
 
@@ -537,6 +558,14 @@ class RequestProvider(Provider):
             limiter,
             limit=settings.throttle.validate_per_user,
             window_seconds=settings.throttle.validate_window_seconds,
+        )
+
+    @provide
+    def publish_throttle(self, limiter: RateLimiter, settings: Settings) -> PublishThrottle:
+        return PublishThrottle(
+            limiter,
+            limit=settings.throttle.publish_per_user,
+            window_seconds=settings.throttle.publish_window_seconds,
         )
 
     @provide
@@ -728,9 +757,12 @@ class RequestProvider(Provider):
 
     @provide
     def create_api_token(
-        self, tokens: ApiTokenRepository, unit_of_work: UnitOfWork
+        self,
+        tokens: ApiTokenRepository,
+        reauthentication: Reauthentication,
+        unit_of_work: UnitOfWork,
     ) -> CreateApiToken:
-        return CreateApiToken(tokens, unit_of_work)
+        return CreateApiToken(tokens, reauthentication, unit_of_work)
 
     @provide
     def list_api_tokens(self, tokens: ApiTokenRepository) -> ListApiTokens:
@@ -899,10 +931,20 @@ class RequestProvider(Provider):
         )
 
     @provide
+    def start_provider_link(
+        self, gate: OAuthGate, reauthentication: Reauthentication, unit_of_work: UnitOfWork
+    ) -> StartProviderLink:
+        return StartProviderLink(gate, reauthentication, unit_of_work)
+
+    @provide
     def link_provider(
-        self, gate: OAuthGate, identities: IdentityRepository, unit_of_work: UnitOfWork
+        self,
+        gate: OAuthGate,
+        users: UserRepository,
+        identities: IdentityRepository,
+        unit_of_work: UnitOfWork,
     ) -> LinkProvider:
-        return LinkProvider(gate, identities, unit_of_work)
+        return LinkProvider(gate, users, identities, unit_of_work)
 
     @provide
     def list_identities(self, identities: IdentityRepository) -> ListIdentities:
@@ -910,9 +952,12 @@ class RequestProvider(Provider):
 
     @provide
     def unlink_identity(
-        self, identities: IdentityRepository, unit_of_work: UnitOfWork
+        self,
+        identities: IdentityRepository,
+        reauthentication: Reauthentication,
+        unit_of_work: UnitOfWork,
     ) -> UnlinkIdentity:
-        return UnlinkIdentity(identities, unit_of_work)
+        return UnlinkIdentity(identities, reauthentication, unit_of_work)
 
     @provide
     def claim_username(
@@ -1174,14 +1219,42 @@ class RequestProvider(Provider):
         return SecondFactor(mfa, box, challenges, sessions)
 
     @provide
+    def reauthentication(
+        self,
+        users: UserRepository,
+        hasher: PasswordHasher,
+        mfa: MfaRepository,
+        second_factor: SecondFactor,
+        codes: LoginCodes,
+        throttle: AuthThrottle,
+        settings: Settings,
+    ) -> Reauthentication:
+        return Reauthentication(
+            users, hasher, mfa, second_factor, codes, throttle, settings.login_codes
+        )
+
+    @provide
+    def first_verification(
+        self,
+        identities: IdentityRepository,
+        api_tokens: ApiTokenRepository,
+        mfa: MfaRepository,
+        refresh_tokens: RefreshTokenRepository,
+        access_revoker: AccessRevoker,
+    ) -> FirstVerification:
+        return FirstVerification(identities, api_tokens, mfa, refresh_tokens, access_revoker)
+
+    @provide
     def manage_mfa(
         self,
         users: UserRepository,
         mfa: MfaRepository,
         second_factor: SecondFactor,
+        reauthentication: Reauthentication,
+        throttle: AuthThrottle,
         unit_of_work: UnitOfWork,
     ) -> ManageMfa:
-        return ManageMfa(users, mfa, second_factor, unit_of_work)
+        return ManageMfa(users, mfa, second_factor, reauthentication, throttle, unit_of_work)
 
     @provide
     def verify_mfa_sign_in(
@@ -1212,10 +1285,17 @@ class RequestProvider(Provider):
         second_factor: SecondFactor,
         throttle: AuthThrottle,
         settings: Settings,
+        first_verification: FirstVerification,
         unit_of_work: UnitOfWork,
     ) -> LoginWithCode:
         return LoginWithCode(
-            users, codes, second_factor, throttle, settings.login_codes, unit_of_work
+            users,
+            codes,
+            second_factor,
+            throttle,
+            settings.login_codes,
+            first_verification,
+            unit_of_work,
         )
 
     @provide
@@ -1312,9 +1392,13 @@ class RequestProvider(Provider):
 
     @provide
     def confirm_email_verification(
-        self, users: UserRepository, tokens: OneTimeTokens, unit_of_work: UnitOfWork
+        self,
+        users: UserRepository,
+        tokens: OneTimeTokens,
+        first_verification: FirstVerification,
+        unit_of_work: UnitOfWork,
     ) -> ConfirmEmailVerification:
-        return ConfirmEmailVerification(users, tokens, unit_of_work)
+        return ConfirmEmailVerification(users, tokens, first_verification, unit_of_work)
 
     @provide
     def request_password_reset(
@@ -1330,9 +1414,20 @@ class RequestProvider(Provider):
         tokens: OneTimeTokens,
         hasher: PasswordHasher,
         access_revoker: AccessRevoker,
+        first_verification: FirstVerification,
+        api_tokens: ApiTokenRepository,
         unit_of_work: UnitOfWork,
     ) -> ResetPassword:
-        return ResetPassword(users, refresh_tokens, tokens, hasher, access_revoker, unit_of_work)
+        return ResetPassword(
+            users,
+            refresh_tokens,
+            tokens,
+            hasher,
+            access_revoker,
+            first_verification,
+            api_tokens,
+            unit_of_work,
+        )
 
     @provide
     def change_password(

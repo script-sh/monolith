@@ -54,6 +54,7 @@ from src.app.core.config.settings import Settings
 from src.app.domain.change_requests.request import ChangeRequestRepository
 from src.app.domain.fleet.machine import MachineRepository
 from src.app.domain.machine_jobs.job import JobRepository
+from src.app.domain.playbooks.repositories.approval_repository import ApprovalRepository
 from src.app.domain.playbooks.repositories.compiled_script_repository import (
     CompiledScriptRepository,
 )
@@ -247,7 +248,8 @@ class WorkspaceProvider(Provider):
         version_policy: VersionPolicyRepository,
         activity: ActivityLog,
         requests: ChangeRequestRepository,
-        approvals: ApprovalRequests,
+        approvals: ApprovalRepository,
+        approval_requests: ApprovalRequests,
     ) -> MovePlaybook:
         return MovePlaybook(
             playbooks,
@@ -261,6 +263,7 @@ class WorkspaceProvider(Provider):
             activity,
             requests,
             approvals,
+            approval_requests,
         )
 
     @provide

@@ -18,17 +18,41 @@ from src.app.core.config.settings import (
     SigningSettings,
     ThrottleSettings,
 )
+from src.app.infrastructure.security.jwt_provider import JwtTokenService
 
 VALID_SECRET = "x" * 32
 
 
-def test_a_missing_secret_is_a_startup_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_missing_signing_key_stops_the_token_service_not_the_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`DEPLOY_SPEC.md` P13: the worker and mcp do not mount the key and must still start."""
     monkeypatch.delenv("JWT_SECRET_KEY", raising=False)
+    monkeypatch.delenv("JWT_KEYS", raising=False)
+    security = SecuritySettings(_env_file=None)
 
-    with pytest.raises(ValidationError) as exc_info:
-        SecuritySettings(_env_file=None)
+    with pytest.raises(ValueError, match="JWT_SECRET_KEY"):
+        JwtTokenService(security)
 
-    assert "jwt_secret_key" in str(exc_info.value).lower()
+
+@pytest.mark.parametrize(
+    ("backend", "refused"), [("console", True), ("smtp", False)], ids=["console", "smtp"]
+)
+def test_production_refuses_console_mail_and_needs_no_smtp_password_to_load(
+    monkeypatch: pytest.MonkeyPatch, backend: str, refused: bool
+) -> None:
+    """smtp without a password is the mcp container in production: it loads, and only the
+    sender, which it never builds, would refuse."""
+    monkeypatch.delenv("SMTP_PASSWORD", raising=False)
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("EMAIL_BACKEND", backend)
+    monkeypatch.setenv("SMTP_USER", "mailer")
+
+    if refused:
+        with pytest.raises(ValidationError, match="APP_ENV=production"):
+            Settings(_env_file=None)
+    else:
+        assert Settings(_env_file=None).email.smtp_password is None
 
 
 def test_a_short_secret_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -20,6 +20,8 @@ looked at it. The author keeps publishing as before; the version simply waits.
 | **F8** | `GET /versions/{id}/approval` (view) → `{state, requested_by, decided_by, decided_at, reason, can_decide}`; a version without a row is `approved` with nobody named. `GET /workspaces/{id}/approvals` (manage) lists pending versions, oldest first | The playbook page shows the state; admins need an inbox |
 | **F9** | Activity log: `version.approved` and `version.rejected` (with the reason); the policy change records `four_eyes` | P11 of `POLICIES_SPEC.md` |
 
+| **F10** | A **move** into a workspace with four-eyes on gives the playbook's current version a `pending` approval there, requested by the mover (notified like any other); an approval given in the source is reset, a **rejection is kept**. A release of the analysis gate (`POLICIES_SPEC.md` P6) is dropped for every version of a playbook that changes workspace, with or without four-eyes. Older versions are not re-opened | Audit W4: the version was never seen by a second admin of the workspace it was moved into, and a release is one workspace's decision |
+
 ## As built
 
 - `Approval.blocks(four_eyes=)` is the one rule: rejected always, pending only while on. `/pull`

@@ -96,6 +96,12 @@ class User(Entity[UserId]):
         self.password_hash = password_hash
         self.updated_at = changed_at or datetime.now(UTC)
 
+    def clear_password(self, cleared_at: datetime | None = None) -> None:
+        """The account keeps signing in by emailed code or provider, and sets a password again
+        through "forgot password"."""
+        self.password_hash = None
+        self.updated_at = cleared_at or datetime.now(UTC)
+
     def soft_delete(self, deleted_at: datetime | None = None) -> None:
         """Deactivation, not erasure: the row survives its grace period so the owner can
         come back, and is hard-deleted afterwards."""

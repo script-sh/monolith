@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Final
 
 from src.app.application.common.ports.cache import CacheUnavailableError
 from src.app.application.common.ports.rate_limiter import RateLimiterUnavailableError
+from src.app.application.common.throttle_key import throttle_address
 from src.app.core.errors.base import ServiceUnavailableError, TooManyRequestsError
 from src.app.core.logging.logger import get_logger
 
@@ -24,6 +25,9 @@ _PROBE_IP: Final = "rl:probe:ip:{}"
 _OAUTH_IP: Final = "rl:oauth:ip:{}"
 _LOGIN_FAILURES: Final = "authn:login:fail:{}"
 _LOGIN_BLOCK: Final = "authn:login:block:{}"
+_LOGIN_FAILURES_FROM: Final = "authn:login:fail:{}:{}"
+_LOGIN_BLOCK_FROM: Final = "authn:login:block:{}:{}"
+_NO_ADDRESS: Final = "-"
 
 _THROTTLED_MESSAGE: Final = "Too many attempts. Try again later."
 _UNAVAILABLE_MESSAGE: Final = "Authentication is temporarily unavailable."
@@ -40,7 +44,13 @@ def _account_digest(email: Email) -> str:
 class AuthThrottle:
     """Owns the per-endpoint failure policy as well as the limits: a login or a
     registration refuses to proceed without a working limiter, while a refresh carries on,
-    since possession of a rotating token with replay detection already guards it."""
+    since possession of a rotating token with replay detection already guards it.
+
+    Failures against an account are counted twice (`AUTH_HARDENING.md` D4a): per account **and
+    address**, which blocks the guesser's own address after `login_max_account_failures` and
+    leaves the owner, who is somewhere else, alone; and per account across every address, at
+    the looser `login_max_global_account_failures`, which is what a guess spread over many
+    addresses meets. A stranger needs that many addresses at once to lock an account out."""
 
     def __init__(
         self,
@@ -58,13 +68,22 @@ class AuthThrottle:
     async def check_login(self, *, client_ip: str | None, email: Email | None) -> None:
         try:
             if email is not None:
-                await self._enforce_account_block(email)
+                await self._enforce_account_block(email, client_ip)
             await self._enforce_ip_window(
                 client_ip,
                 _LOGIN_IP,
                 limit=self._settings.login_per_ip,
                 window_seconds=self._settings.login_window_seconds,
             )
+        except _DEPENDENCY_OUTAGES as exc:
+            raise ServiceUnavailableError(_UNAVAILABLE_MESSAGE) from exc
+
+    async def check_account(self, *, client_ip: str | None, email: Email) -> None:
+        """Only the account's blocks, for a proof asked of somebody already signed in: it
+        spends no per-address login budget, which a whole office shares, yet a wrong proof is
+        still a failure of the account that blocks its guesser."""
+        try:
+            await self._enforce_account_block(email, client_ip)
         except _DEPENDENCY_OUTAGES as exc:
             raise ServiceUnavailableError(_UNAVAILABLE_MESSAGE) from exc
 
@@ -130,44 +149,73 @@ class AuthThrottle:
         except _DEPENDENCY_OUTAGES:
             logger.warning("Rate limiter unavailable; allowing refresh unthrottled")
 
-    async def record_login_failure(self, *, email: Email | None) -> None:
+    async def record_login_failure(self, *, email: Email | None, client_ip: str | None) -> None:
         """Recorded for unknown addresses too. If only real accounts accumulated failures,
         the eventual 429 would reveal which addresses exist."""
         if email is None:
             return
         digest = _account_digest(email)
+        address = client_ip or _NO_ADDRESS
+        window = self._settings.login_window_seconds
         try:
-            failures = await self._cache.increment(
-                _LOGIN_FAILURES.format(digest), self._settings.login_window_seconds
+            from_here = await self._cache.increment(
+                _LOGIN_FAILURES_FROM.format(digest, address), window
             )
-            if failures >= self._settings.login_max_account_failures:
-                await self._cache.set(
-                    _LOGIN_BLOCK.format(digest), str(failures), self._penalty_for(failures)
+            if from_here >= self._settings.login_max_account_failures:
+                await self._block(
+                    _LOGIN_BLOCK_FROM.format(digest, address),
+                    from_here,
+                    self._settings.login_max_account_failures,
+                )
+            overall = await self._cache.increment(_LOGIN_FAILURES.format(digest), window)
+            if overall >= self._settings.login_max_global_account_failures:
+                await self._block(
+                    _LOGIN_BLOCK.format(digest),
+                    overall,
+                    self._settings.login_max_global_account_failures,
                 )
         except _DEPENDENCY_OUTAGES:
             logger.warning("Cache unavailable; a failed login went unrecorded")
 
-    async def clear_login_failures(self, *, email: Email) -> None:
+    async def clear_login_failures(self, *, email: Email, client_ip: str | None) -> None:
+        """A correct credential resets the account's overall count and this address's own: it
+        came from whoever holds the account. Other addresses' counts are not enumerable and
+        simply run out with their window."""
         digest = _account_digest(email)
+        address = client_ip or _NO_ADDRESS
         try:
-            await self._cache.delete(_LOGIN_FAILURES.format(digest), _LOGIN_BLOCK.format(digest))
+            await self._cache.delete(
+                _LOGIN_FAILURES.format(digest),
+                _LOGIN_BLOCK.format(digest),
+                _LOGIN_FAILURES_FROM.format(digest, address),
+                _LOGIN_BLOCK_FROM.format(digest, address),
+            )
         except _DEPENDENCY_OUTAGES:
             logger.warning("Cache unavailable; login failures were not cleared")
 
-    def _penalty_for(self, failures: int) -> int:
+    async def _block(self, key: str, failures: int, threshold: int) -> None:
+        await self._cache.set(key, str(failures), self._penalty_for(failures, threshold))
+
+    def _penalty_for(self, failures: int, threshold: int) -> int:
         # Shifted rather than raised, and the shift is capped, so a long-running attack
         # cannot make this build an astronomically large integer before min() discards it.
-        overshoot = min(failures - self._settings.login_max_account_failures, 32)
+        overshoot = min(failures - threshold, 32)
         return min(
             self._settings.login_backoff_base_seconds << overshoot,
             self._settings.login_backoff_max_seconds,
         )
 
-    async def _enforce_account_block(self, email: Email) -> None:
-        key = _LOGIN_BLOCK.format(_account_digest(email))
-        if await self._cache.get(key) is None:
+    async def _enforce_account_block(self, email: Email, client_ip: str | None) -> None:
+        digest = _account_digest(email)
+        keys = (
+            _LOGIN_BLOCK_FROM.format(digest, client_ip or _NO_ADDRESS),
+            _LOGIN_BLOCK.format(digest),
+        )
+        blocked = [key for key in keys if await self._cache.get(key) is not None]
+        if not blocked:
             return
-        raise TooManyRequestsError(_THROTTLED_MESSAGE, await self._cache.ttl(key) or 1)
+        longest = max([await self._cache.ttl(key) or 1 for key in blocked])
+        raise TooManyRequestsError(_THROTTLED_MESSAGE, longest)
 
     async def _enforce_ip_window(
         self,
@@ -182,7 +230,7 @@ class AuthThrottle:
             self._reject_or_skip_missing_ip(require_ip=require_ip)
             return
         decision = await self._limiter.consume(
-            template.format(client_ip), limit=limit, window_seconds=window_seconds
+            template.format(throttle_address(client_ip)), limit=limit, window_seconds=window_seconds
         )
         if not decision.allowed:
             raise TooManyRequestsError(_THROTTLED_MESSAGE, decision.retry_after_seconds)

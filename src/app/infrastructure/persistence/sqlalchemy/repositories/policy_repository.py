@@ -3,7 +3,7 @@ from __future__ import annotations
 import ipaddress
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 
@@ -24,6 +24,7 @@ from src.app.domain.workspaces.policy import (
 )
 from src.app.domain.workspaces.value_objects import WorkspaceId
 from src.app.infrastructure.persistence.sqlalchemy.models.playbook_model import (
+    PlaybookVersionModel,
     PlaybookVersionStepModel,
 )
 from src.app.infrastructure.persistence.sqlalchemy.models.policy_model import (
@@ -41,7 +42,7 @@ if TYPE_CHECKING:
 
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-    from src.app.domain.playbooks.value_objects.identifiers import VersionId
+    from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
     from src.app.domain.users.value_objects.user_id import UserId
     from src.app.domain.workspaces.activity import Action
 
@@ -168,6 +169,17 @@ class SqlAlchemyVersionPolicyRepository(VersionPolicyRepository):
         )
         return deleted.scalar_one_or_none() is not None
 
+    async def remove_releases_of(self, playbook_id: PlaybookId) -> None:
+        await self._session.execute(
+            delete(VersionReleaseModel).where(
+                VersionReleaseModel.version_id.in_(
+                    select(PlaybookVersionModel.id).where(
+                        PlaybookVersionModel.playbook_id == playbook_id.value
+                    )
+                )
+            )
+        )
+
     async def payloads(self, version_id: VersionId) -> list[tuple[int, dict[str, Any]]]:
         rows = await self._session.execute(
             select(PlaybookVersionStepModel.step_index, StepModel.payload)
@@ -251,15 +263,8 @@ class SqlAlchemyActivityLog(ActivityLog):
         ], int(total or 0)
 
     async def delete_before(self, cutoff: datetime, limit: int) -> int:
-        doomed = (
-            select(WorkspaceEventModel.id)
-            .where(WorkspaceEventModel.created_at < cutoff)
-            .order_by(WorkspaceEventModel.created_at)
-            .limit(limit)
+        deleted = await self._session.scalar(
+            text("SELECT prune_workspace_events(:cutoff, :limit)"),
+            {"cutoff": cutoff, "limit": limit},
         )
-        deleted = await self._session.execute(
-            delete(WorkspaceEventModel)
-            .where(WorkspaceEventModel.id.in_(doomed.scalar_subquery()))
-            .returning(WorkspaceEventModel.id)
-        )
-        return len(deleted.scalars().all())
+        return int(deleted or 0)

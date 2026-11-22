@@ -15,6 +15,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Final
 
 from src.app.application.common.ports.rate_limiter import RateLimiterUnavailableError
+from src.app.application.common.throttle_key import throttle_address
 from src.app.core.errors.base import TooManyRequestsError
 from src.app.core.logging.logger import get_logger
 
@@ -42,7 +43,7 @@ class PullThrottle:
 
         try:
             decision = await self._limiter.consume(
-                f"{self._key}:{client_ip}",
+                f"{self._key}:{throttle_address(client_ip)}",
                 limit=self._limit,
                 window_seconds=self._window_seconds,
             )

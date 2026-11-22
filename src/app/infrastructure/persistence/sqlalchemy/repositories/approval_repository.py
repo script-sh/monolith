@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from sqlalchemy import or_, select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import aliased
 
 from src.app.domain.playbooks.repositories.approval_repository import (
@@ -59,15 +60,19 @@ class SqlAlchemyApprovalRepository(ApprovalRepository):
         )
 
     async def request(self, version_id: VersionId, by: UserId, at: datetime) -> None:
-        self._session.add(
-            VersionApprovalModel(
-                version_id=version_id.value,
-                state=ApprovalState.PENDING.value,
-                requested_by=by.value,
-                requested_at=at,
-            )
+        values = {
+            "state": ApprovalState.PENDING.value,
+            "requested_by": by.value,
+            "requested_at": at,
+            "decided_by": None,
+            "decided_at": None,
+            "reason": None,
+        }
+        await self._session.execute(
+            insert(VersionApprovalModel)
+            .values(version_id=version_id.value, **values)
+            .on_conflict_do_update(index_elements=[VersionApprovalModel.version_id], set_=values)
         )
-        await self._session.flush()
 
     async def decide(
         self,

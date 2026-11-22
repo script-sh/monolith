@@ -90,6 +90,15 @@ class MfaVerifyRequest(BaseModel):
     code: str = Field(max_length=32)
 
 
+class ReauthenticationRequest(BaseModel):
+    """Proof that the owner is at the keyboard, for what a stolen access token must not be able
+    to do. `password` for an account with one; otherwise `code` - a current authenticator or
+    recovery code when two-factor is on, else a sign-in code mailed by `/auth/otp/request`."""
+
+    password: str | None = Field(default=None, max_length=1024)
+    code: str | None = Field(default=None, max_length=64)
+
+
 class MfaCodeRequest(BaseModel):
     code: str = Field(max_length=32)
 

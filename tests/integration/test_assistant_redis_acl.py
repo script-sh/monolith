@@ -20,14 +20,14 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.integration
 
 SCRIPT = Path(__file__).resolve().parents[2] / "docker" / "redis" / "entrypoint.sh"
-DEFAULT_PASSWORD = "default-password-0123456789abcdef"
+APP_PASSWORD = "app-password-0123456789abcdef0123"
 ASSISTANT_PASSWORD = "assistant-password-0123456789abcd"
 
 
 @pytest.fixture(scope="module")
 def acl_redis(tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[DockerContainer, int]]:
     secrets = tmp_path_factory.mktemp("redis-secrets")
-    (secrets / "redis_password").write_text(DEFAULT_PASSWORD)
+    (secrets / "redis_password").write_text(APP_PASSWORD)
     (secrets / "redis_assistant_password").write_text(ASSISTANT_PASSWORD)
     container = (
         DockerContainer("redis:8-alpine")
@@ -51,8 +51,8 @@ def test_the_assistant_user_may_publish_and_subscribe_on_signals_and_nothing_els
     acl_redis: tuple[DockerContainer, int],
 ) -> None:
     _, port = acl_redis
-    default = client(port, password=DEFAULT_PASSWORD)
-    default.set("ai:allowance:7:20261117", "250000")
+    app = client(port, username="app", password=APP_PASSWORD)
+    app.set("ai:allowance:7:20261117", "250000")
     assistant = client(port, username="assistant", password=ASSISTANT_PASSWORD)
 
     assert assistant.publish("scriptsh:signal:assistant", "1") == 0
@@ -70,18 +70,18 @@ def test_the_assistant_user_may_publish_and_subscribe_on_signals_and_nothing_els
         assistant.publish("scriptsh:other:channel", "1")
     with pytest.raises(NoPermissionError):
         assistant.eval("return 1", 0)
-    assert default.get("ai:allowance:7:20261117") == "250000"
+    assert app.get("ai:allowance:7:20261117") == "250000"
 
 
 @pytest.mark.asyncio
-async def test_the_default_user_keeps_serving_the_api_and_the_healthcheck(
+async def test_the_app_user_serves_the_api_and_the_healthcheck(
     acl_redis: tuple[DockerContainer, int],
 ) -> None:
     from redis.asyncio import Redis as AsyncRedis
 
     container, port = acl_redis
-    pinged = container.exec(["redis-cli", "-a", DEFAULT_PASSWORD, "ping"])
-    api = AsyncRedis(host="localhost", port=port, password=DEFAULT_PASSWORD)
+    pinged = container.exec(["sh", "-c", f"REDISCLI_AUTH={APP_PASSWORD} redis-cli --user app ping"])
+    api = AsyncRedis(host="localhost", port=port, username="app", password=APP_PASSWORD)
     bus = RedisEventBus(api)
     limiter = RedisRateLimiter(api)
 
@@ -98,12 +98,33 @@ async def test_the_default_user_keeps_serving_the_api_and_the_healthcheck(
     assert decision.allowed is True
 
 
-def test_a_wrong_password_is_refused_for_both_users(acl_redis: tuple[DockerContainer, int]) -> None:
+def test_the_app_user_has_no_admin_or_dangerous_commands(
+    acl_redis: tuple[DockerContainer, int],
+) -> None:
+    """`DEPLOY_SPEC.md` P12: a stolen application password cannot wipe or reconfigure Redis."""
+    _, port = acl_redis
+    app = client(port, username="app", password=APP_PASSWORD)
+    app.set("survivor", "1")
+    untyped: Any = app
+
+    for command in (("FLUSHALL",), ("CONFIG", "GET", "*"), ("KEYS", "*"), ("ACL", "LIST")):
+        with pytest.raises(NoPermissionError):
+            untyped.execute_command(*command)
+    assert app.get("survivor") == "1"
+
+
+def test_default_is_off_and_a_wrong_password_is_refused(
+    acl_redis: tuple[DockerContainer, int],
+) -> None:
     from redis.exceptions import AuthenticationError
 
     _, port = acl_redis
 
     with pytest.raises(AuthenticationError):
-        client(port, username="assistant", password="wrong").ping()
+        client(port, password=APP_PASSWORD).ping()
     with pytest.raises(AuthenticationError):
-        client(port, password="wrong").ping()
+        client(port, username="default", password=APP_PASSWORD).ping()
+    with pytest.raises(AuthenticationError):
+        client(port, username="app", password="wrong").ping()
+    with pytest.raises(AuthenticationError):
+        client(port, username="assistant", password="wrong").ping()

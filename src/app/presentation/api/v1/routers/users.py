@@ -7,14 +7,18 @@ from src.app.application.users.use_cases.get_public_profile import GetPublicProf
 from src.app.application.users.use_cases.oauth import ListIdentities, UnlinkIdentity
 from src.app.core.config.settings import Settings
 from src.app.domain.users.value_objects.user_id import UserId
+from src.app.presentation.api.client_ip import resolve_client_ip
 from src.app.presentation.api.v1.cookies import clear_refresh_cookie
 from src.app.presentation.api.v1.dependencies.auth import CurrentUser, presented_access_token
 from src.app.presentation.api.v1.responses import (
     COMMON_ERRORS,
     CONFLICTS,
     MAY_BE_MISSING,
+    REQUIRES_REAUTH,
     REQUIRES_TOKEN,
+    THROTTLED,
 )
+from src.app.presentation.api.v1.schemas.auth_schemas import ReauthenticationRequest
 from src.app.presentation.api.v1.schemas.user_schemas import (
     DeactivateRequest,
     IdentityListResponse,
@@ -82,15 +86,29 @@ async def list_identities(
 
 @router.delete(
     "/me/identities/{provider}",
-    responses=REQUIRES_TOKEN | MAY_BE_MISSING,
+    responses=REQUIRES_REAUTH | MAY_BE_MISSING | THROTTLED,
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Disconnect a provider account",
 )
 async def unlink_identity(
-    provider: str, current_user: CurrentUser, unlink: FromDishka[UnlinkIdentity]
+    provider: str,
+    request: Request,
+    current_user: CurrentUser,
+    unlink: FromDishka[UnlinkIdentity],
+    settings: FromDishka[Settings],
+    payload: ReauthenticationRequest | None = None,
 ) -> None:
-    """`OAUTH_SPEC.md` O11: allowed for the last one too; an emailed code still signs in."""
-    await unlink.execute(UserId(current_user.id), provider)
+    """`OAUTH_SPEC.md` O11: allowed for the last one too; an emailed code still signs in. D22:
+    a JSON body with `password` (or `code` for an account without one) - `403
+    reauthentication_required`, `401 invalid_credentials` for a wrong proof."""
+    proof = payload or ReauthenticationRequest()
+    await unlink.execute(
+        UserId(current_user.id),
+        provider,
+        password=proof.password,
+        code=proof.code,
+        client_ip=resolve_client_ip(request, settings.platform.trusted_proxy_hops),
+    )
 
 
 # Declared after /me so the literal routes win; a handle could never be "me" anyway,

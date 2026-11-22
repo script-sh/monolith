@@ -22,6 +22,7 @@ from src.app.application.common.ports.oauth_flows import (
 from src.app.core.errors.base import ServiceUnavailableError
 from src.app.domain.users.entities.user import User
 from src.app.domain.users.errors.user_errors import (
+    EmailNotVerifiedError,
     IdentityNotFoundError,
     IdentityTakenError,
     InvalidCredentialsError,
@@ -50,6 +51,7 @@ if TYPE_CHECKING:
     from src.app.application.users.services.account_mailer import AccountMailer
     from src.app.application.users.services.auth_throttle import AuthThrottle
     from src.app.application.users.services.handle_generator import HandleGenerator
+    from src.app.application.users.services.reauthentication import Reauthentication
     from src.app.application.users.services.second_factor import SecondFactor
     from src.app.domain.users.identities.identity import IdentityRepository, ProviderProfile
     from src.app.domain.users.repositories.user_repository import UserRepository
@@ -267,13 +269,54 @@ class SignInWithProvider:
         return user
 
 
+class StartProviderLink:
+    """O10, O13: only a verified account, and only on proof that it is the owner at the keyboard
+    (D22). The proof is asked here and not at the finish, which comes back from the provider's
+    site with nothing of the user's but the state bound to this browser."""
+
+    def __init__(
+        self,
+        gate: OAuthGate,
+        reauthentication: Reauthentication,
+        unit_of_work: UnitOfWork,
+    ) -> None:
+        self._gate = gate
+        self._reauthentication = reauthentication
+        self._unit_of_work = unit_of_work
+
+    async def execute(
+        self,
+        user_id: UserId,
+        provider: str,
+        *,
+        password: str | None,
+        code: str | None,
+        client_ip: str | None,
+    ) -> StartedSignIn:
+        user = await self._reauthentication.require(
+            user_id, password=password, code=code, client_ip=client_ip
+        )
+        if not user.is_email_verified:
+            raise EmailNotVerifiedError
+        started = await self._gate.start(
+            provider, OAuthIntent.LINK, user_id=user_id, client_ip=client_ip
+        )
+        await self._unit_of_work.commit()
+        return started
+
+
 class LinkProvider:
     """O10: connect a provider account to the signed-in one."""
 
     def __init__(
-        self, gate: OAuthGate, identities: IdentityRepository, unit_of_work: UnitOfWork
+        self,
+        gate: OAuthGate,
+        users: UserRepository,
+        identities: IdentityRepository,
+        unit_of_work: UnitOfWork,
     ) -> None:
         self._gate = gate
+        self._users = users
         self._identities = identities
         self._unit_of_work = unit_of_work
 
@@ -297,6 +340,9 @@ class LinkProvider:
         )
         if flow.user_id != user_id.value:
             raise OAuthStateInvalidError
+        user = await self._users.get_by_id(user_id)
+        if user is None or not user.is_email_verified:
+            raise EmailNotVerifiedError
         linked = await self._identities.for_user(user_id)
         same = next(
             (i for i in linked if i.provider == flow.provider and i.subject == profile.subject),
@@ -329,13 +375,32 @@ class ListIdentities:
 
 
 class UnlinkIdentity:
-    """O11: allowed even for the last one; an emailed code still opens a verified address."""
+    """O11: allowed even for the last one; an emailed code still opens a verified address. On
+    proof of ownership (D22): removing a sign-in method is how an owner evicts a foothold, and
+    how a thief of an access token would take the owner's own way in."""
 
-    def __init__(self, identities: IdentityRepository, unit_of_work: UnitOfWork) -> None:
+    def __init__(
+        self,
+        identities: IdentityRepository,
+        reauthentication: Reauthentication,
+        unit_of_work: UnitOfWork,
+    ) -> None:
         self._identities = identities
+        self._reauthentication = reauthentication
         self._unit_of_work = unit_of_work
 
-    async def execute(self, user_id: UserId, provider: str) -> None:
+    async def execute(
+        self,
+        user_id: UserId,
+        provider: str,
+        *,
+        password: str | None = None,
+        code: str | None = None,
+        client_ip: str | None = None,
+    ) -> None:
+        await self._reauthentication.require(
+            user_id, password=password, code=code, client_ip=client_ip
+        )
         try:
             parsed = Provider(provider)
         except ValueError as exc:

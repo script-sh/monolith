@@ -79,7 +79,7 @@ class GetSession:
         # Fails open exactly as get_current_user does, so the probe and the guarded
         # endpoints cannot disagree during a cache outage.
         try:
-            if await self._denylist.is_blocked(str(claims.jti)):
+            if await self._denylist.refuses(claims):
                 return None
         except TokenDenylistUnavailableError:
             logger.warning("Token denylist unavailable; a revoked access token may look live")

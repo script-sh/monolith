@@ -33,6 +33,7 @@ from src.app.domain.ai.providers import (
     ProviderFailure,
     ProviderKind,
     ProviderStatus,
+    bound_sealing_context,
     key_hint,
     sealing_context,
 )
@@ -70,6 +71,14 @@ class AiProvidersDisabledError(ServiceUnavailableError):
 class InvalidBaseUrlError(ValidationError):
     code = "ai_invalid_base_url"
     field = "base_url"
+
+
+class ProviderKeyRequiredError(ValidationError):
+    code = "ai_key_required"
+    field = "api_key"
+
+    def __init__(self) -> None:
+        super().__init__("Pointing a provider at another base URL needs its API key again.")
 
 
 class InvalidProviderKindError(ValidationError):
@@ -283,7 +292,7 @@ class AddProvider:
             url = None
 
         provider_id = uuid.uuid7()
-        sealed = _seal(self._box, key, provider_id)
+        sealed = _seal(self._box, key, provider_id, provider_kind, url)
         await self._workspaces.lock(workspace_id)
         if await self._providers.count(workspace_id) >= MAX_PROVIDERS:
             raise ProviderLimitError
@@ -319,16 +328,24 @@ class AddProvider:
         return _dto(provider, None)
 
 
-def _seal(box: SecretBox, key: str, provider_id: uuid.UUID) -> bytes:
+def _seal(
+    box: SecretBox, key: str, provider_id: uuid.UUID, kind: ProviderKind, base_url: str | None
+) -> bytes:
     try:
-        return box.seal(key.encode(), sealing_context(provider_id))
+        return box.seal(key.encode(), bound_sealing_context(provider_id, kind, base_url))
     except SecretBoxUnavailableError:
         raise AiProvidersDisabledError from None
 
 
 def open_key(box: SecretBox, provider: Provider) -> str:
+    """Bound to the kind and endpoint first; a row sealed before that binding existed opens
+    under its id alone, and is re-sealed the next time its key is sent."""
     try:
-        return box.open(provider.key_sealed, sealing_context(provider.id)).decode()
+        try:
+            bound = bound_sealing_context(provider.id, provider.kind, provider.base_url)
+            return box.open(provider.key_sealed, bound).decode()
+        except ValueError:
+            return box.open(provider.key_sealed, sealing_context(provider.id)).decode()
     except SecretBoxUnavailableError:
         raise AiProvidersDisabledError from None
     except ValueError:
@@ -376,10 +393,12 @@ class ChangeProvider:
             if current.kind is not ProviderKind.OPENAI_COMPATIBLE:
                 raise InvalidBaseUrlError("Only an OpenAI-compatible provider takes a base URL.")
             url = await self._base_urls.checked(base_url)
+        if url is not None and url != current.base_url and api_key is None:
+            raise ProviderKeyRequiredError
         sealed = hint = None
         if api_key is not None:
             key = _key(api_key)
-            sealed = _seal(self._box, key, provider_id)
+            sealed = _seal(self._box, key, provider_id, current.kind, url or current.base_url)
             hint = key_hint(key)
 
         await self._workspaces.lock(workspace_id)

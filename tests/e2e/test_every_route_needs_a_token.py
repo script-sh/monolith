@@ -18,6 +18,7 @@ DUMMY_UUID = "11111111-2222-3333-4444-555555555555"
 PUBLIC = frozenset(
     {
         "GET /health",
+        "GET /health/ready",
         f"POST {V1}/auth/register",
         f"POST {V1}/auth/login",
         f"POST {V1}/auth/otp/request",
