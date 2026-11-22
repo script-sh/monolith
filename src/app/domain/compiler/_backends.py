@@ -431,8 +431,8 @@ def _assert(payload: AssertPayload) -> str:
         lines.append(f"_free=$(df -Pm {path} | awk 'NR == 2 {{ print $4 }}')")
         lines.append(f'if [ "$_free" -lt {payload.min_free_mb} ]; then')
         lines.append(
-            f'  echo "script.sh: {payload.path} has ${{_free}} MB free, the playbook needs '
-            f'{payload.min_free_mb} MB" >&2'
+            f"  echo {literal('script.sh: ' + payload.path + ' has ')}"
+            f'"${{_free}} MB free, the playbook needs {payload.min_free_mb} MB" >&2'
         )
         lines.append("  exit 1")
         lines.append("fi")

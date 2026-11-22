@@ -29,6 +29,7 @@ from src.app.domain.steps.payloads.modules import (
     PackagePayload,
     RawShellPayload,
     StepPayload,
+    TemplatePayload,
 )
 from src.app.domain.steps.value_objects.step_hash import StepHash
 
@@ -140,6 +141,35 @@ class TestRawScripts:
         )
 
         assert "run shellcheck yourself" in script
+
+
+class TestReservedNames:
+    @pytest.mark.parametrize(
+        "name",
+        ["SCRIPTSH_CHECK", "SCRIPTSH_STATUS_FILE", "_step", "PATH", "LD_PRELOAD", "BASH_ENV"],
+    )
+    async def test_a_step_may_not_set_what_the_script_or_the_shell_relies_on(
+        self, name: str
+    ) -> None:
+        """Setting SCRIPTSH_CHECK to empty in a step turned a drift check into an apply."""
+        with pytest.raises(GateFailedError) as refused:
+            await run(
+                CommandPayload(module="command", argv=["hostname"]),
+                version_context=StepContext(env={name: "x"}),
+            )
+
+        assert codes(refused.value) == ["context_name_reserved"]
+
+    async def test_a_value_or_a_template_may_not_read_the_machine_credential(self) -> None:
+        with pytest.raises(GateFailedError) as refused:
+            await run(
+                TemplatePayload(
+                    module="template", path="/etc/app.conf", content="token=${SCRIPTSH_TOKEN}\n"
+                ),
+                version_context=StepContext(env={"TOKEN": "${SCRIPTSH_TOKEN}"}),
+            )
+
+        assert sorted(codes(refused.value)) == ["placeholder_reserved", "placeholder_reserved"]
 
 
 class TestEnvValues:

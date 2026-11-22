@@ -36,6 +36,7 @@ from src.app.domain.steps.payloads.modules import (
     PackagePayload,
     RawShellPayload,
     StepPayload,
+    TemplatePayload,
 )
 
 if TYPE_CHECKING:
@@ -190,8 +191,46 @@ def gate_version(checker_version: str) -> str:
     )
 
 
+_RESERVED_ENV: Final = frozenset(
+    {
+        "PATH",
+        "IFS",
+        "ENV",
+        "BASH_ENV",
+        "SHELLOPTS",
+        "BASHOPTS",
+        "PS4",
+        "PROMPT_COMMAND",
+        "GLOBIGNORE",
+        "CDPATH",
+    }
+)
+_RESERVED_PLACEHOLDER: Final = re.compile(r"\$\{SCRIPTSH_[A-Za-z0-9_]*\}")
+
+
+def _reserved_env_name(name: str) -> bool:
+    return name in _RESERVED_ENV or name.startswith(
+        ("SCRIPTSH_", "_", "LD_", "BASH_FUNC_", "DYLD_")
+    )
+
+
 def _env_findings(prefix: str, context: StepContext) -> Iterable[FieldError]:
     for name, value in (context.env or {}).items():
+        if _reserved_env_name(name):
+            yield FieldError(
+                field=f"{prefix}.env.{name}",
+                code="context_name_reserved",
+                message=(
+                    f"{name} is reserved: the script and the shell rely on it, so a step may "
+                    "not set it."
+                ),
+            )
+        if _RESERVED_PLACEHOLDER.search(value):
+            yield FieldError(
+                field=f"{prefix}.env.{name}",
+                code="placeholder_reserved",
+                message="${SCRIPTSH_...} names belong to script.sh and are never a variable.",
+            )
         if _ENV_VALUE.fullmatch(value) is None:
             yield FieldError(
                 field=f"{prefix}.env.{name}",
@@ -327,6 +366,15 @@ def _payload_findings(index: int, payload: StepPayload, targets: Targets) -> lis
                         message=f"No target of this version uses {listed}.",
                     )
                 )
+
+    if isinstance(payload, TemplatePayload) and _RESERVED_PLACEHOLDER.search(payload.content):
+        findings.append(
+            FieldError(
+                field=f"steps.{index}.content",
+                code="placeholder_reserved",
+                message="${SCRIPTSH_...} names belong to script.sh and are never a variable.",
+            )
+        )
 
     if isinstance(payload, RawShellPayload) and _SHELLCHECK_DIRECTIVE.search(payload.script):
         findings.append(
