@@ -24230,6 +24230,29 @@
           "health"
         ]
       }
+    },
+    "/health/ready": {
+      "get": {
+        "description": "For monitoring, not for the container health check: `/health` stays dependency-free so a\ndatabase blip does not take the API out of routing.",
+        "operationId": "ready_check_health_ready_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "503": {
+            "description": "A dependency is down."
+          }
+        },
+        "summary": "Readiness: the database and Redis answer",
+        "tags": [
+          "health"
+        ]
+      }
     }
   }
 }

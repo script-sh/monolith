@@ -17,6 +17,7 @@ from src.app.application.playbooks.dto.playbook_dto import (
     VersionDTO,
     VersionSummaryDTO,
 )
+from src.app.application.playbooks.services.publish_throttle import PublishThrottle
 from src.app.application.playbooks.use_cases.create_playbook import CreatePlaybook
 from src.app.application.playbooks.use_cases.edit_playbook import (
     DeletePlaybook,
@@ -201,9 +202,11 @@ async def create_playbook(
     actor: CurrentPrincipal,
     payload: NewPlaybookRequest,
     create: FromDishka[CreatePlaybook],
+    throttle: FromDishka[PublishThrottle],
 ) -> PlaybookResponse:
     """One transaction: a playbook with no versions never exists. The new version's advisory
     analysis is scheduled after the response (`ANALYSIS_SPEC.md`)."""
+    await throttle.check(actor.user_id)
     detail = await create.execute(
         actor,
         NewPlaybookCommand(
@@ -227,10 +230,12 @@ async def fork_playbook(
     actor: CurrentPrincipal,
     payload: ForkPlaybookRequest,
     fork: FromDishka[ForkPlaybook],
+    throttle: FromDishka[PublishThrottle],
 ) -> PlaybookResponse:
     """`FORK_SPEC.md`. A version the caller cannot read is `404 version_not_found`, the answer
     for one that does not exist; the target workspace's policy and four-eyes apply as on any
     create, and a fork of a private playbook starts private."""
+    await throttle.check(actor.user_id)
     detail = await fork.execute(
         actor,
         ForkCommand(
@@ -535,9 +540,11 @@ async def mint_version(
     actor: CurrentPrincipal,
     payload: NewVersionRequest,
     mint: FromDishka[MintVersion],
+    throttle: FromDishka[PublishThrottle],
 ) -> VersionResponse:
     """Send the whole step array, never a delta. An array identical to the current version
     answers 409 and mints nothing. The new version is analysed after the response."""
+    await throttle.check(actor.user_id)
     minted = await mint.execute(
         actor,
         PlaybookId(playbook_id),
@@ -561,9 +568,11 @@ async def restore_version(
     actor: CurrentPrincipal,
     payload: RestoreRequest,
     restore: FromDishka[RestoreVersion],
+    throttle: FromDishka[PublishThrottle],
 ) -> VersionResponse:
     """`ROLLBACK_SPEC.md`: mints the next version with the steps, contexts and targets of
     `version_id`, through the same gate, policy and approval as any edit. 404 for a version of
     another playbook, 409 `version_revoked` or `version_unchanged`."""
+    await throttle.check(actor.user_id)
     restored = await restore.execute(actor, PlaybookId(playbook_id), VersionId(payload.version_id))
     return version_response(restored)

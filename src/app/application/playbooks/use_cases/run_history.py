@@ -15,6 +15,7 @@ from src.app.application.common.policies.access_policy import (
     assert_can_pull,
 )
 from src.app.application.common.ports.rate_limiter import RateLimiterUnavailableError
+from src.app.application.common.throttle_key import throttle_address
 from src.app.core.errors.base import NotFoundError, TooManyRequestsError
 from src.app.core.logging.logger import get_logger
 from src.app.domain.playbooks.errors.playbook_errors import PlaybookNotFoundError
@@ -117,7 +118,7 @@ class RecordRun:
         """Fails open, like the pull it follows."""
         try:
             decision = await self._limiter.consume(
-                f"{_KEY}:{client_ip}",
+                f"{_KEY}:{throttle_address(client_ip) if client_ip else client_ip}",
                 limit=REPORTS_PER_ADDRESS,
                 window_seconds=REPORT_WINDOW_SECONDS,
             )

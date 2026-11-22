@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Final
 
 from src.app.application.common.ports.cache import CacheUnavailableError
 from src.app.application.common.ports.rate_limiter import RateLimiterUnavailableError
+from src.app.application.common.throttle_key import throttle_address
 from src.app.core.errors.base import ServiceUnavailableError, TooManyRequestsError
 from src.app.core.logging.logger import get_logger
 
@@ -182,7 +183,7 @@ class AuthThrottle:
             self._reject_or_skip_missing_ip(require_ip=require_ip)
             return
         decision = await self._limiter.consume(
-            template.format(client_ip), limit=limit, window_seconds=window_seconds
+            template.format(throttle_address(client_ip)), limit=limit, window_seconds=window_seconds
         )
         if not decision.allowed:
             raise TooManyRequestsError(_THROTTLED_MESSAGE, decision.retry_after_seconds)

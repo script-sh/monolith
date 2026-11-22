@@ -43,4 +43,10 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
     CMD ["python", "-c", "import sys, urllib.request; r = urllib.request.Request('http://127.0.0.1:8000/health', headers={'Host': 'localhost'}); sys.exit(0 if urllib.request.urlopen(r, timeout=2).status == 200 else 1)"]
 
-CMD ["uvicorn", "src.app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# --timeout-keep-alive 95: Traefik keeps idle backend connections for 90 s by default, and reusing
+# one that uvicorn already closed (its default is 5 s) is a random 502, /pull included. Outliving
+# Traefik's pool here needs no change at the edge. --limit-concurrency 500 is per worker (two of
+# them): past it uvicorn answers 503 instead of accepting tasks until the 768 MiB container is
+# killed; 500 leaves room for the agents' 30 s long polls and the SSE streams, which stay open.
+CMD ["uvicorn", "src.app.main:app", "--host", "0.0.0.0", "--port", "8000", \
+     "--timeout-keep-alive", "95", "--limit-concurrency", "500", "--backlog", "512"]

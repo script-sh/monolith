@@ -70,6 +70,7 @@ from src.app.application.playbooks.services.approval_requests import (
 from src.app.application.playbooks.services.gate import PublishGate
 from src.app.application.playbooks.services.generation_quota import GenerationQuota
 from src.app.application.playbooks.services.insights import PlaybookInsights
+from src.app.application.playbooks.services.publish_throttle import PublishThrottle
 from src.app.application.playbooks.services.pull_identity import PullIdentity
 from src.app.application.playbooks.services.pull_throttle import (
     CatalogThrottle,
@@ -344,7 +345,11 @@ class AppProvider(Provider):
         created = create_async_engine(
             settings.database.url,
             pool_pre_ping=True,
-            connect_args={"prepare_threshold": None},
+            pool_timeout=settings.database.pool_timeout_seconds,
+            connect_args={
+                "prepare_threshold": None,
+                "connect_timeout": settings.database.connect_timeout_seconds,
+            },
         )
         yield created
         await created.dispose()
@@ -387,7 +392,17 @@ class AppProvider(Provider):
     async def redis_client(self, settings: Settings) -> AsyncIterator[Redis]:
         """decode_responses so the cache port can deal in str; the pool lives and dies with
         the container, exactly as the database engine does."""
-        created: Redis = Redis.from_url(settings.redis.url, decode_responses=True)
+        # Without these a Redis that accepts the connection and never answers would hold every
+        # request on the denylist check and every pull on its throttle: the fail-open paths only
+        # trigger on an error, and a hang never raises one. A pub/sub `listen()` blocks without a
+        # read timeout, so the signal listener is unaffected.
+        created: Redis = Redis.from_url(
+            settings.redis.url,
+            decode_responses=True,
+            socket_timeout=settings.redis.socket_timeout_seconds,
+            socket_connect_timeout=settings.redis.connect_timeout_seconds,
+            health_check_interval=settings.redis.health_check_interval_seconds,
+        )
         yield created
         await created.aclose()
 
@@ -529,6 +544,14 @@ class RequestProvider(Provider):
             limiter,
             limit=settings.throttle.validate_per_user,
             window_seconds=settings.throttle.validate_window_seconds,
+        )
+
+    @provide
+    def publish_throttle(self, limiter: RateLimiter, settings: Settings) -> PublishThrottle:
+        return PublishThrottle(
+            limiter,
+            limit=settings.throttle.publish_per_user,
+            window_seconds=settings.throttle.publish_window_seconds,
         )
 
     @provide

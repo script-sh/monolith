@@ -85,7 +85,13 @@ async def setup(settings: AssistantProcessSettings) -> None:
 async def serve(settings: AssistantProcessSettings) -> None:
     if settings.key is None:
         raise SystemExit("ASSISTANT_KEY is not set; the assistant cannot unseal its key.")
-    redis = Redis.from_url(settings.redis_url)
+    # A publish to a Redis that hangs must fail rather than stall the turn that announces it.
+    redis = Redis.from_url(
+        settings.redis_url,
+        socket_timeout=0.5,
+        socket_connect_timeout=1,
+        health_check_interval=30,
+    )
     signals = Signals(redis)
     async with (
         open_pool(settings) as pool,
