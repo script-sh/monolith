@@ -1,8 +1,8 @@
 .DEFAULT_GOAL := help
-.PHONY: assistant-role help install run test test-shell lint format typecheck openapi openapi-check check migrate revision up down secrets analyze purge prune prune-pulls prune-activity notify
+.PHONY: owner-role assistant-role help install run test test-shell lint format typecheck openapi openapi-check check migrate revision up down secrets analyze purge prune prune-pulls prune-activity notify
 
 SECRETS_DIR := secrets
-SECRET_FILES := postgres_password postgres_app_password redis_password jwt_secret_key smtp_password signing_key mfa_key provider_key postgres_assistant_password redis_assistant_password assistant_key
+SECRET_FILES := postgres_superuser_password postgres_password postgres_app_password redis_password jwt_secret_key smtp_password signing_key mfa_key provider_key postgres_assistant_password redis_assistant_password assistant_key
 # Issued by GitHub and Google, never generated: created empty, which leaves that sign-in off.
 PROVIDER_SECRET_FILES := github_client_secret google_client_secret generation_api_key
 
@@ -73,6 +73,9 @@ secrets: ## Generate any missing Compose secret files under ./secrets (never ove
 	@echo "  files are 0644 so non-root containers can read the bind mount;"
 	@echo "  the 0700 directory is what keeps other host users out."
 
+owner-role: ## Create the non-superuser schema owner and move an older database to it (idempotent)
+	docker compose exec -T db sh /docker-entrypoint-initdb.d/05-owner-role.sh
+
 assistant-role: ## Create the assistant's database role and apply its grants (idempotent)
 	docker compose exec -T db sh /docker-entrypoint-initdb.d/20-assistant-role.sh
 
@@ -95,6 +98,8 @@ notify: ## Deliver due notifications (webhooks and email)
 	docker compose run --rm jobs deliver-notifications
 
 up: secrets ## Start the Docker Compose stack
+	docker compose up -d --wait db
+	docker compose exec -T db sh /docker-entrypoint-initdb.d/05-owner-role.sh
 	docker compose up -d --build
 
 down: ## Stop the Docker Compose stack

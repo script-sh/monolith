@@ -85,7 +85,7 @@ are visible in `docker inspect`, `/proc/1/environ`, crash dumps and every child
 process. *Rejected:* `env_file:`, which relocates the secret without protecting
 it.
 
-**D16 — Split database roles.** `monolith_migrator` owns the schema and runs
+**D16 — Split database roles.** `monolith_owner` (not a superuser; `DEPLOY_SPEC.md` P14) owns the schema and runs
 Alembic; `monolith_app` holds only DML on the tables it needs.
 `ALTER DEFAULT PRIVILEGES` keeps grants automatic as tables are added. *Why:* the
 official `postgres` image creates `POSTGRES_USER` as a **superuser**, so the API

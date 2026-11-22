@@ -67,6 +67,7 @@ class RedisSettings(BaseSettings):
 
     host: str = Field(default="localhost", alias="REDIS_HOST")
     port: int = Field(default=6379, alias="REDIS_PORT")
+    username: str | None = Field(default=None, alias="REDIS_USERNAME")
     password: SecretStr | None = Field(default=None, alias="REDIS_PASSWORD")
     db: int = Field(default=0, alias="REDIS_DB", ge=0)
     ssl: bool = Field(default=False, alias="REDIS_SSL")
@@ -74,8 +75,9 @@ class RedisSettings(BaseSettings):
     @property
     def url(self) -> str:
         scheme = "rediss" if self.ssl else "redis"
+        user = quote(self.username, safe="") if self.username else ""
         credentials = (
-            f":{quote(self.password.get_secret_value(), safe='')}@" if self.password else ""
+            f"{user}:{quote(self.password.get_secret_value(), safe='')}@" if self.password else ""
         )
         return f"{scheme}://{credentials}{self.host}:{self.port}/{self.db}"
 
@@ -134,7 +136,8 @@ class ThrottleSettings(BaseSettings):
 
 class EmailSettings(BaseSettings):
     """The console backend is the default so a local run never tries to reach an SMTP
-    server, and a misconfigured deployment cannot silently fall back to sending nothing."""
+    server. It logs whole messages, reset links and sign-in codes included, so `Settings`
+    refuses it when `APP_ENV=production`."""
 
     model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
 
@@ -155,14 +158,15 @@ class EmailSettings(BaseSettings):
     def _strip_trailing_slash(cls, value: str) -> str:
         return value.rstrip("/")
 
-    @model_validator(mode="after")
-    def _smtp_needs_credentials(self) -> Self:
-        if self.backend == "smtp" and (self.smtp_user is None or self.smtp_password is None):
+    def require_smtp_credentials(self) -> tuple[str, SecretStr]:
+        """Checked where the SMTP sender is built, so a service that never sends mail does not
+        need the password mounted."""
+        if self.smtp_user is None or self.smtp_password is None:
             raise ValueError(
                 "EMAIL_BACKEND=smtp requires SMTP_USER and SMTP_PASSWORD: without them the "
                 "app would start and then fail to deliver every verification and reset mail."
             )
-        return self
+        return self.smtp_user, self.smtp_password
 
 
 class TokenTtlSettings(BaseSettings):
@@ -200,7 +204,8 @@ class LoginCodeSettings(BaseSettings):
 
 
 class SecuritySettings(BaseSettings):
-    """A signing key has no default: a missing secret must crash startup, not fall back."""
+    """A signing key has no default: the process that issues tokens refuses to start without
+    one (`require_keyring`), and no process falls back to a built-in key."""
 
     model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
 
@@ -242,8 +247,10 @@ class SecuritySettings(BaseSettings):
             return self.jwt_active_kid
         return next(iter(self.keyring), DEFAULT_KID)
 
-    @model_validator(mode="after")
-    def _a_signing_key_must_be_configured(self) -> Self:
+    def require_keyring(self) -> dict[str, str]:
+        """The keyring, or a refusal to build anything that signs. Checked where the token
+        service is built, not when settings load: only the process that issues tokens holds
+        the key, and a process that never signs must not need it to start."""
         keys = self.keyring
         if not keys:
             raise ValueError(
@@ -251,6 +258,13 @@ class SecuritySettings(BaseSettings):
                 "the source is not a secret: any environment that failed to inject the real "
                 "one would boot happily and sign tokens anyone reading the repo could forge."
             )
+        return keys
+
+    @model_validator(mode="after")
+    def _configured_keys_must_be_usable(self) -> Self:
+        keys = self.keyring
+        if not keys:
+            return self
         for kid, secret in keys.items():
             if not _KID_PATTERN.match(kid):
                 raise ValueError(
@@ -324,6 +338,11 @@ class PlatformSettings(BaseSettings):
     # Credentialed CORS forbids a wildcard, so browser origins are an explicit list.
     allowed_origins: Annotated[tuple[str, ...], NoDecode] = Field(
         default=("http://localhost:3000",), alias="CORS_ALLOWED_ORIGINS"
+    )
+    # "production" turns on the refusals that a local run must not trip over, such as logging
+    # mail to the console. The production overlay sets it on every service.
+    environment: Literal["development", "production"] = Field(
+        default="development", alias="APP_ENV"
     )
     enable_api_docs: bool = Field(default=False, alias="ENABLE_API_DOCS")
     enable_hsts: bool = Field(default=True, alias="ENABLE_HSTS")
@@ -563,7 +582,7 @@ class AssistantSettings(BaseSettings):
 
 class OAuthSettings(BaseSettings):
     """`OAUTH_SPEC.md` O1: a provider is on when both halves of its app are set. Half of one is
-    a startup failure, not a button that cannot work."""
+    a startup failure of the API (`require_whole_apps`), not a button that cannot work."""
 
     model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
 
@@ -585,15 +604,15 @@ class OAuthSettings(BaseSettings):
             return None
         return value
 
-    @model_validator(mode="after")
-    def _both_halves(self) -> Self:
+    def require_whole_apps(self) -> None:
+        """Checked where the identity providers are built, so a service that never signs anyone
+        in does not need the secrets mounted."""
         for name, client_id, secret in (
             ("GITHUB", self.github_client_id, self.github_client_secret),
             ("GOOGLE", self.google_client_id, self.google_client_secret),
         ):
             if (client_id is None) != (secret is None):
                 raise ValueError(f"{name}_CLIENT_ID and {name}_CLIENT_SECRET must be set together.")
-        return self
 
 
 class WorkerSettings(BaseSettings):
@@ -649,6 +668,16 @@ class Settings(BaseSettings):
     oauth: OAuthSettings = Field(default_factory=OAuthSettings)
     worker: WorkerSettings = Field(default_factory=WorkerSettings)
     mcp: McpSettings = Field(default_factory=McpSettings)
+
+    @model_validator(mode="after")
+    def _production_mail_is_not_logged(self) -> Self:
+        if self.platform.environment == "production" and self.email.backend == "console":
+            raise ValueError(
+                "EMAIL_BACKEND=console is refused when APP_ENV=production: it writes whole "
+                "messages, password-reset links and sign-in codes included, to the log. "
+                "Set EMAIL_BACKEND=smtp."
+            )
+        return self
 
 
 @lru_cache(maxsize=1)

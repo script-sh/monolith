@@ -3,7 +3,7 @@ from __future__ import annotations
 import ipaddress
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 
@@ -251,15 +251,8 @@ class SqlAlchemyActivityLog(ActivityLog):
         ], int(total or 0)
 
     async def delete_before(self, cutoff: datetime, limit: int) -> int:
-        doomed = (
-            select(WorkspaceEventModel.id)
-            .where(WorkspaceEventModel.created_at < cutoff)
-            .order_by(WorkspaceEventModel.created_at)
-            .limit(limit)
+        deleted = await self._session.scalar(
+            text("SELECT prune_workspace_events(:cutoff, :limit)"),
+            {"cutoff": cutoff, "limit": limit},
         )
-        deleted = await self._session.execute(
-            delete(WorkspaceEventModel)
-            .where(WorkspaceEventModel.id.in_(doomed.scalar_subquery()))
-            .returning(WorkspaceEventModel.id)
-        )
-        return len(deleted.scalars().all())
+        return int(deleted or 0)

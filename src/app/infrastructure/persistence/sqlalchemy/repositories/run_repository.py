@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import delete, select
+from sqlalchemy import select, text
 
 from src.app.domain.playbooks.repositories.run_repository import (
     RUNS_KEPT_PER_VERSION,
@@ -49,17 +49,9 @@ class SqlAlchemyRunRepository(RunRepository):
             )
         )
         await self._session.flush()
-        kept = (
-            select(VersionRunModel.id)
-            .where(VersionRunModel.version_id == report.version_id.value)
-            .order_by(VersionRunModel.reported_at.desc(), VersionRunModel.id.desc())
-            .limit(RUNS_KEPT_PER_VERSION)
-        )
         await self._session.execute(
-            delete(VersionRunModel).where(
-                VersionRunModel.version_id == report.version_id.value,
-                VersionRunModel.id.not_in(kept),
-            )
+            text("SELECT trim_version_runs(:version_id, :keep)"),
+            {"version_id": report.version_id.value, "keep": RUNS_KEPT_PER_VERSION},
         )
 
     async def for_playbook(self, playbook_id: PlaybookId, limit: int) -> list[RecordedRun]:

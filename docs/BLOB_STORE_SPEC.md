@@ -217,8 +217,10 @@ the refill.
   (stdlib only, keyset batches of 500), rewrites every summary row, then adds the indexes and keys
   and makes `script` nullable. The ORM no longer maps `compiled_scripts.script` or `machines.facts`;
   `test_the_migration_matches_the_models` names those two as retiring until R3 drops them.
-  `PostgresBlobSweep` (`prune-blobs`, `deploy/crontab.example` at 04:37) builds its `NOT EXISTS`
-  clauses from `REFERENCES`, which a test compares with the catalog's foreign keys.
+  `PostgresBlobSweep` (`prune-blobs`, `deploy/crontab.example` at 04:37) calls the SECURITY DEFINER
+  function `prune_blobs(grace, batch)` (the runtime role cannot `DELETE` from `blobs`); its `NOT EXISTS`
+  clauses name the same columns as `REFERENCES`, which a test compares with the catalog's foreign keys,
+  so a new reference needs both the constant and a new revision of the function.
 - Mutation-checked: hashing the whole document instead of the stable part, facts not deferred, the
   missing column fallback (R1); the sweep without one reference, the backfill without its guard
   (R2). Not caught by a test: the outer `touched_at` re-check of the sweep. The `FOR UPDATE` in its

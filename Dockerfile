@@ -32,6 +32,7 @@ COPY --from=builder --chown=root:root /app/.venv ./.venv
 COPY --chown=root:root src ./src
 COPY --chown=root:root alembic.ini ./
 COPY --chown=root:root docker/postgres-init/assistant-grants.sql ./docker/postgres-init/assistant-grants.sql
+COPY --chown=root:root docker/postgres-init/app-grants.sql ./docker/postgres-init/app-grants.sql
 
 USER 10001:10001
 
