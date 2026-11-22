@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from dishka import Scope
 from opentelemetry import trace
 from pydantic import ValidationError
+from sqlalchemy.exc import DBAPIError
 
 from src.app.application.change_requests.use_cases import SweepRollouts
 from src.app.application.common.ports.event_bus import Signal
@@ -31,6 +32,16 @@ logger = get_logger(__name__)
 _tracer = trace.get_tracer(__name__)
 
 DEFAULT_POLICY = TaskPolicy()
+
+
+def _describe(error: Exception) -> str:
+    """What a failed attempt records in `tasks.last_error`. A database error's text carries the
+    statement and, from the driver, the offending values (`Key (email)=(...)`), so only its
+    class and SQLSTATE are kept."""
+    if isinstance(error, DBAPIError):
+        state = getattr(error.orig, "sqlstate", None) or "unknown"
+        return f"{type(error).__name__}: sqlstate {state}"
+    return f"{type(error).__name__}: {error}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -202,7 +213,7 @@ class Worker:
         self, claimed: ClaimedTask, policy: TaskPolicy, error: Exception
     ) -> None:
         wait = policy.leasing.wait_after(claimed.attempts)
-        described = f"{type(error).__name__}: {error}"
+        described = _describe(error)
         if wait is None:
             await self._bury(claimed, described)
             return

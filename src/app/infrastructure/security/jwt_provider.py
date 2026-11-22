@@ -36,7 +36,7 @@ class JwtTokenService(TokenService):
     """
 
     def __init__(self, settings: SecuritySettings) -> None:
-        self._keyring = settings.keyring
+        self._keyring = settings.require_keyring()
         self._active_kid = settings.active_kid
         self._algorithm = settings.jwt_algorithm
         self._access_ttl = settings.access_token_ttl_seconds

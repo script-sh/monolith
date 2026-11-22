@@ -3,31 +3,11 @@ x-hardening: &hardening
     - no-new-privileges:true
   restart: unless-stopped
 
-x-service-secrets: &api_secrets
-    - source: postgres_app_password
-      target: POSTGRES_PASSWORD
-    - source: jwt_secret_key
-      target: JWT_SECRET_KEY
-    - source: redis_password
-      target: REDIS_PASSWORD
-    - source: smtp_password
-      target: SMTP_PASSWORD
-    # docs/SIGNED_SCRIPTS_SPEC.md: the minisign key every served script is signed with.
-    - source: signing_key
-      target: SIGNING_KEY
-    # docs/MFA_SPEC.md: seals authenticator secrets at rest.
-    - source: mfa_key
-      target: MFA_KEY
-    - source: provider_key
-      target: PROVIDER_KEY
-    - source: github_client_secret
-      target: GITHUB_CLIENT_SECRET
-    - source: google_client_secret
-      target: GOOGLE_CLIENT_SECRET
-    - source: generation_api_key
-      target: GENERATION_API_KEY
-
+# Each service mounts only what its process reads; tests/unit/test_compose_secrets.py holds the
+# table (docs/DEPLOY_SPEC.md P13).
 secrets:
+  postgres_superuser_password:
+    file: ./secrets/postgres_superuser_password
   postgres_password:
     file: ./secrets/postgres_password
   postgres_app_password:
@@ -64,14 +44,19 @@ services:
     cap_drop: [ALL]
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
     environment:
-      POSTGRES_USER: ${POSTGRES_MIGRATOR_USER:-monolith_migrator}
-      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      # The bootstrap superuser: used by the init scripts and by hand, never by an application
+      # process. The schema owner below is not a superuser (docs/DEPLOY_SPEC.md P14).
+      POSTGRES_USER: ${POSTGRES_SUPERUSER:-postgres}
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_superuser_password
+      POSTGRES_MIGRATOR_USER: ${POSTGRES_MIGRATOR_USER:-monolith_owner}
+      POSTGRES_MIGRATOR_PASSWORD_FILE: /run/secrets/postgres_password
       POSTGRES_DB: ${POSTGRES_DB:-monolith}
       POSTGRES_APP_USER: ${POSTGRES_USER:-monolith_app}
       POSTGRES_APP_PASSWORD_FILE: /run/secrets/postgres_app_password
       POSTGRES_ASSISTANT_USER: ${POSTGRES_ASSISTANT_USER:-monolith_assistant}
       POSTGRES_ASSISTANT_PASSWORD_FILE: /run/secrets/postgres_assistant_password
     secrets:
+      - postgres_superuser_password
       - postgres_password
       - postgres_app_password
       - postgres_assistant_password
@@ -81,7 +66,7 @@ services:
     healthcheck:
       test:
         - CMD-SHELL
-        - pg_isready -U ${POSTGRES_MIGRATOR_USER:-monolith_migrator} -d ${POSTGRES_DB:-monolith}
+        - pg_isready -U ${POSTGRES_MIGRATOR_USER:-monolith_owner} -d ${POSTGRES_DB:-monolith}
       interval: 5s
       timeout: 5s
       retries: 5
@@ -101,7 +86,7 @@ services:
       - redisdata:/data
       - ./docker/redis/entrypoint.sh:/usr/local/bin/redis-acl-entrypoint.sh:ro
     healthcheck:
-      test: [CMD-SHELL, "redis-cli -a \"$$(cat /run/secrets/redis_password)\" ping | grep -q PONG"]
+      test: [CMD-SHELL, "REDISCLI_AUTH=\"$$(cat /run/secrets/redis_password)\" redis-cli --user app ping | grep -q PONG"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -165,12 +150,14 @@ services:
       POSTGRES_PORT: 5432
       POSTGRES_DB: ${POSTGRES_DB:-monolith}
       POSTGRES_USER: ${POSTGRES_USER:-monolith_app}
-      POSTGRES_MIGRATOR_USER: ${POSTGRES_MIGRATOR_USER:-monolith_migrator}
+      POSTGRES_MIGRATOR_USER: ${POSTGRES_MIGRATOR_USER:-monolith_owner}
       POSTGRES_SSLMODE: ${POSTGRES_SSLMODE:-prefer}
       SECRETS_DIR: /run/secrets
+      # "production" refuses EMAIL_BACKEND=console (settings.py); deploy/compose.prod.yml sets it.
+      APP_ENV: ${APP_ENV:-development}
+      # console prints mail to the log; production needs smtp (docs/DEPLOY_SPEC.md I4).
+      EMAIL_BACKEND: ${EMAIL_BACKEND:-console}
     secrets:
-      - source: postgres_app_password
-        target: POSTGRES_PASSWORD
       - source: postgres_password
         target: POSTGRES_MIGRATOR_PASSWORD
     depends_on:
@@ -199,6 +186,7 @@ services:
       WEB_CONCURRENCY: ${WEB_CONCURRENCY:-2}
       REDIS_HOST: redis
       REDIS_PORT: 6379
+      REDIS_USERNAME: app
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
       ENABLE_API_DOCS: ${ENABLE_API_DOCS:-false}
@@ -212,8 +200,6 @@ services:
       REFRESH_COOKIE_SECURE: ${REFRESH_COOKIE_SECURE:-true}
       REFRESH_COOKIE_SAMESITE: ${REFRESH_COOKIE_SAMESITE:-strict}
       REFRESH_COOKIE_PATH: ${REFRESH_COOKIE_PATH:-/api/v1/auth}
-      # console prints mail to the log; switch to smtp once a real mailbox is configured.
-      EMAIL_BACKEND: ${EMAIL_BACKEND:-console}
       EMAIL_FROM: ${EMAIL_FROM:-no-reply@localhost}
       SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
       SMTP_PORT: ${SMTP_PORT:-587}
@@ -301,7 +287,17 @@ services:
       MCP_WORKERS: ${MCP_WORKERS:-2}
       MCP_REQUESTS_PER_MINUTE: ${MCP_REQUESTS_PER_MINUTE:-1200}
       MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-localhost:*,127.0.0.1:*,mcp:8001}
-    secrets: *api_secrets
+    # The model gateway and the generate/explain capabilities reach the provider; nothing here
+    # issues or verifies a user token, sends mail or signs a script.
+    secrets:
+      - source: postgres_app_password
+        target: POSTGRES_PASSWORD
+      - source: redis_password
+        target: REDIS_PASSWORD
+      - source: provider_key
+        target: PROVIDER_KEY
+      - source: generation_api_key
+        target: GENERATION_API_KEY
     healthcheck:
       test:
         - CMD
@@ -334,7 +330,18 @@ services:
     environment:
       <<: *api_env
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}
-    secrets: *api_secrets
+    # The ANALYZE task reaches the provider and notification delivery sends the mail.
+    secrets:
+      - source: postgres_app_password
+        target: POSTGRES_PASSWORD
+      - source: redis_password
+        target: REDIS_PASSWORD
+      - source: smtp_password
+        target: SMTP_PASSWORD
+      - source: provider_key
+        target: PROVIDER_KEY
+      - source: generation_api_key
+        target: GENERATION_API_KEY
     healthcheck:
       test: [CMD, python, -m, src.app.worker, --check]
       interval: 30s
@@ -415,12 +422,11 @@ services:
       <<: *db_env
       REDIS_HOST: redis
       REDIS_PORT: 6379
+      REDIS_USERNAME: app
       ACCOUNT_GRACE_PERIOD_DAYS: ${ACCOUNT_GRACE_PERIOD_DAYS:-30}
     secrets:
       - source: postgres_app_password
         target: POSTGRES_PASSWORD
-      - source: jwt_secret_key
-        target: JWT_SECRET_KEY
       - source: redis_password
         target: REDIS_PASSWORD
     depends_on:

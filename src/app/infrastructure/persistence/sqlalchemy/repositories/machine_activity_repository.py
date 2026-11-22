@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import func, select, text
 
 from src.app.application.common.ports.pull_audit import PullAudit
 from src.app.domain.playbooks.repositories.machine_activity_repository import (
@@ -280,15 +280,7 @@ class SqlAlchemyMachineActivityRepository(MachineActivityRepository):
         return entries[:MAX_TIMELINE]
 
     async def delete_pulls_before(self, cutoff: datetime, limit: int) -> int:
-        doomed = (
-            select(PullEventModel.id)
-            .where(PullEventModel.pulled_at < cutoff)
-            .order_by(PullEventModel.pulled_at)
-            .limit(limit)
+        deleted = await self._session.scalar(
+            text("SELECT prune_pull_events(:cutoff, :limit)"), {"cutoff": cutoff, "limit": limit}
         )
-        deleted = await self._session.execute(
-            delete(PullEventModel)
-            .where(PullEventModel.id.in_(doomed.scalar_subquery()))
-            .returning(PullEventModel.id)
-        )
-        return len(deleted.scalars().all())
+        return int(deleted or 0)

@@ -41,6 +41,8 @@ services:
 
   api:
     image: ${API_IMAGE:?API_IMAGE is required}
+    environment:
+      APP_ENV: production
     # The API is reached through Traefik only; the base file's localhost port is for development.
     ports: !reset []
     labels:
@@ -55,6 +57,7 @@ services:
     image: ${API_IMAGE:?API_IMAGE is required}
     ports: !reset []
     environment:
+      APP_ENV: production
       MCP_ALLOWED_HOSTS: mcp.${DOMAIN:?DOMAIN is required},mcp:8001
     labels:
       - traefik.enable=true
@@ -69,12 +72,16 @@ services:
 
   worker:
     image: ${API_IMAGE:?API_IMAGE is required}
+    environment:
+      APP_ENV: production
 
   assistant:
     image: ${API_IMAGE:?API_IMAGE is required}
 
   jobs:
     image: ${API_IMAGE:?API_IMAGE is required}
+    environment:
+      APP_ENV: production
 
   frontend:
     <<: *hardening

@@ -824,7 +824,7 @@ state.
 - **Secrets reach the process as files** (`secrets_dir` / compose `secrets:`), not
   environment variables, which are readable via `docker inspect`, `/proc/1/environ`,
   crash dumps and every child process.
-- **Least-privilege database roles.** `monolith_migrator` owns the schema and runs
+- **Least-privilege database roles.** `monolith_owner` (a plain role; the bootstrap superuser is known to `db` only) owns the schema and runs
   Alembic; `monolith_app` holds only DML. This matters because the official
   `postgres` image creates `POSTGRES_USER` as a **superuser** — left alone, the API
   holds full cluster authority and every other control has one bypass behind it.

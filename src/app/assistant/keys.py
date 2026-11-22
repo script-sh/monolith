@@ -21,11 +21,6 @@ def context_of(operator_id: uuid.UUID) -> bytes:
     return CONTEXT_PREFIX + operator_id.bytes
 
 
-def seal(key_hex: str, operator_id: uuid.UUID, secret: str, nonce: bytes) -> bytes:
-    box = AESGCM(bytes.fromhex(key_hex))
-    return VERSION + nonce + box.encrypt(nonce, secret.encode(), context_of(operator_id))
-
-
 def unseal(key_hex: str, operator_id: uuid.UUID, sealed: bytes) -> str:
     if sealed[:1] != VERSION:
         raise UnsealError

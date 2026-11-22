@@ -23,19 +23,7 @@ REFERENCES: Final = (
 KEY_PENDING: Final = frozenset({("jobs", "log_hash")})
 BATCH: Final = 500
 
-_UNREFERENCED: Final = " ".join(
-    f"AND NOT EXISTS (SELECT 1 FROM {table} r WHERE r.{column} = b.hash)"
-    for table, column in REFERENCES
-)
-
-SWEEP: Final = text(
-    "DELETE FROM blobs WHERE hash IN ("
-    "SELECT b.hash FROM blobs b "
-    "WHERE b.touched_at < now() - make_interval(secs => :grace) "
-    f"{_UNREFERENCED} "
-    "LIMIT :batch FOR UPDATE SKIP LOCKED) "
-    "AND touched_at < now() - make_interval(secs => :grace)"
-)
+SWEEP: Final = text("SELECT prune_blobs(:grace, :batch)")
 
 
 class PostgresBlobSweep(BlobSweep):
@@ -59,5 +47,7 @@ class PostgresBlobSweep(BlobSweep):
 
     async def _batch(self, grace: timedelta) -> int:
         async with self._session_factory() as session, session.begin():
-            result = await session.execute(SWEEP, {"grace": grace.total_seconds(), "batch": BATCH})
-            return int(getattr(result, "rowcount", 0) or 0)
+            removed = await session.scalar(
+                SWEEP, {"grace": int(grace.total_seconds()), "batch": BATCH}
+            )
+            return int(removed or 0)

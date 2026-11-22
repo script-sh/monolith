@@ -348,6 +348,7 @@ class AppProvider(Provider):
         created = create_async_engine(
             settings.database.url,
             pool_pre_ping=True,
+            hide_parameters=True,
             pool_timeout=settings.database.pool_timeout_seconds,
             connect_args={
                 "prepare_threshold": None,
@@ -460,6 +461,7 @@ class AppProvider(Provider):
     @provide
     def identity_providers(self, settings: Settings) -> IdentityProviders:
         oauth = settings.oauth
+        oauth.require_whole_apps()
         providers: list[IdentityProvider] = []
         if oauth.github_client_id and oauth.github_client_secret:
             providers.append(
@@ -485,13 +487,14 @@ class AppProvider(Provider):
         """Keyed with the active signing key, so there is one secret to manage. Rotating it
         invalidates codes in flight, which live at most ten minutes."""
         security = settings.security
-        return RedisLoginCodes(client, security.keyring[security.active_kid].encode())
+        return RedisLoginCodes(client, security.require_keyring()[security.active_kid].encode())
 
     @provide
     def email_sender(self, settings: Settings) -> EmailSender:
         """The console backend keeps a local run from needing an SMTP server; swapping in a
         transactional provider later is one more branch here."""
         if settings.email.backend == "smtp":
+            settings.email.require_smtp_credentials()
             return SmtpEmailSender(settings.email)
         return ConsoleEmailSender()
 

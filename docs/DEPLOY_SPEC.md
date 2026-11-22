@@ -18,8 +18,12 @@ this repository; the rest needs a server, a domain and an e-mail address that on
 | **P8** | **Secrets never leave the server.** They are files under `./secrets` (`make secrets`), mounted as Compose secrets as in development; `deploy/.env.prod` holds only non-secret settings. CI holds the SSH key and nothing else |
 | **P9** | **Maintenance runs from the host's cron** (`deploy/crontab.example`): the analysis sweep every 10 minutes, the account purge and the token prune nightly. One container per run, never an in-process scheduler |
 | **P11** | **The assistant is a fourth service on the API image** (`ASSISTANT1_SPEC.md` 5d): `python -m src.app.assistant`, `depends_on` `migrator`, `mcp` and `redis`, no published port (`/health` on 8002 inside the network). It connects **directly to `db`** (the LangGraph checkpointer needs session features PgBouncer's transaction mode breaks) as its own role `monolith_assistant`, which holds only schema `assistant` (`docker/postgres-init/assistant-grants.sql`, applied by the migrations when the role exists **and** by `docker/postgres-init/20-assistant-role.sh`, so the order of role creation and migration does not matter), and to Redis as the ACL user `assistant`, which may only publish and subscribe on `scriptsh:signal:*`. It reaches tools and the model only through `mcp` (`MCP_INTERNAL_URL`, in production only on the compose network). Capacity scales by replicas of `assistant` (`SKIP LOCKED` shares the queue); retention (90 days) and `messages_maintain()` run hourly inside it, so `deploy/crontab.example` gains nothing |
-| **P12** | **Redis authenticates through an ACL file, not `--requirepass`.** `docker/redis/entrypoint.sh` writes `/run/redis/users.acl` from the secrets: `default` keeps the password every existing client and the healthcheck use, `assistant` has its own. Config users and an ACL file cannot be mixed, which is why `--requirepass` is gone |
+| **P12** | **Redis authenticates through an ACL file, not `--requirepass`.** `docker/redis/entrypoint.sh` writes `/run/redis/users.acl` from the secrets: `default` is **off**; `app` (`REDIS_USERNAME=app`, the password every application client and the healthcheck use) has `+@all -@admin -@dangerous ~* &*`, so `FLUSHALL`, `CONFIG`, `ACL`, `KEYS`, `MONITOR`, `DEBUG` and `SHUTDOWN` are refused; `assistant` has its own. The rate limiter's and the allowance's Lua (`EVALSHA`), pipelines and pub/sub are not in those categories (checked against Redis 8). Rolling back to an older image needs `default` back: change the first ACL line to `user default on >... ~* &* +@all` Config users and an ACL file cannot be mixed, which is why `--requirepass` is gone |
 | **P10** | **Traefik ≥ 3.6.** 3.5 speaks Docker API 1.24, which Docker Engine 29 refuses; Traefik then sees no containers and answers 404 to everything. Found by the local run |
+| **P13** | **Each service mounts only the secrets its process reads.** `api`: `postgres_app_password`, `jwt_secret_key`, `redis_password`, `smtp_password`, `signing_key`, `mfa_key`, `provider_key`, `github_client_secret`, `google_client_secret`, `generation_api_key`, `assistant_key`. `mcp`: `postgres_app_password`, `redis_password`, `provider_key`, `generation_api_key`. `worker`: those four plus `smtp_password`. `jobs`: `postgres_app_password`, `redis_password`. `migrator`: `postgres_password` (the owner) only. A settings class no longer demands a secret its process does not hold: `Settings()` builds without `JWT_SECRET_KEY`; the token service, the login codes, the SMTP sender and the identity providers check theirs when they are built, and the API's lifespan builds all four at boot, so a missing key still stops the API. Signing, MFA and provider keys were already "off when unset". Left as before: `jobs analyze-pending` has no `GENERATION_*` settings or `provider_key`, so it analyses nothing on the platform key (the worker's ANALYZE task does); drop it from the crontab or mount both |
+| **P14** | **Migrations run as `monolith_owner`, a non-superuser; the superuser exists for `db` only.** `POSTGRES_USER` of the `db` container is the bootstrap superuser (`postgres`, password `postgres_superuser_password`, mounted in `db` alone). `docker/postgres-init/05-owner-role.sh` creates `monolith_owner` (`NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`, password `postgres_password`), makes it owner of the database, of schema `assistant` and of every object, and registers the app role's default privileges for it. The migrator, which also runs `python -m src.app.assistant setup`, holds only that password. `monolith_app` has DML except what P15 withdraws |
+| **P15** | **The runtime role cannot rewrite the content store or the audit trail** (`docker/postgres-init/app-grants.sql`, applied by revision `e1a5c9d3f7b2` and by `10-app-role.sh`). No `UPDATE`/`DELETE`/`TRUNCATE` on `compiled_scripts`, `steps`, `playbook_version_steps`, `workspace_events`, `pull_events`, `version_runs`, `operator_events` (parent and every partition; `operator_events_maintain()` copies the parent's ACL onto each new partition), nor on `blobs` apart from `UPDATE (touched_at)` for `put`'s `ON CONFLICT`; no access to `alembic_version`. What legitimately removes rows is a SECURITY DEFINER function with a floor the caller cannot lower: `prune_blobs(grace, batch)` (grace at least 1 hour), `prune_workspace_events(cutoff, limit)` (never newer than 365 days), `prune_pull_events(cutoff, limit)` (90 days), `trim_version_runs(version, keep)` (at least 100). Foreign-key `CASCADE` (deleting a playbook) runs as the table owner and is unaffected. Not covered: `version_approvals` (its state is updated by the workflow itself) and the other tables, which keep DML |
+| **P16** | **`EMAIL_BACKEND=console` is refused in production.** `APP_ENV=production` (set by `deploy/compose.prod.yml` on `api`, `mcp`, `worker` and `jobs`) makes `Settings()` fail with the console backend, which logs whole messages (reset links, sign-in codes). `deploy/.env.prod.example` names `smtp`. Development is unchanged |
 
 ## First deploy (once per server)
 
@@ -29,9 +33,9 @@ this repository; the rest needs a server, a domain and an e-mail address that on
 3. `cp deploy/.env.prod.example deploy/.env.prod` and fill it: `DOMAIN`, `ACME_EMAIL`, the two image
    tags, and the values that follow from the domain.
 4. `docker login ghcr.io` with a token that can read the two packages (or make them public).
-5. `deploy/deploy.sh`. It creates the missing `assistant_key`, `postgres_assistant_password` and
-   `redis_assistant_password` secrets, starts `db` and `redis` first, runs the role script
-   (`make assistant-role` does the same by hand on a running stack), then rolls `api`, `mcp`, `worker`,
+5. `deploy/deploy.sh`. It creates the missing `assistant_key`, `postgres_assistant_password`,
+   `redis_assistant_password` and `postgres_superuser_password` secrets, starts `db` and `redis` first, runs the owner
+   and role scripts (`make owner-role` and `make assistant-role` do the same by hand on a running stack), then rolls `api`, `mcp`, `worker`,
    `assistant` and `frontend`. The migrator runs `alembic upgrade head` and then `python -m src.app.assistant
    setup`, which creates the LangGraph checkpoint tables as the schema owner and grants them, by an explicit
    list, to the role.
@@ -41,6 +45,29 @@ this repository; the rest needs a server, a domain and an e-mail address that on
    variables `API_ORIGIN=https://api.$DOMAIN` and the three `GCS_LOGO_*`.
 8. Optional: sign-in with GitHub and Google, `OAUTH_SETUP.md` - the client ids in
    `deploy/.env.prod`, each secret in its file under `secrets/`.
+
+## Upgrading an existing database (owner was the superuser)
+
+Volumes created before P14 have `monolith_migrator` as the **bootstrap superuser** (PostgreSQL 16+ does not allow
+demoting it, and `REASSIGN OWNED` refuses it, so the owner is replaced rather than demoted). `05-owner-role.sh`
+does the move in place, idempotently:
+
+1. Pull the change; `make secrets` (or `deploy/deploy.sh`) creates `secrets/postgres_superuser_password`. Keep
+   `secrets/postgres_password` as it is: it becomes the new owner's password.
+2. `make up` (production: `deploy/deploy.sh`). Before the stack starts it runs the script, which finds that
+   `postgres` does not exist, connects as `monolith_migrator`, creates `postgres` as superuser, creates
+   `monolith_owner`, runs `ALTER ... OWNER TO monolith_owner` for the database, schema `assistant` and every table,
+   sequence, view, function and type, registers the default privileges, and sets `monolith_migrator` to `NOLOGIN`
+   (the credential the migrator used to hold now opens nothing). No data moves.
+3. The migrator then runs as `monolith_owner`, applies `e1a5c9d3f7b2` and the stack starts. Verify:
+   `docker compose exec db psql -U postgres -d monolith -c "select rolname, rolsuper, rolcanlogin from pg_roles where rolname like 'monolith%'"`.
+4. A `.env` that sets `POSTGRES_MIGRATOR_USER=monolith_migrator` (the old `.env.example` did) must drop the line or
+   change it to `monolith_owner`.
+
+**Rollback of P14:** `ALTER ROLE monolith_migrator LOGIN`, set `POSTGRES_MIGRATOR_USER=monolith_migrator` and put the
+previous `postgres_password` content back for it; owned objects stay with `monolith_owner`, which still works.
+**Rollback of P15:** `alembic downgrade c4e8a2d6b9f3` with the owner's credentials re-grants DML and drops the four
+functions; run it only after rolling the image back (the previous image deletes from those tables directly).
 
 **Rollback order for the assistant:** stop `assistant` (or roll 5d back) **before** rolling `mcp` or `api`
 below `ASSISTANT1_SPEC.md` 5a - an older gate would treat the assistant's key as an ordinary `propose` operator

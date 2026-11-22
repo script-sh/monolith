@@ -32,7 +32,9 @@ for name in github_client_secret google_client_secret generation_api_key; do
   [ -e "secrets/$name" ] || { : > "secrets/$name"; chmod 644 "secrets/$name"; }
 done
 
-for name in assistant_key postgres_assistant_password redis_assistant_password; do
+install -d -m 700 secrets
+
+for name in assistant_key postgres_assistant_password redis_assistant_password postgres_superuser_password; do
   [ -s "secrets/$name" ] || { openssl rand -hex 32 | tr -d '\n' > "secrets/$name"; chmod 644 "secrets/$name"; }
 done
 
@@ -43,6 +45,7 @@ done
 # The database role and the Redis ACL come first: the migrator's `assistant setup` grants the
 # checkpoint tables to the role, and the assistant authenticates as the ACL's `assistant` user.
 "${compose[@]}" up -d --wait db redis
+"${compose[@]}" exec -T db sh /docker-entrypoint-initdb.d/05-owner-role.sh
 "${compose[@]}" exec -T db sh /docker-entrypoint-initdb.d/20-assistant-role.sh
 "${compose[@]}" up -d --remove-orphans traefik pgbouncer api mcp worker assistant frontend
 "${compose[@]}" ps
