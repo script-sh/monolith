@@ -276,7 +276,9 @@ transaction (a year, `prune-activity`).
 Four-eyes (`docs/FOUR_EYES_SPEC.md`): a policy switch that needs two admins and keeps them. Every
 version minted while it is on gets a `pending` row in `version_approvals`; another admin approves or
 rejects it. `/pull` answers `404 # awaiting approval` while it waits and four-eyes is on, `410` once
-rejected (always); the latest link stays on the newest servable version.
+rejected (always); the latest link stays on the newest servable version. Turning it off **approves** what
+waits (signing v2); a move into a four-eyes workspace holds even an already-signed version, which its admins
+may approve but not reject (F11, F12).
 
 Notifications (`docs/NOTIFICATIONS_SPEC.md`): a workspace's **channels** are HMAC-signed webhooks
 (`https://` only, public addresses only - checked at creation and again, with the resolved address
@@ -284,11 +286,22 @@ pinned, at delivery) or a member's email. Events go into an **outbox** in the tr
 change; `python -m src.app.jobs deliver-notifications` (every minute) sends them with `SKIP LOCKED`
 claims and retries at 1 m, 5 m, 30 m, 2 h, 12 h. `WEBHOOK_ALLOW_PRIVATE` is for local development.
 
-Signed scripts (`docs/SIGNED_SCRIPTS_SPEC.md`, wave plan `docs/TRUST_WAVE.md`): `GET /pull/{id}/signature`
-answers a **minisign** signature of the served bytes, made on request with the one platform key
-(`SIGNING_KEY`, a hex Ed25519 seed; unset turns signing off) and never stored - Ed25519 is
-deterministic. It passes the checks of a `HEAD` of the link and spends nothing; the public key is
-`GET /api/v1/signing-key`.
+Signed scripts (`docs/SIGNED_SCRIPTS_SPEC.md`, wave plan `docs/TRUST_WAVE.md`, signing v2 S11-S16): a version is
+**signed once, when it becomes servable, never on request** - a publish that opens no approval row, an approval,
+turning four-eyes off or moving into a workspace without it (both approve the pending rows with one conditional
+`UPDATE … RETURNING` and sign exactly those) - all through `VersionSigning`, into the insert-only
+`version_signatures` (`ON CONFLICT DO NOTHING`). The trusted comment is `script.sh 2 playbook= version= number=
+sha256= compiler= key=` (`domain/signing/comments.py`, byte-exact, the agent matches it), the hash computed from the
+blob's bytes. `GET /pull/{id}/signature` keeps the checks of a `HEAD` and serves the stored row (`404 # not signed.`
+without one); signing off (`SIGNING_KEY` unset) keeps `404 # this server does not sign scripts.`. **A signed version
+cannot be rejected** (`409 version_signed`; `DecideApproval` locks the playbook, then checks), so a rejected version
+never carries a signature. **Jobs are signed at dispatch** (`job_signature` in the claim, over `script.sh-job 1 job=
+machine= kind= version= not_after= key=`); the claim never hands out an unsigned row, and an operator's drift check is
+inserted unsigned by `mcp` and signed - after `DriftChecks.authorize` runs again - or cancelled by the worker task
+`machine_jobs.sign_checks`. The key is mounted in `api` and `worker` only; `sign-existing` (run in the worker,
+`DEPLOY_SPEC.md`) backfills servable versions. Compiler v12: with `SCRIPTSH_REPORT_FILE` the script writes its report
+there and sends nothing (the agent posts it); a `SCRIPTSH_TOKEN` reaches curl only through a `mktemp` header file, and
+a BusyBox-only machine skips a token's report with a stderr line. The public key is `GET /api/v1/signing-key`.
 
 Two-factor sign-in (`docs/MFA_SPEC.md`): TOTP from an authenticator app, the secret sealed with
 AES-GCM under `MFA_KEY`. Every sign-in that starts a session goes through `SecondFactor.sign_in`; an

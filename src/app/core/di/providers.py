@@ -63,6 +63,7 @@ from src.app.application.jobs.prune_pulls import PrunePullEvents
 from src.app.application.jobs.prune_tokens import PruneRefreshTokens
 from src.app.application.jobs.purge_accounts import PurgeAccounts
 from src.app.application.jobs.scan_packages import ScanPackages
+from src.app.application.jobs.sign_existing import SignExisting
 from src.app.application.playbooks.services.approval_requests import (
     ApprovalRequests,
     RequestApproval,
@@ -79,6 +80,7 @@ from src.app.application.playbooks.services.pull_throttle import (
 )
 from src.app.application.playbooks.services.validate_throttle import ValidateThrottle
 from src.app.application.playbooks.services.version_holds import VersionHolds
+from src.app.application.playbooks.services.version_signing import VersionSigning
 from src.app.application.playbooks.task_handlers import AnalyzeVersionHandler
 from src.app.application.playbooks.use_cases.analyze_version import (
     AnalyzePending,
@@ -210,6 +212,9 @@ from src.app.domain.playbooks.repositories.playbook_stats_repository import (
 )
 from src.app.domain.playbooks.repositories.pull_stats_repository import PullStatsRepository
 from src.app.domain.playbooks.repositories.run_repository import RunRepository
+from src.app.domain.playbooks.repositories.signature_repository import (
+    VersionSignatureRepository,
+)
 from src.app.domain.playbooks.repositories.tag_repository import TagRepository
 from src.app.domain.playbooks.repositories.version_policy_repository import VersionPolicyRepository
 from src.app.domain.playbooks.repositories.version_repository import VersionRepository
@@ -312,6 +317,9 @@ from src.app.infrastructure.persistence.sqlalchemy.repositories.refresh_token_re
 )
 from src.app.infrastructure.persistence.sqlalchemy.repositories.run_repository import (
     SqlAlchemyRunRepository,
+)
+from src.app.infrastructure.persistence.sqlalchemy.repositories.signature_repository import (
+    SqlAlchemyVersionSignatureRepository,
 )
 from src.app.infrastructure.persistence.sqlalchemy.repositories.step_repository import (
     SqlAlchemyStepRepository,
@@ -661,8 +669,21 @@ class RequestProvider(Provider):
         activity: ActivityLog,
         requests: ChangeRequestRepository,
         tasks: TaskQueue,
+        playbooks: PlaybookRepository,
+        signatures: VersionSignatureRepository,
+        signing: VersionSigning,
     ) -> DecideApproval:
-        return DecideApproval(versions, approvals, unit_of_work, activity, requests, tasks)
+        return DecideApproval(
+            versions,
+            approvals,
+            unit_of_work,
+            activity,
+            requests,
+            tasks,
+            playbooks,
+            signatures,
+            signing,
+        )
 
     @provide
     def list_pending_approvals(self, approvals: ApprovalRepository) -> ListPendingApprovals:
@@ -993,6 +1014,20 @@ class RequestProvider(Provider):
         return SqlAlchemyCompiledScriptRepository(session, blobs)
 
     @provide
+    def version_signatures(self, session: AsyncSession) -> VersionSignatureRepository:
+        return SqlAlchemyVersionSignatureRepository(session)
+
+    @provide
+    def version_signing(
+        self,
+        signer: ScriptSigner,
+        versions: VersionRepository,
+        compiled: CompiledScriptRepository,
+        signatures: VersionSignatureRepository,
+    ) -> VersionSigning:
+        return VersionSigning(signer, versions, compiled, signatures)
+
+    @provide
     def publish_gate(self, checker: ScriptChecker) -> PublishGate:
         return PublishGate(checker)
 
@@ -1060,10 +1095,19 @@ class RequestProvider(Provider):
         return CachedBlobStore(PostgresBlobStore(session), lru)
 
     @provide
+    def sign_existing(
+        self,
+        signatures: VersionSignatureRepository,
+        signing: VersionSigning,
+        unit_of_work: UnitOfWork,
+    ) -> SignExisting:
+        return SignExisting(signatures, signing, unit_of_work)
+
+    @provide
     def approval_requests(
-        self, approvals: ApprovalRepository, notifier: Notifier
+        self, approvals: ApprovalRepository, notifier: Notifier, signing: VersionSigning
     ) -> ApprovalRequests:
-        return RequestApproval(approvals, notifier)
+        return RequestApproval(approvals, notifier, signing)
 
     @provide(scope=Scope.APP)
     def script_signer(self, settings: Settings) -> ScriptSigner:
@@ -1071,8 +1115,13 @@ class RequestProvider(Provider):
         return NoSigner() if key is None else MinisignSigner.from_hex(key.get_secret_value())
 
     @provide
-    def sign_script(self, pull_script: PullScript, signer: ScriptSigner) -> SignScript:
-        return SignScript(pull_script, signer)
+    def sign_script(
+        self,
+        pull_script: PullScript,
+        signer: ScriptSigner,
+        signatures: VersionSignatureRepository,
+    ) -> SignScript:
+        return SignScript(pull_script, signer, signatures)
 
     @provide(scope=Scope.APP)
     def webhook_sender(self, settings: Settings) -> WebhookSender:

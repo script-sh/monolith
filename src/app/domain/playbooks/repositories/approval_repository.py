@@ -5,7 +5,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from src.app.core.errors.base import ConflictError, ForbiddenError
 
@@ -15,6 +15,9 @@ if TYPE_CHECKING:
     from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
     from src.app.domain.users.value_objects.user_id import UserId
     from src.app.domain.workspaces.value_objects import WorkspaceId
+
+
+FOUR_EYES_OFF: Final = "four-eyes turned off"
 
 
 class ApprovalState(StrEnum):
@@ -82,6 +85,20 @@ class ApprovalRepository(ABC):
         reason: str | None,
     ) -> bool:
         """Conditional on still being pending; False when somebody decided first."""
+
+    @abstractmethod
+    async def approve_pending(
+        self,
+        *,
+        workspace_id: WorkspaceId | None = None,
+        playbook_id: PlaybookId | None = None,
+        by: UserId,
+        at: datetime,
+        reason: str,
+    ) -> list[VersionId]:
+        """Approves every pending row of a workspace's or a playbook's versions with one
+        conditional UPDATE and returns only the rows it changed: a concurrent reject keeps its
+        row, and the caller signs nothing it did not approve."""
 
     @abstractmethod
     async def latest_servable(

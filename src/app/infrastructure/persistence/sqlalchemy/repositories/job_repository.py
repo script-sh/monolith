@@ -11,7 +11,6 @@ from sqlalchemy.types import Uuid
 
 from src.app.domain.machine_jobs.errors import ConcurrentDispatchError
 from src.app.domain.machine_jobs.job import (
-    JOB_TTL,
     LEASE,
     MACHINE_REVOKED,
     STEPS_SCHEMA,
@@ -112,6 +111,7 @@ def _job(row: RowMapping) -> Job:
         requested_by_operator_name=row["operator_name"],
         change_request_id=row["change_request_id"],
         lease_token=row["lease_token"],
+        signature=row["signature"],
     )
 
 
@@ -182,9 +182,9 @@ class SqlAlchemyJobRepository(JobRepository):
             text(
                 "INSERT INTO jobs (id, workspace_id, machine_id, playbook_id, version_id, "
                 "dispatch_id, requested_by_user_id, requested_by_operator_id, "
-                "change_request_id, kind, state, created_at, expires_at) "
+                "change_request_id, kind, state, created_at, expires_at, signature) "
                 "VALUES (:id, :workspace, :machine, :playbook, :version, :dispatch, :user, "
-                ":operator, :change_request, :kind, 'queued', now(), now() + :ttl)"
+                ":operator, :change_request, :kind, 'queued', now(), :expires_at, :signature)"
             ),
             [
                 {
@@ -198,7 +198,8 @@ class SqlAlchemyJobRepository(JobRepository):
                     "operator": job.requested_by_operator_id,
                     "change_request": job.change_request_id,
                     "kind": job.kind.value,
-                    "ttl": JOB_TTL,
+                    "expires_at": job.expires_at,
+                    "signature": job.signature,
                 }
                 for job in jobs
             ],
@@ -216,6 +217,33 @@ class SqlAlchemyJobRepository(JobRepository):
         )
         return {row[0] for row in rows}
 
+    async def now(self) -> datetime:
+        stamp: datetime = (await self._session.execute(text("SELECT now()"))).scalar_one()
+        return stamp
+
+    async def many(self, job_ids: Sequence[uuid.UUID]) -> list[Job]:
+        if not job_ids:
+            return []
+        rows = (
+            await self._session.execute(
+                text(_SELECT + "WHERE j.id = ANY(:ids) ORDER BY j.id").bindparams(_IDS),
+                {"ids": list(job_ids)},
+            )
+        ).mappings()
+        return [_job(row) for row in rows]
+
+    async def sign(self, job_id: uuid.UUID, signature: str) -> bool:
+        row = (
+            await self._session.execute(
+                text(
+                    "UPDATE jobs SET signature = :signature WHERE id = :id AND state = 'queued' "
+                    "AND signature IS NULL RETURNING id"
+                ),
+                {"id": job_id, "signature": signature},
+            )
+        ).first()
+        return row is not None
+
     async def claim(self, machine_id: uuid.UUID) -> ClaimedJob | None:
         lease = uuid.uuid4()
         try:
@@ -229,11 +257,12 @@ class SqlAlchemyJobRepository(JobRepository):
                             "log_hash = NULL, steps_rejected = 0 "
                             "WHERE id = (SELECT id FROM jobs WHERE machine_id = :machine "
                             "AND state = 'queued' AND expires_at > now() "
+                            "AND signature IS NOT NULL "
                             "AND NOT EXISTS (SELECT 1 FROM jobs r WHERE r.machine_id = :machine "
                             "AND r.state = 'running') "
                             "ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED) "
                             "AND state = 'queued' "
-                            "RETURNING id, kind, version_id, playbook_id"
+                            "RETURNING id, kind, version_id, playbook_id, signature"
                         ),
                         {"lease": lease, "lease_for": LEASE, "machine": machine_id},
                     )
@@ -242,7 +271,7 @@ class SqlAlchemyJobRepository(JobRepository):
             return None
         if row is None:
             return None
-        return ClaimedJob(row[0], JobKind(row[1]), row[2], row[3], lease)
+        return ClaimedJob(row[0], JobKind(row[1]), row[2], row[3], lease, row[4])
 
     async def stamp_polled(self, machine_id: uuid.UUID, older_than: timedelta) -> None:
         await self._session.execute(

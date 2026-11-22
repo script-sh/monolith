@@ -116,7 +116,7 @@ async def test_a_waiting_version_is_approved_by_somebody_else_and_then_served(
     assert (await decide(client, admin, version_id, "approve")).status_code == 204
     assert (await client.get(f"/pull/{version_id}")).status_code == 200
     again = await decide(client, admin, version_id, "reject")
-    assert again.json()["error"]["code"] == "not_pending"
+    assert again.json()["error"]["code"] == "version_signed"
 
 
 async def test_an_editor_cannot_decide(client: httpx.AsyncClient, mailbox: Mailbox) -> None:

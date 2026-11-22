@@ -38,7 +38,11 @@ from src.app.application.playbooks.use_cases.pull_script import (
     VersionRejectedError,
 )
 from src.app.application.playbooks.use_cases.run_history import RecordRun
-from src.app.application.playbooks.use_cases.sign_script import SigningDisabledError, SignScript
+from src.app.application.playbooks.use_cases.sign_script import (
+    NotSignedError,
+    SigningDisabledError,
+    SignScript,
+)
 from src.app.core.config.settings import Settings
 from src.app.core.errors.base import NotFoundError, TooManyRequestsError
 from src.app.core.logging.logger import get_logger
@@ -291,6 +295,8 @@ async def signature(
         )
     except SigningDisabledError:
         return _comment(404, "this server does not sign scripts.")
+    except NotSignedError:
+        return _comment(404, "not signed.")
     except _REFUSALS as refused:
         return _refusal(refused)
 

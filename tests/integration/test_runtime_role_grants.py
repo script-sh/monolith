@@ -49,6 +49,7 @@ GUARDED = (
     "version_runs",
     "operator_events",
     "blobs",
+    "version_signatures",
 )
 
 

@@ -33,6 +33,10 @@ from src.app.application.capabilities.reads import (
     ListMachines,
     ListPlaybooks,
 )
+from src.app.application.change_requests.check_signing import (
+    SignChecksHandler,
+    SignOperatorChecks,
+)
 from src.app.application.change_requests.use_cases import (
     DecideChangeRequest,
     DriftChecks,
@@ -46,8 +50,10 @@ from src.app.application.common.ports.ai_allowance import AiAllowance
 from src.app.application.common.ports.assistant_sessions import AssistantSessions
 from src.app.application.common.ports.capability_resolver import CapabilityResolver
 from src.app.application.common.ports.rate_limiter import RateLimiter
+from src.app.application.common.ports.script_signer import ScriptSigner
 from src.app.application.common.ports.task_queue import TaskQueue
 from src.app.application.common.ports.unit_of_work import UnitOfWork
+from src.app.application.common.signals import CommitSignals
 from src.app.application.machine_jobs.use_cases import DispatchJobs
 from src.app.application.operators.use_cases import ManageAssistant, ManageOperators
 from src.app.application.playbooks.services.version_holds import VersionHolds
@@ -308,8 +314,9 @@ class OperatorProvider(Provider):
         jobs: JobRepository,
         dispatch: DispatchJobs,
         sessions: AssistantSessions,
+        tasks: TaskQueue,
     ) -> DriftChecks:
-        return DriftChecks(versions, operators, jobs, dispatch, sessions)
+        return DriftChecks(versions, operators, jobs, dispatch, sessions, tasks)
 
     @provide
     def read_change_requests(
@@ -351,6 +358,27 @@ class OperatorProvider(Provider):
     @provide
     def rollout_handler(self, run: RunRollout) -> RolloutHandler:
         return RolloutHandler(run)
+
+    @provide
+    def sign_operator_checks(
+        self,
+        jobs: JobRepository,
+        operators: OperatorRepository,
+        sessions: AssistantSessions,
+        checks: DriftChecks,
+        dispatch: DispatchJobs,
+        signer: ScriptSigner,
+        activity: ActivityLog,
+        signals: CommitSignals,
+        unit_of_work: UnitOfWork,
+    ) -> SignOperatorChecks:
+        return SignOperatorChecks(
+            jobs, operators, sessions, checks, dispatch, signer, activity, signals, unit_of_work
+        )
+
+    @provide
+    def sign_checks_handler(self, sign: SignOperatorChecks) -> SignChecksHandler:
+        return SignChecksHandler(sign)
 
     @provide
     def sweep_rollouts(

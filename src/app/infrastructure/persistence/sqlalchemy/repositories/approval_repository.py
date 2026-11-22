@@ -93,6 +93,43 @@ class SqlAlchemyApprovalRepository(ApprovalRepository):
         )
         return decided.scalar_one_or_none() is not None
 
+    async def approve_pending(
+        self,
+        *,
+        workspace_id: WorkspaceId | None = None,
+        playbook_id: PlaybookId | None = None,
+        by: UserId,
+        at: datetime,
+        reason: str,
+    ) -> list[VersionId]:
+        versions = select(PlaybookVersionModel.id).join(
+            PlaybookModel, PlaybookModel.id == PlaybookVersionModel.playbook_id
+        )
+        if workspace_id is not None and playbook_id is None:
+            versions = versions.where(
+                PlaybookModel.workspace_id == workspace_id.value, PlaybookModel.deleted_at.is_(None)
+            )
+        elif playbook_id is not None and workspace_id is None:
+            versions = versions.where(PlaybookModel.id == playbook_id.value)
+        else:
+            raise ValueError("approve the pending rows of a workspace or of a playbook")
+        approved = await self._session.execute(
+            update(VersionApprovalModel)
+            .where(
+                VersionApprovalModel.state == ApprovalState.PENDING.value,
+                VersionApprovalModel.version_id.in_(versions),
+            )
+            .values(
+                state=ApprovalState.APPROVED.value,
+                decided_by=by.value,
+                decided_at=at,
+                reason=reason,
+            )
+            .returning(VersionApprovalModel.version_id)
+            .execution_options(synchronize_session=False)
+        )
+        return [VersionId(row) for row in sorted(approved.scalars())]
+
     async def latest_servable(
         self, playbook_id: PlaybookId, *, four_eyes: bool
     ) -> VersionId | None:

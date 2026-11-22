@@ -17,6 +17,7 @@ from src.app.application.common.policies.access_policy import (
 from src.app.application.common.policies.operator_standing import standing
 from src.app.application.common.ports.task_queue import PermanentTaskError, Task
 from src.app.application.common.tasks import Registration, TaskPolicy
+from src.app.application.machine_jobs.tasks import SignChecksTask
 from src.app.application.machine_jobs.use_cases import Target
 from src.app.application.playbooks.dto.commands import (
     NewPlaybookCommand,
@@ -478,6 +479,14 @@ async def machines_for(
     return live
 
 
+@dataclass(frozen=True, slots=True)
+class AuthorizedCheck:
+    version: PlaybookVersion
+    playbook: Playbook
+    operator: Operator
+    machines: list[Candidate]
+
+
 class DriftChecks:
     def __init__(
         self,
@@ -486,20 +495,24 @@ class DriftChecks:
         jobs: JobRepository,
         dispatch: DispatchJobs,
         sessions: AssistantSessions,
+        tasks: TaskQueue,
     ) -> None:
         self._versions = versions
         self._operators = operators
         self._jobs = jobs
         self._dispatch = dispatch
         self._sessions = sessions
+        self._tasks = tasks
 
-    async def request(
+    async def authorize(
         self,
         caller: OperatorPrincipal,
         version_id: uuid.UUID,
         machine_ids: Sequence[uuid.UUID] | None,
         selector: str | None,
-    ) -> tuple[list[str], list[dict[str, str]]]:
+    ) -> AuthorizedCheck:
+        """Every check a drift check meets: the request in `mcp`, and again in the worker before
+        it signs the rows (SIGNING_V2 A-r3-2)."""
         found = await self._versions.for_pull(VersionId(version_id))
         if found is None:
             raise OperatorRefusedError("not_found", "No version has that id.")
@@ -518,8 +531,21 @@ class DriftChecks:
                 "conflict", refused.message, reason=refused.code
             ) from refused
         await recheck(self._operators, self._sessions, caller)
+        return AuthorizedCheck(version, playbook, operator, machines)
+
+    async def request(
+        self,
+        caller: OperatorPrincipal,
+        version_id: uuid.UUID,
+        machine_ids: Sequence[uuid.UUID] | None,
+        selector: str | None,
+    ) -> tuple[list[str], list[dict[str, str]]]:
+        """The rows are inserted here, unsigned, so the answer and `checks_per_day` see them; an
+        agent can claim them only after the worker's task signs them."""
+        authorized = await self.authorize(caller, version_id, machine_ids, selector)
+        operator = authorized.operator
         used = await self._jobs.count_operator_checks(caller.operator_id)
-        if used + len(machines) > operator.limits.checks_per_day:
+        if used + len(authorized.machines) > operator.limits.checks_per_day:
             raise OperatorRefusedError(
                 "rate_limited",
                 f"This operator may start {operator.limits.checks_per_day} checks a day.",
@@ -528,14 +554,25 @@ class DriftChecks:
             )
         dispatched = await self._dispatch.dispatch(
             Requester(operator_id=caller.operator_id),
-            version,
-            playbook,
+            authorized.version,
+            authorized.playbook,
             JobKind.CHECK,
-            Target(frozenset(machine.machine_id for machine in machines), None),
+            Target(frozenset(machine.machine_id for machine in authorized.machines), None),
             supersede=False,
             within=caller.selector,
             require_any=False,
+            sign=False,
         )
+        if dispatched.jobs:
+            await self._tasks.enqueue(
+                SignChecksTask(
+                    job_ids=[job.id for job in dispatched.jobs],
+                    key_id=caller.key_id,
+                    session_id=None if caller.session is None else caller.session.session_id,
+                ),
+                dedupe_key=str(dispatched.dispatch_id),
+                workspace_id=caller.workspace_id,
+            )
         return (
             [str(job.id) for job in dispatched.jobs],
             [

@@ -7,7 +7,6 @@ import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from src.app.application.playbooks.services.approval_requests import ApprovalRequests
 from src.app.application.playbooks.use_cases.edit_playbook import MovePlaybook
 from src.app.domain.playbooks.repositories.approval_repository import Approval, ApprovalState
 from src.app.domain.workspaces.policy import WorkspacePolicy
@@ -15,6 +14,7 @@ from src.app.domain.workspaces.value_objects import Role, WorkspaceId
 from tests._doubles import (
     InMemoryCompiledScripts,
     NoApprovalRows,
+    NoApprovals,
     NoChangeRequests,
     NoPolicy,
     principal,
@@ -40,7 +40,7 @@ class FourEyesIn(NoPolicy):
         return WorkspacePolicy(four_eyes=workspace_id == ELSEWHERE)
 
 
-class RecordingApprovals(ApprovalRequests):
+class RecordingApprovals(NoApprovals):
     def __init__(self) -> None:
         self.requested: list[tuple[VersionId, WorkspaceId, UserId]] = []
 

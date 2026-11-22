@@ -142,6 +142,17 @@ class NoApprovalRows(ApprovalRepository):
     async def pending_in(self, workspace_id: WorkspaceId) -> list[PendingVersion]:
         return []
 
+    async def approve_pending(
+        self,
+        *,
+        workspace_id: WorkspaceId | None = None,
+        playbook_id: PlaybookId | None = None,
+        by: UserId,
+        at: datetime,
+        reason: str,
+    ) -> list[VersionId]:
+        return []
+
 
 class NoApprovals(ApprovalRequests):
     """Nothing is ever asked to wait: what every test not about four-eyes runs under."""
@@ -156,6 +167,19 @@ class NoApprovals(ApprovalRequests):
         at: datetime,
     ) -> None:
         raise AssertionError("four-eyes is off under NoPolicy")
+
+    async def not_needed(self, version: PlaybookVersion) -> None:
+        return None
+
+    async def release(
+        self,
+        *,
+        workspace_id: WorkspaceId | None = None,
+        playbook_id: PlaybookId | None = None,
+        by: UserId,
+        at: datetime,
+    ) -> list[VersionId]:
+        return []
 
 
 class RecordingTasks(TaskQueue):

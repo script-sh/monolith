@@ -33,6 +33,7 @@ MOUNTED = {
         "provider_key",
         "generation_api_key",
         "smtp_password",
+        "signing_key",
     },
     "jobs": {"postgres_app_password", "redis_password"},
     "migrator": {"postgres_password"},

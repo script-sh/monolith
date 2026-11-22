@@ -1,6 +1,6 @@
 # Command channel - jobs for machines
 
-**Written:** 2026-11-03. **Status: built** 2026-11-03 (migration `a3c1d7e9b2f4`, compiler v9), approved by spec-critic on round 3. **Governs:**
+**Written:** 2026-11-03. **Status: built** 2026-11-03 (migration `a3c1d7e9b2f4`, compiler v9), approved by spec-critic on round 3; **signed jobs** 2026-11-22 (signing v2, migration `d2f6a9c3e7b1`, C-S1 - C-S3, C16 and C24 amended). **Governs:**
 `AGENT_PLATFORM.md` A3.1 (the monolith half of A3; A3.2 is the CLI, A3.3 the frontend). **Builds
 on:** `FLEET_SPEC.md`, `TASK_QUEUE_SPEC.md`, `DRIFT_SPEC.md`, `RUN_REPORT_SPEC.md`,
 `BLOB_STORE_SPEC.md`, `DEPLOY_SPEC.md`, `script-sh/cli` `CLI_SPEC.md` (phase 2).
@@ -156,7 +156,7 @@ poll's `jobs_polled_at` stamp survives; the C11 dispatch retry repeats its whole
 
 | # | Decision | Reason |
 |---|---|---|
-| **C16** | `GET /api/v1/agent/jobs/next?wait=0..30` with the machine credential. One **claim attempt**: in one transaction, take this machine's oldest `queued`, unexpired job (`ix_jobs_claim`) and move it to `running` with `attempt + 1`, a fresh `lease_token`, `lease_until = now() + 2 min`, `started_at = now()`, results cleared (C4); a unique violation (another job running) or nothing due ends the attempt empty. Found -> `200 {job: {id, kind, version_id, playbook_id}, lease}`. Empty -> **commit**, wait on the machine's signal for the rest of `wait`, then `live_machine` again and one more attempt; still empty -> `204` | The plan's "one indexed query", and a machine revoked during the wait gets nothing (E4) |
+| **C16** | `GET /api/v1/agent/jobs/next?wait=0..30` with the machine credential. One **claim attempt**: in one transaction, take this machine's oldest `queued`, unexpired, **signed** job (`ix_jobs_claim`; an unsigned row is never handed out, C-S1) and move it to `running` with `attempt + 1`, a fresh `lease_token`, `lease_until = now() + 2 min`, `started_at = now()`, results cleared (C4); a unique violation (another job running) or nothing due ends the attempt empty. Found -> `200 {job: {id, kind, version_id, playbook_id}, lease, job_signature}`. Empty -> **commit**, wait on the machine's signal for the rest of `wait`, then `live_machine` again and one more attempt; still empty -> `204` | The plan's "one indexed query", and a machine revoked during the wait gets nothing (E4) |
 | **C17** | The wait **holds no database connection**: the first attempt ends its transaction whether or not it found anything, and the request session returns its connection before `EventBus.wait`. A poll stamps `machines.jobs_polled_at` when it is unset or older than 10 min. Polls are throttled to one per machine per 5 s (`429`, failing open, as E8) | G24.3 with PgBouncer in transaction mode; the stamp is how dispatch knows the agent can take jobs (C9), written at most every 10 minutes; `wait=0` must not become a loop |
 | **C18** | `EventBus` gains **keyed signals**: `publish(signal, key=None)`, `wait(signals, timeout, key=None)`; `Signal.JOBS` keyed by machine id; Redis channel `scriptsh:signal:jobs:<key>` through **one pattern subscription** per process. The board keeps an entry per key **only while someone waits on it** and drops a signal for a key nobody waits on. `CommitSignals.after_commit` takes the key | A broadcast would wake every waiting machine of every workspace for each dispatch; memory is bounded by the waiters present |
 | **C19** | `POST /api/v1/agent/jobs/{id}/progress {lease, steps}` (steps may be empty) extends the lease by 2 min; `POST /api/v1/agent/jobs/{id}/finish {lease, exit_code \| error, steps, log?}` finishes it. Both need the job to be **this machine's**, `running`, with this `lease`; otherwise `409 lease_lost` and the agent stops reporting that job. A job of another machine is `404`. A revoked credential is `401` on every agent endpoint (E4); the job is then left to the reaper | A stalled agent whose job was requeued and claimed again must not write into the new attempt (TQ6) |
@@ -164,7 +164,15 @@ poll's `jobs_polled_at` stamp survives; the C11 dispatch retry repeats its whole
 | **C21** | Steps arrive in `progress` and `finish` as **additions** to the attempt's list. An item is kept when its index is within the version's steps, not yet reported in this attempt, and its status is allowed for the kind (`changed` / `ran` only in apply, `drift` / `unchecked` only in check); any other item is **dropped and counted** in `steps_rejected`. A malformed body (not the shape) is `422`; a well-formed one never fails over its items | Results are claims (`RUN_HISTORY_SPEC.md`), and a step can append its own lines (C26): a bad line must not keep a finished run `running` until its lease lapses and the server re-applies it |
 | **C22** | `log` is the run's combined output, the agent sending the **last 256 KiB**; anything longer is refused (`422`), and an agent that gets a `422` on `finish` retries once without `log`, so a log never keeps a run `running`. A log blob that is missing (see Rollout) reads as no log: `has_log` false, `GET …/log` `404`. Stored as a blob named by its hash and referenced by `jobs.log_hash` (a new entry in `REFERENCES`) | What a person reads when a step failed; content-addressed (G23) |
 | **C23** | Stated, not hidden: the log is whatever the steps printed and may contain anything a step echoes. Readable with **manage** only; statuses, steps and exit codes with **view** | A step that prints a secret must not show it to every viewer |
-| **C24** | The agent fetches the script through the ordinary **pinned** pull, `/pull/<version_id>` with its credential, verifies the signature, runs it with `SCRIPTSH_REPORT`, `SCRIPTSH_TOKEN` as today and `SCRIPTSH_STATUS_FILE` (C25). A pull answer is **final** - `finish` with `error`, e.g. `pull answered 410 (link expired)` - for `401`, `403`, `404`, `410`; **transient** - retried within the lease, sending `progress` - for `429` (after `Retry-After`), `503`, other `5xx` and network errors | A fleet behind one address meets the per-address throttle; a transient refusal must not fail a job for good |
+| **C24** | The agent fetches the script through the ordinary **pinned** pull, `/pull/<version_id>` with its credential, verifies the signature, runs it with `SCRIPTSH_STATUS_FILE` (C25) and, since signing v2, `SCRIPTSH_REPORT_FILE` instead of `SCRIPTSH_REPORT` / `SCRIPTSH_TOKEN`: the script writes its report there and the agent posts it with its own credential, so the credential never enters a step's environment (`RUN_REPORT_SPEC.md` RR8). A pull answer is **final** - `finish` with `error`, e.g. `pull answered 410 (link expired)` - for `401`, `403`, `404`, `410`; **transient** - retried within the lease, sending `progress` - for `429` (after `Retry-After`), `503`, other `5xx` and network errors | A fleet behind one address meets the per-address throttle; a transient refusal must not fail a job for good |
+
+### Signed jobs (signing v2)
+
+| # | Decision | Reason |
+|---|---|---|
+| **C-S1** | Every job a machine claims carries **`job_signature`**: a minisign signature (the platform key, `SIGNED_SCRIPTS_SPEC.md` S1) over the line `script.sh-job 1 job=<uuid> machine=<uuid> kind=<apply\|check> version=<uuid> not_after=<unix> key=<key id>` (UTF-8, no newline), which is also its trusted comment. `not_after` is the row's `expires_at` (database clock) plus one lease (2 min), whole seconds. A person's dispatch (`api`) and a change-request rollout (`worker`) sign each row **before** inserting it, from the transaction's `now()` + the TTL, so `signature` and `expires_at` are written together and no row is ever updated to gain a signature on these paths. `jobs.signature text NULL`. The claim (C16) skips an unsigned row; with signing off nothing is signed and nothing is claimed | A database writer who inserts a job row, or points one at another workspace's version, gets nothing an agent will run: the agent requires a valid signature naming its own job id, machine, kind and the version it then pulls, and `not_after` later than its clock minus 5 minutes |
+| **C-S2** | An operator's `request_drift_check` keeps inserting its rows in `mcp` - so its synchronous `job_ids` and the `checks_per_day` count are unchanged - but **unsigned**, and enqueues the task `machine_jobs.sign_checks` (deduplicated by `dispatch_id`). The worker (`SignOperatorChecks`, `application/change_requests/check_signing.py`) trusts only the ids: it re-reads each row (queued, unsigned, `kind = check`, operator set), re-runs `DriftChecks.authorize` - the very checks the request met: version, playbook list, operator and workspace standing, assistant session, selector - and the dispatch's token-scope rule, then signs the row with a conditional `UPDATE … WHERE state = 'queued' AND signature IS NULL`. A row that fails any of it is **cancelled** with `refused: <code>` and a `jobs.cancelled` event | `mcp` holds no key (`SIGNED_SCRIPTS_SPEC.md` S16). An operator paused, a workspace frozen or a machine moved out of the selector between the request and the worker leaves nothing runnable |
+| **C-S3** | The signal `Signal.JOBS` for a machine is published only for a signed row (at dispatch, or by the worker after it signs), so a long poll is never woken for a job it may not claim | |
 
 ### Per-step status (compiler v9)
 
@@ -185,7 +193,7 @@ poll's `jobs_polled_at` stamp survives; the C11 dispatch retry repeats its whole
 | `GET` | `/api/v1/jobs/{id}` | view | `Job` |
 | `GET` | `/api/v1/jobs/{id}/log` | manage | `text/plain`; `404` when there is none |
 | `POST` | `/api/v1/jobs/{id}/cancel` | manage (apply), edit (check) | `204`; `409 job_not_queued` |
-| `GET` | `/api/v1/agent/jobs/next?wait=` | machine credential | `200 {job, lease}` / `204`; `401`; `429` |
+| `GET` | `/api/v1/agent/jobs/next?wait=` | machine credential | `200 {job, lease, job_signature}` / `204`; `401`; `429` |
 | `POST` | `/api/v1/agent/jobs/{id}/progress` | machine credential | `204`; `401`; `404`; `409 lease_lost`; `422` |
 | `POST` | `/api/v1/agent/jobs/{id}/finish` | machine credential | `204`; `401`; `404`; `409 lease_lost`; `422` |
 
@@ -308,6 +316,13 @@ Few, each aimed at a way the code can be silently wrong.
   and counted; the job still finishes.
 - **C22 / C23** a viewer gets `403` on the log and sees the job; the log blob survives `prune-blobs`
   while its job lives.
+- **C-S1** the claim skips an older hand-inserted unsigned row and hands out the signed one; its
+  signature verifies and its line names that job, machine, kind, version and `expires_at` + 2 min
+  (`test_signed_jobs.py`).
+- **C-S2** an operator's check rows are unsigned and unclaimable until the worker's task runs; it
+  signs the row of a live operator and cancels the row of one paused meanwhile
+  (`refused: operator_paused`). The `checks_per_day` count still sees unsigned rows
+  (`test_change_requests.py`).
 - **C24 is the agent's** (A3.2): a `429` pull is retried within the lease, a `410` finishes the job.
 - **K7** a person of another workspace gets `403` on a job and on a dispatch; a machine credential
   asking about another machine's job gets `404`.

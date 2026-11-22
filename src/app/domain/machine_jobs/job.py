@@ -151,8 +151,10 @@ class NewJob:
     dispatch_id: uuid.UUID
     kind: JobKind
     requested_by_user_id: int | None
+    expires_at: datetime
     requested_by_operator_id: uuid.UUID | None = None
     change_request_id: uuid.UUID | None = None
+    signature: str | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,6 +164,7 @@ class ClaimedJob:
     version_id: uuid.UUID
     playbook_id: uuid.UUID
     lease: uuid.UUID
+    signature: str = field(repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,6 +198,7 @@ class Job:
     requested_by_operator_name: str | None = None
     change_request_id: uuid.UUID | None = None
     lease_token: uuid.UUID | None = field(default=None, repr=False)
+    signature: str | None = field(default=None, repr=False)
 
     @property
     def steps_reported(self) -> bool:
@@ -249,7 +253,19 @@ class JobRepository(ABC):
     ) -> set[uuid.UUID]: ...
 
     @abstractmethod
-    async def claim(self, machine_id: uuid.UUID) -> ClaimedJob | None: ...
+    async def now(self) -> datetime:
+        """The database clock: the transaction's own `now()`, constant within it."""
+
+    @abstractmethod
+    async def claim(self, machine_id: uuid.UUID) -> ClaimedJob | None:
+        """Never an unsigned row."""
+
+    @abstractmethod
+    async def many(self, job_ids: Sequence[uuid.UUID]) -> list[Job]: ...
+
+    @abstractmethod
+    async def sign(self, job_id: uuid.UUID, signature: str) -> bool:
+        """Conditional on the row still being queued and unsigned."""
 
     @abstractmethod
     async def stamp_polled(self, machine_id: uuid.UUID, older_than: timedelta) -> None: ...

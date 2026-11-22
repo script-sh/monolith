@@ -15,6 +15,7 @@ entrypoint a systemd timer, a compose profile or a Kubernetes CronJob invokes.
     python -m src.app.jobs prune-jobs
     python -m src.app.jobs operator-events
     python -m src.app.jobs ai-usage
+    python -m src.app.jobs sign-existing
     python -m src.app.jobs tasks-dead
     python -m src.app.jobs tasks-retry <id>
 """
@@ -40,6 +41,7 @@ from src.app.application.jobs.prune_pulls import PrunePullEvents
 from src.app.application.jobs.prune_tokens import PruneRefreshTokens
 from src.app.application.jobs.purge_accounts import PurgeAccounts
 from src.app.application.jobs.scan_packages import ScanPackages
+from src.app.application.jobs.sign_existing import SignExisting, SigningOffError
 from src.app.application.machine_jobs.use_cases import PruneJobs
 from src.app.application.playbooks.use_cases.analyze_version import AnalyzePending
 from src.app.core import telemetry
@@ -64,6 +66,7 @@ PRUNE_BLOBS: Final = "prune-blobs"
 PRUNE_JOBS: Final = "prune-jobs"
 OPERATOR_EVENTS: Final = "operator-events"
 AI_USAGE: Final = "ai-usage"
+SIGN_EXISTING: Final = "sign-existing"
 BLOB_GRACE: Final = timedelta(days=1)
 DONE_KEPT: Final = timedelta(days=7)
 DEAD_KEPT: Final = timedelta(days=30)
@@ -127,6 +130,13 @@ async def _run(command: str) -> int:
             elif command == AI_USAGE:
                 converted = await (await scope.get(MaintainAiUsage)).execute()
                 logger.info("ai usage maintained: %s unsettled reservation(s) counted", converted)
+            elif command == SIGN_EXISTING:
+                try:
+                    signed = await (await scope.get(SignExisting)).execute()
+                except SigningOffError:
+                    logger.error("SIGNING_KEY is not set; nothing can be signed")
+                    return 1
+                logger.info("signing backfill finished: %s version(s)", signed)
             elif command == PRUNE_JOBS:
                 pruned_jobs = await (await scope.get(PruneJobs)).execute()
                 logger.info("job prune finished: %s job(s)", pruned_jobs)
@@ -160,6 +170,7 @@ def main(argv: list[str] | None = None) -> int:
             PRUNE_JOBS,
             OPERATOR_EVENTS,
             AI_USAGE,
+            SIGN_EXISTING,
         ],
     )
     parser.add_argument("task_id", nargs="?", type=UUID)

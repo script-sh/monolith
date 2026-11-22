@@ -16,11 +16,12 @@ looked at it. The author keeps publishing as before; the version simply waits.
 | **F4** | `POST /versions/{id}/approval {decision: approve \| reject, reason?}` needs **manage**, and the decider must **not** be the one who asked (`403 own_version`). Only a pending version can be decided (`409 not_pending`) | W13: approval by *another* admin. A reject is final |
 | **F5** | On `/pull`, after the access check: a **pending** version answers `404 # awaiting approval` while four-eyes is on; a **rejected** one answers `410 # this version was rejected` always | W13. 404 for pending, because it may still never exist for servers; 410 for rejected, which never will |
 | **F6** | The opt-in **latest** link serves the newest version that is neither pending (while on) nor rejected; with none, `404 # awaiting approval` | W13: "latest" stays on the last approved version |
-| **F7** | Turning four-eyes **off** serves pending versions at once (nobody asked them to wait any more); rejected ones stay unserved | Off means "we trust each other again"; a rejection is a decision about that version, not a mode |
+| **F7** | Turning four-eyes **off** serves pending versions at once (nobody asked them to wait any more); rejected ones stay unserved. Since signing v2 it **approves** them in the same transaction - decided by the admin who switched it off, reason `four-eyes turned off`, one conditional `UPDATE … WHERE state = 'pending' RETURNING version_id` - and signs exactly the returned ids (`SIGNED_SCRIPTS_SPEC.md` S11). Turning it on again does not re-open them | Off means "we trust each other again"; a rejection is a decision about that version, not a mode. Leaving them pending would make a version servable but unsigned, and rejectable after it had been served |
 | **F8** | `GET /versions/{id}/approval` (view) → `{state, requested_by, decided_by, decided_at, reason, can_decide}`; a version without a row is `approved` with nobody named. `GET /workspaces/{id}/approvals` (manage) lists pending versions, oldest first | The playbook page shows the state; admins need an inbox |
 | **F9** | Activity log: `version.approved` and `version.rejected` (with the reason); the policy change records `four_eyes` | P11 of `POLICIES_SPEC.md` |
-
-| **F10** | A **move** into a workspace with four-eyes on gives the playbook's current version a `pending` approval there, requested by the mover (notified like any other); an approval given in the source is reset, a **rejection is kept**. A release of the analysis gate (`POLICIES_SPEC.md` P6) is dropped for every version of a playbook that changes workspace, with or without four-eyes. Older versions are not re-opened | Audit W4: the version was never seen by a second admin of the workspace it was moved into, and a release is one workspace's decision |
+| **F10** | A **move** into a workspace with four-eyes on gives the playbook's current version a `pending` approval there, requested by the mover (notified like any other); an approval given in the source is reset, a **rejection is kept**. A release of the analysis gate (`POLICIES_SPEC.md` P6) is dropped for every version of a playbook that changes workspace, with or without four-eyes. Older versions are not re-opened. A move into a workspace with four-eyes **off** approves the playbook's pending rows (reason `four-eyes turned off`) and signs them, as F7 does | Audit W4: the version was never seen by a second admin of the workspace it was moved into, and a release is one workspace's decision |
+| **F11** | A version that carries a signature cannot be rejected: `409 version_signed`. `DecideApproval` locks the playbook first and checks for a signature before reading the approval, so a reject and a move or switch that signs cannot interleave; approving such a version still works | The invariant **a rejected version never carries a signature**: a signature is what an agent trusts, and it cannot be taken back once a machine holds it |
+| **F12** | Moving a playbook whose current version is **already signed** (it was servable in the source) into a workspace with four-eyes on opens a pending approval for it, as F10 says: it is **held** (`/pull` `404 # awaiting approval` while pending) but cannot be **rejected** (F11). The target's admins approve it, move the playbook back, or delete it (which revokes every version) | F10 holds the version for the target's admins; F11 keeps the invariant. Rejecting is the one decision that would contradict the signature already handed out |
 
 ## As built
 
@@ -33,6 +34,9 @@ looked at it. The author keeps publishing as before; the version simply waits.
 - `CreatePlaybook` and `MintVersion` request approval in the same transaction as the version.
   `ChangeRole` and `RemoveMember` keep two approvers through `_keep_approvers`.
 - Mutation-checked: self-approval, and turning four-eyes off serving what waits.
+- Signing v2: `ApprovalRequests.release` (`approve_pending` + `VersionSigning.sign_all`) is called by
+  `UpdatePolicy` when four-eyes goes off and by `MovePlaybook` when the target has it off;
+  `ApprovalRequests.not_needed` signs a version published without an approval row.
 
 ## Out of scope
 
@@ -49,3 +53,7 @@ policy changes themselves.
   once it is turned off.
 - The latest link stays on the last approved version while a newer one waits.
 - A stranger to a private playbook still gets the plain 404.
+- Four-eyes off approves and signs what waits (`approved`, `four-eyes turned off`); on again, the
+  formerly pending version cannot be rejected (`409 version_signed`).
+- A signed version moved into a workspace with four-eyes on is pending and held (404), a reject is
+  `409 version_signed`, an approval serves it (`test_signed_scripts.py`).

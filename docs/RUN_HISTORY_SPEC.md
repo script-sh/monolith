@@ -13,7 +13,7 @@ knows the step it stopped at; this sends that one line home, when asked to, and 
 | **H3** | **Only versions compiled from now on can report** (`COMPILER_VERSION` 5). Older versions serve their stored bytes unchanged; republishing makes them report. Said, not hidden |
 | **H4** | **The script reports the version it is**, not the link it came from: its own id is compiled in, so a run fetched through the moving link reports the version that actually ran |
 | **H5** | **What is sent:** `status` (`ok`/`failed`), the step it stopped at and the total, the exit code, the duration in seconds, and the OS as `/etc/os-release` names it (`ID-VERSION_ID`, reduced to `[a-z0-9.-]`). Nothing else: no hostname, no environment, no output |
-| **H6** | **Best effort, never in the way.** curl or else wget, five-second timeout, every failure swallowed; the script's own exit status is preserved. A machine with neither tool reports nothing |
+| **H6** | **Best effort, never in the way.** curl or else wget, five-second timeout, every failure swallowed; the script's own exit status is preserved. A machine with neither tool reports nothing. Since compiler v12 a report with `SCRIPTSH_TOKEN` needs curl (the token goes in a header file) and is skipped with a stderr line on a BusyBox-only machine; the agent sets `SCRIPTSH_REPORT_FILE` and posts the report itself (`RUN_REPORT_SPEC.md` RR8-RR10) |
 | **H7** | **`POST /pull/{version_id}/runs`**, answering in the pull router's commented-text style. The same access policy as the pull (`assert_can_pull`): a private playbook's run reports with the owner's `SCRIPTSH_TOKEN` (forwarded as a bearer token when set) or from an allowed network; anything refused is the same `404` a pull gets. A revoked version still accepts reports — the run happened |
 | **H8** | **A report is a claim, not proof.** Anyone who can pull a version can post a report for it. It is shown as reported, with the address it came from, and bounded: 30 reports per address per hour, at most 100 kept per version (oldest dropped). Fails open on the limiter, like the pull |
 | **H9** | **Owner API:** `GET /api/v1/playbooks/{id}/runs?limit=` — the latest runs across all its versions, newest first, each with its version number. Owner-only (`assert_can_access`) |
@@ -34,7 +34,9 @@ _report() {
 
 `_send_report` builds `${SCRIPTSH_REPORT%/}/pull/<version_id>/runs?status=…&step=…&total=N&exit=…&seconds=…&os=…`
 and POSTs it with `curl -fsS -m 5 -o /dev/null` (or `wget -q -T 5 -O /dev/null --post-data=`), adding
-`Authorization: Bearer $SCRIPTSH_TOKEN` when that is set.
+`Authorization: Bearer $SCRIPTSH_TOKEN` when that is set. Compiler v12 (`RUN_REPORT_SPEC.md` RR8-RR10):
+the header goes through a `mktemp` file read by `curl -H @file`, wget is used only without a token,
+and with `SCRIPTSH_REPORT_FILE` set the query string is written to that file instead of sent.
 
 ## UI
 

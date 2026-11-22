@@ -13,8 +13,8 @@ class PublicKey:
 
 
 class ScriptSigner(ABC):
-    """`SIGNED_SCRIPTS_SPEC.md`. Deterministic: the same script and comment always give the same
-    signature, which is why nothing is stored (S3)."""
+    """`SIGNED_SCRIPTS_SPEC.md`. Called only where a version becomes servable or a job is
+    dispatched (S11, S14), never to answer a request."""
 
     @abstractmethod
     def public_key(self) -> PublicKey | None:
@@ -22,7 +22,7 @@ class ScriptSigner(ABC):
 
     @abstractmethod
     def sign(self, script: bytes, comment: str) -> str | None:
-        """The `.minisig` text, or None when signing is off. `comment` is signed (S4)."""
+        """The `.minisig` text, or None when signing is off. `comment` is signed (S12)."""
 
 
 class NoSigner(ScriptSigner):

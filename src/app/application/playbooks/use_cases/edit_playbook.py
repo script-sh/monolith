@@ -303,6 +303,10 @@ class MovePlaybook:
             # them again (MACHINES_SPEC M5).
             await self._machine_tokens.unscope(playbook_id)
             await self._requests.withdraw_pending(playbook_id=playbook_id.value)
+            if not target_policy.four_eyes:
+                await self._approval_requests.release(
+                    playbook_id=playbook_id, by=actor.user_id, at=now
+                )
             await self._unit_of_work.commit()
             playbook.move_to(target, now)
         return await _summary(self._versions, self._compiled, self._insights, playbook)

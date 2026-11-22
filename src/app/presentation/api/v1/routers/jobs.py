@@ -129,6 +129,11 @@ class AgentJob(BaseModel):
 class ClaimResponse(BaseModel):
     job: AgentJob
     lease: UUID
+    job_signature: str = Field(
+        description="minisign signature of the job line, which is also its trusted comment: "
+        "`script.sh-job 1 job=<uuid> machine=<uuid> kind=<apply|check> version=<uuid> "
+        "not_after=<unix> key=<key id>`. The agent runs nothing it cannot verify."
+    )
 
 
 class StepLine(BaseModel):
@@ -327,6 +332,7 @@ async def next_job(
             playbook_id=claimed.playbook_id,
         ),
         lease=claimed.lease,
+        job_signature=claimed.signature,
     )
 
 

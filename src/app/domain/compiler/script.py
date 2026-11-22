@@ -46,7 +46,7 @@ if TYPE_CHECKING:
 # Bumped by hand when the emitted text changes in any way. Stored beside every compiled script, so
 # a row can always say which compiler produced it; a bump reaches new versions only, because an
 # already-stored script is never rewritten.
-COMPILER_VERSION: Final = 11
+COMPILER_VERSION: Final = 12
 
 _INDENT: Final = "  "
 
@@ -54,7 +54,9 @@ _INDENT: Final = "  "
 # step's `export SCRIPTSH_CHECK=` fails instead of turning a drift check into an apply (the gate
 # also refuses those names; this holds for a script whatever reached it).
 _FROZEN_SWITCHES: Final = (
-    'readonly SCRIPTSH_CHECK="${SCRIPTSH_CHECK:-}" SCRIPTSH_STATUS_FILE="${SCRIPTSH_STATUS_FILE:-}"'
+    'readonly SCRIPTSH_CHECK="${SCRIPTSH_CHECK:-}" '
+    'SCRIPTSH_STATUS_FILE="${SCRIPTSH_STATUS_FILE:-}" '
+    'SCRIPTSH_REPORT_FILE="${SCRIPTSH_REPORT_FILE:-}"'
 )
 
 
@@ -262,31 +264,37 @@ def _report_prologue(version_id: VersionId, total: int) -> str:
     """The run report (`RUN_REPORT_SPEC.md`) and, when asked for, the run history
     (`RUN_HISTORY_SPEC.md`). Functions rather than a quoted trap body, so shellcheck sees their
     variables assigned. The trap runs on every exit; only a failure prints, naming the step that
-    was running. With `SCRIPTSH_REPORT` set it also posts that outcome home - best effort, every
-    failure swallowed, the script's own exit status untouched. `$SECONDS` rather than arithmetic:
-    the gate's parser does not read `$(( ))`."""
+    was running. With `SCRIPTSH_REPORT_FILE` set (v12, the agent) the report's query string is
+    written to that file and nothing is sent: the agent posts it with its own credential. With
+    `SCRIPTSH_REPORT` set it posts that outcome home - best effort, every failure swallowed, the
+    script's own exit status untouched. A token travels only in a `mktemp` header file read by
+    curl, never on a command line; without curl a token's report is skipped, saying so on stderr,
+    while an anonymous one still goes out through wget. `$SECONDS` rather than arithmetic: the
+    gate's parser does not read `$(( ))`."""
     runs = f"${{SCRIPTSH_REPORT%/}}/pull/{version_id.value}/runs"
     return "\n".join(
         [
             "_send_report() {",
             '  _os=$(awk -F= \'$1 == "ID" { i = $2 } $1 == "VERSION_ID" { v = $2 } '
             "END { print i \"-\" v }' /etc/os-release | tr -cd 'a-z0-9.-')",
-            f'  _url="{runs}?status=$1&step=$2&total={total}&exit=$3&seconds=$SECONDS&os=$_os'
+            f'  _query="status=$1&step=$2&total={total}&exit=$3&seconds=$SECONDS&os=$_os'
             '&drifted=$_drifted&unchecked=$_unchecked&packages=$(_packages)"',
+            '  if [ -n "${SCRIPTSH_REPORT_FILE:-}" ]; then',
+            '    printf \'%s\' "$_query" > "${SCRIPTSH_REPORT_FILE:-}"',
+            "    return 0",
+            "  fi",
+            f'  _url="{runs}?$_query"',
             "  if command -v curl >/dev/null 2>&1; then",
             '    if [ -n "${SCRIPTSH_TOKEN:-}" ]; then',
-            '      curl -fsS -m 5 -o /dev/null -X POST -H "Authorization: Bearer $SCRIPTSH_TOKEN" '
-            '"$_url"',
+            "      _header=$(umask 077; mktemp) || return 0",
+            '      printf \'Authorization: Bearer %s\\n\' "$SCRIPTSH_TOKEN" > "$_header"',
+            '      curl -fsS -m 5 -o /dev/null -X POST -H @"$_header" "$_url"',
+            '      rm -f "$_header"',
             "    else",
             '      curl -fsS -m 5 -o /dev/null -X POST "$_url"',
             "    fi",
-            "  elif command -v wget >/dev/null 2>&1; then",
-            '    if [ -n "${SCRIPTSH_TOKEN:-}" ]; then',
-            "      wget -q -T 5 -O /dev/null --post-data= "
-            '--header "Authorization: Bearer $SCRIPTSH_TOKEN" "$_url"',
-            "    else",
-            '      wget -q -T 5 -O /dev/null --post-data= "$_url"',
-            "    fi",
+            '  elif [ -z "${SCRIPTSH_TOKEN:-}" ] && command -v wget >/dev/null 2>&1; then',
+            '    wget -q -T 5 -O /dev/null --post-data= "$_url"',
             "  fi",
             "}",
             "",
@@ -301,7 +309,11 @@ def _report_prologue(version_id: VersionId, total: int) -> str:
             "    fi",
             '    if [ "$_status" -eq 0 ]; then _result=ok; else _result=failed; fi',
             "  fi",
-            '  if [ -n "${SCRIPTSH_REPORT:-}" ]; then',
+            '  if [ -n "${SCRIPTSH_REPORT_FILE:-}" ] || [ -n "${SCRIPTSH_REPORT:-}" ]; then',
+            '    if [ -z "${SCRIPTSH_REPORT_FILE:-}" ] && [ -n "${SCRIPTSH_TOKEN:-}" ] '
+            "&& ! command -v curl >/dev/null 2>&1; then",
+            "      printf 'script.sh: run not reported: sending SCRIPTSH_TOKEN needs curl\\n' >&2",
+            "    fi",
             '    _send_report "$_result" "${_step:-0}" "$_status" >/dev/null 2>&1 || true',
             "  fi",
             "}",

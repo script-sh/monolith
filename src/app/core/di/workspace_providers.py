@@ -279,8 +279,11 @@ class WorkspaceProvider(Provider):
         activity: ActivityLog,
         requests: ChangeRequestRepository,
         tasks: TaskQueue,
+        approvals: ApprovalRequests,
     ) -> UpdatePolicy:
-        return UpdatePolicy(policies, workspaces, unit_of_work, activity, requests, tasks)
+        return UpdatePolicy(
+            policies, workspaces, unit_of_work, activity, requests, tasks, approvals
+        )
 
     @provide
     def list_workspace_ip_rules(self, policies: WorkspacePolicyRepository) -> ListWorkspaceIpRules:

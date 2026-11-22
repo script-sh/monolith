@@ -133,6 +133,8 @@ class MintVersion:
                 by=actor.user_id,
                 at=datetime.now(UTC),
             )
+        else:
+            await self._approvals.not_needed(candidate)
         await schedule_analysis(self._tasks, candidate.id, playbook.workspace_id)
 
         # Never pulled by construction: its id was generated in this transaction.

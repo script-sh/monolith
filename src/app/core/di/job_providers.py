@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.app.application.common.ports.blob_store import BlobStore
 from src.app.application.common.ports.event_bus import EventBus
 from src.app.application.common.ports.rate_limiter import RateLimiter
+from src.app.application.common.ports.script_signer import ScriptSigner
 from src.app.application.common.ports.unit_of_work import UnitOfWork
 from src.app.application.common.signals import CommitSignals
 from src.app.application.machine_jobs.use_cases import (
@@ -56,9 +57,19 @@ class JobProvider(Provider):
         activity: ActivityLog,
         unit_of_work: UnitOfWork,
         signals: CommitSignals,
+        signer: ScriptSigner,
     ) -> DispatchJobs:
         return DispatchJobs(
-            versions, compiled, approvals, policies, tokens, jobs, activity, unit_of_work, signals
+            versions,
+            compiled,
+            approvals,
+            policies,
+            tokens,
+            jobs,
+            activity,
+            unit_of_work,
+            signals,
+            signer,
         )
 
     @provide

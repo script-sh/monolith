@@ -11,7 +11,7 @@ BEGIN
 
     FOREACH guarded IN ARRAY ARRAY[
         'compiled_scripts', 'steps', 'playbook_version_steps',
-        'workspace_events', 'pull_events', 'version_runs', 'operator_events'
+        'workspace_events', 'pull_events', 'version_runs', 'operator_events', 'version_signatures'
     ] LOOP
         IF to_regclass('public.' || quote_ident(guarded)) IS NOT NULL THEN
             EXECUTE 'REVOKE UPDATE, DELETE, TRUNCATE ON public.' || quote_ident(guarded)
