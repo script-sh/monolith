@@ -37,7 +37,7 @@ dependencies = [
     # A runtime dependency, not a dev tool: the publish gate shells out to it, and the
     # application refuses to start without it. The wheel carries the static 0.10.0 binary,
     # so CI, the tests and the image all run the one version uv.lock pins.
-    "shellcheck-py==0.10.0.1",
+    "shellcheck-py==0.11.0.1",
     "sqlalchemy>=2.0.51",
 ]
 
@@ -52,7 +52,7 @@ dev = [
     "respx>=0.23.1",
     "ruff>=0.15.21",
     "testcontainers>=4.14.2",
-    "types-pyyaml==6.0.12.20250915",
+    "types-pyyaml==6.0.12.20261113",
 ]
 
 [tool.ruff]
