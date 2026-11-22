@@ -1903,6 +1903,11 @@
           "job": {
             "$ref": "#/components/schemas/AgentJob"
           },
+          "job_signature": {
+            "description": "minisign signature of the job line, which is also its trusted comment: `script.sh-job 1 job=<uuid> machine=<uuid> kind=<apply|check> version=<uuid> not_after=<unix> key=<key id>`. The agent runs nothing it cannot verify.",
+            "title": "Job Signature",
+            "type": "string"
+          },
           "lease": {
             "format": "uuid",
             "title": "Lease",
@@ -1911,7 +1916,8 @@
         },
         "required": [
           "job",
-          "lease"
+          "lease",
+          "job_signature"
         ],
         "title": "ClaimResponse",
         "type": "object"
@@ -18775,7 +18781,7 @@
         ]
       },
       "post": {
-        "description": "Admin or owner, and not the one who published it (`403 own_version`). Only a pending\nversion can be decided (`409 not_pending`); a rejection is final.",
+        "description": "Admin or owner, and not the one who published it (`403 own_version`). Only a pending\nversion can be decided (`409 not_pending`); a rejection is final. A version that already\ncarries a signature can be approved but not rejected (`409 version_signed`).",
         "operationId": "decide_approval_api_v1_versions__version_id__approval_post",
         "parameters": [
           {

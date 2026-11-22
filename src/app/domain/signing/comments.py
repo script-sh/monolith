@@ -1,4 +1,4 @@
-"""The trusted comments a signature binds (`SIGNED_SCRIPTS_SPEC.md` S3, `COMMAND_CHANNEL_SPEC.md`).
+"""The trusted comments a signature binds (`SIGNED_SCRIPTS_SPEC.md` S12, S14).
 
 Byte-exact: the agent (`cli/internal/minisign`) matches these with the patterns below, so a change
 here is a protocol change on both sides. Every field is lower-case ASCII except the key id, which is

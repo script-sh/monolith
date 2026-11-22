@@ -36,7 +36,7 @@ class CompiledScriptModel(Base):
 
 
 class VersionSignatureModel(Base):
-    """`SIGNED_SCRIPTS_SPEC.md` S3: one minisign signature per servable version, written once when
+    """`SIGNED_SCRIPTS_SPEC.md` S11: one minisign signature per servable version, written once when
     the version becomes servable. Insert-only like `compiled_scripts`; the runtime role holds
     INSERT and SELECT on it."""
 

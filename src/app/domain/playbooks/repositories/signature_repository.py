@@ -1,4 +1,4 @@
-"""Stored script signatures (`SIGNED_SCRIPTS_SPEC.md` S3): written once, when a version becomes
+"""Stored script signatures (`SIGNED_SCRIPTS_SPEC.md` S11): written once, when a version becomes
 servable, and never on request."""
 
 from __future__ import annotations

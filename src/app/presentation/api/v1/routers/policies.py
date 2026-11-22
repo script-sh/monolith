@@ -399,7 +399,8 @@ async def decide_approval(
     decide: FromDishka[DecideApproval],
 ) -> None:
     """Admin or owner, and not the one who published it (`403 own_version`). Only a pending
-    version can be decided (`409 not_pending`); a rejection is final."""
+    version can be decided (`409 not_pending`); a rejection is final. A version that already
+    carries a signature can be approved but not rejected (`409 version_signed`)."""
     await decide.execute(
         actor,
         VersionId(version_id),

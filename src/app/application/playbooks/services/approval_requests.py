@@ -1,6 +1,6 @@
 """Asking for a second admin's approval (`FOUR_EYES_SPEC.md` F3), and telling the admins
 (`NOTIFICATIONS_SPEC.md` N2) - or, when none is needed, signing the version that is servable now
-(`SIGNED_SCRIPTS_SPEC.md` S3)."""
+(`SIGNED_SCRIPTS_SPEC.md` S11)."""
 
 from __future__ import annotations
 

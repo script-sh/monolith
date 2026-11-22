@@ -500,8 +500,14 @@ Specified in [`SIGNED_SCRIPTS_SPEC.md`](./SIGNED_SCRIPTS_SPEC.md).
   are `null` when `enabled` is false. `public_key` is exactly what `minisign -P` takes.
 - **`GET /pull/{id}/signature`** `P` — the script's `.minisig`, `text/plain`. Same id forms, same
   credentials and **the same refusals as `/pull`** (a private playbook's signature is the plain
-  404), plus `404 # this server does not sign scripts.` when signing is off. It never counts a
-  pull and never spends a use of a counted link.
+  404), plus `404 # this server does not sign scripts.` when signing is off, and `404 # not
+  signed.` for a version that has no stored signature (one published before signing was turned on
+  and not yet backfilled). It never counts a pull and never spends a use of a counted link.
+- **Signing v2.** A signature is made once, when a version becomes servable (published without
+  four-eyes, approved, or released by turning four-eyes off), and stored; it is never made on
+  request. Its trusted comment is `script.sh 2 playbook=… version=… number=… sha256=… compiler=…
+  key=…`. A version waiting for approval has no signature yet, and its `/signature` is the same 404
+  as its `/pull`.
 - **The verifying command fetches the signature first**, then the script, verifies, and only then
   runs it; the other order makes a one-time link refuse the signature after its single use:
 
@@ -820,11 +826,18 @@ Specified in [`FOUR_EYES_SPEC.md`](./FOUR_EYES_SPEC.md).
   minted without four-eyes is `approved` with nobody named.
 - **Deciding.** `POST /api/v1/versions/{id}/approval {decision: "approve" | "reject", reason?}`
   (admin+, not the one who published it: `403 own_version`; `409 not_pending` once decided).
+  **`409 version_signed`** on a reject of a version that already carries a signature: one approved
+  or released earlier, or one that was servable in another workspace and was moved into this one
+  (it waits, held from `/pull`, but can only be approved - or the playbook moved back or deleted).
+  The UI should offer only "Approve" for it; `GET …/approval` does not say so yet, so treat the
+  409 as "this one cannot be rejected" and show that message.
   `GET /api/v1/workspaces/{id}/approvals` (admin+) → `{items: [{version_id, playbook_id,
   playbook_title, version_number, requested_by, requested_at}]}`, oldest first.
 - **Effect.** While four-eyes is on, a pending version is not served (`/pull` 404 with a
   reason); a rejected one never is (410). The latest link stays on the newest servable version.
-  Turning four-eyes off serves pending versions at once.
+  Turning four-eyes off **approves** pending versions at once (decided by the admin who switched it
+  off, reason `four-eyes turned off`), so they leave the inbox and stay approved if it is turned on
+  again.
 
 ### Notifications `A`
 
@@ -880,7 +893,9 @@ Specified in [`MACHINES_SPEC.md`](./MACHINES_SPEC.md).
   .../machine-tokens/{token_id}` revokes (`404 token_not_found` if already revoked).
 - **Using one** is the same as a personal token: `curl -H "Authorization: Bearer ssmt_…"
   <api>/pull/<id> | SCRIPTSH_REPORT=<api> SCRIPTSH_TOKEN=ssmt_… bash` - the same token signs the
-  run report. A deny rule still wins; a revoked, expired or out-of-scope token is ignored.
+  run report. Since compiler v12 the script hands the token to curl in a private header file;
+  on a machine with only BusyBox wget a report carrying a token is skipped (an anonymous one is
+  still sent). A deny rule still wins; a revoked, expired or out-of-scope token is ignored.
 - **Machines.** `GET /api/v1/playbooks/{id}/machines` (viewer+) →
   `{items: [{identity, kind, address, username, token_name, pulls, last_pull: {at, version_id,
   version_number} | null, last_run: {at, version_number, status, step, total, exit_code, os} |
@@ -922,7 +937,11 @@ Specified in [`COMMAND_CHANNEL_SPEC.md`](./COMMAND_CHANNEL_SPEC.md).
   - `state`: `queued` → `running` → `finished`, or `cancelled` / `expired` (not taken within an
     hour). `outcome` on `finished` only: `ok` / `failed` (apply), `clean` / `drift` / `failed`
     (check). `error` says why when there is one: `superseded`, `machine revoked`, `the machine
-    stopped reporting`, or the pull's refusal (`pull answered 410 …`).
+    stopped reporting`, or the pull's refusal (`pull answered 410 …`). An operator's drift check
+    stays `queued` until the worker has re-checked and signed it (seconds); one refused then is
+    `cancelled` with `error` `refused: <code>` (e.g. `refused: operator_paused`). With signing off
+    on the server no job is ever taken, so the jobs UI should say so when `GET /signing-key`
+    answers `enabled: false`.
   - Step `status`: `ok` (already so), `changed`, `ran` (a command - whether it changed anything is
     unknowable), `drift`, `unchecked`, `failed`. `steps_reported: false` means the version was
     compiled before per-step status (compiler < 9): show the outcome only.

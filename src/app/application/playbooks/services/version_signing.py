@@ -1,4 +1,4 @@
-"""Signing a version when it becomes servable, never on request (`SIGNED_SCRIPTS_SPEC.md` S3)."""
+"""Signing a version when it becomes servable, never on request (`SIGNED_SCRIPTS_SPEC.md` S11)."""
 
 from __future__ import annotations
 

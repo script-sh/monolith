@@ -414,9 +414,9 @@ services:
   # duplicate the work. Invoke it from a systemd timer, a CronJob, or by hand:
   #   docker compose run --rm jobs purge-accounts
   #   docker compose run --rm jobs analyze-pending
-  # The signing backfill needs the key, which `jobs` does not mount; it runs in the worker's
-  # service instead, once at deploy and again whenever signing is turned on:
-  #   docker compose run --rm --entrypoint "python -m src.app.jobs" worker sign-existing
+  # The signing backfill needs the key, which `jobs` does not mount; it runs inside the running
+  # worker instead, once at deploy and again whenever signing is turned on or the key rotated:
+  #   docker compose exec -T worker python -m src.app.jobs sign-existing
   jobs:
     image: monolith-api:latest
     build: .
