@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.application.users.dto.session_dto import SessionDTO
     from src.app.application.users.services.auth_throttle import AuthThrottle
+    from src.app.application.users.services.reauthentication import Reauthentication
     from src.app.application.users.services.second_factor import SecondFactor
     from src.app.application.users.services.session_issuer import SessionIssuer
     from src.app.domain.users.mfa.repository import MfaRecord, MfaRepository
@@ -53,11 +54,15 @@ class ManageMfa:
         users: UserRepository,
         mfa: MfaRepository,
         second_factor: SecondFactor,
+        reauthentication: Reauthentication,
+        throttle: AuthThrottle,
         unit_of_work: UnitOfWork,
     ) -> None:
         self._users = users
         self._mfa = mfa
         self._second_factor = second_factor
+        self._reauthentication = reauthentication
+        self._throttle = throttle
         self._unit_of_work = unit_of_work
 
     async def status(self, user_id: UserId) -> MfaStatus:
@@ -70,11 +75,23 @@ class ManageMfa:
             recovery_codes_left=await self._mfa.recovery_codes_left(user_id),
         )
 
-    async def setup(self, user_id: UserId) -> MfaSetup:
-        """M3: pending until confirmed, and replaced by a second setup."""
+    async def setup(
+        self,
+        user_id: UserId,
+        *,
+        password: str | None = None,
+        code: str | None = None,
+        client_ip: str | None = None,
+    ) -> MfaSetup:
+        """M3: pending until confirmed, and replaced by a second setup. M10: on proof of
+        ownership, since the secret shown here is a second factor the holder of a stolen access
+        token would keep for good."""
         user = await self._users.get_by_id(user_id)
         if user is None:
             raise UserNotFoundError
+        await self._reauthentication.require(
+            user_id, password=password, code=code, client_ip=client_ip
+        )
         record = await self._mfa.get(user_id)
         if record is not None and record.enabled:
             raise MfaAlreadyEnabledError
@@ -108,14 +125,16 @@ class ManageMfa:
         await self._unit_of_work.commit()
         return codes
 
-    async def disable(self, user_id: UserId, code: str) -> None:
+    async def disable(self, user_id: UserId, code: str, *, client_ip: str | None = None) -> None:
         """M7: costs possession of the factor."""
-        await self._require_code(await self._enabled(user_id), code)
+        await self._require_code(user_id, await self._enabled(user_id), code, client_ip)
         await self._mfa.delete(user_id)
         await self._unit_of_work.commit()
 
-    async def replace_recovery_codes(self, user_id: UserId, code: str) -> list[str]:
-        await self._require_code(await self._enabled(user_id), code)
+    async def replace_recovery_codes(
+        self, user_id: UserId, code: str, *, client_ip: str | None = None
+    ) -> list[str]:
+        await self._require_code(user_id, await self._enabled(user_id), code, client_ip)
         codes = recovery.new_codes()
         await self._mfa.replace_recovery_codes(user_id, [recovery.digest(code) for code in codes])
         await self._unit_of_work.commit()
@@ -127,8 +146,17 @@ class ManageMfa:
             raise MfaNotEnabledError
         return record
 
-    async def _require_code(self, record: MfaRecord, code: str) -> None:
+    async def _require_code(
+        self, user_id: UserId, record: MfaRecord, code: str, client_ip: str | None
+    ) -> None:
+        """M11: a wrong code is a login failure of the account, as at sign-in, and a blocked
+        account is not asked: whoever holds a stolen access token gets no unlimited guesses."""
+        user = await self._users.get_by_id(user_id)
+        if user is None:
+            raise UserNotFoundError
+        await self._throttle.check_account(client_ip=client_ip, email=user.email)
         if not await self._second_factor.accepts(record, code):
+            await self._throttle.record_login_failure(email=user.email, client_ip=client_ip)
             raise InvalidMfaCodeError
 
 
@@ -183,12 +211,12 @@ class VerifyMfaSignIn:
         await self._throttle.check_login(client_ip=client_ip, email=user.email)
         if not await self._second_factor.accepts(record, code):
             await self._challenges.fail(mfa_token, CHALLENGE_ATTEMPTS)
-            await self._throttle.record_login_failure(email=user.email)
+            await self._throttle.record_login_failure(email=user.email, client_ip=client_ip)
             raise WrongMfaCodeError
         if not await self._challenges.spend(mfa_token):
             raise MfaChallengeExpiredError
 
-        await self._throttle.clear_login_failures(email=user.email)
+        await self._throttle.clear_login_failures(email=user.email, client_ip=client_ip)
         session = await self._sessions.issue(user.id, user_agent=user_agent, client_ip=client_ip)
         await self._unit_of_work.commit()
         return session

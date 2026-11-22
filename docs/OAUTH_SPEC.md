@@ -26,16 +26,18 @@ pair, the refresh cookie, the second factor - is unchanged.
 | **O11** | Removing the last identity of an account with no password is allowed: an emailed code still signs in to its verified address. And **"forgot password" now mails accounts without a password whose address is verified**, which is how such an account sets one - deactivating still asks for it. The ghost has neither and still gets nothing | No dead end without a special case |
 | **O12** | `start` and the finish share one per-IP window (`OAUTH_RATE_LIMIT_PER_IP`, 20 per 15 minutes) that fails closed. A wrong, expired or spent `state` or code is `401 oauth_state_invalid` / `401 oauth_code_invalid`, as a spent reset link is; a provider that cannot be reached is `503 oauth_unavailable` | The finish creates accounts and calls a third party, so it is budgeted like registration |
 
+| **O13** | Connecting needs a **verified address** (`403 email_unverified`, at `link/start` and again at the finish) and **proof of ownership** at `link/start` (`AUTH_HARDENING.md` D22: `password`, or `code` for a passwordless account; `403 reauthentication_required`, `401 invalid_credentials`). Unlinking needs the same proof. The first proof of an address removes identities linked before it (D23) | O7 refuses to link *to* an unverified account from the provider's side; this closes the same hole from the account's side. Otherwise whoever registered a victim's address links their own GitHub, outlives the victim's verification and reset, and signs in for good |
+
 ## Contract
 
 ```
 GET    /auth/oauth/providers                       → {providers: ["github", "google"]}
 POST   /auth/oauth/{provider}/start                → {authorize_url}; Set-Cookie oauth_state
 POST   /auth/oauth/{provider}/callback {code, state} → 200 session | 202 {mfa_token}
-POST   /auth/oauth/{provider}/link/start (Bearer)  → {authorize_url}; Set-Cookie oauth_state
+POST   /auth/oauth/{provider}/link/start {password?|code?} (Bearer) → {authorize_url}; Set-Cookie oauth_state
 POST   /auth/oauth/{provider}/link {code, state} (Bearer) → 201 IdentityResponse
 GET    /users/me/identities                        → {items: [IdentityResponse]}
-DELETE /users/me/identities/{provider}             → 204
+DELETE /users/me/identities/{provider} {password?|code?} → 204
 POST   /users/me/username {username}               → UserResponse; 409 username_already_claimed
 IdentityResponse = {provider, login, created_at}
 ```

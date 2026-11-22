@@ -42,6 +42,7 @@ from src.app.domain.users.value_objects.user_id import UserId
 from src.app.domain.workspaces.value_objects import Role, WorkspaceId
 from tests._doubles import (
     InMemoryCompiledScripts,
+    NoApprovalRows,
     NoApprovals,
     NoChangeRequests,
     NoPolicy,
@@ -192,6 +193,8 @@ def _calls(
             NoVersionPolicy(),
             RecordingActivityLog(),
             NoChangeRequests(),
+            NoApprovalRows(),
+            NoApprovals(),
         ).execute(actor, playbook_id, actor.personal_workspace_id),
         "list_versions": lambda actor: ListVersions(
             world.playbooks, world.versions, no_insights()
@@ -272,6 +275,8 @@ async def test_moving_in_needs_edit_in_the_target() -> None:
             NoVersionPolicy(),
             RecordingActivityLog(),
             NoChangeRequests(),
+            NoApprovalRows(),
+            NoApprovals(),
         ).execute(actor, playbook_id, elsewhere)
 
     assert world.playbooks.rows[str(playbook_id)].workspace_id == TEAM

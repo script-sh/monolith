@@ -26,5 +26,9 @@ class ApiTokenRepository(ABC):
         """Conditional on the owner and on not being revoked already; False otherwise."""
 
     @abstractmethod
+    async def revoke_all(self, user_id: UserId, at: datetime) -> int:
+        """Every active token of the account; how many there were."""
+
+    @abstractmethod
     async def find_active(self, token_hash: str) -> ApiToken | None:
         """An active token whose owner's account is not deactivated, else None (T5)."""

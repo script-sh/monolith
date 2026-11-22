@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from tests.e2e.conftest import PASSWORD
 from tests.e2e.test_pull import PLAYBOOKS, publish, sign_in
 
 if TYPE_CHECKING:
@@ -28,7 +29,7 @@ async def private_playbook(client: httpx.AsyncClient, headers: dict[str, str]) -
 
 
 async def new_token(client: httpx.AsyncClient, headers: dict[str, str]) -> dict[str, str]:
-    created = await client.post(TOKENS, headers=headers, json={"name": "ci"})
+    created = await client.post(TOKENS, headers=headers, json={"name": "ci", "password": PASSWORD})
     assert created.status_code == 201, created.text
     body: dict[str, str] = created.json()
     return body
@@ -129,7 +130,9 @@ async def test_an_account_holds_at_most_twenty_active_tokens(client: httpx.Async
     for _ in range(20):
         await new_token(client, owner)
 
-    refused = await client.post(TOKENS, headers=owner, json={"name": "one more"})
+    refused = await client.post(
+        TOKENS, headers=owner, json={"name": "one more", "password": PASSWORD}
+    )
 
     assert refused.status_code == 409
     assert refused.json()["error"]["code"] == "token_limit"

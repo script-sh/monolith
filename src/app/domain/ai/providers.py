@@ -67,7 +67,17 @@ def key_hint(key: str) -> str:
 
 
 def sealing_context(provider_id: uuid.UUID) -> bytes:
+    """The first sealing format, bound to the row only. Still opened, never written."""
     return b"ai_provider:" + provider_id.bytes
+
+
+def bound_sealing_context(
+    provider_id: uuid.UUID, kind: ProviderKind, base_url: str | None
+) -> bytes:
+    """A key sealed for one kind and one endpoint opens for no other, so repointing a provider
+    cannot carry the key along: the ciphertext itself refuses."""
+    parts = (b"ai_provider.v2", provider_id.bytes, kind.value.encode(), (base_url or "").encode())
+    return b"\x00".join(parts)
 
 
 def base_url_of(kind: ProviderKind, stored: str | None) -> str:

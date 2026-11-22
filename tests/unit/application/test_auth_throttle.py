@@ -56,11 +56,11 @@ async def test_the_account_block_engages_on_the_configured_failure(
 ) -> None:
     throttle = build(limiter, cache, LOGIN_MAX_ACCOUNT_FAILURES=3)
     for _ in range(2):
-        await throttle.record_login_failure(email=EMAIL)
+        await throttle.record_login_failure(email=EMAIL, client_ip=IP)
 
     await throttle.check_login(client_ip=IP, email=EMAIL)
 
-    await throttle.record_login_failure(email=EMAIL)
+    await throttle.record_login_failure(email=EMAIL, client_ip=IP)
     with pytest.raises(TooManyRequestsError):
         await throttle.check_login(client_ip=IP, email=EMAIL)
 
@@ -77,7 +77,7 @@ async def test_the_penalty_doubles_and_then_caps(
     )
     penalties = []
     for _ in range(6):
-        await throttle.record_login_failure(email=EMAIL)
+        await throttle.record_login_failure(email=EMAIL, client_ip=IP)
         block = next(key for key in cache.expiries if key.startswith("authn:login:block:"))
         penalties.append(cache.expiries[block])
 
@@ -88,9 +88,9 @@ async def test_a_successful_login_clears_the_failures_and_the_block(
     limiter: FakeRateLimiter, cache: FakeCache
 ) -> None:
     throttle = build(limiter, cache, LOGIN_MAX_ACCOUNT_FAILURES=1)
-    await throttle.record_login_failure(email=EMAIL)
+    await throttle.record_login_failure(email=EMAIL, client_ip=IP)
 
-    await throttle.clear_login_failures(email=EMAIL)
+    await throttle.clear_login_failures(email=EMAIL, client_ip=IP)
 
     assert cache.values == {}
     await throttle.check_login(client_ip=IP, email=EMAIL)
@@ -101,8 +101,8 @@ async def test_case_and_whitespace_variants_share_one_account_bucket(
 ) -> None:
     """Keying on the raw request string would let case alone defeat the account limit."""
     throttle = build(limiter, cache, LOGIN_MAX_ACCOUNT_FAILURES=2)
-    await throttle.record_login_failure(email=Email("User@Example.com"))
-    await throttle.record_login_failure(email=Email("  USER@EXAMPLE.COM  "))
+    await throttle.record_login_failure(email=Email("User@Example.com"), client_ip=IP)
+    await throttle.record_login_failure(email=Email("  USER@EXAMPLE.COM  "), client_ip=IP)
 
     with pytest.raises(TooManyRequestsError):
         await throttle.check_login(client_ip=IP, email=EMAIL)
@@ -112,7 +112,7 @@ async def test_no_raw_address_reaches_the_keyspace(
     limiter: FakeRateLimiter, cache: FakeCache
 ) -> None:
     throttle = build(limiter, cache)
-    await throttle.record_login_failure(email=EMAIL)
+    await throttle.record_login_failure(email=EMAIL, client_ip=IP)
 
     assert not any("user@example.com" in key for key in cache.values)
 
@@ -123,7 +123,7 @@ async def test_a_failure_is_recorded_for_an_address_that_does_not_exist(
     """Otherwise reaching a 429 would prove the address is registered."""
     throttle = build(limiter, cache, LOGIN_MAX_ACCOUNT_FAILURES=1)
 
-    await throttle.record_login_failure(email=Email("nobody@example.com"))
+    await throttle.record_login_failure(email=Email("nobody@example.com"), client_ip=IP)
 
     with pytest.raises(TooManyRequestsError):
         await throttle.check_login(client_ip=IP, email=Email("nobody@example.com"))
@@ -218,5 +218,48 @@ async def test_recording_and_clearing_are_best_effort(
     throttle = build(limiter, cache)
     cache.unavailable = True
 
-    await throttle.record_login_failure(email=EMAIL)
-    await throttle.clear_login_failures(email=EMAIL)
+    await throttle.record_login_failure(email=EMAIL, client_ip=IP)
+    await throttle.clear_login_failures(email=EMAIL, client_ip=IP)
+
+
+async def test_a_strangers_failures_block_their_own_address_and_not_the_owners(
+    limiter: FakeRateLimiter, cache: FakeCache
+) -> None:
+    """W6: the block used to be per account, so five wrong passwords from anywhere locked the
+    owner out of their own account for as long as the stranger kept it up."""
+    throttle = build(limiter, cache, LOGIN_MAX_ACCOUNT_FAILURES=3)
+    for _ in range(3):
+        await throttle.record_login_failure(email=EMAIL, client_ip="198.51.100.66")
+
+    with pytest.raises(TooManyRequestsError):
+        await throttle.check_login(client_ip="198.51.100.66", email=EMAIL)
+    await throttle.check_login(client_ip=IP, email=EMAIL)
+
+
+async def test_guesses_spread_over_many_addresses_still_meet_the_looser_account_cap(
+    limiter: FakeRateLimiter, cache: FakeCache
+) -> None:
+    throttle = build(
+        limiter, cache, LOGIN_MAX_ACCOUNT_FAILURES=3, LOGIN_MAX_GLOBAL_ACCOUNT_FAILURES=6
+    )
+    for number in range(6):
+        await throttle.record_login_failure(email=EMAIL, client_ip=f"198.51.100.{number}")
+
+    with pytest.raises(TooManyRequestsError):
+        await throttle.check_login(client_ip=IP, email=EMAIL)
+
+
+async def test_a_correct_login_resets_the_accounts_overall_count(
+    limiter: FakeRateLimiter, cache: FakeCache
+) -> None:
+    throttle = build(
+        limiter, cache, LOGIN_MAX_ACCOUNT_FAILURES=3, LOGIN_MAX_GLOBAL_ACCOUNT_FAILURES=4
+    )
+    for number in range(3):
+        await throttle.record_login_failure(email=EMAIL, client_ip=f"198.51.100.{number}")
+
+    await throttle.clear_login_failures(email=EMAIL, client_ip=IP)
+    for number in range(3):
+        await throttle.record_login_failure(email=EMAIL, client_ip=f"198.51.101.{number}")
+
+    await throttle.check_login(client_ip=IP, email=EMAIL)

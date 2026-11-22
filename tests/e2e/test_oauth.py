@@ -3,6 +3,7 @@ adapter, the state cookie and the account rules are what is under test."""
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 from typing import TYPE_CHECKING, Any
@@ -218,9 +219,11 @@ async def test_a_code_the_provider_refuses_is_a_401(
 
 
 async def test_an_account_with_a_second_factor_still_asks_for_it(
-    oauth: httpx.AsyncClient, github: GitHub
+    oauth: httpx.AsyncClient, github: GitHub, mailbox: Mailbox
 ) -> None:
-    await enrol(oauth, bearer(await via_github(oauth)))
+    headers = bearer(await via_github(oauth))
+    await oauth.post(f"{AUTH}/otp/request", json={"email": EMAIL})
+    await enrol(oauth, headers, {"code": mailbox.last_code()})
 
     challenged = await via_github(oauth)
 
@@ -229,24 +232,44 @@ async def test_an_account_with_a_second_factor_still_asks_for_it(
     assert "refresh_token=" not in challenged.headers.get("set-cookie", "")
 
 
+async def verified_sign_in(
+    client: httpx.AsyncClient, mailbox: Mailbox, **overrides: object
+) -> dict[str, str]:
+    headers = await sign_in(client, **overrides)
+    confirmed = await client.post(
+        f"{AUTH}/verify-email/confirm", json={"token": mailbox.last_token()}
+    )
+    assert confirmed.status_code == 204, confirmed.text
+    return headers
+
+
+PROOF = {"password": PASSWORD}
+
+
 async def test_linking_connects_this_account_and_never_one_somebody_else_holds(
-    oauth: httpx.AsyncClient, github: GitHub
+    oauth: httpx.AsyncClient, github: GitHub, mailbox: Mailbox
 ) -> None:
-    owner = await sign_in(oauth, email="owner@example.com", username="owner")
-    other = await sign_in(oauth, email="other@example.com", username="other")
+    owner = await verified_sign_in(oauth, mailbox, email="owner@example.com", username="owner")
+    other = await verified_sign_in(oauth, mailbox, email="other@example.com", username="other")
     link = f"{GITHUB}/link"
 
-    link_state = state_of(await start(oauth, link, headers=owner))
+    link_state = state_of(await start(oauth, link, headers=owner, json=PROOF))
     wrong_intent = await finish(oauth, link_state)
     linked = await finish(
-        oauth, state_of(await start(oauth, link, headers=owner)), path=link, headers=owner
+        oauth,
+        state_of(await start(oauth, link, headers=owner, json=PROOF)),
+        path=link,
+        headers=owner,
     )
     listed = await oauth.get(f"{ME}/identities", headers=owner)
     taken = await finish(
-        oauth, state_of(await start(oauth, link, headers=other)), path=link, headers=other
+        oauth,
+        state_of(await start(oauth, link, headers=other, json=PROOF)),
+        path=link,
+        headers=other,
     )
     signed_in = await via_github(oauth)
-    removed = await oauth.delete(f"{ME}/identities/github", headers=owner)
+    removed = await oauth.request("DELETE", f"{ME}/identities/github", headers=owner, json=PROOF)
 
     assert wrong_intent.json()["error"]["code"] == "oauth_state_invalid"
     assert linked.status_code == 201, linked.text
@@ -291,3 +314,76 @@ async def test_only_the_configured_providers_are_offered(
     assert configured.json() == {"providers": ["github"]}
     assert unset.json() == {"providers": []}
     assert google.status_code == 404
+
+
+async def test_an_unverified_account_cannot_connect_a_provider(
+    oauth: httpx.AsyncClient, github: GitHub
+) -> None:
+    """W1: whoever registered an address never proved it, and a provider linked now would
+    outlive the real owner's verification and reset."""
+    headers = await sign_in(oauth)
+
+    refused = await oauth.post(f"{GITHUB}/link/start", headers=headers, json=PROOF)
+
+    assert refused.status_code == 403
+    assert refused.json()["error"]["code"] == "email_unverified"
+
+
+async def test_connecting_a_provider_needs_the_password_and_a_wrong_one_is_refused(
+    oauth: httpx.AsyncClient, github: GitHub, mailbox: Mailbox
+) -> None:
+    """W2: a stolen access token alone must not be enough to add a way back in."""
+    headers = await verified_sign_in(oauth, mailbox)
+
+    without = await oauth.post(f"{GITHUB}/link/start", headers=headers)
+    wrong = await oauth.post(
+        f"{GITHUB}/link/start", headers=headers, json={"password": "not-the-password"}
+    )
+    unlinked = await oauth.delete(f"{ME}/identities/github", headers=headers)
+
+    assert without.status_code == 403
+    assert without.json()["error"]["code"] == "reauthentication_required"
+    assert (wrong.status_code, wrong.json()["error"]["code"]) == (401, "invalid_credentials")
+    assert unlinked.status_code == 403
+
+
+async def test_the_first_proof_of_an_address_removes_what_was_set_up_before_it(
+    oauth: httpx.AsyncClient, github: GitHub, mailbox: Mailbox, migrated_url: str
+) -> None:
+    """W1: the attacker registered the victim's address, and holds a password, a linked
+    GitHub account and a personal access token. The victim signs in by the emailed code."""
+    attacker = await sign_in(oauth)
+    made = await oauth.post(
+        "/api/v1/users/me/tokens", headers=attacker, json={"name": "ci", **PROOF}
+    )
+    assert made.status_code == 201, made.text
+    await sql(
+        migrated_url,
+        "INSERT INTO user_identities (user_id, provider, provider_user_id, login, created_at) "
+        "SELECT id, 'github', '583231', 'attacker', now() FROM users "
+        "WHERE email = 'user@example.com'",
+    )
+
+    await asyncio.sleep(1.1)
+
+    await oauth.post(f"{AUTH}/otp/request", json={"email": EMAIL})
+    by_code = await oauth.post(
+        f"{AUTH}/otp/verify", json={"email": EMAIL, "code": mailbox.last_code()}
+    )
+    github_sign_in = await via_github(oauth)
+    attackers_password = await oauth.post(
+        f"{AUTH}/login", json={"email": EMAIL, "password": PASSWORD}
+    )
+    refreshed = await oauth.post(f"{AUTH}/refresh")
+
+    assert by_code.status_code == 200, by_code.text
+    assert await sql(
+        migrated_url, "SELECT count(*) FROM user_identities WHERE login = 'attacker'"
+    ) == [(0,)]
+    assert await sql(migrated_url, "SELECT count(*) FROM api_tokens WHERE revoked_at IS NULL") == [
+        (0,)
+    ]
+    assert attackers_password.status_code == 401
+    assert (await oauth.get(ME, headers=attacker)).status_code == 401
+    assert github_sign_in.status_code == 200
+    assert refreshed.status_code == 200

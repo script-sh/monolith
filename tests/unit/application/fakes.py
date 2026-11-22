@@ -27,6 +27,8 @@ from src.app.domain.users.errors.user_errors import (
     UsernameAlreadyTakenError,
     UserNotFoundError,
 )
+from src.app.domain.users.identities.identity import IdentityRepository, LinkedIdentity, Provider
+from src.app.domain.users.repositories.api_token_repository import ApiTokenRepository
 from src.app.domain.users.repositories.refresh_token_repository import RefreshTokenRepository
 from src.app.domain.users.repositories.user_repository import UserRepository
 from src.app.domain.users.value_objects.password import PasswordHash
@@ -34,6 +36,7 @@ from src.app.domain.users.value_objects.user_id import UserId
 
 if TYPE_CHECKING:
     from src.app.application.common.ports.unit_of_work import AfterCommit
+    from src.app.domain.users.entities.api_token import ApiToken
     from src.app.domain.users.entities.refresh_token import RefreshToken
     from src.app.domain.users.entities.user import User
     from src.app.domain.users.value_objects.email import Email
@@ -308,3 +311,58 @@ class FakeAdvisoryLock(AdvisoryLock):
     async def try_acquire(self, name: str) -> bool:
         self.requested.append(name)
         return self.available
+
+
+class FakeIdentityRepository(IdentityRepository):
+    def __init__(self) -> None:
+        self.rows: list[LinkedIdentity] = []
+
+    async def owner(self, provider: Provider, subject: str) -> UserId | None:
+        return next(
+            (i.user_id for i in self.rows if i.provider == provider and i.subject == subject),
+            None,
+        )
+
+    async def for_user(self, user_id: UserId) -> list[LinkedIdentity]:
+        return [i for i in self.rows if i.user_id == user_id]
+
+    async def add(self, identity: LinkedIdentity) -> None:
+        self.rows.append(identity)
+
+    async def remove(self, user_id: UserId, provider: Provider) -> bool:
+        kept = [i for i in self.rows if not (i.user_id == user_id and i.provider == provider)]
+        removed = len(kept) != len(self.rows)
+        self.rows = kept
+        return removed
+
+    async def remove_all(self, user_id: UserId) -> int:
+        kept = [i for i in self.rows if i.user_id != user_id]
+        removed = len(self.rows) - len(kept)
+        self.rows = kept
+        return removed
+
+
+class FakeApiTokenRepository(ApiTokenRepository):
+    """Counts active tokens per account; the rows themselves are the repository's business."""
+
+    def __init__(self) -> None:
+        self.active: dict[int, int] = {}
+
+    async def add(self, token: ApiToken) -> ApiToken:
+        self.active[token.user_id.value] = self.active.get(token.user_id.value, 0) + 1
+        return token
+
+    async def list_for(self, user_id: UserId) -> list[ApiToken]:
+        return []
+
+    async def count_active(self, user_id: UserId) -> int:
+        return self.active.get(user_id.value, 0)
+
+    async def revoke(self, user_id: UserId, token_id: int, at: datetime) -> bool:
+        return False
+
+    async def revoke_all(self, user_id: UserId, at: datetime) -> int:
+        return self.active.pop(user_id.value, 0)
+
+    async def find_active(self, token_hash: str) -> ApiToken | None:
+        return None

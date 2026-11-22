@@ -25,6 +25,7 @@ pytestmark = pytest.mark.integration
 KEY = b"k" * 32
 BUDGET = 3
 TTL = 600
+OPEN = {"max_failures": 1000, "failure_window_seconds": 60}
 
 
 @pytest.fixture
@@ -60,7 +61,9 @@ async def test_twenty_concurrent_correct_submissions_yield_exactly_one_success(
     the stored value before either deletes it would both be let in."""
     code = await codes.issue(subject, TTL)
 
-    results = await asyncio.gather(*(codes.redeem(subject, code, BUDGET) for _ in range(20)))
+    results = await asyncio.gather(
+        *(codes.redeem(subject, code, BUDGET, **OPEN) for _ in range(20))
+    )
 
     assert results.count(True) == 1
 
@@ -69,10 +72,10 @@ async def test_a_correct_guess_on_the_last_allowed_attempt_still_succeeds(
     codes: RedisLoginCodes, subject: str
 ) -> None:
     code = await codes.issue(subject, TTL)
-    assert not await codes.redeem(subject, wrong(code), BUDGET)
-    assert not await codes.redeem(subject, wrong(code), BUDGET)
+    assert not await codes.redeem(subject, wrong(code), BUDGET, **OPEN)
+    assert not await codes.redeem(subject, wrong(code), BUDGET, **OPEN)
 
-    assert await codes.redeem(subject, code, BUDGET)
+    assert await codes.redeem(subject, code, BUDGET, **OPEN)
 
 
 async def test_once_the_budget_is_spent_the_correct_code_is_refused(
@@ -83,23 +86,41 @@ async def test_once_the_budget_is_spent_the_correct_code_is_refused(
     chance of success a fixed 1 in 200 000 however many sources they use."""
     code = await codes.issue(subject, TTL)
     for _ in range(BUDGET):
-        assert not await codes.redeem(subject, wrong(code), BUDGET)
+        assert not await codes.redeem(subject, wrong(code), BUDGET, **OPEN)
 
-    assert not await codes.redeem(subject, code, BUDGET)
+    assert not await codes.redeem(subject, code, BUDGET, **OPEN)
 
 
-async def test_reissuing_resets_the_budget_and_retires_the_old_code(
+async def test_reissuing_retires_the_old_code_and_keeps_the_tries_already_spent(
     codes: RedisLoginCodes, subject: str
 ) -> None:
+    """W7: asking for a new code every minute must not be a way to get five fresh guesses."""
     first = await codes.issue(subject, TTL)
     for _ in range(BUDGET - 1):
-        assert not await codes.redeem(subject, wrong(first), BUDGET)
+        assert not await codes.redeem(subject, wrong(first), BUDGET, **OPEN)
 
     second = await codes.issue(subject, TTL)
-    for _ in range(BUDGET - 1):
-        assert not await codes.redeem(subject, wrong(second), BUDGET)
 
-    assert await codes.redeem(subject, second, BUDGET)
+    assert not await codes.redeem(subject, wrong(second), BUDGET, **OPEN)
+    assert not await codes.redeem(subject, second, BUDGET, **OPEN)
+
+
+async def test_wrong_guesses_across_codes_stop_all_redeeming_until_the_window_ends(
+    codes: RedisLoginCodes, client: Redis, subject: str
+) -> None:
+    """An attacker who lets each code die and asks for the next gets a fresh per-code budget
+    every time; the per-account ceiling is what bounds the whole attack."""
+    ceiling = {"max_failures": 4, "failure_window_seconds": 60}
+    for _ in range(2):
+        code = await codes.issue(subject, TTL)
+        for _ in range(BUDGET):
+            await codes.redeem(subject, wrong(code), BUDGET, **ceiling)
+        if await client.exists(f"otp:{subject}"):
+            await client.delete(f"otp:{subject}")
+    fresh = await codes.issue(subject, TTL)
+
+    assert not await codes.redeem(subject, fresh, BUDGET, **ceiling)
+    assert 0 < await client.ttl(f"otp:fail:{subject}") <= 60
 
 
 async def test_the_stored_value_is_neither_the_code_nor_a_plain_hash_of_it(
@@ -133,5 +154,5 @@ async def test_a_code_for_one_subject_is_not_redeemable_for_another(
     """
     code = await codes.issue(subject, TTL)
 
-    assert not await codes.redeem(f"{subject}-other", code, BUDGET)
-    assert await codes.redeem(subject, code, BUDGET)
+    assert not await codes.redeem(f"{subject}-other", code, BUDGET, **OPEN)
+    assert await codes.redeem(subject, code, BUDGET, **OPEN)

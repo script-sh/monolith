@@ -41,7 +41,7 @@ async def get_current_user(
     # would turn a cache blip into a total outage, whereas allowing one leaves exactly the
     # 15-minute window that DESIGN §7 already documents as acceptable.
     try:
-        if await denylist.is_blocked(str(claims.jti)):
+        if await denylist.refuses(claims):
             raise InvalidCredentialsError
     except TokenDenylistUnavailableError:
         logger.warning("Token denylist unavailable; a revoked access token may still be honoured")

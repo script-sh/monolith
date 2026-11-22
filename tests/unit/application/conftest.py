@@ -11,6 +11,7 @@ from src.app.application.common.ports.secret_box import NoSecretBox
 from src.app.application.users.services.access_revoker import AccessRevoker
 from src.app.application.users.services.account_mailer import AccountMailer
 from src.app.application.users.services.auth_throttle import AuthThrottle
+from src.app.application.users.services.first_verification import FirstVerification
 from src.app.application.users.services.second_factor import SecondFactor
 from src.app.application.users.services.session_issuer import SessionIssuer
 from src.app.application.users.services.username_policy import UsernamePolicy
@@ -23,7 +24,9 @@ from src.app.core.config.settings import (
 from src.app.domain.users.mfa.repository import MfaRecord, MfaRepository
 from src.app.infrastructure.security.jwt_provider import JwtTokenService
 from tests.unit.application.fakes import (
+    FakeApiTokenRepository,
     FakeCache,
+    FakeIdentityRepository,
     FakePasswordHasher,
     FakeRateLimiter,
     FakeRefreshTokenRepository,
@@ -72,6 +75,9 @@ def sessions(tokens: JwtTokenService, refresh_tokens: FakeRefreshTokenRepository
 class NoMfa(MfaRepository):
     """Nobody here has a second factor; `tests/e2e/test_mfa.py` covers those who do."""
 
+    def __init__(self) -> None:
+        self.deleted: list[UserId] = []
+
     async def get(self, user_id: UserId) -> MfaRecord | None:
         return None
 
@@ -94,7 +100,7 @@ class NoMfa(MfaRepository):
         raise NotImplementedError
 
     async def delete(self, user_id: UserId) -> None:
-        raise NotImplementedError
+        self.deleted.append(user_id)
 
 
 class NoChallenges(MfaChallenges):
@@ -112,8 +118,34 @@ class NoChallenges(MfaChallenges):
 
 
 @pytest.fixture
-def second_factor(sessions: SessionIssuer) -> SecondFactor:
-    return SecondFactor(NoMfa(), NoSecretBox(), NoChallenges(), sessions)
+def mfa() -> NoMfa:
+    return NoMfa()
+
+
+@pytest.fixture
+def second_factor(sessions: SessionIssuer, mfa: NoMfa) -> SecondFactor:
+    return SecondFactor(mfa, NoSecretBox(), NoChallenges(), sessions)
+
+
+@pytest.fixture
+def identities() -> FakeIdentityRepository:
+    return FakeIdentityRepository()
+
+
+@pytest.fixture
+def api_tokens() -> FakeApiTokenRepository:
+    return FakeApiTokenRepository()
+
+
+@pytest.fixture
+def first_verification(
+    identities: FakeIdentityRepository,
+    api_tokens: FakeApiTokenRepository,
+    mfa: NoMfa,
+    refresh_tokens: FakeRefreshTokenRepository,
+    access_revoker: AccessRevoker,
+) -> FirstVerification:
+    return FirstVerification(identities, api_tokens, mfa, refresh_tokens, access_revoker)
 
 
 @pytest.fixture

@@ -17,6 +17,7 @@ from src.app.domain.users.entities.api_token import (
 
 if TYPE_CHECKING:
     from src.app.application.common.ports.unit_of_work import UnitOfWork
+    from src.app.application.users.services.reauthentication import Reauthentication
     from src.app.domain.users.repositories.api_token_repository import ApiTokenRepository
     from src.app.domain.users.value_objects.user_id import UserId
 
@@ -74,14 +75,31 @@ class CreateApiToken:
     """The limit is checked without a lock, so two concurrent creations at nineteen can both
     land. Twenty-one tokens cost nothing; serialising every creation to prevent it would."""
 
-    def __init__(self, tokens: ApiTokenRepository, unit_of_work: UnitOfWork) -> None:
+    def __init__(
+        self,
+        tokens: ApiTokenRepository,
+        reauthentication: Reauthentication,
+        unit_of_work: UnitOfWork,
+    ) -> None:
         self._tokens = tokens
+        self._reauthentication = reauthentication
         self._unit_of_work = unit_of_work
 
-    async def execute(self, actor: UserId, name: str) -> CreatedTokenDTO:
+    async def execute(
+        self,
+        actor: UserId,
+        name: str,
+        *,
+        password: str | None = None,
+        code: str | None = None,
+        client_ip: str | None = None,
+    ) -> CreatedTokenDTO:
         label = name.strip()
         if not label or len(label) > MAX_NAME_LENGTH:
             raise InvalidTokenNameError(f"A token name is 1 to {MAX_NAME_LENGTH} characters.")
+        await self._reauthentication.require(
+            actor, password=password, code=code, client_ip=client_ip
+        )
         if await self._tokens.count_active(actor) >= MAX_ACTIVE_TOKENS:
             raise TokenLimitError
         secret = new_secret()

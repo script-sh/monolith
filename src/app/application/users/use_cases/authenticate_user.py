@@ -75,12 +75,12 @@ class AuthenticateUser:
         user = await self._users.get_by_email(parsed_email)
         if user is None or user.password_hash is None:
             await self._hasher.verify_dummy()
-            await self._throttle.record_login_failure(email=parsed_email)
+            await self._throttle.record_login_failure(email=parsed_email, client_ip=client_ip)
             await self._offer_reactivation(parsed_email)
             raise InvalidCredentialsError
 
         if not await self._hasher.verify(raw_password, user.password_hash):
-            await self._throttle.record_login_failure(email=parsed_email)
+            await self._throttle.record_login_failure(email=parsed_email, client_ip=client_ip)
             raise InvalidCredentialsError
 
         assert user.id is not None
@@ -90,6 +90,6 @@ class AuthenticateUser:
         if isinstance(session, SessionDTO):
             # Not on a challenge: the failures are cleared by the second factor passing, or a
             # password holder could reset the block between rounds of guessed codes (M4).
-            await self._throttle.clear_login_failures(email=parsed_email)
+            await self._throttle.clear_login_failures(email=parsed_email, client_ip=client_ip)
         await self._unit_of_work.commit()
         return session
