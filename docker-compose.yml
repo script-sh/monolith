@@ -123,6 +123,10 @@ services:
       POOL_MODE: transaction
       MAX_CLIENT_CONN: 200
       DEFAULT_POOL_SIZE: 20
+      # Fail fast: with the 120 s and 15 s defaults a dead or saturated Postgres leaves every
+      # request, /pull included, hanging for two minutes before it errors.
+      QUERY_WAIT_TIMEOUT: 10
+      SERVER_CONNECT_TIMEOUT: 5
       LISTEN_PORT: 5432
     secrets:
       - postgres_app_password

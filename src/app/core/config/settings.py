@@ -42,6 +42,8 @@ class DatabaseSettings(BaseSettings):
     sslmode: SslMode = Field(default="prefer", alias="POSTGRES_SSLMODE")
     migrator_user: str | None = Field(default=None, alias="POSTGRES_MIGRATOR_USER")
     migrator_password: SecretStr | None = Field(default=None, alias="POSTGRES_MIGRATOR_PASSWORD")
+    connect_timeout_seconds: int = Field(default=5, alias="POSTGRES_CONNECT_TIMEOUT_SECONDS", gt=0)
+    pool_timeout_seconds: float = Field(default=5.0, alias="POSTGRES_POOL_TIMEOUT_SECONDS", gt=0)
 
     @property
     def url(self) -> str:
@@ -70,6 +72,11 @@ class RedisSettings(BaseSettings):
     password: SecretStr | None = Field(default=None, alias="REDIS_PASSWORD")
     db: int = Field(default=0, alias="REDIS_DB", ge=0)
     ssl: bool = Field(default=False, alias="REDIS_SSL")
+    socket_timeout_seconds: float = Field(default=0.5, alias="REDIS_SOCKET_TIMEOUT_SECONDS", gt=0)
+    connect_timeout_seconds: float = Field(default=1.0, alias="REDIS_CONNECT_TIMEOUT_SECONDS", gt=0)
+    health_check_interval_seconds: int = Field(
+        default=30, alias="REDIS_HEALTH_CHECK_INTERVAL_SECONDS", ge=0
+    )
 
     @property
     def url(self) -> str:
@@ -94,6 +101,10 @@ class ThrottleSettings(BaseSettings):
     validate_per_user: int = Field(default=60, alias="VALIDATE_RATE_LIMIT_PER_USER", gt=0)
     validate_window_seconds: int = Field(
         default=600, alias="VALIDATE_RATE_LIMIT_WINDOW_SECONDS", gt=0
+    )
+    publish_per_user: int = Field(default=30, alias="PUBLISH_RATE_LIMIT_PER_USER", gt=0)
+    publish_window_seconds: int = Field(
+        default=600, alias="PUBLISH_RATE_LIMIT_WINDOW_SECONDS", gt=0
     )
     login_per_ip: int = Field(default=20, alias="LOGIN_RATE_LIMIT_PER_IP", gt=0)
     login_window_seconds: int = Field(default=900, alias="LOGIN_RATE_LIMIT_WINDOW_SECONDS", gt=0)
