@@ -14,17 +14,23 @@ from src.app.domain.playbooks.repositories.approval_repository import (
     NotPendingError,
     OwnVersionError,
 )
+from src.app.domain.playbooks.repositories.signature_repository import VersionSignedError
 from src.app.domain.workspaces.activity import Action
 
 if TYPE_CHECKING:
     from src.app.application.common.policies.access_policy import Principal
     from src.app.application.common.ports.task_queue import TaskQueue
     from src.app.application.common.ports.unit_of_work import UnitOfWork
+    from src.app.application.playbooks.services.version_signing import VersionSigning
     from src.app.domain.change_requests.request import ChangeRequestRepository
     from src.app.domain.playbooks.entities.playbook import Playbook
     from src.app.domain.playbooks.repositories.approval_repository import (
         ApprovalRepository,
         PendingVersion,
+    )
+    from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRepository
+    from src.app.domain.playbooks.repositories.signature_repository import (
+        VersionSignatureRepository,
     )
     from src.app.domain.playbooks.repositories.version_repository import VersionRepository
     from src.app.domain.playbooks.value_objects.identifiers import VersionId
@@ -96,6 +102,9 @@ class DecideApproval:
         activity: ActivityLog,
         requests: ChangeRequestRepository,
         tasks: TaskQueue,
+        playbooks: PlaybookRepository,
+        signatures: VersionSignatureRepository,
+        signing: VersionSigning,
     ) -> None:
         self._versions = versions
         self._approvals = approvals
@@ -103,11 +112,22 @@ class DecideApproval:
         self._activity = activity
         self._requests = requests
         self._tasks = tasks
+        self._playbooks = playbooks
+        self._signatures = signatures
+        self._signing = signing
 
     async def execute(
         self, actor: Principal, version_id: VersionId, *, approve: bool, reason: str | None
     ) -> None:
-        playbook = await _playbook_of(self._versions, actor, version_id, Permission.MANAGE)
+        """The playbook lock first, as on every write path, so a reject cannot interleave with a
+        move that approves and signs the same version; then the signature check."""
+        found = await _playbook_of(self._versions, actor, version_id, Permission.MANAGE)
+        playbook = await self._playbooks.lock(found.id)
+        if playbook is None:
+            raise VersionNotFoundError
+        assert_can(actor, playbook.workspace_id, Permission.MANAGE)
+        if not approve and await self._signatures.get(version_id) is not None:
+            raise VersionSignedError
         approval = await self._approvals.get(version_id)
         if approval is None or approval.state is not ApprovalState.PENDING:
             raise NotPendingError
@@ -118,6 +138,8 @@ class DecideApproval:
         state = ApprovalState.APPROVED if approve else ApprovalState.REJECTED
         if not await self._approvals.decide(version_id, state, actor.user_id, now, note):
             raise NotPendingError
+        if approve:
+            await self._signing.sign(version_id)
         await self._activity.record(
             playbook.workspace_id,
             actor.user_id,

@@ -192,6 +192,7 @@ def _calls(
             NoVersionPolicy(),
             RecordingActivityLog(),
             NoChangeRequests(),
+            NoApprovals(),
         ).execute(actor, playbook_id, actor.personal_workspace_id),
         "list_versions": lambda actor: ListVersions(
             world.playbooks, world.versions, no_insights()
@@ -272,6 +273,7 @@ async def test_moving_in_needs_edit_in_the_target() -> None:
             NoVersionPolicy(),
             RecordingActivityLog(),
             NoChangeRequests(),
+            NoApprovals(),
         ).execute(actor, playbook_id, elsewhere)
 
     assert world.playbooks.rows[str(playbook_id)].workspace_id == TEAM

@@ -43,7 +43,7 @@ if TYPE_CHECKING:
     )
     from src.app.domain.playbooks.entities.compiled_script import CompiledScript
     from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
-    from src.app.domain.playbooks.value_objects.identifiers import VersionId
+    from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
     from src.app.domain.users.value_objects.user_id import UserId
 
 
@@ -122,6 +122,19 @@ class NoApprovals(ApprovalRequests):
         at: datetime,
     ) -> None:
         raise AssertionError("four-eyes is off under NoPolicy")
+
+    async def not_needed(self, version: PlaybookVersion) -> None:
+        return None
+
+    async def release(
+        self,
+        *,
+        workspace_id: WorkspaceId | None = None,
+        playbook_id: PlaybookId | None = None,
+        by: UserId,
+        at: datetime,
+    ) -> list[VersionId]:
+        return []
 
 
 class RecordingTasks(TaskQueue):

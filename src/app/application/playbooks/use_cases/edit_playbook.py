@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from src.app.application.common.policies.access_policy import Principal
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.application.playbooks.dto.playbook_dto import PlaybookSummaryDTO
+    from src.app.application.playbooks.services.approval_requests import ApprovalRequests
     from src.app.application.playbooks.services.insights import PlaybookInsights
     from src.app.domain.catalog.listing import ListingRepository
     from src.app.domain.change_requests.request import ChangeRequestRepository
@@ -248,8 +249,10 @@ class MovePlaybook:
         version_policy: VersionPolicyRepository,
         activity: ActivityLog,
         requests: ChangeRequestRepository,
+        approvals: ApprovalRequests,
     ) -> None:
         self._requests = requests
+        self._approvals = approvals
         self._policies = policies
         self._version_policy = version_policy
         self._activity = activity
@@ -272,9 +275,9 @@ class MovePlaybook:
         if target != playbook.workspace_id:
             # The target's denylist judges the version that would be served there (P10);
             # older versions meet it at pull.
+            target_policy = await self._policies.get(target)
             refuse_violations(
-                await self._policies.get(target),
-                await self._version_policy.payloads(playbook.current_version_id),
+                target_policy, await self._version_policy.payloads(playbook.current_version_id)
             )
             now = datetime.now(UTC)
             source = playbook.workspace_id
@@ -288,6 +291,8 @@ class MovePlaybook:
             # them again (MACHINES_SPEC M5).
             await self._machine_tokens.unscope(playbook_id)
             await self._requests.withdraw_pending(playbook_id=playbook_id.value)
+            if not target_policy.four_eyes:
+                await self._approvals.release(playbook_id=playbook_id, by=actor.user_id, at=now)
             await self._unit_of_work.commit()
             playbook.move_to(target, now)
         return await _summary(self._versions, self._compiled, self._insights, playbook)

@@ -12,7 +12,29 @@ x-service-secrets: &api_secrets
       target: REDIS_PASSWORD
     - source: smtp_password
       target: SMTP_PASSWORD
-    # docs/SIGNED_SCRIPTS_SPEC.md: the minisign key every served script is signed with.
+    # docs/MFA_SPEC.md: seals authenticator secrets at rest.
+    - source: mfa_key
+      target: MFA_KEY
+    - source: provider_key
+      target: PROVIDER_KEY
+    - source: github_client_secret
+      target: GITHUB_CLIENT_SECRET
+    - source: google_client_secret
+      target: GOOGLE_CLIENT_SECRET
+    - source: generation_api_key
+      target: GENERATION_API_KEY
+
+x-signing-secrets: &signing_secrets
+    - source: postgres_app_password
+      target: POSTGRES_PASSWORD
+    - source: jwt_secret_key
+      target: JWT_SECRET_KEY
+    - source: redis_password
+      target: REDIS_PASSWORD
+    - source: smtp_password
+      target: SMTP_PASSWORD
+    # docs/SIGNED_SCRIPTS_SPEC.md S1: the minisign key, mounted only where a version or a job
+    # is signed - `api` and `worker`, never `mcp`, `jobs` or `assistant`.
     - source: signing_key
       target: SIGNING_KEY
     # docs/MFA_SPEC.md: seals authenticator secrets at rest.
@@ -250,7 +272,7 @@ services:
         target: REDIS_PASSWORD
       - source: smtp_password
         target: SMTP_PASSWORD
-      # docs/SIGNED_SCRIPTS_SPEC.md: the minisign key every served script is signed with.
+      # docs/SIGNED_SCRIPTS_SPEC.md S1: signs a version when it becomes servable and a job at dispatch.
       - source: signing_key
         target: SIGNING_KEY
       # docs/MFA_SPEC.md: seals authenticator secrets at rest.
@@ -330,7 +352,7 @@ services:
     environment:
       <<: *api_env
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}
-    secrets: *api_secrets
+    secrets: *signing_secrets
     healthcheck:
       test: [CMD, python, -m, src.app.worker, --check]
       interval: 30s
@@ -401,6 +423,9 @@ services:
   # duplicate the work. Invoke it from a systemd timer, a CronJob, or by hand:
   #   docker compose run --rm jobs purge-accounts
   #   docker compose run --rm jobs analyze-pending
+  # The signing backfill needs the key, which `jobs` does not mount; it runs in the worker's
+  # service instead, once at deploy and again whenever signing is turned on:
+  #   docker compose run --rm --entrypoint "python -m src.app.jobs" worker sign-existing
   jobs:
     image: monolith-api:latest
     build: .

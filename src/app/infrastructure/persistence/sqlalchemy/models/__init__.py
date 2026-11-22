@@ -21,6 +21,7 @@ from src.app.infrastructure.persistence.sqlalchemy.models.change_request_model i
 )
 from src.app.infrastructure.persistence.sqlalchemy.models.compiled_script_model import (
     CompiledScriptModel,
+    VersionSignatureModel,
 )
 from src.app.infrastructure.persistence.sqlalchemy.models.fleet_model import MachineModel
 from src.app.infrastructure.persistence.sqlalchemy.models.identity_model import UserIdentityModel
@@ -127,6 +128,7 @@ __all__ = [
     "VersionPullStatsModel",
     "VersionReleaseModel",
     "VersionRunModel",
+    "VersionSignatureModel",
     "WorkspaceEventModel",
     "WorkspaceInvitationModel",
     "WorkspaceIpRuleModel",

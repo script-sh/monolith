@@ -8,6 +8,7 @@ from src.app.application.common.ports.email_sender import EmailSender
 from src.app.application.common.ports.rate_limiter import RateLimiter
 from src.app.application.common.ports.task_queue import TaskQueue
 from src.app.application.common.ports.unit_of_work import UnitOfWork
+from src.app.application.playbooks.services.approval_requests import ApprovalRequests
 from src.app.application.playbooks.services.insights import PlaybookInsights
 from src.app.application.playbooks.services.pull_identity import PullIdentity
 from src.app.application.playbooks.use_cases.edit_playbook import MovePlaybook
@@ -246,6 +247,7 @@ class WorkspaceProvider(Provider):
         version_policy: VersionPolicyRepository,
         activity: ActivityLog,
         requests: ChangeRequestRepository,
+        approvals: ApprovalRequests,
     ) -> MovePlaybook:
         return MovePlaybook(
             playbooks,
@@ -258,6 +260,7 @@ class WorkspaceProvider(Provider):
             version_policy,
             activity,
             requests,
+            approvals,
         )
 
     @provide
@@ -273,8 +276,11 @@ class WorkspaceProvider(Provider):
         activity: ActivityLog,
         requests: ChangeRequestRepository,
         tasks: TaskQueue,
+        approvals: ApprovalRequests,
     ) -> UpdatePolicy:
-        return UpdatePolicy(policies, workspaces, unit_of_work, activity, requests, tasks)
+        return UpdatePolicy(
+            policies, workspaces, unit_of_work, activity, requests, tasks, approvals
+        )
 
     @provide
     def list_workspace_ip_rules(self, policies: WorkspacePolicyRepository) -> ListWorkspaceIpRules:

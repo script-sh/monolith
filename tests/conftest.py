@@ -18,6 +18,7 @@ from src.app.core.config.settings import (
     DatabaseSettings,
     RedisSettings,
     Settings,
+    SigningSettings,
 )
 
 if TYPE_CHECKING:
@@ -28,6 +29,7 @@ if TYPE_CHECKING:
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TEST_SECRET = SecretStr("t" * 32)
 TEST_ASSISTANT_KEY = "a1" * 32
+TEST_SIGNING_SEED = "11" * 32
 
 
 def alembic_config(url: str) -> Config:
@@ -70,6 +72,7 @@ def settings_for(
         assistant_sealing=AssistantKeySettings(
             _env_file=None, ASSISTANT_KEY=SecretStr(TEST_ASSISTANT_KEY)
         ),
+        signing=SigningSettings(_env_file=None, SIGNING_KEY=SecretStr(TEST_SIGNING_SEED)),
     )
 
 

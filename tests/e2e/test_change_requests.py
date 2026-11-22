@@ -19,6 +19,7 @@ from src.app.application.change_requests.use_cases import (
 )
 from src.app.application.common.ports.assistant_sessions import AssistantSessions
 from src.app.application.common.ports.rate_limiter import RateLimiter
+from src.app.application.common.ports.script_signer import ScriptSigner
 from src.app.application.common.ports.unit_of_work import UnitOfWork
 from src.app.application.common.signals import CommitSignals
 from src.app.application.machine_jobs.use_cases import DispatchJobs
@@ -755,6 +756,7 @@ async def test_a_dispatch_race_inside_the_rollout_keeps_the_handlers_transaction
                 await scope.get(ActivityLog),
                 unit_of_work,
                 await scope.get(CommitSignals),
+                await scope.get(ScriptSigner),
             ),
             unit_of_work,
         ).execute(uuid.UUID(request_id))

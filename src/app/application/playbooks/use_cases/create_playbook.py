@@ -150,6 +150,8 @@ class CreatePlaybook:
                 by=actor.user_id,
                 at=datetime.now(UTC),
             )
+        else:
+            await self._approvals.not_needed(version)
         await schedule_analysis(self._tasks, version.id, workspace_id)
 
         # Assembled from what is already in memory: re-reading would cost a round trip to

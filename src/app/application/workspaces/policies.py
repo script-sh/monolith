@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     from src.app.application.common.policies.access_policy import Principal
     from src.app.application.common.ports.task_queue import TaskQueue
     from src.app.application.common.ports.unit_of_work import UnitOfWork
+    from src.app.application.playbooks.services.approval_requests import ApprovalRequests
     from src.app.domain.change_requests.request import ChangeRequestRepository
     from src.app.domain.playbooks.value_objects.ip_rule import IpRuleMode
     from src.app.domain.workspaces.activity import ActivityEntry, ActivityLog
@@ -96,6 +97,7 @@ class UpdatePolicy:
         activity: ActivityLog,
         requests: ChangeRequestRepository,
         tasks: TaskQueue,
+        approvals: ApprovalRequests,
     ) -> None:
         self._policies = policies
         self._workspaces = workspaces
@@ -103,6 +105,7 @@ class UpdatePolicy:
         self._activity = activity
         self._requests = requests
         self._tasks = tasks
+        self._approvals = approvals
 
     async def execute(
         self,
@@ -123,6 +126,7 @@ class UpdatePolicy:
             raise FourEyesQuorumError
         before = await self._policies.get(workspace_id)
         await self._policies.save(workspace_id, policy)
+        now = datetime.now(UTC)
         await self._activity.record(
             workspace_id,
             actor.user_id,
@@ -133,9 +137,10 @@ class UpdatePolicy:
                 "analysis_gate": policy.analysis_gate.value,
                 "four_eyes": policy.four_eyes,
             },
-            datetime.now(UTC),
+            now,
         )
         if before.four_eyes and not policy.four_eyes:
+            await self._approvals.release(workspace_id=workspace_id, by=actor.user_id, at=now)
             await wake_workspace_rollouts(self._requests, self._tasks, workspace_id)
         await self._unit_of_work.commit()
         return _policy_dto(policy)

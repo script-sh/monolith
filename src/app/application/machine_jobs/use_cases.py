@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from src.app.application.common.policies.access_policy import Permission, assert_can
 from src.app.application.common.ports.event_bus import Signal
 from src.app.application.fleet.use_cases import live_machine
+from src.app.application.machine_jobs.signing import sign_job
 from src.app.application.playbooks.services.pull_throttle import PullThrottle
 from src.app.domain.fleet.errors import MachineNotFoundError
 from src.app.domain.fleet.machine import Selector
@@ -29,6 +30,7 @@ from src.app.domain.machine_jobs.errors import (
 from src.app.domain.machine_jobs.job import (
     CHECK_SINCE,
     JOB_RETENTION,
+    JOB_TTL,
     MAX_ERROR,
     MAX_LOG_BYTES,
     MAX_POLL_WAIT,
@@ -65,6 +67,7 @@ if TYPE_CHECKING:
     from src.app.application.common.policies.access_policy import Principal
     from src.app.application.common.ports.blob_store import BlobStore
     from src.app.application.common.ports.event_bus import EventBus
+    from src.app.application.common.ports.script_signer import ScriptSigner
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.application.common.signals import CommitSignals
     from src.app.domain.fleet.machine import Machine, MachineRepository
@@ -139,6 +142,7 @@ class DispatchJobs:
         activity: ActivityLog,
         unit_of_work: UnitOfWork,
         signals: CommitSignals,
+        signer: ScriptSigner,
     ) -> None:
         self._versions = versions
         self._compiled = compiled
@@ -149,6 +153,7 @@ class DispatchJobs:
         self._activity = activity
         self._unit_of_work = unit_of_work
         self._signals = signals
+        self._signer = signer
 
     async def execute(
         self, actor: Principal, version_id: uuid.UUID, kind: JobKind, target: Target
@@ -194,7 +199,10 @@ class DispatchJobs:
         supersede: bool = True,
         within: Mapping[str, str] | None = None,
         require_any: bool = True,
+        sign: bool = True,
     ) -> Dispatched:
+        """`sign=False` leaves the rows unsigned, so no agent can claim them until a worker
+        re-checks and signs them (an operator's drift check, which `mcp` dispatches)."""
         workspace_id = playbook.workspace_id
         candidates = await self._jobs.candidates(
             workspace_id, selector=target.selector, machine_ids=target.machine_ids
@@ -215,7 +223,7 @@ class DispatchJobs:
             )
         )
         for candidate in candidates:
-            reason = await self._skip_reason(candidate, playbook, tokens, now)
+            reason = await self.skip_reason(candidate, playbook, tokens, now)
             if reason is None and within is not None and not _carries(candidate.labels, within):
                 reason = SkipReason.OUT_OF_SCOPE
             if reason is None and candidate.machine_id in queued:
@@ -229,21 +237,35 @@ class DispatchJobs:
                 raise NoMachinesError([(item.machine_name, item.reason.value) for item in skipped])
             return Dispatched(uuid.uuid7(), [], skipped)
         dispatch_id = uuid.uuid7()
-        new_jobs = [
-            NewJob(
-                id=uuid.uuid7(),
-                workspace_id=workspace_id,
-                machine_id=candidate.machine_id,
-                playbook_id=playbook.id.value,
-                version_id=version.id.value,
-                dispatch_id=dispatch_id,
-                kind=kind,
-                requested_by_user_id=requester.user_id,
-                requested_by_operator_id=requester.operator_id,
-                change_request_id=requester.change_request_id,
+        expires_at = await self._jobs.now() + JOB_TTL
+        new_jobs = []
+        for candidate in chosen:
+            job_id = uuid.uuid7()
+            new_jobs.append(
+                NewJob(
+                    id=job_id,
+                    workspace_id=workspace_id,
+                    machine_id=candidate.machine_id,
+                    playbook_id=playbook.id.value,
+                    version_id=version.id.value,
+                    dispatch_id=dispatch_id,
+                    kind=kind,
+                    requested_by_user_id=requester.user_id,
+                    expires_at=expires_at,
+                    requested_by_operator_id=requester.operator_id,
+                    change_request_id=requester.change_request_id,
+                    signature=sign_job(
+                        self._signer,
+                        job_id=job_id,
+                        machine_id=candidate.machine_id,
+                        kind=kind,
+                        version_id=version.id.value,
+                        expires_at=expires_at,
+                    )
+                    if sign
+                    else None,
+                )
             )
-            for candidate in chosen
-        ]
         try:
             replaced = await self._jobs.dispatch(new_jobs)
         except ConcurrentDispatchError:
@@ -262,7 +284,8 @@ class DispatchJobs:
                 now,
             )
         for job in new_jobs:
-            self._signals.after_commit(Signal.JOBS, str(job.machine_id))
+            if job.signature is not None:
+                self._signals.after_commit(Signal.JOBS, str(job.machine_id))
         return Dispatched(
             dispatch_id,
             [
@@ -272,7 +295,7 @@ class DispatchJobs:
             skipped,
         )
 
-    async def _skip_reason(
+    async def skip_reason(
         self,
         candidate: Candidate,
         playbook: Playbook,
