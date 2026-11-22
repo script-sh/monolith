@@ -14,10 +14,14 @@ if TYPE_CHECKING:
     from redis.commands.core import AsyncScript
 
 _KEY: Final = "otp:{}"
+_FAILURES: Final = "otp:fail:{}"
 _CODE_SPACE: Final = 10**6
 _DIGITS: Final = 6
 
 _REDEEM: Final = """
+if tonumber(redis.call('GET', KEYS[2]) or '0') >= tonumber(ARGV[3]) then
+  return 0
+end
 local stored = redis.call('HGET', KEYS[1], 'h')
 if not stored then
   return 0
@@ -27,6 +31,9 @@ if stored == ARGV[1] then
   redis.call('DEL', KEYS[1])
   return 1
 end
+if redis.call('INCR', KEYS[2]) == 1 then
+  redis.call('EXPIRE', KEYS[2], ARGV[4])
+end
 if attempts >= tonumber(ARGV[2]) then
   redis.call('DEL', KEYS[1])
 end
@@ -34,8 +41,9 @@ return 0
 """
 
 _ISSUE: Final = """
+local attempts = redis.call('HGET', KEYS[1], 'n') or 0
 redis.call('DEL', KEYS[1])
-redis.call('HSET', KEYS[1], 'h', ARGV[1], 'n', 0)
+redis.call('HSET', KEYS[1], 'h', ARGV[1], 'n', attempts)
 redis.call('EXPIRE', KEYS[1], ARGV[2])
 return 1
 """
@@ -66,10 +74,19 @@ class RedisLoginCodes(LoginCodes):
             raise LoginCodeUnavailableError(str(exc)) from exc
         return code
 
-    async def redeem(self, subject: str, code: str, max_attempts: int) -> bool:
+    async def redeem(
+        self,
+        subject: str,
+        code: str,
+        max_attempts: int,
+        *,
+        max_failures: int,
+        failure_window_seconds: int,
+    ) -> bool:
         try:
             result: Any = await self._redeem(
-                keys=[_KEY.format(subject)], args=[self._mac(subject, code), max_attempts]
+                keys=[_KEY.format(subject), _FAILURES.format(subject)],
+                args=[self._mac(subject, code), max_attempts, max_failures, failure_window_seconds],
             )
         except RedisError as exc:
             raise LoginCodeUnavailableError(str(exc)) from exc

@@ -27,8 +27,10 @@ from src.app.domain.users.value_objects.user_id import UserId
 if TYPE_CHECKING:
     from src.app.application.users.services.access_revoker import AccessRevoker
     from src.app.application.users.services.auth_throttle import AuthThrottle
+    from src.app.application.users.services.first_verification import FirstVerification
     from tests.unit.application.conftest import FakeOneTimeTokens, RecordingEmailSender
     from tests.unit.application.fakes import (
+        FakeApiTokenRepository,
         FakeCache,
         FakePasswordHasher,
         FakeRefreshTokenRepository,
@@ -63,10 +65,19 @@ def reset_case(
     one_time_tokens: FakeOneTimeTokens,
     hasher: FakePasswordHasher,
     access_revoker: AccessRevoker,
+    first_verification: FirstVerification,
+    api_tokens: FakeApiTokenRepository,
     unit_of_work: FakeUnitOfWork,
 ) -> ResetPassword:
     return ResetPassword(
-        users, refresh_tokens, one_time_tokens, hasher, access_revoker, unit_of_work
+        users,
+        refresh_tokens,
+        one_time_tokens,
+        hasher,
+        access_revoker,
+        first_verification,
+        api_tokens,
+        unit_of_work,
     )
 
 
@@ -135,12 +146,13 @@ class TestEmailVerification:
         hasher: FakePasswordHasher,
         mailer: AccountMailer,
         one_time_tokens: FakeOneTimeTokens,
+        first_verification: FirstVerification,
         unit_of_work: FakeUnitOfWork,
     ) -> None:
         user = await store_user(users, hasher)
         await verification_request.execute(user.id or USER_ID)
         token = next(iter(one_time_tokens.issued))
-        confirm = ConfirmEmailVerification(users, one_time_tokens, unit_of_work)
+        confirm = ConfirmEmailVerification(users, one_time_tokens, first_verification, unit_of_work)
         await confirm.execute(token)
 
         with pytest.raises(InvalidVerificationTokenError):
@@ -151,10 +163,12 @@ class TestEmailVerification:
         reset_request: RequestPasswordReset,
         users: FakeUserRepository,
         one_time_tokens: FakeOneTimeTokens,
+        first_verification: FirstVerification,
         unit_of_work: FakeUnitOfWork,
     ) -> None:
+        confirm = ConfirmEmailVerification(users, one_time_tokens, first_verification, unit_of_work)
         with pytest.raises(InvalidVerificationTokenError):
-            await ConfirmEmailVerification(users, one_time_tokens, unit_of_work).execute("nope")
+            await confirm.execute("nope")
 
 
 class TestPasswordReset:

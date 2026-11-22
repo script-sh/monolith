@@ -8,6 +8,7 @@ from src.app.application.common.ports.email_sender import EmailSender
 from src.app.application.common.ports.rate_limiter import RateLimiter
 from src.app.application.common.ports.task_queue import TaskQueue
 from src.app.application.common.ports.unit_of_work import UnitOfWork
+from src.app.application.playbooks.services.approval_requests import ApprovalRequests
 from src.app.application.playbooks.services.insights import PlaybookInsights
 from src.app.application.playbooks.services.pull_identity import PullIdentity
 from src.app.application.playbooks.use_cases.edit_playbook import MovePlaybook
@@ -53,6 +54,7 @@ from src.app.core.config.settings import Settings
 from src.app.domain.change_requests.request import ChangeRequestRepository
 from src.app.domain.fleet.machine import MachineRepository
 from src.app.domain.machine_jobs.job import JobRepository
+from src.app.domain.playbooks.repositories.approval_repository import ApprovalRepository
 from src.app.domain.playbooks.repositories.compiled_script_repository import (
     CompiledScriptRepository,
 )
@@ -246,6 +248,8 @@ class WorkspaceProvider(Provider):
         version_policy: VersionPolicyRepository,
         activity: ActivityLog,
         requests: ChangeRequestRepository,
+        approvals: ApprovalRepository,
+        approval_requests: ApprovalRequests,
     ) -> MovePlaybook:
         return MovePlaybook(
             playbooks,
@@ -258,6 +262,8 @@ class WorkspaceProvider(Provider):
             version_policy,
             activity,
             requests,
+            approvals,
+            approval_requests,
         )
 
     @provide

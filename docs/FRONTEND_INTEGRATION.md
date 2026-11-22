@@ -417,12 +417,16 @@ Specified in [`MFA_SPEC.md`](./MFA_SPEC.md).
   - `401 mfa_challenge_expired`: five minutes passed or five wrong codes; back to the first step.
   - `429` as for a login: wrong codes count against the account.
   - `503 mfa_unavailable`: the server cannot check codes right now.
+- **Proof of ownership.** `POST /auth/mfa/setup` now takes a body `{password}` - or `{code}` for an
+  account with no password (`has_password: false`): a sign-in code the user asks for with
+  `POST /auth/otp/request {email}`. See "Proof of ownership" below.
 - **Settings** (access token): `GET /auth/mfa` → `{enabled, enabled_at, recovery_codes_left}`.
-  `POST /auth/mfa/setup` → `{secret, otpauth_uri}`: render the URI as a QR code and show the
+  `POST /auth/mfa/setup {password | code}` → `{secret, otpauth_uri}`: render the URI as a QR code and show the
   secret for manual entry (`409 mfa_enabled` if already on, `503 mfa_unavailable`).
   `POST /auth/mfa/enable {code}` → `{recovery_codes: [10]}`, **shown once**; `422
   invalid_mfa_code` on the field. `POST /auth/mfa/disable {code}` → `204`. `POST
-  /auth/mfa/recovery-codes {code}` → a new set; the old one stops working.
+  /auth/mfa/recovery-codes {code}` → a new set; the old one stops working. Wrong codes at `disable`
+  and `recovery-codes` now count against the account: `429` with `Retry-After` after five.
 - Say: a password reset does **not** turn it off, and without the app and the recovery codes there
   is no way back into the account.
 
@@ -451,12 +455,25 @@ Specified in [`OAUTH_SPEC.md`](./OAUTH_SPEC.md).
   afterwards; the usual `username_*` conflicts). "Forgot password" now mails such an account too:
   it is how one sets a password, which deactivating asks for.
 - **Settings.** `GET /users/me/identities` → `{items: [{provider, login, created_at}]}`.
-  Connecting: `POST /auth/oauth/{provider}/link/start` with the access token, the same redirect,
+  Connecting: `POST /auth/oauth/{provider}/link/start {password | code}` with the access token
+  (`403 email_unverified` for an account whose address is not verified - offer "verify your
+  address" first), the same redirect,
   and the page posts `POST /auth/oauth/{provider}/link {code, state}` with the access token →
   `201 {provider, login, created_at}`. The page tells the two apart by what it stored before
   leaving. `409 oauth_identity_taken` (another account has it), `409 oauth_provider_linked` (this
-  account already has one there). `DELETE /users/me/identities/{provider}` → `204`; allowed for
-  the last one, an emailed code still signs in.
+  account already has one there). `DELETE /users/me/identities/{provider}` with a JSON body
+  `{password | code}` → `204`; allowed for the last one, an emailed code still signs in. A `DELETE`
+  with a body: `fetch` sends it, but check nothing in the client strips it.
+- **Proof of ownership** (also `POST /auth/mfa/setup` and `POST /users/me/tokens`). Body fields
+  `password` (an account with one) or `code` (an account without: a current authenticator or
+  recovery code when two-factor is on, else the sign-in code from `POST /auth/otp/request {email}`).
+  `403 reauthentication_required`: nothing was sent - ask, then repeat the call. `401
+  invalid_credentials`: wrong; show it on the field, **do not treat it as a dead session** (do not
+  refresh-and-retry, do not sign out). `429` after five wrong proofs from one address.
+- **Verifying an address for the first time** (link, emailed code or reset) removes what was set up
+  before it: linked providers, personal access tokens and two-factor; by emailed code also the
+  password (`has_password` becomes `false`) and every session (the call that verified returns a
+  fresh one). Say so on the verification page.
 
 ### Public catalog
 
@@ -539,7 +556,8 @@ filter. An empty `q` is a `422`: omit the parameter instead.
 ### Personal access tokens `A`
 
 Specified in [`ACCESS_TOKENS_SPEC.md`](./ACCESS_TOKENS_SPEC.md). `GET/POST /api/v1/users/me/tokens`,
-`DELETE /api/v1/users/me/tokens/{id}`. `POST {name}` answers `201` with **`token` — shown once,
+`DELETE /api/v1/users/me/tokens/{id}`. `POST {name, password | code}` (proof of ownership, see
+"Settings" under OAuth; `403 reauthentication_required`, `401 invalid_credentials`) answers `201` with **`token` — shown once,
 never again** (only its hash is stored); say so and offer a copy button. `409 token_limit` past 20
 active tokens. The list carries `prefix`, `last_used_at` and `revoked_at`, never the secret.
 
@@ -743,7 +761,9 @@ the caller's personal one, or an organisation. Every playbook shape carries `wor
   invitation_mismatch` - tell them which address to use); a used, revoked or expired link is
   `404 invitation_not_found`.
 - **Moving.** `POST /api/v1/playbooks/{id}/move {workspace_id}` - admin where it is, editor where
-  it goes. Links do not change.
+  it goes. Links do not change. Into an organisation with four-eyes on, the playbook's current
+  version waits for another admin there (`/pull` answers `404 # awaiting approval`); a release of the
+  analysis gate does not travel.
 - **Pulling.** A member's personal access token opens the organisation's private playbooks.
   Removing the member closes them on the next pull. A deleted organisation's links answer 410.
 - **Leaving the service.** Deactivating is `409 sole_owner` while the caller is the only owner of
@@ -1150,7 +1170,9 @@ provider of another workspace is `404`.
   addresses only - else `422 ai_invalid_base_url`. `409 ai_provider_name_taken` / `ai_provider_limit`
   (ten per workspace); `503 ai_providers_disabled` when the deployment has no `PROVIDER_KEY`.
 - `PATCH …/ai/providers/{pid} {name?, api_key?, base_url?, disabled?}` → `Provider`. A new key resets
-  `status` to `ok` and `last_tested_at` to `null` - ask the admin to test again.
+  `status` to `ok` and `last_tested_at` to `null` - ask the admin to test again. Changing `base_url`
+  needs `api_key` in the same request: `422 ai_key_required` (field `api_key`); the form must ask for
+  the key again when the address field is edited.
 - `DELETE …/ai/providers/{pid}` → `204`.
 - `POST …/ai/providers/{pid}/test {model}` → `200 {ok, outcome, latency_ms, reply, cost_usd,
   balance_usd, status}`: one tiny paid call. A provider failure is an `outcome` (`insufficient_funds`,
@@ -1251,11 +1273,15 @@ reports both at once, so the form is corrected in one round trip.
 | `409` | email taken; the handle is taken, look-alike, reserved, or retired; or a version is unchanged | `fields` names which |
 | `413` | body over `MAX_REQUEST_BYTES` (1 MiB), or over 10 MiB + 64 KiB on `POST /assistant/transcribe` (the one exception) | fires **before** any per-step check — see below |
 | `422` | schema or domain validation | `fields` names each one |
-| `429` | throttled | carries **`Retry-After`** in seconds |
+| `429` | throttled | carries **`Retry-After`** in seconds; the per-account block is per address, so it no longer follows a person to another network |
 | `500` | unexpected | message is always generic, by design |
 | `503` | Redis unreachable on a protected endpoint | see below |
 
-Error codes you may branch on: `invalid_credentials`, `invalid_refresh_token`,
+Every `/api/*` response carries `Cache-Control: no-store` unless the route sets its own; nothing there
+may be cached by the client either.
+
+Error codes you may branch on: **`reauthentication_required`**, **`email_unverified`**,
+**`ai_key_required`**, `invalid_credentials`, `invalid_refresh_token`,
 `invalid_verification_token`, `invalid_reset_token`, `invalid_reactivation_token`,
 `email_already_taken`,
 `username_already_taken`, `username_retired`, **`username_reserved`**, `weak_password`,

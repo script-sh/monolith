@@ -79,3 +79,11 @@ class SqlAlchemyIdentityRepository(IdentityRepository):
             .returning(UserIdentityModel.id)
         )
         return result.first() is not None
+
+    async def remove_all(self, user_id: UserId) -> int:
+        result = await self._session.execute(
+            delete(UserIdentityModel)
+            .where(UserIdentityModel.user_id == user_id.value)
+            .returning(UserIdentityModel.id)
+        )
+        return len(result.all())

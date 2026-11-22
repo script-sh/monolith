@@ -327,5 +327,8 @@ class NoVersionPolicy(VersionPolicyRepository):
     async def remove_release(self, version_id: VersionId) -> bool:
         return False
 
+    async def remove_releases_of(self, playbook_id: PlaybookId) -> None:
+        raise AssertionError("read-only")
+
     async def payloads(self, version_id: VersionId) -> list[tuple[int, dict[str, Any]]]:
         return []

@@ -136,8 +136,10 @@ from src.app.application.playbooks.use_cases.validate_steps import ValidateSteps
 from src.app.application.users.services.access_revoker import AccessRevoker
 from src.app.application.users.services.account_mailer import AccountMailer
 from src.app.application.users.services.auth_throttle import AuthThrottle
+from src.app.application.users.services.first_verification import FirstVerification
 from src.app.application.users.services.handle_generator import HandleGenerator
 from src.app.application.users.services.login_code_mailer import LoginCodeMailer
+from src.app.application.users.services.reauthentication import Reauthentication
 from src.app.application.users.services.second_factor import SecondFactor
 from src.app.application.users.services.session_issuer import SessionIssuer
 from src.app.application.users.services.username_policy import UsernamePolicy
@@ -167,6 +169,7 @@ from src.app.application.users.use_cases.oauth import (
     ListIdentities,
     OAuthGate,
     SignInWithProvider,
+    StartProviderLink,
     UnlinkIdentity,
 )
 from src.app.application.users.use_cases.refresh_session import RefreshSession
@@ -707,9 +710,12 @@ class RequestProvider(Provider):
 
     @provide
     def create_api_token(
-        self, tokens: ApiTokenRepository, unit_of_work: UnitOfWork
+        self,
+        tokens: ApiTokenRepository,
+        reauthentication: Reauthentication,
+        unit_of_work: UnitOfWork,
     ) -> CreateApiToken:
-        return CreateApiToken(tokens, unit_of_work)
+        return CreateApiToken(tokens, reauthentication, unit_of_work)
 
     @provide
     def list_api_tokens(self, tokens: ApiTokenRepository) -> ListApiTokens:
@@ -878,10 +884,20 @@ class RequestProvider(Provider):
         )
 
     @provide
+    def start_provider_link(
+        self, gate: OAuthGate, reauthentication: Reauthentication, unit_of_work: UnitOfWork
+    ) -> StartProviderLink:
+        return StartProviderLink(gate, reauthentication, unit_of_work)
+
+    @provide
     def link_provider(
-        self, gate: OAuthGate, identities: IdentityRepository, unit_of_work: UnitOfWork
+        self,
+        gate: OAuthGate,
+        users: UserRepository,
+        identities: IdentityRepository,
+        unit_of_work: UnitOfWork,
     ) -> LinkProvider:
-        return LinkProvider(gate, identities, unit_of_work)
+        return LinkProvider(gate, users, identities, unit_of_work)
 
     @provide
     def list_identities(self, identities: IdentityRepository) -> ListIdentities:
@@ -889,9 +905,12 @@ class RequestProvider(Provider):
 
     @provide
     def unlink_identity(
-        self, identities: IdentityRepository, unit_of_work: UnitOfWork
+        self,
+        identities: IdentityRepository,
+        reauthentication: Reauthentication,
+        unit_of_work: UnitOfWork,
     ) -> UnlinkIdentity:
-        return UnlinkIdentity(identities, unit_of_work)
+        return UnlinkIdentity(identities, reauthentication, unit_of_work)
 
     @provide
     def claim_username(
@@ -1125,14 +1144,42 @@ class RequestProvider(Provider):
         return SecondFactor(mfa, box, challenges, sessions)
 
     @provide
+    def reauthentication(
+        self,
+        users: UserRepository,
+        hasher: PasswordHasher,
+        mfa: MfaRepository,
+        second_factor: SecondFactor,
+        codes: LoginCodes,
+        throttle: AuthThrottle,
+        settings: Settings,
+    ) -> Reauthentication:
+        return Reauthentication(
+            users, hasher, mfa, second_factor, codes, throttle, settings.login_codes
+        )
+
+    @provide
+    def first_verification(
+        self,
+        identities: IdentityRepository,
+        api_tokens: ApiTokenRepository,
+        mfa: MfaRepository,
+        refresh_tokens: RefreshTokenRepository,
+        access_revoker: AccessRevoker,
+    ) -> FirstVerification:
+        return FirstVerification(identities, api_tokens, mfa, refresh_tokens, access_revoker)
+
+    @provide
     def manage_mfa(
         self,
         users: UserRepository,
         mfa: MfaRepository,
         second_factor: SecondFactor,
+        reauthentication: Reauthentication,
+        throttle: AuthThrottle,
         unit_of_work: UnitOfWork,
     ) -> ManageMfa:
-        return ManageMfa(users, mfa, second_factor, unit_of_work)
+        return ManageMfa(users, mfa, second_factor, reauthentication, throttle, unit_of_work)
 
     @provide
     def verify_mfa_sign_in(
@@ -1163,10 +1210,17 @@ class RequestProvider(Provider):
         second_factor: SecondFactor,
         throttle: AuthThrottle,
         settings: Settings,
+        first_verification: FirstVerification,
         unit_of_work: UnitOfWork,
     ) -> LoginWithCode:
         return LoginWithCode(
-            users, codes, second_factor, throttle, settings.login_codes, unit_of_work
+            users,
+            codes,
+            second_factor,
+            throttle,
+            settings.login_codes,
+            first_verification,
+            unit_of_work,
         )
 
     @provide
@@ -1263,9 +1317,13 @@ class RequestProvider(Provider):
 
     @provide
     def confirm_email_verification(
-        self, users: UserRepository, tokens: OneTimeTokens, unit_of_work: UnitOfWork
+        self,
+        users: UserRepository,
+        tokens: OneTimeTokens,
+        first_verification: FirstVerification,
+        unit_of_work: UnitOfWork,
     ) -> ConfirmEmailVerification:
-        return ConfirmEmailVerification(users, tokens, unit_of_work)
+        return ConfirmEmailVerification(users, tokens, first_verification, unit_of_work)
 
     @provide
     def request_password_reset(
@@ -1281,9 +1339,20 @@ class RequestProvider(Provider):
         tokens: OneTimeTokens,
         hasher: PasswordHasher,
         access_revoker: AccessRevoker,
+        first_verification: FirstVerification,
+        api_tokens: ApiTokenRepository,
         unit_of_work: UnitOfWork,
     ) -> ResetPassword:
-        return ResetPassword(users, refresh_tokens, tokens, hasher, access_revoker, unit_of_work)
+        return ResetPassword(
+            users,
+            refresh_tokens,
+            tokens,
+            hasher,
+            access_revoker,
+            first_verification,
+            api_tokens,
+            unit_of_work,
+        )
 
     @provide
     def change_password(

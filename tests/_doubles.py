@@ -18,6 +18,7 @@ from src.app.application.common.ports.task_queue import TaskQueue
 from src.app.application.playbooks.services.approval_requests import ApprovalRequests
 from src.app.application.playbooks.services.gate import PublishGate
 from src.app.domain.change_requests.request import ChangeRequestRepository
+from src.app.domain.playbooks.repositories.approval_repository import ApprovalRepository
 from src.app.domain.playbooks.repositories.compiled_script_repository import (
     CompiledScriptRepository,
 )
@@ -43,7 +44,12 @@ if TYPE_CHECKING:
     )
     from src.app.domain.playbooks.entities.compiled_script import CompiledScript
     from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
-    from src.app.domain.playbooks.value_objects.identifiers import VersionId
+    from src.app.domain.playbooks.repositories.approval_repository import (
+        Approval,
+        ApprovalState,
+        PendingVersion,
+    )
+    from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
     from src.app.domain.users.value_objects.user_id import UserId
 
 
@@ -107,6 +113,34 @@ class NoPolicy(WorkspacePolicyRepository):
         self, workspace_id: WorkspaceId, rule_id: int
     ) -> WorkspaceIpRule | None:
         return None
+
+
+class NoApprovalRows(ApprovalRepository):
+    """No version has an approval row, and nothing may ask for one."""
+
+    async def get(self, version_id: VersionId) -> Approval | None:
+        return None
+
+    async def request(self, version_id: VersionId, by: UserId, at: datetime) -> None:
+        raise AssertionError("four-eyes is off under NoPolicy")
+
+    async def decide(
+        self,
+        version_id: VersionId,
+        state: ApprovalState,
+        by: UserId,
+        at: datetime,
+        reason: str | None,
+    ) -> bool:
+        raise AssertionError("four-eyes is off under NoPolicy")
+
+    async def latest_servable(
+        self, playbook_id: PlaybookId, *, four_eyes: bool
+    ) -> VersionId | None:
+        return None
+
+    async def pending_in(self, workspace_id: WorkspaceId) -> list[PendingVersion]:
+        return []
 
 
 class NoApprovals(ApprovalRequests):

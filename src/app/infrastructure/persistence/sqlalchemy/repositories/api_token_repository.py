@@ -76,6 +76,15 @@ class SqlAlchemyApiTokenRepository(ApiTokenRepository):
         )
         return revoked.scalar_one_or_none() is not None
 
+    async def revoke_all(self, user_id: UserId, at: datetime) -> int:
+        revoked = await self._session.execute(
+            update(ApiTokenModel)
+            .where(ApiTokenModel.user_id == user_id.value, ApiTokenModel.revoked_at.is_(None))
+            .values(revoked_at=at)
+            .returning(ApiTokenModel.id)
+        )
+        return len(revoked.all())
+
     async def find_active(self, token_hash: str) -> ApiToken | None:
         found = await self._session.scalar(
             select(ApiTokenModel)

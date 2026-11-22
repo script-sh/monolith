@@ -160,3 +160,17 @@ def test_a_lying_content_length_is_still_caught_by_the_counter() -> None:
         )
 
         assert response.status_code == 413
+
+
+def test_a_response_from_the_api_is_never_stored(client: TestClient) -> None:
+    """W12: login, refresh, MFA setup and token creation answer secrets in the body."""
+    refused = client.post("/api/v1/auth/login", json={"email": "a@example.com", "password": "x"})
+    assert refused.headers["cache-control"] == "no-store"
+
+
+def test_a_route_that_sets_its_own_cache_policy_keeps_it(client: TestClient) -> None:
+    assert client.get("/api/v1/modules").headers["cache-control"] == "public, max-age=3600"
+
+
+def test_the_default_does_not_reach_outside_the_api(client: TestClient) -> None:
+    assert "cache-control" not in client.get("/health").headers

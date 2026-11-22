@@ -259,11 +259,35 @@
       },
       "ApiTokenRequest": {
         "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
           "name": {
             "maxLength": 60,
             "minLength": 1,
             "title": "Name",
             "type": "string"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
           }
         },
         "required": [
@@ -6994,6 +7018,37 @@
         "title": "RawShellPayload",
         "type": "object"
       },
+      "ReauthenticationRequest": {
+        "description": "Proof that the owner is at the keyboard, for what a stolen access token must not be able\nto do. `password` for an account with one; otherwise `code` - a current authenticator or\nrecovery code when two-factor is on, else a sign-in code mailed by `/auth/otp/request`.",
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          }
+        },
+        "title": "ReauthenticationRequest",
+        "type": "object"
+      },
       "RecentPlaybookResponse": {
         "properties": {
           "id": {
@@ -11015,6 +11070,7 @@
     },
     "/api/v1/auth/mfa/disable": {
       "post": {
+        "description": "A wrong code counts against the account like a wrong password; `429` when blocked.",
         "operationId": "disable_mfa_api_v1_auth_mfa_disable_post",
         "requestBody": {
           "content": {
@@ -11141,7 +11197,7 @@
     },
     "/api/v1/auth/mfa/recovery-codes": {
       "post": {
-        "description": "The old set stops working at once.",
+        "description": "The old set stops working at once. A wrong code counts against the account; `429`.",
         "operationId": "replace_recovery_codes_api_v1_auth_mfa_recovery_codes_post",
         "requestBody": {
           "content": {
@@ -11208,8 +11264,25 @@
     },
     "/api/v1/auth/mfa/setup": {
       "post": {
-        "description": "`409 mfa_enabled` once on; `503 mfa_unavailable` when the server has no key. Nothing is\nenforced until `/enable` confirms a code.",
+        "description": "`409 mfa_enabled` once on; `503 mfa_unavailable` when the server has no key. Nothing is\nenforced until `/enable` confirms a code. D22: needs `password` (or `code` for an account\nwithout one): `403 reauthentication_required`, `401 invalid_credentials` for a wrong proof.",
         "operationId": "setup_mfa_api_v1_auth_mfa_setup_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ReauthenticationRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -11229,7 +11302,17 @@
                 }
               }
             },
-            "description": "Missing, invalid or expired access token."
+            "description": "Missing, invalid or expired access token, or a wrong proof of ownership."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`reauthentication_required`: send `password`, or for an account without a password a `code`; `email_unverified` where the address must be verified first."
           },
           "422": {
             "content": {
@@ -11241,6 +11324,16 @@
             },
             "description": "The request failed validation."
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Rate limited; retry after the Retry-After header."
+          },
           "500": {
             "content": {
               "application/json": {
@@ -11250,6 +11343,16 @@
               }
             },
             "description": "Something went wrong."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "A dependency the throttle needs is unavailable."
           }
         },
         "security": [
@@ -11521,7 +11624,7 @@
     },
     "/api/v1/auth/oauth/{provider}/link": {
       "post": {
-        "description": "O10: `409 oauth_identity_taken` when another account holds it, `409\noauth_provider_linked` when this one already has an account at the provider.",
+        "description": "O10: `409 oauth_identity_taken` when another account holds it, `409\noauth_provider_linked` when this one already has an account at the provider; `403\nemail_unverified` for an account whose address was never verified (O13).",
         "operationId": "finish_oauth_link_api_v1_auth_oauth__provider__link_post",
         "parameters": [
           {
@@ -11573,6 +11676,16 @@
           },
           "401": {
             "description": "`oauth_state_invalid` or `oauth_code_invalid`: start again."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`reauthentication_required`: send `password`, or for an account without a password a `code`; `email_unverified` where the address must be verified first."
           },
           "404": {
             "description": "`oauth_provider_not_found`: this provider is not set up here."
@@ -11641,6 +11754,7 @@
     },
     "/api/v1/auth/oauth/{provider}/link/start": {
       "post": {
+        "description": "D22, O13: needs `password` (or `code` for an account without one) and a verified\naddress - `403 reauthentication_required`, `403 email_unverified`, `401 invalid_credentials`\nfor a wrong proof.",
         "operationId": "start_oauth_link_api_v1_auth_oauth__provider__link_start_post",
         "parameters": [
           {
@@ -11653,6 +11767,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ReauthenticationRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -11666,6 +11797,16 @@
           },
           "401": {
             "description": "`oauth_state_invalid` or `oauth_code_invalid`: start again."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`reauthentication_required`: send `password`, or for an account without a password a `code`; `email_unverified` where the address must be verified first."
           },
           "404": {
             "description": "`oauth_provider_not_found`: this provider is not set up here."
@@ -17782,7 +17923,7 @@
     },
     "/api/v1/users/me/identities/{provider}": {
       "delete": {
-        "description": "`OAUTH_SPEC.md` O11: allowed for the last one too; an emailed code still signs in.",
+        "description": "`OAUTH_SPEC.md` O11: allowed for the last one too; an emailed code still signs in. D22:\na JSON body with `password` (or `code` for an account without one) - `403\nreauthentication_required`, `401 invalid_credentials` for a wrong proof.",
         "operationId": "unlink_identity_api_v1_users_me_identities__provider__delete",
         "parameters": [
           {
@@ -17795,6 +17936,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ReauthenticationRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
         "responses": {
           "204": {
             "description": "Successful Response"
@@ -17807,7 +17965,17 @@
                 }
               }
             },
-            "description": "Missing, invalid or expired access token."
+            "description": "Missing, invalid or expired access token, or a wrong proof of ownership."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`reauthentication_required`: send `password`, or for an account without a password a `code`; `email_unverified` where the address must be verified first."
           },
           "404": {
             "content": {
@@ -17829,6 +17997,16 @@
             },
             "description": "The request failed validation."
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Rate limited; retry after the Retry-After header."
+          },
           "500": {
             "content": {
               "application/json": {
@@ -17838,6 +18016,16 @@
               }
             },
             "description": "Something went wrong."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "A dependency the throttle needs is unavailable."
           }
         },
         "security": [
@@ -17908,7 +18096,7 @@
         ]
       },
       "post": {
-        "description": "`token` is in this response and nowhere else, ever. Send it as `Authorization: Bearer` on\n`/pull`. It opens the caller's own playbooks only, and a deny rule still wins over it.",
+        "description": "`token` is in this response and nowhere else, ever. Send it as `Authorization: Bearer` on\n`/pull`. It opens the caller's own playbooks only, and a deny rule still wins over it. D22:\n`password` (or `code` for an account without one) is required - `403\nreauthentication_required`, `401 invalid_credentials` for a wrong proof.",
         "operationId": "create_token_api_v1_users_me_tokens_post",
         "requestBody": {
           "content": {
@@ -17939,7 +18127,17 @@
                 }
               }
             },
-            "description": "Missing, invalid or expired access token."
+            "description": "Missing, invalid or expired access token, or a wrong proof of ownership."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`reauthentication_required`: send `password`, or for an account without a password a `code`; `email_unverified` where the address must be verified first."
           },
           "409": {
             "content": {
@@ -17961,6 +18159,16 @@
             },
             "description": "The request failed validation."
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Rate limited; retry after the Retry-After header."
+          },
           "500": {
             "content": {
               "application/json": {
@@ -17970,6 +18178,16 @@
               }
             },
             "description": "Something went wrong."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "A dependency the throttle needs is unavailable."
           }
         },
         "security": [

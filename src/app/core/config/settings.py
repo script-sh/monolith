@@ -81,8 +81,9 @@ class RedisSettings(BaseSettings):
 
 
 class ThrottleSettings(BaseSettings):
-    """Per-IP windows bound spray; the per-account counter bounds stuffing against one
-    address. Backoff rather than lockout, so knowing an address cannot lock its owner out."""
+    """Per-IP windows bound spray; the per-account counters bound stuffing against one address,
+    once per source address and once, looser, across all of them. Backoff rather than lockout, so
+    knowing an address cannot lock its owner out from the owner's own address."""
 
     model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
 
@@ -98,6 +99,9 @@ class ThrottleSettings(BaseSettings):
     login_per_ip: int = Field(default=20, alias="LOGIN_RATE_LIMIT_PER_IP", gt=0)
     login_window_seconds: int = Field(default=900, alias="LOGIN_RATE_LIMIT_WINDOW_SECONDS", gt=0)
     login_max_account_failures: int = Field(default=5, alias="LOGIN_MAX_ACCOUNT_FAILURES", gt=0)
+    login_max_global_account_failures: int = Field(
+        default=50, alias="LOGIN_MAX_GLOBAL_ACCOUNT_FAILURES", gt=0
+    )
     login_backoff_base_seconds: int = Field(default=1, alias="LOGIN_BACKOFF_BASE_SECONDS", gt=0)
     login_backoff_max_seconds: int = Field(default=900, alias="LOGIN_BACKOFF_MAX_SECONDS", gt=0)
     register_per_ip: int = Field(default=5, alias="REGISTER_RATE_LIMIT_PER_IP", gt=0)
@@ -120,6 +124,15 @@ class ThrottleSettings(BaseSettings):
     catalog_window_seconds: int = Field(default=60, alias="CATALOG_RATE_LIMIT_WINDOW_SECONDS", gt=0)
     oauth_per_ip: int = Field(default=20, alias="OAUTH_RATE_LIMIT_PER_IP", gt=0)
     oauth_window_seconds: int = Field(default=900, alias="OAUTH_RATE_LIMIT_WINDOW_SECONDS", gt=0)
+
+    @model_validator(mode="after")
+    def _global_failure_cap_must_be_looser(self) -> Self:
+        if self.login_max_global_account_failures < self.login_max_account_failures:
+            raise ValueError(
+                "LOGIN_MAX_GLOBAL_ACCOUNT_FAILURES must not be below LOGIN_MAX_ACCOUNT_FAILURES: "
+                "the per-address block is what is meant to trip first."
+            )
+        return self
 
     @model_validator(mode="after")
     def _backoff_must_not_exceed_its_cap(self) -> Self:
@@ -196,6 +209,12 @@ class LoginCodeSettings(BaseSettings):
     max_attempts: int = Field(default=5, alias="LOGIN_CODE_MAX_ATTEMPTS", gt=0, le=20)
     resend_cooldown_seconds: int = Field(
         default=60, alias="LOGIN_CODE_RESEND_COOLDOWN_SECONDS", gt=0
+    )
+    # Across every code of one account: re-issuing a code every minute would otherwise hand a
+    # guesser a fresh five tries each time. Past this, only a password or a provider gets in.
+    max_failures_per_account: int = Field(default=20, alias="LOGIN_CODE_MAX_FAILURES", gt=0)
+    failure_window_seconds: int = Field(
+        default=86400, alias="LOGIN_CODE_FAILURE_WINDOW_SECONDS", gt=0
     )
 
 

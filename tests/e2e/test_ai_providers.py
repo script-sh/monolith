@@ -257,3 +257,34 @@ async def test_without_a_sealing_key_no_provider_can_be_added(
 
     assert refused.status_code == 503
     assert refused.json()["error"]["code"] == "ai_providers_disabled"
+
+
+async def test_repointing_a_provider_needs_its_key_again(
+    client: httpx.AsyncClient,
+    mailbox: Mailbox,
+    migrated_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """W5: an admin who could change the address alone would receive the stored key as a bearer
+    token on the next test, or on the next generation routed there."""
+    owner, workspace = await team(client, mailbox)
+    made = (
+        await add(client, owner, workspace, kind="openai_compatible", base_url="https://8.8.8.8/v1")
+    ).json()["id"]
+    monkeypatch.setattr(LangChainProviderProbe, "probe", answering(ProbeOutcome.OK))
+    path = f"{providers(workspace)}/{made}"
+    sealed_before = await sql(migrated_url, "SELECT key_sealed FROM ai_providers")
+
+    repointed = await client.patch(path, headers=owner, json={"base_url": "https://1.1.1.1/v1"})
+    same = await client.patch(path, headers=owner, json={"base_url": "https://8.8.8.8/v1"})
+    rekeyed = await client.patch(
+        path, headers=owner, json={"base_url": "https://1.1.1.1/v1", "api_key": LONG_KEY}
+    )
+    tested = await client.post(f"{path}/test", headers=owner, json={"model": "m"})
+
+    assert repointed.status_code == 422, repointed.text
+    assert repointed.json()["error"]["code"] == "ai_key_required"
+    assert same.status_code == 200, same.text
+    assert rekeyed.status_code == 200, rekeyed.text
+    assert await sql(migrated_url, "SELECT key_sealed FROM ai_providers") != sealed_before
+    assert tested.json()["outcome"] == "ok"

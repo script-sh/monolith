@@ -12,6 +12,7 @@ _DOCS_CSP: Final = (
     "frame-ancestors 'none'; base-uri 'none'"
 )
 _HSTS: Final = b"max-age=31536000; includeSubDomains"
+_API_PREFIX: Final = "/api/"
 
 
 def _forwarded_proto_is_https(scope: Scope) -> bool:
@@ -44,6 +45,8 @@ class SecurityHeadersMiddleware:
             return
 
         headers = dict(self._headers)
+        if scope.get("path", "").startswith(_API_PREFIX):
+            headers[b"cache-control"] = b"no-store"
         if self._hsts_enabled and self._is_https(scope):
             headers[b"strict-transport-security"] = _HSTS
 

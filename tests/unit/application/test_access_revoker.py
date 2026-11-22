@@ -84,3 +84,28 @@ async def test_a_cutoff_is_best_effort_when_the_denylist_is_down(
     denylist.unavailable = True
 
     await access_revoker.revoke_all_for(USER_ID)
+
+
+async def test_a_token_issued_before_the_cutoff_is_refused_and_one_after_it_is_not(
+    tokens: JwtTokenService, denylist: FakeTokenDenylist
+) -> None:
+    """W3: `revoke_all_for` writes the cutoff; before this was read, a reset left every live
+    access token working for its whole lifetime."""
+    from datetime import UTC, datetime, timedelta
+
+    from src.app.application.common.ports.token_service import AccessTokenClaims
+
+    cutoff = datetime(2026, 11, 21, 12, 0, 5, 700_000, tzinfo=UTC)
+    await denylist.block_issued_before(str(USER_ID.value), cutoff, 900)
+
+    def claims(issued_at: datetime) -> AccessTokenClaims:
+        return AccessTokenClaims(
+            user_id=USER_ID,
+            jti=tokens.decode_access(tokens.issue_access(USER_ID).token).jti,
+            issued_at=issued_at,
+            expires_at=issued_at + timedelta(minutes=15),
+        )
+
+    assert await denylist.refuses(claims(datetime(2026, 11, 21, 12, 0, 4, tzinfo=UTC)))
+    assert not await denylist.refuses(claims(datetime(2026, 11, 21, 12, 0, 5, tzinfo=UTC)))
+    assert not await denylist.refuses(claims(datetime(2026, 11, 21, 12, 0, 6, tzinfo=UTC)))

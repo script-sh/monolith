@@ -60,6 +60,27 @@ class InvalidCredentialsError(UnauthorizedError):
         super().__init__("Invalid email or password.")
 
 
+class ReauthenticationRequiredError(ForbiddenError):
+    """The caller is signed in but sent no proof for something a stolen access token must not be
+    able to do (`AUTH_HARDENING.md` D22). Distinct from a wrong proof, which is
+    `invalid_credentials`, so a client can ask instead of reporting an error."""
+
+    code = "reauthentication_required"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "Confirm it is you: send your password, or for an account without one a current "
+            "authenticator code or a sign-in code from your email."
+        )
+
+
+class EmailNotVerifiedError(ForbiddenError):
+    code = "email_unverified"
+
+    def __init__(self) -> None:
+        super().__init__("Verify your email address first.")
+
+
 class InvalidRefreshTokenError(UnauthorizedError):
     code = "invalid_refresh_token"
 
