@@ -14,6 +14,7 @@ from src.app.application.playbooks.services.pull_identity import PullIdentity
 from src.app.application.playbooks.use_cases.edit_playbook import MovePlaybook
 from src.app.application.workspaces.machine_tokens import (
     CreateMachineToken,
+    CreateOnboardingToken,
     ListMachineTokens,
     RevokeMachineToken,
 )
@@ -122,6 +123,12 @@ class WorkspaceProvider(Provider):
         activity: ActivityLog,
     ) -> CreateMachineToken:
         return CreateMachineToken(tokens, playbooks, unit_of_work, activity)
+
+    @provide
+    def create_onboarding_token(
+        self, tokens: MachineTokenRepository, unit_of_work: UnitOfWork, activity: ActivityLog
+    ) -> CreateOnboardingToken:
+        return CreateOnboardingToken(tokens, unit_of_work, activity)
 
     @provide
     def list_machine_tokens(self, tokens: MachineTokenRepository) -> ListMachineTokens:

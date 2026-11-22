@@ -8,9 +8,11 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    SmallInteger,
     String,
     Uuid,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import INET
 from sqlalchemy.orm import Mapped, mapped_column
@@ -18,6 +20,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from src.app.infrastructure.persistence.sqlalchemy.database import Base
 
 ORIGIN_KINDS = "('member', 'machine', 'anonymous')"
+TOKEN_PURPOSES = "('manual', 'onboarding')"
 
 
 class MachineTokenModel(Base):
@@ -26,6 +29,8 @@ class MachineTokenModel(Base):
     __tablename__ = "machine_tokens"
     __table_args__ = (
         CheckConstraint("length(token_hash) = 64", name="token_hash_is_sha256"),
+        CheckConstraint(f"purpose IN {TOKEN_PURPOSES}", name="purpose_known"),
+        CheckConstraint("enrollments_left >= 0", name="enrollments_left_not_negative"),
         Index("ix_machine_tokens_workspace_id_created_at", "workspace_id", "created_at"),
     )
 
@@ -46,6 +51,11 @@ class MachineTokenModel(Base):
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    enroll_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    enrollments_left: Mapped[int | None] = mapped_column(SmallInteger)
+    purpose: Mapped[str] = mapped_column(
+        String(16), nullable=False, server_default=text("'manual'")
+    )
 
 
 class MachineTokenPlaybookModel(Base):

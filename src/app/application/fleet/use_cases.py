@@ -140,6 +140,8 @@ class EnrolMachine:
         checked = None if facts is None else facts_document(facts)
         if await self._machines.count_live(token.workspace_id) >= MAX_MACHINES:
             raise MachineLimitError(MAX_MACHINES)
+        if not await self._tokens.spend_enrolment(token.id):
+            raise EnrolmentRefusedError
         credential = new_machine_credential()
         machine = Machine(
             workspace_id=token.workspace_id,

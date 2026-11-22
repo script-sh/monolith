@@ -491,6 +491,77 @@ class SigningSettings(BaseSettings):
         return _hex_key(value, "SIGNING_KEY", "a 32-byte Ed25519 seed")
 
 
+class CliReleaseSettings(BaseSettings):
+    """ONBOARDING_PLAN O0b: the CLI release `GET /install.sh` installs and the API origin the agent
+    it installs talks to. Unset (any of the four), the installer answers `404 # not configured`;
+    set, each must be well formed, because a checksum that is present but wrong would refuse every
+    install. The origin is configured, never taken from a request's `Host`."""
+
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
+
+    version: str | None = Field(default=None, alias="CLI_VERSION")
+    sha256_linux_amd64: str | None = Field(default=None, alias="CLI_SHA256_LINUX_AMD64")
+    sha256_linux_arm64: str | None = Field(default=None, alias="CLI_SHA256_LINUX_ARM64")
+    public_api_origin: str | None = Field(default=None, alias="PUBLIC_API_ORIGIN")
+    releases_url: str = Field(
+        default="https://github.com/script-sh/cli/releases/download", alias="CLI_RELEASES_URL"
+    )
+
+    @field_validator(
+        "version", "sha256_linux_amd64", "sha256_linux_arm64", "public_api_origin", mode="before"
+    )
+    @classmethod
+    def _blank_is_unset(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("version", mode="after")
+    @classmethod
+    def _a_version_without_v(cls, value: str | None) -> str | None:
+        version = None if value is None else value.removeprefix("v")
+        if version is not None and not re.fullmatch(
+            r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]{1,40})?", version
+        ):
+            raise ValueError("CLI_VERSION must be a release version such as 1.2.3.")
+        return version
+
+    @field_validator("sha256_linux_amd64", "sha256_linux_arm64", mode="after")
+    @classmethod
+    def _a_sha256(cls, value: str | None) -> str | None:
+        if value is not None and not re.fullmatch(r"[0-9a-fA-F]{64}", value):
+            raise ValueError("CLI_SHA256_LINUX_* must be 64 hex characters, as sha256sum prints.")
+        return None if value is None else value.lower()
+
+    @field_validator("public_api_origin", mode="after")
+    @classmethod
+    def _an_https_origin(cls, value: str | None) -> str | None:
+        origin = None if value is None else value.rstrip("/")
+        if origin is not None and not re.fullmatch(
+            r"https://[A-Za-z0-9.-]{1,253}(?::[0-9]{1,5})?", origin
+        ):
+            raise ValueError(
+                "PUBLIC_API_ORIGIN must be the API's bare https origin, such as "
+                "https://api.example.com: the installed agent sends the machine token there."
+            )
+        return origin
+
+    @field_validator("releases_url", mode="after")
+    @classmethod
+    def _an_https_url(cls, value: str) -> str:
+        url = value.rstrip("/")
+        if not re.fullmatch(
+            r"(?:https://[A-Za-z0-9.-]+|http://(?:127\.0\.0\.1|localhost))(?::[0-9]{1,5})?"
+            r"(?:/[A-Za-z0-9._~-]+)*",
+            url,
+        ):
+            raise ValueError(
+                "CLI_RELEASES_URL must be an https URL with a plain path "
+                "(plain http only for 127.0.0.1 or localhost)."
+            )
+        return url
+
+
 class MfaSettings(BaseSettings):
     """`MFA_SPEC.md` M2: the key TOTP secrets are sealed with. Off when unset, fatal when
     malformed."""
@@ -691,6 +762,7 @@ class Settings(BaseSettings):
     login_codes: LoginCodeSettings = Field(default_factory=LoginCodeSettings)
     generation: GenerationSettings = Field(default_factory=GenerationSettings)
     signing: SigningSettings = Field(default_factory=SigningSettings)
+    cli_release: CliReleaseSettings = Field(default_factory=CliReleaseSettings)
     mfa: MfaSettings = Field(default_factory=MfaSettings)
     ai: AiSettings = Field(default_factory=AiSettings)
     assistant: AssistantSettings = Field(default_factory=AssistantSettings)

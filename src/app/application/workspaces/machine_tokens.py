@@ -23,8 +23,12 @@ from src.app.domain.workspaces.machine_tokens import (
     MAX_ACTIVE_MACHINE_TOKENS,
     MAX_EXPIRY_DAYS,
     MAX_MACHINE_TOKEN_NAME,
+    ONBOARDING_ENROLMENTS,
+    ONBOARDING_TOKEN_NAME,
+    ONBOARDING_WINDOW,
     MachineToken,
     MachineTokenListing,
+    TokenPurpose,
     expiry_after,
     new_machine_secret,
 )
@@ -62,6 +66,9 @@ class MachineTokenDTO:
     expires_at: datetime | None
     last_used_at: datetime | None
     revoked_at: datetime | None
+    enroll_until: datetime | None
+    enrollments_left: int | None
+    purpose: TokenPurpose
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,7 +94,19 @@ def _dto(listing: MachineTokenListing) -> MachineTokenDTO:
         expires_at=token.expires_at,
         last_used_at=token.last_used_at,
         revoked_at=token.revoked_at,
+        enroll_until=token.enroll_until,
+        enrollments_left=token.enrollments_left,
+        purpose=token.purpose,
     )
+
+
+async def _listed(
+    tokens: MachineTokenRepository, workspace_id: WorkspaceId, stored: MachineToken, secret: str
+) -> CreatedMachineTokenDTO:
+    listed = next(
+        listing for listing in await tokens.list_for(workspace_id) if listing.token.id == stored.id
+    )
+    return CreatedMachineTokenDTO(token=_dto(listed), secret=secret)
 
 
 class CreateMachineToken:
@@ -148,12 +167,7 @@ class CreateMachineToken:
             now,
         )
         await self._unit_of_work.commit()
-        listed = next(
-            listing
-            for listing in await self._tokens.list_for(workspace_id)
-            if listing.token.id == stored.id
-        )
-        return CreatedMachineTokenDTO(token=_dto(listed), secret=secret)
+        return await _listed(self._tokens, workspace_id, stored, secret)
 
     async def _scope(
         self, workspace_id: WorkspaceId, playbook_ids: Sequence[PlaybookId] | None
@@ -172,6 +186,69 @@ class CreateMachineToken:
             if playbook is None or playbook.workspace_id != workspace_id:
                 raise InvalidTokenScopeError("Every chosen playbook must be in this workspace.")
         return chosen
+
+
+class CreateOnboardingToken:
+    """ONBOARDING_PLAN O1: the token the first-machine screen shows. It expires with its one-hour
+    enrolment window, and its first enrolment clears that expiry (a machine pulls as the token it
+    enrolled with), so an unused token dies within the hour and a used one keeps its machines
+    working. Minting another revokes the caller's earlier tokens that have no live machine and
+    closes the windows of the others, so reopening the screen piles up nothing."""
+
+    def __init__(
+        self, tokens: MachineTokenRepository, unit_of_work: UnitOfWork, activity: ActivityLog
+    ) -> None:
+        self._tokens = tokens
+        self._unit_of_work = unit_of_work
+        self._activity = activity
+
+    async def execute(self, actor: Principal, workspace_id: WorkspaceId) -> CreatedMachineTokenDTO:
+        assert_can(actor, workspace_id, Permission.MANAGE)
+        now = datetime.now(UTC)
+        earlier = await self._tokens.close_onboarding(workspace_id, actor.user_id)
+        for action, token_ids in (
+            (Action.MACHINE_TOKEN_REVOKED, earlier.revoked),
+            (Action.MACHINE_TOKEN_ENROLMENT_CLOSED, earlier.closed),
+        ):
+            for token_id in token_ids:
+                await self._activity.record(
+                    workspace_id,
+                    actor.user_id,
+                    action,
+                    {"token_id": token_id, "purpose": TokenPurpose.ONBOARDING.value},
+                    now,
+                )
+        if await self._tokens.count_active(workspace_id, now) >= MAX_ACTIVE_MACHINE_TOKENS:
+            raise MachineTokenLimitError(MAX_ACTIVE_MACHINE_TOKENS)
+        secret = new_machine_secret()
+        stored = await self._tokens.add(
+            MachineToken(
+                workspace_id=workspace_id,
+                name=ONBOARDING_TOKEN_NAME,
+                prefix=secret[:DISPLAY_LENGTH],
+                token_hash=hash_secret(secret),
+                all_playbooks=True,
+                created_by=actor.user_id,
+                expires_at=now + ONBOARDING_WINDOW,
+                enroll_until=now + ONBOARDING_WINDOW,
+                enrollments_left=ONBOARDING_ENROLMENTS,
+                purpose=TokenPurpose.ONBOARDING,
+            )
+        )
+        await self._activity.record(
+            workspace_id,
+            actor.user_id,
+            Action.MACHINE_TOKEN_CREATED,
+            {
+                "token_id": stored.id,
+                "name": ONBOARDING_TOKEN_NAME,
+                "all_playbooks": True,
+                "purpose": TokenPurpose.ONBOARDING.value,
+            },
+            now,
+        )
+        await self._unit_of_work.commit()
+        return await _listed(self._tokens, workspace_id, stored, secret)
 
 
 class ListMachineTokens:

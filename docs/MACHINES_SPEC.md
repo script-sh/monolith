@@ -60,6 +60,31 @@ servers run which version, and did it work?".
 - `MovePlaybook` calls `MachineTokenRepository.unscope` in the same transaction.
 - Mutation-checked: the unscope on move.
 
+## The onboarding token and the enrolment window (ONBOARDING_PLAN O1, 2026-11-22; review r1)
+
+Migration `f3b7d1a9c5e2` (on `d2f6a9c3e7b1`), expand only. A machine pulls **as the token it enrolled
+with**, read live (`FLEET_SPEC.md` E3, `live_machine`), so an expiry on a used token would switch off
+every machine it enrolled; an unused one, though, must not outlive the hour it was made for.
+
+| # | Decision | Reason |
+|---|---|---|
+| **M18** | `machine_tokens` gains `enroll_until timestamptz NULL`, `enrollments_left smallint NULL` (`>= 0`) and `purpose` (`'manual' \| 'onboarding'`, default `'manual'`). NULL is no limit, so every existing token is unchanged | Expand only: the previous image never names them |
+| **M19** | `POST /agent/enroll` spends one enrolment with one conditional `UPDATE … SET enrollments_left = enrollments_left - 1, expires_at = CASE WHEN purpose = 'onboarding' THEN NULL ELSE expires_at END WHERE id = :id AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()) AND (enroll_until IS NULL OR enroll_until > now()) AND (enrollments_left IS NULL OR enrollments_left > 0) RETURNING id`, after the machine limit and in the transaction that inserts the machine; no row is `401 enrolment_refused`, the answer of a revoked token. Pulls, reports, heartbeats and jobs never read the window | The row lock settles two enrolments on the last one; the database clock decides the window; the first enrolment makes the token permanent because a machine now pulls as it |
+| **M20** | `POST /workspaces/{id}/machine-tokens/onboarding` (manage) mints `Onboarding`, every playbook, `expires_at = enroll_until = now + 1 h`, `enrollments_left = 5`, `purpose = 'onboarding'`, the secret once. In the same transaction, on the database clock, it locks the caller's live onboarding tokens of the workspace, **revokes** those with no live (unrevoked) machine and **closes the window** (`enroll_until = now()`) of the others | Reopening the screen never piles up live tokens; the lock makes an enrolment in flight finish first, so a token that just enrolled is never revoked; a token whose machines were all revoked is as unused as one that never enrolled |
+| **M21** | The list returns `enroll_until`, `enrollments_left` and `purpose`. The activity log records the mint (`machine_token.created`), each revoke (`machine_token.revoked`) and each window it closed (`machine_token.enrolment_closed`), all with `purpose`. An onboarding token whose window is closed does not count toward the 50 active tokens | The UI shows "enrolment closed"; a person who connects a server every week must not hit `409 token_limit` from tokens that enrol nothing |
+| **M22** | **Residual, accepted:** the one-liner `curl … \| sudo sh -s -- --token ssmt_…` puts the token in the argv of `sudo` and `sh` for the whole install (any local user's `ps`), in sudo's log (`/var/log/auth.log` or the journal) and in the person's shell history. An unused token is dead an hour after the mint (M20) and enrols at most five machines; a **used** token that leaked stays valid as a read credential for every playbook of the workspace until it is revoked, which also stops its machines | The cost of one pasted command. Reading the token from `/dev/tty` or exchanging a one-time install code would remove it, at the price of an interactive step or a second endpoint |
+
+Tests: `tests/e2e/test_onboarding_tokens.py` - an unused token dies with its window (refused on
+`/pull` and on enrol); past its window a used token enrols nothing while its machine keeps pulling and
+heartbeating; concurrent enrolments on the last one give one machine, and a spend racing one in flight
+waits for it and refuses; a new mint revokes the unused token, keeps the used one live with its window
+closed and records both; a token whose only machine was revoked counts as unused; closed onboarding
+tokens do not count toward the limit, and the onboarding endpoint answers `409 token_limit` at fifty.
+Mutation-checked: the window clause, the count clause, a read-then-write spend, a window that closes
+the token itself, the revoke ignoring machines, a re-mint that leaves earlier windows open, a spend
+that keeps the expiry, a mint without expiry, revoked machines counted as live, closed onboarding
+tokens counted toward the limit.
+
 ## Out of scope
 
 The workspace activity log of token creation and revocation (PR 3), notifications on token

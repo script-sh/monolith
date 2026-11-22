@@ -30,6 +30,7 @@ class Action(StrEnum):
     WORKSPACE_RESTORED = "workspace.restored"
     MACHINE_TOKEN_CREATED = "machine_token.created"
     MACHINE_TOKEN_REVOKED = "machine_token.revoked"
+    MACHINE_TOKEN_ENROLMENT_CLOSED = "machine_token.enrolment_closed"
     IP_RULE_ADDED = "ip_rule.added"
     IP_RULE_REMOVED = "ip_rule.removed"
     POLICY_CHANGED = "policy.changed"

@@ -231,6 +231,13 @@ services:
       # are public; the secrets are the two files below.
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      # GET /install.sh (ONBOARDING_PLAN O0b, docs/DEPLOY_SPEC.md P17-P18): the API origin the
+      # installed agent talks to, the CLI release, and the SHA-256 of each binary, copied after
+      # `gh attestation verify`. Any of them unset answers `404 # not configured`.
+      PUBLIC_API_ORIGIN: ${PUBLIC_API_ORIGIN:-}
+      CLI_VERSION: ${CLI_VERSION:-}
+      CLI_SHA256_LINUX_AMD64: ${CLI_SHA256_LINUX_AMD64:-}
+      CLI_SHA256_LINUX_ARM64: ${CLI_SHA256_LINUX_ARM64:-}
     secrets:
       - source: postgres_app_password
         target: POSTGRES_PASSWORD
