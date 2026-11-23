@@ -64,6 +64,7 @@ class ChangeRequestModel(Base):
     )
     steps: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     rollout: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    provenance: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     rationale: Mapped[str] = mapped_column(String(2000), nullable=False)
     state: Mapped[str] = mapped_column(String(12), nullable=False)
     superseded_by: Mapped[UUID | None] = mapped_column(

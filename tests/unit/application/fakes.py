@@ -254,6 +254,19 @@ class FakeCache(Cache):
             self.values.pop(key, None)
             self.expiries.pop(key, None)
 
+    async def add(self, key: str, value: str, ttl_seconds: int) -> bool:
+        self._guard()
+        if key in self.values:
+            return False
+        self.values[key] = value
+        self.expiries[key] = ttl_seconds
+        return True
+
+    async def delete_if(self, key: str, value: str) -> None:
+        self._guard()
+        if self.values.get(key) == value:
+            await self.delete(key)
+
 
 class FakeRateLimiter(RateLimiter):
     def __init__(self) -> None:

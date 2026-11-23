@@ -14,8 +14,10 @@ if TYPE_CHECKING:
     from src.app.domain.users.value_objects.user_id import UserId
     from src.app.domain.workspaces.value_objects import WorkspaceId
 
+DEFAULT_PERSON_DAILY_USD: Final = Decimal("5.00")
 MIN_BUDGET: Final = Decimal("0.01")
 MAX_BUDGET: Final = Decimal("1000000")
+MAX_PERSON_DAILY_USD: Final = MAX_BUDGET
 MIN_USAGE_DAYS: Final = 1
 MAX_USAGE_DAYS: Final = 90
 DEFAULT_USAGE_DAYS: Final = 30
@@ -69,6 +71,15 @@ class UsageLine:
         return -(-self.audio_ms // 1000)
 
 
+@dataclass(frozen=True, slots=True)
+class PersonUsage:
+    user_id: int
+    username: str | None
+    calls: int
+    cost_usd: Decimal
+    unknown_cost_calls: int
+
+
 class BudgetRepository(ABC):
     @abstractmethod
     async def get(self, workspace_id: WorkspaceId) -> Budget | None: ...
@@ -85,10 +96,20 @@ class BudgetRepository(ABC):
     @abstractmethod
     async def assignment_without_cost_source(self, workspace_id: WorkspaceId) -> bool: ...
 
+    @abstractmethod
+    async def person_limit(self, workspace_id: WorkspaceId) -> Decimal: ...
+
+    @abstractmethod
+    async def set_person_limit(self, workspace_id: WorkspaceId, daily_usd: Decimal) -> None: ...
+
 
 class UsageRepository(ABC):
     @abstractmethod
     async def report(self, workspace_id: WorkspaceId, days: int) -> list[UsageLine]: ...
+
+    @abstractmethod
+    async def people(self, workspace_id: WorkspaceId, days: int) -> list[PersonUsage]:
+        """Spend on the workspace's own models per person who asked for it, highest first."""
 
     @abstractmethod
     async def convert_expired(self) -> int: ...

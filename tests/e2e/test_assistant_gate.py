@@ -130,7 +130,29 @@ async def chat(
         migrated_url,
         f"INSERT INTO assistant.sessions ({', '.join(names)}) VALUES ({', '.join(values)})",
     )
+    await lease_turn(migrated_url, session, workspace, user_id)
     return session
+
+
+async def lease_turn(
+    migrated_url: str,
+    session: uuid.UUID,
+    workspace: str,
+    user_id: int,
+    *,
+    token: uuid.UUID | None = None,
+    created: str = "now()",
+) -> uuid.UUID:
+    """A running wake-up for the chat, as the process holds one during a turn; its lease token is
+    the chat's id unless given, which is what `invoke` and `listed` send by default."""
+    lease = session if token is None else token
+    await sql(
+        migrated_url,
+        "INSERT INTO assistant.wakeups (id, session_id, workspace_id, user_id, state, "
+        f"lease_token, lease_until, created_at) VALUES (gen_random_uuid(), '{session}', "
+        f"'{workspace}', {user_id}, 'running', '{lease}', now() + interval '1 hour', {created})",
+    )
+    return lease
 
 
 async def crew_of(
@@ -155,12 +177,15 @@ async def crew_of(
     )
 
 
-async def listed(app: FastAPI, key: str, session_id: uuid.UUID | None) -> set[str]:
+async def listed(
+    app: FastAPI, key: str, session_id: uuid.UUID | None, lease: uuid.UUID | None = None
+) -> set[str]:
     async with app.state.dishka_container(scope=Scope.REQUEST) as scope:
         gate = await scope.get(CapabilityGate)
         admission = await gate.admit(key)
         assert admission is not None
-        return {view.name for view in await gate.listable(admission, session_id)}
+        views = await gate.listable(admission, session_id, lease or session_id)
+        return {view.name for view in views}
 
 
 async def test_an_assistant_key_acts_only_in_a_live_chat_of_its_workspace_with_a_member(
@@ -275,7 +300,7 @@ async def open_in_chat(
     )
 
 
-async def test_an_editors_chat_cannot_withdraw_or_supersede_anothers_request_but_an_admins_can(
+async def test_no_chat_withdraws_or_supersedes_anothers_request_not_even_an_admins(
     app: FastAPI, client: httpx.AsyncClient, mailbox: Mailbox, migrated_url: str
 ) -> None:
     crew = await crew_of(client, mailbox, migrated_url, "editor", "editor", "admin")
@@ -324,8 +349,8 @@ async def test_an_editors_chat_cannot_withdraw_or_supersede_anothers_request_but
     assert code(superseded) == "out_of_scope"
     assert still == [("pending", alice.id)]
     assert pending == [(1,)]
-    assert by_admin.ok, by_admin.error
-    assert after == [("superseded",)]
+    assert code(by_admin) == "out_of_scope"
+    assert after == [("pending",)]
     assert by_owner.ok, by_owner.error
 
 
@@ -405,6 +430,7 @@ async def test_a_person_removed_while_the_gate_runs_opens_nothing(
                 "rationale": "racing",
             },
             session_id=session_id,
+            lease_token=session_id,
         )
 
     assert code(result) == "session_required"
@@ -466,7 +492,8 @@ async def test_facts_reach_the_model_only_when_a_model_will_read_them_and_never_
     assert outside.output is not None
     assert outside.output["facts"]["hostname"] == "web-1"
     assert kept.output is not None
-    assert kept.output["facts"]["hostname"] == "web-1"
+    assert "hostname" not in kept.output["facts"]
+    assert kept.output["facts"]["os"]["id"] == outside.output["facts"]["os"]["id"]
 
 
 async def test_in_a_chat_the_model_capabilities_run_as_the_person_and_stop_at_the_allotment(

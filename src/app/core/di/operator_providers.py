@@ -291,6 +291,7 @@ class OperatorProvider(Provider):
         notifier: Notifier,
         unit_of_work: UnitOfWork,
         sessions: AssistantSessions,
+        events: OperatorEventLog,
     ) -> ProposeChanges:
         return ProposeChanges(
             playbooks,
@@ -304,6 +305,7 @@ class OperatorProvider(Provider):
             notifier,
             unit_of_work,
             sessions,
+            events,
         )
 
     @provide

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import ClassVar
+from typing import Any, ClassVar
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,6 +26,10 @@ class AppError(Exception):
         if self.field is None:
             return []
         return [FieldError(field=self.field, code=self.code, message=self.message)]
+
+    @property
+    def details(self) -> dict[str, Any] | None:
+        return None
 
 
 class NotFoundError(AppError):

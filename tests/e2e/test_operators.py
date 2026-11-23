@@ -125,6 +125,7 @@ async def invoke(
     *,
     limiter: RateLimiter | None = None,
     session_id: uuid.UUID | None = None,
+    lease_token: uuid.UUID | None = None,
 ) -> CallResult:
     async with app.state.dishka_container(scope=Scope.REQUEST) as scope:
         pipeline = InvokeCapability(
@@ -138,7 +139,13 @@ async def invoke(
             await scope.get(AgentRoute),
             DOUBLES,
         )
-        return await pipeline.execute(key, name, {} if raw is None else raw, session_id=session_id)
+        return await pipeline.execute(
+            key,
+            name,
+            {} if raw is None else raw,
+            session_id=session_id,
+            lease_token=lease_token or session_id,
+        )
 
 
 def code(result: CallResult) -> str | None:
@@ -321,6 +328,7 @@ async def test_a_refused_or_broken_capability_keeps_its_record_and_none_of_its_w
         "code",
         "duration_ms",
         "session_id",
+        "machine_ids",
     }
 
 

@@ -117,9 +117,15 @@ class OperatorEventResponse(BaseModel):
     session_id: UUID | None
 
 
+class ChatRefusalsResponse(BaseModel):
+    session_id: UUID
+    id_not_seen: int
+
+
 class OperatorEventPageResponse(BaseModel):
     items: list[OperatorEventResponse]
     total: int
+    chats: list[ChatRefusalsResponse]
 
 
 class FrozenRequest(BaseModel):
@@ -309,7 +315,7 @@ async def operator_events(
     limit: Annotated[int, Query(ge=1, le=EVENTS_PAGE)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> OperatorEventPageResponse:
-    items, total = await manage.events(actor, operator_id, limit, offset)
+    items, total, unseen = await manage.events(actor, operator_id, limit, offset)
     return OperatorEventPageResponse(
         items=[
             OperatorEventResponse(
@@ -325,6 +331,10 @@ async def operator_events(
             for event in items
         ],
         total=total,
+        chats=[
+            ChatRefusalsResponse(session_id=session_id, id_not_seen=count)
+            for session_id, count in unseen.items()
+        ],
     )
 
 

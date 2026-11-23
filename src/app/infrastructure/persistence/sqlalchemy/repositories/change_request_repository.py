@@ -8,6 +8,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from src.app.domain.change_requests.request import (
     ChangeRequest,
     ChangeRequestRepository,
+    Provenance,
     RequestKind,
     RequestState,
     RolloutState,
@@ -62,6 +63,7 @@ def _request(row: RowMapping) -> ChangeRequest:
         title=row["title"],
         requested_for_user_id=row["requested_for_user_id"],
         requested_for_username=row["requested_for_username"],
+        provenance=None if row["provenance"] is None else Provenance.of(row["provenance"]),
     )
 
 
@@ -74,10 +76,14 @@ class SqlAlchemyChangeRequestRepository(ChangeRequestRepository):
             text(
                 "INSERT INTO change_requests (id, workspace_id, operator_id, playbook_id, "
                 "base_version_id, restored_from_version_id, steps, rollout, rationale, state, "
-                "rollout_state, kind, title, requested_for_user_id) VALUES (:id, :workspace, "
-                ":operator, :playbook, :base, :restored, :steps, :rollout, :rationale, 'pending', "
-                "'none', :kind, :title, :requested_for)"
-            ).bindparams(bindparam("steps", type_=JSONB), bindparam("rollout", type_=JSONB)),
+                "rollout_state, kind, title, requested_for_user_id, provenance) VALUES (:id, "
+                ":workspace, :operator, :playbook, :base, :restored, :steps, :rollout, "
+                ":rationale, 'pending', 'none', :kind, :title, :requested_for, :provenance)"
+            ).bindparams(
+                bindparam("steps", type_=JSONB),
+                bindparam("rollout", type_=JSONB),
+                bindparam("provenance", type_=JSONB),
+            ),
             {
                 "id": request.id,
                 "workspace": request.workspace_id.value,
@@ -91,6 +97,7 @@ class SqlAlchemyChangeRequestRepository(ChangeRequestRepository):
                 "kind": request.kind.value,
                 "title": request.title,
                 "requested_for": request.requested_for_user_id,
+                "provenance": None if request.provenance is None else request.provenance.document(),
             },
         )
 
@@ -110,9 +117,20 @@ class SqlAlchemyChangeRequestRepository(ChangeRequestRepository):
         state: RequestState | None,
         limit: int,
         offset: int,
+        requested_for_user_id: int | None = None,
+        hidden_from_user_id: int | None = None,
     ) -> tuple[list[ChangeRequest], int]:
         conditions = ["r.workspace_id = :workspace"]
         parameters: dict[str, Any] = {"workspace": workspace_id.value}
+        if requested_for_user_id is not None:
+            conditions.append("r.requested_for_user_id = :requested_for")
+            parameters["requested_for"] = requested_for_user_id
+        if hidden_from_user_id is not None:
+            conditions.append(
+                "(r.requested_for_user_id IS NULL OR r.requested_for_user_id = :viewer "
+                "OR r.state IN ('approved', 'rejected'))"
+            )
+            parameters["viewer"] = hidden_from_user_id
         if operator_id is not None:
             conditions.append("r.operator_id = :operator")
             parameters["operator"] = operator_id

@@ -80,14 +80,17 @@ class CapabilityGate:
         return Admission(bearer, hash_secret(bearer), str(holder.operator.id))
 
     async def listable(
-        self, admission: Admission, session_id: uuid.UUID | None = None
+        self,
+        admission: Admission,
+        session_id: uuid.UUID | None = None,
+        lease_token: uuid.UUID | None = None,
     ) -> list[ToolView]:
         try:
             holder = await authenticate(self._operators, self._workspaces, admission.key)
             if holder is None:
                 return []
             frozen = await self._operators.frozen(holder.operator.workspace_id)
-            session = await live_session(self._sessions, holder.operator, session_id)
+            session = await live_session(self._sessions, holder.operator, session_id, lease_token)
         finally:
             await self._unit_of_work.rollback()
         return [

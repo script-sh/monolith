@@ -64,11 +64,18 @@ def _headers_for(error: AppError, status_code: int) -> dict[str, str] | None:
     return None
 
 
-def _envelope(code: str, message: str, fields: list[FieldError] | None = None) -> dict[str, Any]:
+def _envelope(
+    code: str,
+    message: str,
+    fields: list[FieldError] | None = None,
+    details: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Every response the API can fail with has this one shape, so a client parses once."""
     body: dict[str, Any] = {"code": code, "message": message}
     if fields:
         body["fields"] = [{"field": f.field, "code": f.code, "message": f.message} for f in fields]
+    if details:
+        body["details"] = details
     return {"error": body}
 
 
@@ -78,7 +85,7 @@ async def _handle_app_error(request: Request, exc: Exception) -> JSONResponse:
     status_code = _status_for(exc)
     return JSONResponse(
         status_code=status_code,
-        content=_envelope(exc.code, exc.message, exc.fields),
+        content=_envelope(exc.code, exc.message, exc.fields, exc.details),
         headers=_headers_for(exc, status_code),
     )
 

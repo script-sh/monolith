@@ -12,6 +12,7 @@ from src.app.application.ai.errors import (
     AllowanceSpentError,
     InsufficientFundsError,
     InvalidKeyError,
+    PersonLimitReachedError,
 )
 from src.app.application.common.policies.access_policy import Permission, assert_can
 from src.app.application.common.ports.ai_models import Caller, ProviderError, RouteSource
@@ -114,6 +115,11 @@ class TranscribeAudio:
             spent = await self._allowance.spent(actor.user_id.value)
             if spent is not None and spent >= self._allowance.limit_usd:
                 raise AllowanceSpentError
+        cap = route.person_daily_usd
+        if route.source is RouteSource.WORKSPACE and cap is not None and cap > 0:
+            used = await self._allowance.spent_person(workspace_id.value, actor.user_id.value)
+            if used is not None and used >= cap:
+                raise PersonLimitReachedError
         return DictationAdmission(workspace_id, actor.user_id.value, route)
 
     async def complete(

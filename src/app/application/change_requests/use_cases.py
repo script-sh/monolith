@@ -12,7 +12,10 @@ from src.app.application.common.policies.access_policy import (
     Permission,
     ScopedMachine,
     assert_can,
+    assert_chat_owns_request,
     assert_operator_can,
+    can,
+    can_read_change_request,
 )
 from src.app.application.common.policies.operator_standing import standing
 from src.app.application.common.ports.task_queue import PermanentTaskError, Task
@@ -35,11 +38,16 @@ from src.app.domain.change_requests.errors import (
     ChangeRequestDecidedError,
     ChangeRequestNotFoundError,
     ChangeRequestStaleError,
+    ConfirmationRequiredError,
 )
+from src.app.domain.change_requests.impact import confirmation_phrase, confirmed
 from src.app.domain.change_requests.request import (
+    MAX_PROVENANCE_MACHINES,
     MAX_REASON,
     STEPS_SCHEMA,
     NewChangeRequest,
+    Provenance,
+    ReadMachine,
     RequestKind,
     RequestState,
     RolloutState,
@@ -72,7 +80,11 @@ if TYPE_CHECKING:
     from src.app.application.workspaces.notifications import Notifier
     from src.app.domain.change_requests.request import ChangeRequest, ChangeRequestRepository
     from src.app.domain.machine_jobs.job import Candidate, JobRepository
-    from src.app.domain.operators.operator import Operator, OperatorRepository
+    from src.app.domain.operators.operator import (
+        Operator,
+        OperatorEventLog,
+        OperatorRepository,
+    )
     from src.app.domain.playbooks.entities.playbook import Playbook
     from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
     from src.app.domain.playbooks.repositories.approval_repository import ApprovalRepository
@@ -180,6 +192,7 @@ class ProposeChanges:
         notifier: Notifier,
         unit_of_work: UnitOfWork,
         sessions: AssistantSessions,
+        events: OperatorEventLog,
     ) -> None:
         self._playbooks = playbooks
         self._versions = versions
@@ -192,6 +205,7 @@ class ProposeChanges:
         self._notifier = notifier
         self._unit_of_work = unit_of_work
         self._sessions = sessions
+        self._events = events
 
     async def open(self, caller: OperatorPrincipal, proposal: Proposal) -> uuid.UUID:
         if proposal.playbook_id is None:
@@ -280,6 +294,7 @@ class ProposeChanges:
             )
         request_id = uuid.uuid7()
         kind = RequestKind.CREATE if target is None else RequestKind.CHANGE
+        provenance = await self._provenance(caller)
         await self._requests.add(
             NewChangeRequest(
                 id=request_id,
@@ -305,6 +320,7 @@ class ProposeChanges:
                 kind=kind,
                 title=title,
                 requested_for_user_id=asked_by,
+                provenance=provenance,
             )
         )
         if proposal.supersedes is not None and not await self._requests.move(
@@ -321,19 +337,32 @@ class ProposeChanges:
                 "can be superseded.",
                 reason="not_supersedable",
             )
+        opened: dict[str, Any] = {
+            "change_request_id": str(request_id),
+            "kind": kind.value,
+            "playbook_id": None if target is None else str(target.playbook.id.value),
+            "title": title if target is None else target.playbook.title.value,
+            "operator": operator.name,
+        }
+        if asked_by is None:
+            opened["rationale"] = proposal.rationale
         await self._notifier.emit(
-            caller.workspace_id,
-            NotificationEvent.CHANGE_REQUEST_OPENED,
-            {
-                "change_request_id": str(request_id),
-                "kind": kind.value,
-                "playbook_id": None if target is None else str(target.playbook.id.value),
-                "title": title if target is None else target.playbook.title.value,
-                "operator": operator.name,
-                "rationale": proposal.rationale,
-            },
+            caller.workspace_id, NotificationEvent.CHANGE_REQUEST_OPENED, opened
         )
         return request_id
+
+    async def _provenance(self, caller: OperatorPrincipal) -> Provenance | None:
+        grant = caller.session
+        if grant is None:
+            return None
+        read = await self._events.turn_reads(
+            caller.operator_id, grant.session_id, grant.turn_started_at, MAX_PROVENANCE_MACHINES
+        )
+        return Provenance(
+            capabilities=read.capabilities,
+            machines=tuple(ReadMachine(machine_id, name) for machine_id, name in read.machines),
+            more_machines=read.more_machines,
+        )
 
     async def rollback_proposal(
         self, caller: OperatorPrincipal, proposal: Proposal, to_version_id: uuid.UUID
@@ -373,11 +402,8 @@ class ProposeChanges:
         found = await self._requests.get(request_id)
         if found is None or found.operator_id != caller.operator_id:
             raise OperatorRefusedError("not_found", "This operator has no such request.")
-        assert_operator_can(
-            caller,
-            workspace_id=caller.workspace_id,
-            requested_for_user_id=found.requested_for_user_id,
-        )
+        assert_operator_can(caller, workspace_id=caller.workspace_id)
+        assert_chat_owns_request(caller, found.requested_for_user_id)
         if not await self._requests.move(
             request_id, RequestState.WITHDRAWN, operator_id=caller.operator_id
         ):
@@ -388,11 +414,8 @@ class ProposeChanges:
     async def _assert_may_change(self, caller: OperatorPrincipal, request_id: uuid.UUID) -> None:
         found = await self._requests.get(request_id)
         if found is not None and found.operator_id == caller.operator_id:
-            assert_operator_can(
-                caller,
-                workspace_id=caller.workspace_id,
-                requested_for_user_id=found.requested_for_user_id,
-            )
+            assert_operator_can(caller, workspace_id=caller.workspace_id)
+            assert_chat_owns_request(caller, found.requested_for_user_id)
 
     async def _scoped_playbook(self, caller: OperatorPrincipal, playbook_id: uuid.UUID) -> Playbook:
         playbook = await self._playbooks.get(PlaybookId(playbook_id))
@@ -434,7 +457,8 @@ async def recheck(
         raise OperatorRefusedError("unauthenticated", "This key does not open anything.")
     if not await operators.key_live(caller.key_id):
         raise OperatorRefusedError("unauthenticated", "This key does not open anything.")
-    session = None if caller.session is None else await sessions.live(caller.session.session_id)
+    grant = caller.session
+    session = None if grant is None else await sessions.live(grant.session_id, grant.lease_token)
     refused = standing(operator, await operators.frozen(caller.workspace_id), session)
     if refused is not None:
         raise refused
@@ -612,7 +636,14 @@ class ReadChangeRequests:
     ) -> tuple[list[ChangeRequest], int]:
         assert_can(actor, workspace_id, Permission.VIEW)
         return await self._requests.page(
-            workspace_id, operator_id=None, state=state, limit=limit, offset=offset
+            workspace_id,
+            operator_id=None,
+            state=state,
+            limit=limit,
+            offset=offset,
+            hidden_from_user_id=None
+            if can(actor, workspace_id, Permission.MANAGE)
+            else actor.user_id.value,
         )
 
     async def get(self, actor: Principal, request_id: uuid.UUID) -> ChangeRequestView:
@@ -620,13 +651,24 @@ class ReadChangeRequests:
         if request is None:
             raise ChangeRequestNotFoundError
         assert_can(actor, request.workspace_id, Permission.VIEW)
+        if not can_read_change_request(
+            actor, request.workspace_id, request.requested_for_user_id, request.decided
+        ):
+            raise ChangeRequestNotFoundError
         return await self.view(request)
 
     async def for_operator(
         self, caller: OperatorPrincipal, request_id: uuid.UUID
     ) -> ChangeRequestView:
         request = await self._requests.get(request_id)
-        if request is None or request.operator_id != caller.operator_id:
+        if (
+            request is None
+            or request.operator_id != caller.operator_id
+            or (
+                caller.session is not None
+                and request.requested_for_user_id != caller.session.user_id
+            )
+        ):
             raise OperatorRefusedError("not_found", "This operator has no such request.")
         return await self.view(request)
 
@@ -634,7 +676,12 @@ class ReadChangeRequests:
         self, caller: OperatorPrincipal, state: RequestState | None, limit: int
     ) -> list[ChangeRequest]:
         found, _ = await self._requests.page(
-            caller.workspace_id, operator_id=caller.operator_id, state=state, limit=limit, offset=0
+            caller.workspace_id,
+            operator_id=caller.operator_id,
+            state=state,
+            limit=limit,
+            offset=0,
+            requested_for_user_id=None if caller.session is None else caller.session.user_id,
         )
         return found
 
@@ -699,8 +746,21 @@ class DecideChangeRequest:
         self._notifier = notifier
         self._unit_of_work = unit_of_work
 
-    async def approve(self, actor: Principal, request_id: uuid.UUID, reason: str | None) -> None:
+    async def approve(
+        self,
+        actor: Principal,
+        request_id: uuid.UUID,
+        reason: str | None,
+        confirm: str | None = None,
+    ) -> None:
         request = await self._found(actor, request_id)
+        expected = confirmation_phrase(request)
+        if (
+            request.state is RequestState.PENDING
+            and expected is not None
+            and not confirmed(confirm, expected)
+        ):
+            raise ConfirmationRequiredError(expected)
         if request.kind is RequestKind.CREATE:
             playbook_id, version_id = await self._create_playbook(actor, request)
         else:

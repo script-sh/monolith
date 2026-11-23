@@ -11,6 +11,7 @@ from src.app.application.change_requests.use_cases import (
     DecideChangeRequest,
     ReadChangeRequests,
 )
+from src.app.domain.change_requests.impact import confirmation_phrase
 from src.app.domain.change_requests.request import (
     LIST_LIMIT,
     MAX_REASON,
@@ -52,6 +53,17 @@ class SkippedMachine(BaseModel):
     reason: str
 
 
+class ReadMachineResponse(BaseModel):
+    id: UUID
+    name: str
+
+
+class ProvenanceResponse(BaseModel):
+    capabilities: list[str]
+    machines: list[ReadMachineResponse]
+    more_machines: int
+
+
 class RolloutResponse(BaseModel):
     kind: Literal["apply"]
     machine_ids: list[UUID]
@@ -82,6 +94,8 @@ class ChangeRequestResponse(BaseModel):
     rollout_reason: str | None
     dispatch_id: UUID | None
     created_at: datetime
+    provenance: ProvenanceResponse | None
+    confirm_phrase: str | None
 
 
 class ChangeRequestPage(BaseModel):
@@ -117,6 +131,7 @@ class ChangeRequestDetail(ChangeRequestResponse):
 
 class DecisionRequest(BaseModel):
     reason: Annotated[str | None, Field(max_length=MAX_REASON)] = None
+    confirm: Annotated[str | None, Field(max_length=300)] = None
 
 
 def _rollout(rollout: dict[str, Any] | None) -> RolloutResponse | None:
@@ -160,6 +175,12 @@ def _fields(request: ChangeRequest) -> dict[str, Any]:
         "rollout_reason": request.rollout_reason,
         "dispatch_id": request.dispatch_id,
         "created_at": request.created_at,
+        "provenance": None
+        if request.provenance is None
+        else ProvenanceResponse.model_validate(request.provenance.document()),
+        "confirm_phrase": confirmation_phrase(request)
+        if request.state is RequestState.PENDING
+        else None,
     }
 
 
@@ -227,7 +248,16 @@ async def approve_change_request(
     read: FromDishka[ReadChangeRequests],
     payload: DecisionRequest | None = None,
 ) -> ChangeRequestDetail:
-    await decide.approve(actor, change_request_id, None if payload is None else payload.reason)
+    """Manage. A pending request from the assistant with a `confirm_phrase` - a rollout to more
+    than 5 machines, or a `raw_shell`, `command`, `download` or `user` step, or a file written under
+    a guarded SSH or sudoers path - needs that phrase as `confirm` (case and spacing aside);
+    otherwise `409 confirmation_required` with `error.details.expected`."""
+    await decide.approve(
+        actor,
+        change_request_id,
+        None if payload is None else payload.reason,
+        None if payload is None else payload.confirm,
+    )
     return _detail(await read.get(actor, change_request_id))
 
 

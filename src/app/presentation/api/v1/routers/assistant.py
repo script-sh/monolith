@@ -2,7 +2,7 @@ import asyncio
 from collections.abc import AsyncIterator
 from datetime import datetime
 from decimal import Decimal
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Final, Literal
 from uuid import UUID
 
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
@@ -20,6 +20,7 @@ from src.app.application.assistant.chats import (
     ReadChat,
     StreamChat,
 )
+from src.app.application.assistant.throttle import DictationLocks
 from src.app.application.assistant.transcribe import TranscribeAudio
 from src.app.core.config.settings import Settings
 from src.app.domain.assistant.audio import MAX_AUDIO_BYTES
@@ -338,6 +339,30 @@ class _AudioForm:
         self.ended = True
 
 
+UPLOAD_GRACE_SECONDS: Final = 3.0
+MIN_UPLOAD_BYTES_PER_SECOND: Final = 16 * 1024
+
+
+async def _chunks(request: Request) -> AsyncIterator[bytes]:
+    """The body, cut off once it falls behind 16 KiB/s after the first 3 s (B5 F7): a trickle
+    cannot hold the person's dictation for the whole upload window."""
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    received = 0
+    stream = request.stream().__aiter__()
+    while True:
+        due = started + max(UPLOAD_GRACE_SECONDS, (received + 1) / MIN_UPLOAD_BYTES_PER_SECOND)
+        try:
+            async with asyncio.timeout_at(due):
+                chunk = await anext(stream)
+        except StopAsyncIteration:
+            return
+        except TimeoutError:
+            raise AudioUploadTimeoutError from None
+        received += len(chunk)
+        yield chunk
+
+
 async def _read_audio(request: Request) -> tuple[str, bytes]:
     kind, options = parse_options_header(request.headers.get("content-type", ""))
     boundary = options.get(b"boundary")
@@ -357,7 +382,7 @@ async def _read_audio(request: Request) -> tuple[str, bytes]:
         },
     )
     try:
-        async for chunk in request.stream():
+        async for chunk in _chunks(request):
             parser.write(chunk)
         parser.finalize()
     except MultipartParseError, ClientDisconnect:
@@ -379,17 +404,19 @@ async def transcribe(
     actor: CurrentPrincipal,
     use_case: FromDishka[TranscribeAudio],
     slots: FromDishka[DictationSlots],
+    locks: FromDishka[DictationLocks],
     settings: FromDishka[Settings],
 ) -> TranscriptionResponse:
     """One `audio` part (WebM/Opus, at most 10 MiB and 2 minutes). Answers the text only; nothing
     is stored and nothing is sent as a message. The workspace's `transcribe` model is metered
     against its budget by the length measured on the server."""
     admission = await use_case.admit(actor, WorkspaceId(workspace_id))
-    async with slots.take():
+    async with locks.hold(admission.user_id):
         try:
             async with asyncio.timeout(settings.assistant.dictation_upload_seconds):
                 content_type, data = await _read_audio(request)
         except TimeoutError:
             raise AudioUploadTimeoutError from None
-        done = await use_case.complete(admission, content_type, data)
+        async with slots.take():
+            done = await use_case.complete(admission, content_type, data)
     return TranscriptionResponse(text=done.text, seconds=done.seconds)

@@ -12,6 +12,7 @@ from src.app.core.errors.base import PaymentRequiredError, ValidationError
 from src.app.domain.ai.budget import (
     DEFAULT_USAGE_DAYS,
     MAX_BUDGET,
+    MAX_PERSON_DAILY_USD,
     MAX_USAGE_DAYS,
     MIN_BUDGET,
     MIN_USAGE_DAYS,
@@ -25,7 +26,13 @@ if TYPE_CHECKING:
     from src.app.application.common.ports.ai_ledger import AiLedger
     from src.app.application.common.ports.ai_models import ProbeResult
     from src.app.application.common.ports.unit_of_work import UnitOfWork
-    from src.app.domain.ai.budget import BudgetRepository, Spend, UsageLine, UsageRepository
+    from src.app.domain.ai.budget import (
+        BudgetRepository,
+        PersonUsage,
+        Spend,
+        UsageLine,
+        UsageRepository,
+    )
     from src.app.domain.ai.providers import Provider
     from src.app.domain.workspaces.activity import ActivityLog
     from src.app.domain.workspaces.repositories import WorkspaceRepository
@@ -73,6 +80,10 @@ class InvalidMonthlyBudgetError(ValidationError):
 
 
 class InvalidDailyBudgetError(ValidationError):
+    field = "daily_usd"
+
+
+class InvalidPersonLimitError(ValidationError):
     field = "daily_usd"
 
 
@@ -145,6 +156,12 @@ class BudgetDTO:
 class UsageDTO:
     items: list[UsageLine]
     total_cost_usd: Decimal
+    people: list[PersonUsage]
+
+
+@dataclass(frozen=True, slots=True)
+class PersonLimitDTO:
+    daily_usd: Decimal
 
 
 def _dto(budget: Budget | None, spend: Spend) -> BudgetDTO:
@@ -240,7 +257,53 @@ class GetUsage:
         if not MIN_USAGE_DAYS <= days <= MAX_USAGE_DAYS:
             raise InvalidUsageWindowError(f"days is {MIN_USAGE_DAYS} to {MAX_USAGE_DAYS}.")
         lines = await self._usage.report(workspace_id, days)
-        return UsageDTO(lines, sum((line.cost_usd for line in lines), Decimal(0)))
+        return UsageDTO(
+            lines,
+            sum((line.cost_usd for line in lines), Decimal(0)),
+            await self._usage.people(workspace_id, days),
+        )
+
+
+class PersonLimit:
+    """Each person's daily cap on the workspace's own models for the assistant and dictation
+    (B5 F4); 0 turns it off."""
+
+    def __init__(
+        self,
+        budgets: BudgetRepository,
+        workspaces: WorkspaceRepository,
+        unit_of_work: UnitOfWork,
+        activity: ActivityLog,
+    ) -> None:
+        self._budgets = budgets
+        self._workspaces = workspaces
+        self._unit_of_work = unit_of_work
+        self._activity = activity
+
+    async def get(self, actor: Principal, workspace_id: WorkspaceId) -> PersonLimitDTO:
+        assert_can(actor, workspace_id, Permission.MANAGE)
+        return PersonLimitDTO(await self._budgets.person_limit(workspace_id))
+
+    async def set(
+        self, actor: Principal, workspace_id: WorkspaceId, daily_usd: Decimal
+    ) -> PersonLimitDTO:
+        assert_can(actor, workspace_id, Permission.MANAGE)
+        if daily_usd != 0 and not _in_range(daily_usd):
+            raise InvalidPersonLimitError(
+                f"A person's daily cap is 0 (off) or {MIN_BUDGET} to {MAX_PERSON_DAILY_USD} "
+                "in whole cents."
+            )
+        await self._workspaces.lock(workspace_id)
+        await self._budgets.set_person_limit(workspace_id, daily_usd)
+        await self._activity.record(
+            workspace_id,
+            actor.user_id,
+            Action.AI_PERSON_LIMIT_SET,
+            {"daily_usd": str(daily_usd)},
+            datetime.now(UTC),
+        )
+        await self._unit_of_work.commit()
+        return PersonLimitDTO(daily_usd)
 
 
 class MaintainAiUsage:

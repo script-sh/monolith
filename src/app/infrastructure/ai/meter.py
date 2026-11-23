@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 
 OK: Final = "ok"
 _ALLOWANCE_PURPOSES: Final = frozenset({Purpose.AGENT, Purpose.TRANSCRIBE})
+UNPRICED_PERSON_HOLD: Final = Decimal("0.01")
 type Balance = Callable[[], Awaitable[Decimal | None]]
 
 
@@ -60,13 +61,44 @@ class CallMeter:
         hold: AllowanceHold | None = None
         if route.source is RouteSource.WORKSPACE:
             await self._refuse_when_unfunded()
-            if prompt_chars is None:
-                reservation = await self._ledger.reserve_amount(route, self._caller, amount_usd)
-            else:
-                reservation = await self._ledger.reserve(route, self._caller, prompt_chars)
+            hold = await self._hold_person(prompt_chars, amount_usd)
+            try:
+                if prompt_chars is None:
+                    reservation = await self._ledger.reserve_amount(route, self._caller, amount_usd)
+                else:
+                    reservation = await self._ledger.reserve(route, self._caller, prompt_chars)
+            except BaseException:
+                await self._safely(self._settle_allowance(Flight(None, hold), Decimal(0)))
+                raise
         elif self._draws_on_allowance():
             hold = await self._hold_allowance(prompt_chars, amount_usd)
         return Flight(reservation, hold)
+
+    async def _hold_person(
+        self, prompt_chars: int | None, amount_usd: Decimal | None
+    ) -> AllowanceHold | None:
+        route = self._route
+        limit = route.person_daily_usd
+        user_id = self._caller.user_id
+        if limit is None or limit <= 0 or user_id is None:
+            return None
+        if self._allowance is None:
+            raise AllowanceUnavailableError
+        estimate = amount_usd if prompt_chars is None else self._priced(prompt_chars)
+        return await self._allowance.reserve_person(
+            route.workspace_id.value, user_id, estimate or UNPRICED_PERSON_HOLD, limit
+        )
+
+    def _priced(self, prompt_chars: int) -> Decimal | None:
+        route = self._route
+        if route.input_usd_per_mtok is None or route.output_usd_per_mtok is None:
+            return None
+        return priced_estimate(
+            prompt_chars,
+            route.max_output_tokens,
+            route.input_usd_per_mtok,
+            route.output_usd_per_mtok,
+        )
 
     def _draws_on_allowance(self) -> bool:
         route = self._route

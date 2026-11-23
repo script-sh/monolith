@@ -222,6 +222,11 @@ async def test_retention_drops_old_and_deleted_chats_with_their_checkpoints_and_
         await start(client, crew.owner.headers, crew.workspace) for _ in range(3)
     ]
     orphan = str(uuid.uuid4())
+    await sql(
+        migrated_url,
+        f"UPDATE assistant.wakeups SET state = 'running', lease_token = '{old}', "
+        f"lease_until = now() + interval '1 hour' WHERE session_id = '{old}'",
+    )
     audited = await invoke(app, crew.key, "list_modules", session_id=uuid.UUID(old))
     assert audited.ok
     await sql(

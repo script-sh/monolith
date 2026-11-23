@@ -250,6 +250,19 @@ link (A44); **references, not data** in cards and navigation, limited to schema-
 (A42, A43, A53); tool output kept from the router (A41). A route steered by injected text selects a specialist
 whose tools are still the gate's.
 
+## Security findings B5 (2026-11-22, `.plans/security/AUDIT-assistant.md`; override the decisions they name)
+
+| # | Decision | Overrides |
+|---|---|---|
+| **A54** | **The lease binds a call to a turn (F10).** For `kind = 'assistant'`, `live_session` needs the wake-up's `lease_token` (header `X-Assistant-Lease`) beside `X-Assistant-Session`, on `tools/list`, `tools/call` and the model gateway: `AssistantSessions.live(session_id, lease_token)` joins a `running` wake-up of that chat with that token and `lease_until > now()`, else the call is `session_required`. The process sends the token of the wake-up it holds. The worker's re-check of an operator drift check (`background_session`) and the re-check under the operator row lock within the same request keep using the chat alone or the request's lease | A17 (re-check), A33 |
+| **A55** | **A chat changes only its person's requests (F3).** `SessionGrant` loses `manages`; `assert_chat_owns_request` refuses `withdraw_change_request` and every `supersedes` whose `requested_for_user_id` is not the chat's person, admins included (they use the inbox); in a chat `list_change_requests` and `get_change_request` see only the person's own | A17 |
+| **A56** | **Facts reach the model as a projection (F1b).** After output validation, a chat's `fact_fields` go through `chat_view` (`domain/fleet/facts.py`): OS id and version, kernel and arch matching `^[A-Za-z0-9][A-Za-z0-9.+:~_-]{0,127}$`, cpus, memory, disks with a plain mount path, uptime, `collected_at`, package names matching `^[a-z0-9][a-z0-9.+:@_-]{0,127}$` (500 at most, the version kept only in the token charset) and service names alike (200 at most), with `dropped` and `omitted` counts. Hostname, pretty name and any other free text never reach it; people's REST views are unchanged. Still `null` without an `agent` route | A19 |
+| **A57** | **Provenance (F1a).** A successful call in a chat records on its `operator_events` row the machines its output reported on (`Capability.machine_paths`: `get_machine`, `list_machines`, `list_playbook_machines`, `list_jobs`, `get_job`, `list_vulnerabilities`, `get_change_request`). Opening a request from a chat stores `provenance {capabilities, machines [{id, name}], more_machines}`: the capabilities that succeeded and the machines read since the running wake-up was queued (`turn_started_at`, its `created_at`), at most 50 named | - |
+| **A58** | **Refusals are visible (F8, F9).** `called` (a chart's or table's `sources`) gains a capability only when its call succeeded. A local refusal of `show`, `navigate`, `chart` or `table` is written as a `tool` part `{capability, input, outcome: refused, code, local: true}`; `GET /operators/{id}/events` counts `id_not_seen` per chat. Prompts no longer tell the model to hide refusals | A40, A42 |
+| **A59** | **Navigation to settings is never automatic (F5).** A `navigate` part carries `auto`: `false` for `workspace_settings`, `account_settings`, `operator` and a playbook's `settings` tab. The model's focus set no longer has `danger_zone`, `access_tokens`, `two_factor`, `machine_tokens`, `invitations`, `members`, `ip_rules` or `access`. `clean_text` applies to the label, text params, card text params and the handoff `task` (F12) | A43 |
+| **A60** | **One tool call per answer (F11).** OpenAI-compatible kinds bind tools with `parallel_tool_calls=False`; the process runs only the first call of an answer and answers the others `one_call_per_answer` without counting them | A21, A39 |
+| **A61** | **The gateway's body is bounded in depth (F12).** JSON nested deeper than 64, or deep enough to raise `RecursionError`, is `400 invalid_body` | A22 |
+
 ## Shipping order
 
 Four monolith PRs; stage 6 (frontend) after 5b.
@@ -351,7 +364,7 @@ title; prefilled New playbook.
   whose person left is `session_required` on `tools/list` (empty) and `tools/call`; a viewer's chat lists and
   calls no `propose` capability, an editor's does; the header on an external key changes nothing; demoting the
   person mid-chat caps the next call.
-- **A17** an editor's chat cannot withdraw or supersede a request asked by another person (`bound: session`), an
+- **A17, A55** no chat - an admin's included - can withdraw or supersede a request asked by another person (`bound: session`), an
   admin's can; a person removed during the gate run of `open_change_request` gets `session_required` and nothing
   is opened.
 - **A50** one person's chat at its per-minute limit does not refuse another person's call; open requests count

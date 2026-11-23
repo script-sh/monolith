@@ -24,3 +24,11 @@ class Cache(ABC):
 
     @abstractmethod
     async def delete(self, *keys: str) -> None: ...
+
+    @abstractmethod
+    async def add(self, key: str, value: str, ttl_seconds: int) -> bool:
+        """Sets the key only when it is absent; True when this call set it."""
+
+    @abstractmethod
+    async def delete_if(self, key: str, value: str) -> None:
+        """Deletes the key only while it still holds `value`."""

@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     import uuid
+    from datetime import datetime
 
     from src.app.domain.workspaces.value_objects import Role, WorkspaceId
 
@@ -20,11 +21,22 @@ class LiveSession:
     state: str
     stop_requested: bool
     over_allotment: bool
+    lease_token: uuid.UUID | None = None
+    turn_started_at: datetime | None = None
 
 
 class AssistantSessions(ABC):
     @abstractmethod
-    async def live(self, session_id: uuid.UUID) -> LiveSession | None: ...
+    async def live(
+        self, session_id: uuid.UUID, lease_token: uuid.UUID | None = None
+    ) -> LiveSession | None:
+        """With a lease token, None unless that token holds a running, unexpired wake-up of
+        the chat; `turn_started_at` is then when that wake-up was queued."""
+
+    @abstractmethod
+    async def refusals(self, operator_id: uuid.UUID, code: str, limit: int) -> dict[uuid.UUID, int]:
+        """Per chat of the operator, how many local refusals with `code` its turns wrote, the
+        chats with most first."""
 
     @abstractmethod
     async def pause(self, session_id: uuid.UUID, reason: str) -> bool: ...

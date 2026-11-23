@@ -13,7 +13,13 @@ from src.app.application.ai.assignments import (
     RemoveAssignment,
     SetAssignment,
 )
-from src.app.application.ai.budget import GetBudget, GetUsage, MaintainAiUsage, SetBudget
+from src.app.application.ai.budget import (
+    GetBudget,
+    GetUsage,
+    MaintainAiUsage,
+    PersonLimit,
+    SetBudget,
+)
 from src.app.application.ai.providers import (
     AddProvider,
     ChangeProvider,
@@ -395,6 +401,16 @@ class AiProviderModule(Provider):
     @provide
     def get_usage(self, usage: UsageRepository) -> GetUsage:
         return GetUsage(usage)
+
+    @provide
+    def person_limit(
+        self,
+        budgets: BudgetRepository,
+        workspaces: WorkspaceRepository,
+        unit_of_work: UnitOfWork,
+        activity: ActivityLog,
+    ) -> PersonLimit:
+        return PersonLimit(budgets, workspaces, unit_of_work, activity)
 
     @provide
     def maintain_ai_usage(

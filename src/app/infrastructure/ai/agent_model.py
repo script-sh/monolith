@@ -38,6 +38,13 @@ def _tool_choice(choice: str, route: Route) -> str:
     return choice
 
 
+def _tool_options(choice: str, route: Route) -> dict[str, Any]:
+    options: dict[str, Any] = {"tool_choice": _tool_choice(choice, route)}
+    if route.kind is not ProviderKind.ANTHROPIC:
+        options["parallel_tool_calls"] = False
+    return options
+
+
 def _cost(
     message: AIMessage, route: Route, input_tokens: int, output_tokens: int
 ) -> Decimal | None:
@@ -66,7 +73,7 @@ class LangChainAgentModel(AgentModel):
                 if request.tools:
                     try:
                         bound = model.bind_tools(
-                            request.tools, tool_choice=_tool_choice(request.tool_choice, route)
+                            request.tools, **_tool_options(request.tool_choice, route)
                         )
                     except (ValueError, TypeError) as invalid:
                         raise InvalidAgentRequestError from invalid

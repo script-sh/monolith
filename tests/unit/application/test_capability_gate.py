@@ -81,7 +81,7 @@ class Events:
 
 
 class Sessions:
-    async def live(self, session_id: uuid.UUID) -> None:
+    async def live(self, session_id: uuid.UUID, lease_token: uuid.UUID | None = None) -> None:
         return None
 
 

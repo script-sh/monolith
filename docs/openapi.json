@@ -1256,6 +1256,17 @@
             ],
             "title": "Base Version Id"
           },
+          "confirm_phrase": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirm Phrase"
+          },
           "context": {
             "anyOf": [
               {
@@ -1352,6 +1363,16 @@
             },
             "title": "Proposed Steps",
             "type": "array"
+          },
+          "provenance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProvenanceResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "rationale": {
             "title": "Rationale",
@@ -1505,6 +1526,8 @@
           "rollout_reason",
           "dispatch_id",
           "created_at",
+          "provenance",
+          "confirm_phrase",
           "context",
           "base_targets",
           "base_context",
@@ -1549,6 +1572,17 @@
               }
             ],
             "title": "Base Version Id"
+          },
+          "confirm_phrase": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirm Phrase"
           },
           "created_at": {
             "format": "date-time",
@@ -1620,6 +1654,16 @@
           "playbook_title": {
             "title": "Playbook Title",
             "type": "string"
+          },
+          "provenance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProvenanceResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "rationale": {
             "title": "Rationale",
@@ -1772,7 +1816,9 @@
           "rollout_state",
           "rollout_reason",
           "dispatch_id",
-          "created_at"
+          "created_at",
+          "provenance",
+          "confirm_phrase"
         ],
         "title": "ChangeRequestResponse",
         "type": "object"
@@ -1872,6 +1918,25 @@
           "created_at"
         ],
         "title": "ChannelResponse",
+        "type": "object"
+      },
+      "ChatRefusalsResponse": {
+        "properties": {
+          "id_not_seen": {
+            "title": "Id Not Seen",
+            "type": "integer"
+          },
+          "session_id": {
+            "format": "uuid",
+            "title": "Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "id_not_seen"
+        ],
+        "title": "ChatRefusalsResponse",
         "type": "object"
       },
       "ChatTurn": {
@@ -2898,6 +2963,18 @@
           "code": {
             "title": "Code",
             "type": "string"
+          },
+          "details": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Details"
           },
           "fields": {
             "anyOf": [
@@ -5492,6 +5569,13 @@
       },
       "OperatorEventPageResponse": {
         "properties": {
+          "chats": {
+            "items": {
+              "$ref": "#/components/schemas/ChatRefusalsResponse"
+            },
+            "title": "Chats",
+            "type": "array"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/OperatorEventResponse"
@@ -5506,7 +5590,8 @@
         },
         "required": [
           "items",
-          "total"
+          "total",
+          "chats"
         ],
         "title": "OperatorEventPageResponse",
         "type": "object"
@@ -6284,6 +6369,82 @@
         "title": "PeriodTotalsResponse",
         "type": "object"
       },
+      "PersonLimitRequest": {
+        "properties": {
+          "daily_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              }
+            ],
+            "title": "Daily Usd"
+          }
+        },
+        "required": [
+          "daily_usd"
+        ],
+        "title": "PersonLimitRequest",
+        "type": "object"
+      },
+      "PersonLimitResponse": {
+        "properties": {
+          "daily_usd": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Daily Usd",
+            "type": "string"
+          }
+        },
+        "required": [
+          "daily_usd"
+        ],
+        "title": "PersonLimitResponse",
+        "type": "object"
+      },
+      "PersonUsageResponse": {
+        "properties": {
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "cost_usd": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Cost Usd",
+            "type": "string"
+          },
+          "unknown_cost_calls": {
+            "title": "Unknown Cost Calls",
+            "type": "integer"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "integer"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username"
+          }
+        },
+        "required": [
+          "user_id",
+          "username",
+          "calls",
+          "cost_usd",
+          "unknown_cost_calls"
+        ],
+        "title": "PersonUsageResponse",
+        "type": "object"
+      },
       "PlaybookAccessRequest": {
         "description": "Both optional, and omitting one leaves it alone rather than resetting it: these are two\nindependent access decisions and a client that only wants to change one must not have to\nrestate the other.",
         "properties": {
@@ -6662,6 +6823,35 @@
           "lease"
         ],
         "title": "ProgressRequest",
+        "type": "object"
+      },
+      "ProvenanceResponse": {
+        "properties": {
+          "capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Capabilities",
+            "type": "array"
+          },
+          "machines": {
+            "items": {
+              "$ref": "#/components/schemas/ReadMachineResponse"
+            },
+            "title": "Machines",
+            "type": "array"
+          },
+          "more_machines": {
+            "title": "More Machines",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "capabilities",
+          "machines",
+          "more_machines"
+        ],
+        "title": "ProvenanceResponse",
         "type": "object"
       },
       "ProviderChangeRequest": {
@@ -7080,6 +7270,25 @@
           "script"
         ],
         "title": "RawShellPayload",
+        "type": "object"
+      },
+      "ReadMachineResponse": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "ReadMachineResponse",
         "type": "object"
       },
       "ReauthenticationRequest": {
@@ -8659,6 +8868,13 @@
             "title": "Items",
             "type": "array"
           },
+          "people": {
+            "items": {
+              "$ref": "#/components/schemas/PersonUsageResponse"
+            },
+            "title": "People",
+            "type": "array"
+          },
           "total_cost_usd": {
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Total Cost Usd",
@@ -8667,7 +8883,8 @@
         },
         "required": [
           "items",
-          "total_cost_usd"
+          "total_cost_usd",
+          "people"
         ],
         "title": "UsageResponse",
         "type": "object"
@@ -9364,6 +9581,18 @@
       },
       "src__app__presentation__api__v1__routers__change_requests__DecisionRequest": {
         "properties": {
+          "confirm": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirm"
+          },
           "reason": {
             "anyOf": [
               {
@@ -13331,6 +13560,7 @@
     },
     "/api/v1/change-requests/{change_request_id}/approve": {
       "post": {
+        "description": "Manage. A pending request from the assistant with a `confirm_phrase` - a rollout to more\nthan 5 machines, or a `raw_shell`, `command`, `download` or `user` step, or a file written under\na guarded SSH or sudoers path - needs that phrase as `confirm` (case and spacing aside);\notherwise `409 confirmation_required` with `error.details.expected`.",
         "operationId": "approve_change_request_api_v1_change_requests__change_request_id__approve_post",
         "parameters": [
           {
@@ -20876,6 +21106,192 @@
           }
         ],
         "summary": "Set or remove the workspace's AI budget",
+        "tags": [
+          "ai"
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/ai/person-limit": {
+      "get": {
+        "description": "Admin or owner. What one person may spend a UTC day on the workspace's own models for the\nassistant and dictation; 5.00 until an admin changes it, 0 is off.",
+        "operationId": "get_person_limit_api_v1_workspaces__workspace_id__ai_person_limit_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonLimitResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired access token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such resource."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Each person's daily AI spend cap here",
+        "tags": [
+          "ai"
+        ]
+      },
+      "put": {
+        "description": "Admin or owner. 0 (off) or 0.01 to 1 000 000 in whole cents (`422 validation_error` on\n`daily_usd`). A call over it is `402 ai_person_limit_reached`, which pauses the chat; the hold\nis kept in Redis and fails closed (`503 ai_allowance_unavailable`).",
+        "operationId": "set_person_limit_api_v1_workspaces__workspace_id__ai_person_limit_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PersonLimitRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonLimitResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired access token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such resource."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set each person's daily AI spend cap here",
         "tags": [
           "ai"
         ]

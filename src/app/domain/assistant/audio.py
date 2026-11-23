@@ -30,6 +30,12 @@ _SIMPLE_BLOCK: Final = 0xA3
 _BLOCK: Final = 0xA1
 _TRACK_NUMBER: Final = 0xD7
 _CODEC_ID: Final = 0x86
+_AUDIO: Final = 0xE1
+_RECORDER_FLAGS: Final = frozenset({0x9C, 0x88, 0x22B59C})
+_TRACK_CHILDREN: Final = (
+    frozenset({_TRACK_NUMBER, 0x73C5, 0x83, _CODEC_ID, 0x63A2, 0x56AA, 0x56BB, _AUDIO})
+    | _RECORDER_FLAGS
+)
 _OPENED: Final = frozenset({_SEGMENT, _CLUSTER, _BLOCK_GROUP, _TRACKS, _TRACK_ENTRY, _INFO})
 _READ: Final = _OPENED | {
     _SIMPLE_BLOCK,
@@ -126,6 +132,7 @@ def _measure_webm(data: bytes) -> int:
     declared_track: int | None = None
     block_tracks: set[int] = set()
     segment_seen = False
+    track_end = 0
     while position < size:
         elements += 1
         if elements > MAX_ELEMENTS:
@@ -160,6 +167,8 @@ def _measure_webm(data: bytes) -> int:
             end = start + value
             if end > size:
                 raise _unreadable()
+        if position < track_end and element_id not in _TRACK_CHILDREN:
+            raise UnsupportedAudioError
         if element_id not in _READ:
             position = end
             continue
@@ -170,6 +179,7 @@ def _measure_webm(data: bytes) -> int:
                 cluster_ticks = 0
             elif element_id == _TRACK_ENTRY:
                 tracks += 1
+                track_end = end
             position = start
             continue
         position = end

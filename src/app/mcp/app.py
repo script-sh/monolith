@@ -38,6 +38,8 @@ if TYPE_CHECKING:
 NAME: Final = "script.sh"
 ADMISSION: Final = "admission"
 SESSION_HEADER: Final = "x-assistant-session"
+LEASE_HEADER: Final = "x-assistant-lease"
+MAX_DEPTH: Final = 64
 
 
 class Containers:
@@ -61,9 +63,7 @@ def _admission(ctx: ServerRequestContext[Any]) -> Admission:
     return admission
 
 
-def _session_id(ctx: ServerRequestContext[Any]) -> uuid.UUID | None:
-    request = ctx.request
-    given = None if request is None else request.headers.get(SESSION_HEADER)
+def _uuid_header(given: str | None) -> uuid.UUID | None:
     if given is None:
         return None
     try:
@@ -72,13 +72,25 @@ def _session_id(ctx: ServerRequestContext[Any]) -> uuid.UUID | None:
         return None
 
 
+def _session_id(ctx: ServerRequestContext[Any]) -> uuid.UUID | None:
+    request = ctx.request
+    return None if request is None else _uuid_header(request.headers.get(SESSION_HEADER))
+
+
+def _lease(ctx: ServerRequestContext[Any]) -> uuid.UUID | None:
+    request = ctx.request
+    return None if request is None else _uuid_header(request.headers.get(LEASE_HEADER))
+
+
 def mcp_server(containers: Containers) -> Server[Any]:
     async def list_tools(
         ctx: ServerRequestContext[Any], _: types.PaginatedRequestParams | None
     ) -> types.ListToolsResult:
         admission = _admission(ctx)
         async with containers.get()(scope=Scope.REQUEST) as scope:
-            views = await (await scope.get(CapabilityGate)).listable(admission, _session_id(ctx))
+            views = await (await scope.get(CapabilityGate)).listable(
+                admission, _session_id(ctx), _lease(ctx)
+            )
         return types.ListToolsResult(
             tools=[
                 types.Tool(
@@ -98,7 +110,11 @@ def mcp_server(containers: Containers) -> Server[Any]:
         admission = _admission(ctx)
         async with containers.get()(scope=Scope.REQUEST) as scope:
             result = await (await scope.get(InvokeCapability)).execute(
-                admission.key, params.name, params.arguments or {}, session_id=_session_id(ctx)
+                admission.key,
+                params.name,
+                params.arguments or {},
+                session_id=_session_id(ctx),
+                lease_token=_lease(ctx),
             )
         if result.ok:
             return types.CallToolResult(
@@ -179,6 +195,7 @@ GATEWAY_STATUS: Final = {
     "ai_insufficient_funds": 402,
     "ai_cost_unknown": 402,
     "ai_allowance_spent": 402,
+    "ai_person_limit_reached": 402,
     "ai_unassigned": 503,
     "ai_invalid_key": 503,
     "ai_provider_disabled": 503,
@@ -188,6 +205,7 @@ GATEWAY_STATUS: Final = {
     "ai_rate_limited": 429,
     "rate_limited": 429,
     "invalid_request": 422,
+    "invalid_body": 400,
     "request_too_large": 413,
 }
 
@@ -215,19 +233,32 @@ async def _body(request: Request) -> object:
         if len(received) > MAX_MESSAGE_BYTES:
             raise ModelRefusedError("request_too_large", "The request is over 2 MiB.")
     try:
-        return json.loads(bytes(received))
+        parsed = json.loads(bytes(received))
+    except RecursionError:
+        raise ModelRefusedError("invalid_body", "The body is nested too deeply.") from None
     except ValueError:
         raise ModelRefusedError("invalid_request", "The body is not JSON.") from None
+    if _depth(parsed) > MAX_DEPTH:
+        raise ModelRefusedError("invalid_body", "The body is nested too deeply.")
+    return parsed
 
 
-def _header_session(request: Request) -> uuid.UUID | None:
-    given = request.headers.get(SESSION_HEADER)
-    if given is None:
-        return None
-    try:
-        return uuid.UUID(given.strip())
-    except ValueError:
-        return None
+def _depth(value: object) -> int:
+    deepest = 0
+    pending: list[tuple[object, int]] = [(value, 1)]
+    while pending:
+        item, level = pending.pop()
+        if isinstance(item, dict):
+            children: list[object] = list(item.values())
+        elif isinstance(item, list):
+            children = list(item)
+        else:
+            continue
+        deepest = max(deepest, level)
+        if deepest > MAX_DEPTH:
+            return deepest
+        pending.extend((child, level + 1) for child in children)
+    return deepest
 
 
 def gateway(containers: Containers) -> Callable[[Request], Awaitable[Response]]:
@@ -235,7 +266,11 @@ def gateway(containers: Containers) -> Callable[[Request], Awaitable[Response]]:
         async with containers.get()(scope=Scope.REQUEST) as scope:
             model_gate = await scope.get(AssistantModelGate)
             try:
-                admission = await model_gate.admit(_bearer(request.scope), _header_session(request))
+                admission = await model_gate.admit(
+                    _bearer(request.scope),
+                    _uuid_header(request.headers.get(SESSION_HEADER)),
+                    _uuid_header(request.headers.get(LEASE_HEADER)),
+                )
                 reply = await model_gate.complete(admission, await _body(request))
             except ModelRefusedError as refused:
                 return _refusal(refused)

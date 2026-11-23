@@ -18,6 +18,7 @@ from src.app.domain.workspaces.value_objects import Role
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
+    from datetime import datetime
     from uuid import UUID
 
     from src.app.domain.operators.operator import RiskClass
@@ -74,7 +75,8 @@ def assert_can(actor: Principal, workspace_id: WorkspaceId, permission: Permissi
 class SessionGrant:
     session_id: UUID
     user_id: int
-    manages: bool
+    lease_token: UUID | None = None
+    turn_started_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,7 +112,6 @@ def assert_operator_can(
     playbook_id: UUID | None = None,
     machines: Sequence[ScopedMachine] = (),
     creates_playbook: bool = False,
-    requested_for_user_id: int | None = None,
 ) -> None:
     if workspace_id != caller.workspace_id or any(
         machine.workspace_id != caller.workspace_id for machine in machines
@@ -121,18 +122,6 @@ def assert_operator_can(
             "out_of_scope",
             "An operator limited to chosen playbooks cannot propose a new one.",
             bound="playbook_ids",
-        )
-    grant = caller.session
-    if (
-        requested_for_user_id is not None
-        and grant is not None
-        and not grant.manages
-        and requested_for_user_id != grant.user_id
-    ):
-        raise OperatorRefusedError(
-            "out_of_scope",
-            "This chat's person did not ask for that request, and may not change it.",
-            bound="session",
         )
     if playbook_id is not None and not caller.covers_playbook(playbook_id):
         raise OperatorRefusedError(
@@ -150,6 +139,32 @@ def assert_operator_can(
             "the whole call was refused.",
             bound=f"selector {selector}",
         )
+
+
+def assert_chat_owns_request(caller: OperatorPrincipal, requested_for_user_id: int | None) -> None:
+    """Inside a chat only the chat's person's own requests may be changed - an admin's chat
+    included, so text read by the model cannot withdraw or replace someone else's (B5 F3)."""
+    grant = caller.session
+    if grant is not None and requested_for_user_id != grant.user_id:
+        raise OperatorRefusedError(
+            "out_of_scope",
+            "This chat's person did not ask for that request, and may not change it here.",
+            bound="session",
+        )
+
+
+def can_read_change_request(
+    actor: Principal, workspace_id: WorkspaceId, requested_for_user_id: int | None, decided: bool
+) -> bool:
+    """An assistant's request stays with its person and the managers until a person decides it,
+    since its text was written by a model that may have read that person's private chat (F2)."""
+    if not can(actor, workspace_id, Permission.VIEW):
+        return False
+    if requested_for_user_id is None or decided:
+        return True
+    return requested_for_user_id == actor.user_id.value or can(
+        actor, workspace_id, Permission.MANAGE
+    )
 
 
 @runtime_checkable

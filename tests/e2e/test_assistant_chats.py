@@ -416,12 +416,12 @@ async def test_deleting_a_chat_keeps_the_audit_rows_and_the_operator_gate_refuse
     owner = crew.owner.headers
     chat = await start(client, owner, crew.workspace)
     session = uuid.UUID(chat)
-    before = await invoke(app, crew.key, "list_modules", session_id=session)
     await sql(
         migrated_url,
-        "UPDATE assistant.wakeups SET state = 'running', lease_token = gen_random_uuid() "
-        f"WHERE session_id = '{chat}'",
+        f"UPDATE assistant.wakeups SET state = 'running', lease_token = '{chat}', "
+        f"lease_until = now() + interval '1 hour' WHERE session_id = '{chat}'",
     )
+    before = await invoke(app, crew.key, "list_modules", session_id=session)
 
     deleted = await client.delete(f"{SESSIONS}/{chat}", headers=owner)
     after = await invoke(app, crew.key, "list_modules", session_id=session)

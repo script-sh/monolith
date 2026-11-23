@@ -12,7 +12,7 @@ from collections import defaultdict
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Final
 
-from src.app.application.capabilities.pipeline import live_session, principal
+from src.app.application.capabilities.pipeline import background_session, principal
 from src.app.application.common.ports.event_bus import Signal
 from src.app.application.common.ports.task_queue import PermanentTaskError
 from src.app.application.common.tasks import Registration, TaskPolicy
@@ -89,7 +89,7 @@ class SignOperatorChecks:
             for job in rows:
                 await self._cancel(job, OPERATOR_GONE)
             return
-        session = await live_session(self._sessions, operator, task.session_id)
+        session = await background_session(self._sessions, operator, task.session_id)
         caller = principal(KeyHolder(task.key_id, False, operator), session)
         try:
             authorized = await self._checks.authorize(
