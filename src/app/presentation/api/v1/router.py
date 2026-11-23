@@ -1,5 +1,6 @@
 from fastapi import APIRouter
 
+from src.app.presentation.api.install.router import router as install_router
 from src.app.presentation.api.pull.router import router as pull_router
 from src.app.presentation.api.v1.routers.ai import router as ai_router
 from src.app.presentation.api.v1.routers.api_tokens import router as api_tokens_router
@@ -33,6 +34,8 @@ router.include_router(ready_router)
 # So does /pull: the URL is embedded in other people's deploy scripts forever, and /api/v1 in
 # it would be a promise we do not intend to keep.
 router.include_router(pull_router)
+# The installer's address goes into a one-line command people paste; it stays short.
+router.include_router(install_router)
 
 v1_router = APIRouter(prefix="/api/v1")
 v1_router.include_router(auth_router)

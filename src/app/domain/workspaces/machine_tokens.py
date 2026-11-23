@@ -10,6 +10,7 @@ import secrets
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import timedelta
+from enum import StrEnum
 from typing import TYPE_CHECKING, Final
 
 if TYPE_CHECKING:
@@ -23,6 +24,14 @@ MACHINE_TOKEN_PREFIX: Final = "ssmt_"
 MAX_ACTIVE_MACHINE_TOKENS: Final = 50
 MAX_MACHINE_TOKEN_NAME: Final = 60
 MAX_EXPIRY_DAYS: Final = 365
+ONBOARDING_TOKEN_NAME: Final = "Onboarding"
+ONBOARDING_WINDOW: Final = timedelta(hours=1)
+ONBOARDING_ENROLMENTS: Final = 5
+
+
+class TokenPurpose(StrEnum):
+    MANUAL = "manual"
+    ONBOARDING = "onboarding"
 
 
 def new_machine_secret() -> str:
@@ -53,6 +62,12 @@ class MachineToken:
     expires_at: datetime | None = None
     last_used_at: datetime | None = None
     revoked_at: datetime | None = None
+    # The enrolment window (ONBOARDING_PLAN O1): null is no limit. Only enrolment reads them. An
+    # onboarding token also expires with its window until its first enrolment clears the expiry,
+    # so an unused one dies and the machine of a used one keeps pulling as it.
+    enroll_until: datetime | None = None
+    enrollments_left: int | None = None
+    purpose: TokenPurpose = TokenPurpose.MANUAL
 
     def is_live(self, now: datetime) -> bool:
         return self.revoked_at is None and (self.expires_at is None or now < self.expires_at)
@@ -65,6 +80,12 @@ class MachineToken:
             and workspace_id == self.workspace_id
             and (self.all_playbooks or playbook_id in self.playbook_ids)
         )
+
+
+@dataclass(frozen=True, slots=True)
+class ClosedOnboarding:
+    revoked: list[int]
+    closed: list[int]
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,6 +123,18 @@ class MachineTokenRepository(ABC):
     @abstractmethod
     async def get(self, token_id: int) -> MachineToken | None:
         """By id, whatever its state - for a machine enrolled with it (`FLEET_SPEC.md` E3)."""
+
+    @abstractmethod
+    async def spend_enrolment(self, token_id: int) -> bool:
+        """One enrolment off the token, conditional on it being unrevoked, inside its window and
+        with enrolments left, on the database clock; False when any of them fails."""
+
+    @abstractmethod
+    async def close_onboarding(
+        self, workspace_id: WorkspaceId, created_by: UserId
+    ) -> ClosedOnboarding:
+        """For `created_by`'s live onboarding tokens in the workspace: revokes those with no
+        live machine and closes the enrolment window of the others, on the database clock."""
 
     @abstractmethod
     async def unscope(self, playbook_id: PlaybookId) -> None:

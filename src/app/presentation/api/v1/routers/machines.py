@@ -16,6 +16,7 @@ from src.app.application.playbooks.use_cases.machines import (
 from src.app.application.playbooks.use_cases.playbook_stats import MAX_DAYS, GetPlaybookStats
 from src.app.application.workspaces.machine_tokens import (
     CreateMachineToken,
+    CreateOnboardingToken,
     ListMachineTokens,
     MachineTokenDTO,
     RevokeMachineToken,
@@ -27,7 +28,11 @@ from src.app.domain.playbooks.repositories.machine_activity_repository import (
     TimelineEntry,
 )
 from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
-from src.app.domain.workspaces.machine_tokens import MAX_EXPIRY_DAYS, MAX_MACHINE_TOKEN_NAME
+from src.app.domain.workspaces.machine_tokens import (
+    MAX_EXPIRY_DAYS,
+    MAX_MACHINE_TOKEN_NAME,
+    TokenPurpose,
+)
 from src.app.domain.workspaces.value_objects import WorkspaceId
 from src.app.presentation.api.v1.dependencies.auth import CurrentPrincipal
 from src.app.presentation.api.v1.responses import (
@@ -66,6 +71,11 @@ class MachineTokenResponse(BaseModel):
     expires_at: datetime | None
     last_used_at: datetime | None
     revoked_at: datetime | None
+    # The enrolment window: null is no limit. Past `enroll_until`, or at zero enrolments left,
+    # the token enrols nothing more, while the machines it enrolled keep working.
+    enroll_until: datetime | None
+    enrollments_left: int | None
+    purpose: TokenPurpose
 
 
 class CreatedMachineTokenResponse(MachineTokenResponse):
@@ -150,6 +160,9 @@ def _token(found: MachineTokenDTO) -> MachineTokenResponse:
         expires_at=found.expires_at,
         last_used_at=found.last_used_at,
         revoked_at=found.revoked_at,
+        enroll_until=found.enroll_until,
+        enrollments_left=found.enrollments_left,
+        purpose=found.purpose,
     )
 
 
@@ -249,6 +262,24 @@ async def create_machine_token(
         ),
         expires_in_days=payload.expires_in_days,
     )
+    return CreatedMachineTokenResponse(**_token(created.token).model_dump(), token=created.secret)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/machine-tokens/onboarding",
+    responses=SCOPED | CONFLICTS,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create the token for connecting a first server",
+)
+async def create_onboarding_token(
+    workspace_id: UUID, actor: CurrentPrincipal, create: FromDishka[CreateOnboardingToken]
+) -> CreatedMachineTokenResponse:
+    """Admin or owner (a personal workspace's owner). `token` is returned once. Named
+    `Onboarding`, every playbook, no expiry; it enrols at most five machines within an hour, and
+    the machines it enrolled keep working after that. Closes the window of the caller's earlier
+    onboarding tokens in the workspace and revokes those that enrolled nothing. `409 token_limit`
+    past fifty active tokens."""
+    created = await create.execute(actor, WorkspaceId(workspace_id))
     return CreatedMachineTokenResponse(**_token(created.token).model_dump(), token=created.secret)
 
 

@@ -3,17 +3,20 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import TYPE_CHECKING
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import and_, case, delete, exists, func, not_, or_, select, update
 
 from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
 from src.app.domain.users.value_objects.user_id import UserId
 from src.app.domain.workspaces.machine_tokens import (
+    ClosedOnboarding,
     MachineToken,
     MachineTokenListing,
     MachineTokenRepository,
     ScopedPlaybook,
+    TokenPurpose,
 )
 from src.app.domain.workspaces.value_objects import WorkspaceId
+from src.app.infrastructure.persistence.sqlalchemy.models.fleet_model import MachineModel
 from src.app.infrastructure.persistence.sqlalchemy.models.machine_model import (
     MachineTokenModel,
     MachineTokenPlaybookModel,
@@ -42,6 +45,9 @@ def _entity(model: MachineTokenModel, playbook_ids: Iterable[PlaybookId] = ()) -
         expires_at=model.expires_at,
         last_used_at=model.last_used_at,
         revoked_at=model.revoked_at,
+        enroll_until=model.enroll_until,
+        enrollments_left=model.enrollments_left,
+        purpose=TokenPurpose(model.purpose),
     )
 
 
@@ -58,6 +64,9 @@ class SqlAlchemyMachineTokenRepository(MachineTokenRepository):
             all_playbooks=token.all_playbooks,
             created_by=None if token.created_by is None else token.created_by.value,
             expires_at=token.expires_at,
+            enroll_until=token.enroll_until,
+            enrollments_left=token.enrollments_left,
+            purpose=token.purpose.value,
         )
         self._session.add(model)
         await self._session.flush()
@@ -105,6 +114,12 @@ class SqlAlchemyMachineTokenRepository(MachineTokenRepository):
                 MachineTokenModel.workspace_id == workspace_id.value,
                 MachineTokenModel.revoked_at.is_(None),
                 or_(MachineTokenModel.expires_at.is_(None), MachineTokenModel.expires_at > now),
+                not_(
+                    and_(
+                        MachineTokenModel.purpose == TokenPurpose.ONBOARDING.value,
+                        MachineTokenModel.enroll_until <= now,
+                    )
+                ),
             )
         )
         return int(counted or 0)
@@ -140,6 +155,87 @@ class SqlAlchemyMachineTokenRepository(MachineTokenRepository):
             )
         )
         return _entity(model, (PlaybookId(playbook_id) for playbook_id in chosen))
+
+    async def spend_enrolment(self, token_id: int) -> bool:
+        """An onboarding token expires with its window until it enrols a machine; the spend that
+        enrols one clears the expiry in the same statement, because the machine pulls as the
+        token from then on (`FLEET_SPEC.md` E3)."""
+        spent = await self._session.execute(
+            update(MachineTokenModel)
+            .where(
+                MachineTokenModel.id == token_id,
+                MachineTokenModel.revoked_at.is_(None),
+                or_(
+                    MachineTokenModel.expires_at.is_(None),
+                    MachineTokenModel.expires_at > func.now(),
+                ),
+                or_(
+                    MachineTokenModel.enroll_until.is_(None),
+                    MachineTokenModel.enroll_until > func.now(),
+                ),
+                or_(
+                    MachineTokenModel.enrollments_left.is_(None),
+                    MachineTokenModel.enrollments_left > 0,
+                ),
+            )
+            .values(
+                enrollments_left=MachineTokenModel.enrollments_left - 1,
+                expires_at=case(
+                    (MachineTokenModel.purpose == TokenPurpose.ONBOARDING.value, None),
+                    else_=MachineTokenModel.expires_at,
+                ),
+            )
+            .returning(MachineTokenModel.id)
+        )
+        return spent.scalar_one_or_none() is not None
+
+    async def close_onboarding(
+        self, workspace_id: WorkspaceId, created_by: UserId
+    ) -> ClosedOnboarding:
+        """Locks the tokens first: an enrolment in flight holds its token's row from its spend to
+        its commit, so the statements that follow, each with a fresh snapshot, see the machine it
+        enrolled and keep the token live. Times are the database's, as the spend's are."""
+        earlier = list(
+            await self._session.scalars(
+                select(MachineTokenModel.id)
+                .where(
+                    MachineTokenModel.workspace_id == workspace_id.value,
+                    MachineTokenModel.created_by == created_by.value,
+                    MachineTokenModel.purpose == TokenPurpose.ONBOARDING.value,
+                    MachineTokenModel.revoked_at.is_(None),
+                )
+                .order_by(MachineTokenModel.id)
+                .with_for_update()
+            )
+        )
+        if not earlier:
+            return ClosedOnboarding(revoked=[], closed=[])
+        live_machine = exists().where(
+            MachineModel.token_id == MachineTokenModel.id, MachineModel.revoked_at.is_(None)
+        )
+        revoked = await self._session.scalars(
+            update(MachineTokenModel)
+            .where(MachineTokenModel.id.in_(earlier), ~live_machine)
+            .values(revoked_at=func.now())
+            .returning(MachineTokenModel.id)
+            .execution_options(synchronize_session=False)
+        )
+        revoked_ids = sorted(revoked)
+        closed = await self._session.scalars(
+            update(MachineTokenModel)
+            .where(
+                MachineTokenModel.id.in_(earlier),
+                MachineTokenModel.revoked_at.is_(None),
+                or_(
+                    MachineTokenModel.enroll_until.is_(None),
+                    MachineTokenModel.enroll_until > func.now(),
+                ),
+            )
+            .values(enroll_until=func.now())
+            .returning(MachineTokenModel.id)
+            .execution_options(synchronize_session=False)
+        )
+        return ClosedOnboarding(revoked=revoked_ids, closed=sorted(closed))
 
     async def unscope(self, playbook_id: PlaybookId) -> None:
         await self._session.execute(

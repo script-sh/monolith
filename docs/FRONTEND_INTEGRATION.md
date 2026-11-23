@@ -809,7 +809,8 @@ workspace as well as an organisation.
   `{items: [{id, action, actor, details, created_at}], total}`, newest first, kept a year.
   Actions: `invitation.sent`, `invitation.revoked`, `member.joined`, `member.role_changed`,
   `member.removed`, `member.left`, `workspace.renamed`, `workspace.deleted`,
-  `workspace.restored`, `machine_token.created`, `machine_token.revoked`, `ip_rule.added`,
+  `workspace.restored`, `machine_token.created`, `machine_token.revoked`,
+  `machine_token.enrolment_closed`, `ip_rule.added`,
   `ip_rule.removed`, `policy.changed`, `version.released`, `version.release_withdrawn`,
   `link_limits.set`, `playbook.moved_in`, `playbook.moved_out`. `details` is per action and
   descriptive only.
@@ -885,12 +886,35 @@ Specified in [`MACHINES_SPEC.md`](./MACHINES_SPEC.md).
 - **Machine tokens** belong to a workspace, not a person - for servers and CI. Admin+ only
   (`403` otherwise; hide the section using `role`). `GET /api/v1/workspaces/{id}/machine-tokens`
   → `{items: [{id, name, prefix, all_playbooks, playbooks: [{id, title}], created_by, created_at,
-  expires_at, last_used_at, revoked_at}]}`, newest first, revoked and expired included. `POST`
+  expires_at, last_used_at, revoked_at, enroll_until, enrollments_left, purpose}]}`, newest first,
+  revoked and expired included. `purpose` is `manual` or `onboarding`; `enroll_until` and
+  `enrollments_left` are the **enrolment window** (null = no limit): past `enroll_until`, or at
+  `enrollments_left = 0`, the token enrols no more machines - show "enrolment closed" - while the
+  machines it already enrolled keep working. An onboarding token carries `expires_at = enroll_until`
+  until its first enrolment, which clears it: an unused one expires with its window. `POST`
   the same path with `{name, playbook_ids?, expires_in_days?}` → `201` with `token`, **shown
   once** (`ssmt_…`); `playbook_ids` left out means every playbook of the workspace, a list names
   1-100 of them (`422 invalid_token_scope` for one outside the workspace or an empty list),
   `expires_in_days` is 1-365 or left out; `409 token_limit` past 50 active. `DELETE
   .../machine-tokens/{token_id}` revokes (`404 token_not_found` if already revoked).
+- **The onboarding token** (ONBOARDING_PLAN O1, for "Connect your first server"): `POST
+  /api/v1/workspaces/{id}/machine-tokens/onboarding` (no body; manage - for a personal workspace,
+  its owner) → `201`, the same shape as a create, with `token` shown once: named `Onboarding`,
+  `purpose: "onboarding"`, every playbook, `enroll_until` and `expires_at` one hour ahead (the first
+  enrolment clears `expires_at`), `enrollments_left: 5`. Each call **revokes** the caller's earlier
+  onboarding tokens in that workspace that have no live machine and closes the window of the
+  others, so calling it every time the screen opens leaves one usable token. Closed onboarding
+  tokens do not count toward the 50. Show the command `curl -fsSL <api>/install.sh | sudo sh -s --
+  --token <token>`; an enrolment past the window answers the agent `401` like a revoked token.
+  `409 token_limit` past 50 active.
+- **`GET /install.sh`** (no credentials, at the root like `/pull`, never JSON): the agent installer,
+  `text/x-shellscript`. It downloads the configured CLI release from GitHub Releases, refuses it
+  unless its SHA-256 equals the value pinned in the script, installs `/usr/local/bin/scriptsh` and runs
+  `scriptsh agent install --server <this API> --key-id <signing key id> --token-stdin`. `404 # not
+  configured` while `PUBLIC_API_ORIGIN`, the release (`CLI_VERSION`, `CLI_SHA256_LINUX_*`) or script
+  signing is unset - hide the one-liner then and point to the manual steps. Run on a server that is
+  already connected, the agent refuses (non-zero) and names the machine; the screen then keeps
+  waiting, so say that a connected server must be moved with `scriptsh agent enroll --replace`.
 - **Using one** is the same as a personal token: `curl -H "Authorization: Bearer ssmt_…"
   <api>/pull/<id> | SCRIPTSH_REPORT=<api> SCRIPTSH_TOKEN=ssmt_… bash` - the same token signs the
   run report. Since compiler v12 the script hands the token to curl in a private header file;

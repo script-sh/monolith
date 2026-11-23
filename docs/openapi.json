@@ -2153,6 +2153,29 @@
             ],
             "title": "Created By"
           },
+          "enroll_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enroll Until"
+          },
+          "enrollments_left": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enrollments Left"
+          },
           "expires_at": {
             "anyOf": [
               {
@@ -2196,6 +2219,9 @@
             "title": "Prefix",
             "type": "string"
           },
+          "purpose": {
+            "$ref": "#/components/schemas/TokenPurpose"
+          },
           "revoked_at": {
             "anyOf": [
               {
@@ -2224,6 +2250,9 @@
           "expires_at",
           "last_used_at",
           "revoked_at",
+          "enroll_until",
+          "enrollments_left",
+          "purpose",
           "token"
         ],
         "title": "CreatedMachineTokenResponse",
@@ -4714,6 +4743,29 @@
             ],
             "title": "Created By"
           },
+          "enroll_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enroll Until"
+          },
+          "enrollments_left": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enrollments Left"
+          },
           "expires_at": {
             "anyOf": [
               {
@@ -4757,6 +4809,9 @@
             "title": "Prefix",
             "type": "string"
           },
+          "purpose": {
+            "$ref": "#/components/schemas/TokenPurpose"
+          },
           "revoked_at": {
             "anyOf": [
               {
@@ -4780,7 +4835,10 @@
           "created_at",
           "expires_at",
           "last_used_at",
-          "revoked_at"
+          "revoked_at",
+          "enroll_until",
+          "enrollments_left",
+          "purpose"
         ],
         "title": "MachineTokenResponse",
         "type": "object"
@@ -8450,6 +8508,14 @@
         ],
         "title": "TimelineResponse",
         "type": "object"
+      },
+      "TokenPurpose": {
+        "enum": [
+          "manual",
+          "onboarding"
+        ],
+        "title": "TokenPurpose",
+        "type": "string"
       },
       "TokenSubmission": {
         "description": "A one-time link's token, submitted by the page it lands on.",
@@ -23365,6 +23431,105 @@
           }
         ],
         "summary": "Create a machine token",
+        "tags": [
+          "machines"
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/machine-tokens/onboarding": {
+      "post": {
+        "description": "Admin or owner (a personal workspace's owner). `token` is returned once. Named\n`Onboarding`, every playbook, no expiry; it enrols at most five machines within an hour, and\nthe machines it enrolled keep working after that. Closes the window of the caller's earlier\nonboarding tokens in the workspace and revokes those that enrolled nothing. `409 token_limit`\npast fifty active tokens.",
+        "operationId": "create_onboarding_token_api_v1_workspaces__workspace_id__machine_tokens_onboarding_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedMachineTokenResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired access token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such resource."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "A field is already taken."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create the token for connecting a first server",
         "tags": [
           "machines"
         ]

@@ -79,6 +79,40 @@ revoked_at, token: {id, name} | null}`; `Machine = MachineSummary + {facts, fact
 - Mutation-checked: the revoked machine, the token's scope and liveness, the `host:` key, unknown
   facts fields, the selector, the heartbeat throttle.
 
+## Installing from one command (ONBOARDING_PLAN O0b, 2026-11-22; review r1)
+
+`GET /install.sh` (no credentials, `include_in_schema=False`, guarded like `/pull` so no answer is
+JSON, `Cache-Control: no-store`) serves a POSIX `sh` installer rendered from `PUBLIC_API_ORIGIN`,
+`CLI_VERSION`, `CLI_SHA256_LINUX_AMD64`, `CLI_SHA256_LINUX_ARM64`, `CLI_RELEASES_URL` (default GitHub
+Releases of `script-sh/cli`) and the signing key's id; any of them unset, or signing off, is
+`404 # not configured` (`DEPLOY_SPEC.md` P17-P18).
+
+- The server it names is **`PUBLIC_API_ORIGIN`** (https only), never the request's `Host` or forwarded
+  scheme.
+- The whole body is `main() { … }`, called by the last line, so a download cut anywhere runs nothing.
+- It refuses non-root, non-Linux and a 32-bit userland (`getconf LONG_BIT`), maps `uname -m` to
+  amd64/arm64, downloads `v<ver>/scriptsh-linux-<arch>` into a `mktemp` file with curl (`--proto =https
+  --proto-redir =https --tlsv1.2 --connect-timeout 10 --max-time 300`) or wget (`-T 60`), compares
+  `sha256sum` with the pinned value (served by us over TLS, a second channel from GitHub's) and only then
+  installs `/usr/local/bin/scriptsh` 0755 through a staged file the exit trap removes.
+- It ends with `scriptsh agent install --server <origin> --key-id <id> --token-stdin`, the token from its
+  `--token` argument written to a pipe by the `printf` builtin.
+- `CLI_RELEASES_URL` must be https; plain http only for `127.0.0.1`/`localhost` (the shell layer's fake
+  release server).
+- Every rendered value matches a strict pattern before it is quoted (`domain/fleet/install_script.py`).
+- The token is in the argv of the `sh` that reads the script, and of `sudo`, and in shell history - the
+  one-liner puts it there (`MACHINES_SPEC.md` M22) - and in no process the script starts, no
+  environment and no output.
+
+Tests: shellcheck as `sh` and refused values (`tests/unit/domain/test_install_script.py`); the endpoint,
+including a `Host` with another port and a forwarded `http` rendering the configured origin
+(`tests/e2e/test_install_endpoint.py`); and `tests/shell/test_install_scripts.py` on Debian (curl) and
+Alpine (busybox wget) against a fake release server serving a different fake binary per arch: the happy
+path (token on stdin only), a wrong checksum installs nothing, arm64 (a fake `uname`) gets its own binary
+and a swapped pin refuses, a 32-bit userland is refused before downloading, and no prefix of the script
+installs or runs anything. Mutation-checked: no `main` wrapper, the arm64 pin swapped, no 32-bit check,
+the checksum skipped, the token in argv or in the environment.
+
 ## Out of scope
 
 Jobs and the command channel (A3), fact history, alerts on a machine going offline (later, through

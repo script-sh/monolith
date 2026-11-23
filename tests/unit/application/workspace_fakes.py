@@ -14,6 +14,7 @@ from src.app.domain.playbooks.repositories.version_policy_repository import (
 from src.app.domain.playbooks.value_objects.link_limits import LinkLimits
 from src.app.domain.workspaces.activity import Action, ActivityEntry, ActivityLog
 from src.app.domain.workspaces.machine_tokens import (
+    ClosedOnboarding,
     MachineToken,
     MachineTokenListing,
     MachineTokenRepository,
@@ -283,6 +284,14 @@ class FakeMachineTokenRepository(MachineTokenRepository):
 
     async def get(self, token_id: int) -> MachineToken | None:
         return next((t for t in self.rows if t.id == token_id), None)
+
+    async def spend_enrolment(self, token_id: int) -> bool:
+        raise NotImplementedError
+
+    async def close_onboarding(
+        self, workspace_id: WorkspaceId, created_by: UserId
+    ) -> ClosedOnboarding:
+        raise NotImplementedError
 
     async def unscope(self, playbook_id: PlaybookId) -> None:
         self.rows = [replace(t, playbook_ids=t.playbook_ids - {playbook_id}) for t in self.rows]
