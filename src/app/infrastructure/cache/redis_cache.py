@@ -18,6 +18,13 @@ end
 return count
 """
 
+_DELETE_IF: Final = """
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('DEL', KEYS[1])
+end
+return 0
+"""
+
 _NO_EXPIRY: Final = -1
 _MISSING: Final = -2
 
@@ -28,6 +35,7 @@ class RedisCache(Cache):
     def __init__(self, client: Redis) -> None:
         self._client = client
         self._increment: AsyncScript = client.register_script(_INCREMENT_WITH_TTL)
+        self._delete_if: AsyncScript = client.register_script(_DELETE_IF)
 
     async def get(self, key: str) -> str | None:
         try:
@@ -60,5 +68,17 @@ class RedisCache(Cache):
             return
         try:
             await self._client.delete(*keys)
+        except RedisError as exc:
+            raise CacheUnavailableError(str(exc)) from exc
+
+    async def add(self, key: str, value: str, ttl_seconds: int) -> bool:
+        try:
+            return bool(await self._client.set(key, value, ex=ttl_seconds, nx=True))
+        except RedisError as exc:
+            raise CacheUnavailableError(str(exc)) from exc
+
+    async def delete_if(self, key: str, value: str) -> None:
+        try:
+            await self._delete_if(keys=[key], args=[value])
         except RedisError as exc:
             raise CacheUnavailableError(str(exc)) from exc

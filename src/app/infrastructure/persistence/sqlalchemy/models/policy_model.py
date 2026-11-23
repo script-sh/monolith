@@ -1,4 +1,5 @@
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -9,6 +10,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Numeric,
     String,
     UniqueConstraint,
     Uuid,
@@ -43,6 +45,9 @@ class WorkspacePolicyModel(Base):
     )
     assistant_off: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false")
+    )
+    assistant_person_daily_usd: Mapped[Decimal] = mapped_column(
+        Numeric(12, 2), nullable=False, server_default=text("5.00")
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()

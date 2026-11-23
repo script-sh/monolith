@@ -9,6 +9,7 @@ if TYPE_CHECKING:
     import uuid
 
 SESSION_HEADER: Final = "X-Assistant-Session"
+LEASE_HEADER: Final = "X-Assistant-Lease"
 PATH: Final = "/assistant/model"
 
 
@@ -36,6 +37,7 @@ class ModelGateway:
         self,
         key: str,
         session_id: uuid.UUID,
+        lease_token: uuid.UUID,
         agent: str,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],
@@ -50,7 +52,11 @@ class ModelGateway:
             response = await self._client.post(
                 self._url,
                 json=body,
-                headers={"Authorization": f"Bearer {key}", SESSION_HEADER: str(session_id)},
+                headers={
+                    "Authorization": f"Bearer {key}",
+                    SESSION_HEADER: str(session_id),
+                    LEASE_HEADER: str(lease_token),
+                },
             )
         except httpx.HTTPError:
             raise GatewayRefusedError("ai_provider_down", "The gateway did not answer.") from None

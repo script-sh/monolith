@@ -24,6 +24,7 @@ from src.app.domain.operators.errors import (
 )
 from src.app.domain.operators.operator import (
     EVENTS_PAGE,
+    ID_NOT_SEEN,
     KEY_DISPLAY,
     MAX_CAPABILITIES,
     MAX_LIVE_KEYS,
@@ -293,9 +294,17 @@ class ManageOperators:
 
     async def events(
         self, actor: Principal, operator_id: uuid.UUID, limit: int, offset: int
-    ) -> tuple[Sequence[OperatorEvent], int]:
+    ) -> tuple[Sequence[OperatorEvent], int, dict[uuid.UUID, int]]:
+        """The calls, and for the assistant how often each chat's model named an id no tool had
+        returned (`id_not_seen`, B5 F9) - a sign of text steering it."""
         operator = await self._find(actor, operator_id)
-        return await self._events.page(operator.id, min(limit, EVENTS_PAGE), offset)
+        items, total = await self._events.page(operator.id, min(limit, EVENTS_PAGE), offset)
+        unseen = (
+            await self._sessions.refusals(operator.id, ID_NOT_SEEN, EVENTS_PAGE)
+            if operator.kind is OperatorKind.ASSISTANT
+            else {}
+        )
+        return items, total, unseen
 
     async def set_frozen(self, actor: Principal, workspace_id: WorkspaceId, frozen: bool) -> None:
         assert_can(actor, workspace_id, Permission.MANAGE)

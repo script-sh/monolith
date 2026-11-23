@@ -158,6 +158,24 @@ rationale}` and `change_request.decided` `{change_request_id, decision, version_
   delete and revoke, the freeze's job cancel and lock, the gate. Survives: dropping the revoked-state
   re-check at open, because revoking an operator also revokes its keys.
 
+## Security findings B5 (2026-11-22, `.plans/security/AUDIT-assistant.md`)
+
+- **C-B1 provenance (F1a).** `change_requests.provenance jsonb` (nullable, expand-only): for a request opened
+  in an assistant chat, `{capabilities, machines: [{id, name}], more_machines}` - what that turn read
+  successfully (`ASSISTANT1_SPEC.md` A57). `null` for an external operator. Returned on every
+  `ChangeRequest`.
+- **C-B2 typed confirmation (F1c).** `domain/change_requests/impact.py`: a pending request with
+  `requested_for_user_id` whose rollout covers more than 5 machines (`"<N> machines"`), or with a `raw_shell`,
+  `command`, `download` or `user` step or a `file` / `line_in_file` / `template` under `/root/.ssh`,
+  `/home/*/.ssh`, `/etc/ssh`, `/etc/sudoers*` or with a `${…}` placeholder (the playbook's title), is approved
+  only with `confirm` equal to that phrase (case and whitespace folded); else `409 confirmation_required`,
+  `error.details.expected`. Four-eyes applies on top. `confirm_phrase` is on the response while pending.
+- **C-B3 privacy until decided (F2).** `can_read_change_request` (the access policy): a request with
+  `requested_for_user_id` that is not `approved` or `rejected` is seen only by that person and by managers -
+  the inbox filters it in SQL (`hidden_from_user_id`) and `GET` answers `404`. Its `change_request.opened`
+  notification has no `rationale`.
+- **C-B4 a chat's reach (F3).** See `ASSISTANT1_SPEC.md` A55.
+
 ## Out of scope
 
 Requests that create a playbook; `act` capabilities; auto-approval; the inbox page (A4.3);

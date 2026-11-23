@@ -298,6 +298,7 @@ class GetChangeRequest(Capability[GetInput, RequestDetail]):
     risk: ClassVar[RiskClass] = RiskClass.READ
     input_model: ClassVar[type[CapabilityModel]] = GetInput
     output_model: ClassVar[type[CapabilityModel]] = RequestDetail
+    machine_paths: ClassVar[tuple[tuple[str, ...], ...]] = (("jobs", "machine_id"),)
 
     def __init__(self, read: ReadChangeRequests) -> None:
         self._read = read

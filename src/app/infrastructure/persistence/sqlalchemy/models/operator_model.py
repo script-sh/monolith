@@ -107,3 +107,4 @@ class OperatorEventModel(Base):
     code: Mapped[str | None] = mapped_column(String(40))
     duration_ms: Mapped[int] = mapped_column(Integer, nullable=False)
     session_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    machine_ids: Mapped[list[UUID] | None] = mapped_column(ARRAY(Uuid(as_uuid=True)))

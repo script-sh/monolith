@@ -51,6 +51,7 @@ PAUSING: Final = frozenset(
     {
         "session_cap",
         "ai_allowance_spent",
+        "ai_person_limit_reached",
         "ai_budget_exceeded",
         "ai_insufficient_funds",
         "ai_cost_unknown",
@@ -130,13 +131,20 @@ class AssistantModelGate:
         self._unit_of_work = unit_of_work
         self._per_minute = per_minute
 
-    async def admit(self, bearer: str | None, session_id: uuid.UUID | None) -> ModelAdmission:
+    async def admit(
+        self,
+        bearer: str | None,
+        session_id: uuid.UUID | None,
+        lease_token: uuid.UUID | None = None,
+    ) -> ModelAdmission:
         try:
-            return await self._admit(bearer, session_id)
+            return await self._admit(bearer, session_id, lease_token)
         finally:
             await self._unit_of_work.rollback()
 
-    async def _admit(self, bearer: str | None, session_id: uuid.UUID | None) -> ModelAdmission:
+    async def _admit(
+        self, bearer: str | None, session_id: uuid.UUID | None, lease_token: uuid.UUID | None
+    ) -> ModelAdmission:
         holder = await authenticate(self._operators, self._workspaces, bearer)
         if holder is None or bearer is None:
             raise ModelRefusedError("unauthenticated", "This key does not open anything.")
@@ -147,7 +155,7 @@ class AssistantModelGate:
         if wait is not None:
             raise ModelRefusedError("rate_limited", "Too many requests for this key.", wait)
         frozen = await self._operators.frozen(operator.workspace_id)
-        session = await live_session(self._sessions, operator, session_id)
+        session = await live_session(self._sessions, operator, session_id, lease_token)
         held = standing(operator, frozen, session)
         if held is not None:
             admission = (

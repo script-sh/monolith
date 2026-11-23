@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import TYPE_CHECKING
 
 from sqlalchemy import delete, select
@@ -12,12 +13,16 @@ from src.app.domain.ai.assignments import (
     AssignmentRepository,
     Purpose,
 )
+from src.app.domain.ai.budget import DEFAULT_PERSON_DAILY_USD
 from src.app.domain.ai.providers import ProviderKind, ProviderStatus
 from src.app.domain.users.value_objects.user_id import UserId
 from src.app.domain.workspaces.value_objects import WorkspaceId
 from src.app.infrastructure.persistence.sqlalchemy.models.ai_model import (
     AiAssignmentModel,
     AiProviderModel,
+)
+from src.app.infrastructure.persistence.sqlalchemy.models.policy_model import (
+    WorkspacePolicyModel,
 )
 
 if TYPE_CHECKING:
@@ -103,11 +108,19 @@ class SqlAlchemyAiRouting(AiRouting):
     async def assignment(self, workspace_id: WorkspaceId, purpose: Purpose) -> AssignedModel | None:
         row = (
             await self._session.execute(
-                select(AiAssignmentModel, AiProviderModel)
+                select(
+                    AiAssignmentModel,
+                    AiProviderModel,
+                    WorkspacePolicyModel.assistant_person_daily_usd,
+                )
                 .join(
                     AiProviderModel,
                     (AiProviderModel.id == AiAssignmentModel.provider_id)
                     & (AiProviderModel.workspace_id == AiAssignmentModel.workspace_id),
+                )
+                .outerjoin(
+                    WorkspacePolicyModel,
+                    WorkspacePolicyModel.workspace_id == AiAssignmentModel.workspace_id,
                 )
                 .where(
                     AiAssignmentModel.workspace_id == workspace_id.value,
@@ -117,7 +130,7 @@ class SqlAlchemyAiRouting(AiRouting):
         ).one_or_none()
         if row is None:
             return None
-        assigned, provider = row
+        assigned, provider, person_daily_usd = row
         return AssignedModel(
             provider_id=provider.id,
             provider_name=provider.name,
@@ -129,4 +142,7 @@ class SqlAlchemyAiRouting(AiRouting):
             input_usd_per_mtok=assigned.input_usd_per_mtok,
             output_usd_per_mtok=assigned.output_usd_per_mtok,
             usd_per_minute=assigned.usd_per_minute,
+            person_daily_usd=DEFAULT_PERSON_DAILY_USD
+            if person_daily_usd is None
+            else Decimal(person_daily_usd),
         )

@@ -80,6 +80,7 @@ class Route:
     input_usd_per_mtok: Decimal | None = None
     output_usd_per_mtok: Decimal | None = None
     usd_per_minute: Decimal | None = None
+    person_daily_usd: Decimal | None = None
 
     @property
     def offline(self) -> bool:
@@ -106,6 +107,7 @@ class AssignedModel:
     input_usd_per_mtok: Decimal | None = None
     output_usd_per_mtok: Decimal | None = None
     usd_per_minute: Decimal | None = None
+    person_daily_usd: Decimal | None = None
 
 
 class AiRouting(ABC):

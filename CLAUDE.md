@@ -440,7 +440,10 @@ Change requests (`docs/CHANGE_REQUESTS_SPEC.md`, A4.2): an operator **proposes**
 playbook (`open_change_request`, `propose_rollback`), optionally with machines to apply them to; the
 denylist and the whole gate run at open (after rolling back, so no connection is held through the
 checker), and the operator's state, key and the freeze are re-read under the **operator row lock**,
-which is also what bounds `open_change_requests`. An admin approves (`POST
+which is also what bounds `open_change_requests`. A request opened in a chat stores `provenance` (what its turn read; `operator_events.machine_ids`
+records the machines each successful call reported on), is visible only to its person and managers until approved or rejected, and its
+notification carries no rationale; a high-impact one (more than 5 machines, a risky module, a guarded SSH/sudoers path) is approved only
+with its `confirm_phrase` typed (`409 confirmation_required`, B5). An admin approves (`POST
 /change-requests/{id}/approve`): playbook lock, decided, stale (`base_version_id`), then
 `MintVersion.mint` - the commit-less core of `execute` - with the approver as publisher. A rollout is
 the task `change_requests.rollout`, whose handler (`RunRollout`) decides every outcome on the state at
@@ -519,10 +522,12 @@ builds `Purpose(row.purpose)` for every row), then the image; the downgrade also
 Dictation endpoint (`docs/TRANSCRIPTION_SETUP.md`, `docs/AI_PROVIDERS_SPEC.md` AP42-43, X4b): `POST /api/v1/assistant/transcribe?workspace_id=`
 takes one multipart `audio` part (WebM/Opus without lacing, at most 10 MiB and 2 minutes) and answers `{text, seconds}` for the composer;
 nothing is stored, sent or logged. Two phases like the model gateway: `TranscribeAudio.admit` (kill switch `ASSISTANT_DICTATION`, VIEW,
-assistant on, throttle, `ResolveModel`, allowance pre-check) **rolls back**, the router takes a `DictationSlots` slot and reads the body
-with its own bounded `python-multipart` reader into memory (no `UploadFile`, never the disk) under `DICTATION_UPLOAD_SECONDS`, then `complete`
+assistant on, throttle, `ResolveModel`, allowance pre-check) **rolls back**, the router takes a `DictationLocks` per-person lock (one dictation per person, Redis
+`SET NX`), reads the body with its own bounded `python-multipart` reader into memory (no `UploadFile`, never the disk) under
+`DICTATION_UPLOAD_SECONDS` and at least 16 KiB/s after 3 s, then takes a `DictationSlots` slot for `complete`, which
 sniffs the signature, **measures the length itself** (`domain/assistant/audio.py`: Opus packets by their TOC and cluster timestamps, whichever
-is larger, in `asyncio.to_thread`, bounded in elements and packets), reserves and calls. The money rules of `LedgerCallback` are `CallMeter`
+is larger, in `asyncio.to_thread`, bounded in elements and packets; a `TrackEntry` child outside the Opus whitelist is refused),
+reserves and calls. The money rules of `LedgerCallback` are `CallMeter`
 (`infrastructure/ai/meter.py`), shared with `OpenAiTranscriber`, the second model call outside LangChain (`ModelClients.spec_for` refuses
 a non-offline platform `transcribe` route, so audio never meets the generation key). `BodySizeLimitMiddleware` has an exact-path override for
 this one path; `configure_logging` pins `openai`, `httpx` and `httpcore` to INFO so a debug root cannot dump the audio.
@@ -543,9 +548,11 @@ backfilled by the migration), never counted toward the 20, with no keys of its o
 (`assistant.sessions`, read live through the `AssistantSessions` port): `standing()` (`application/common/policies/operator_standing.py`,
 the one place for frozen, paused and session checks) feeds `refusal()` for `tools/list` and `tools/call` alike, the cap is
 min(operator ceiling, `read` for a viewer / `propose` otherwise), `OperatorPrincipal.session` carries the grant and the limiter and
-the pending-request limit count per person (`change_requests.requested_for_user_id`). A person's chat withdraws or supersedes only
-requests asked for that person unless it manages. After output validation `fact_fields` (`get_machine.facts`) are nulled in a chat
-when no `agent` route exists; `generate_steps` / `explain_version` run as the person in a chat. `list_machines` and the Fleet list
+the pending-request limit count per person (`change_requests.requested_for_user_id`). A chat withdraws, supersedes, lists and reads
+only requests asked for its person, an admin's chat included (`assert_chat_owns_request`, B5 F3). A call counts as a chat's only with the
+running wake-up's lease (`X-Assistant-Lease`, checked in `AssistantSessions.live`; the worker's re-check uses `background_session`).
+After output validation `fact_fields` (`get_machine.facts`) are nulled in a chat when no `agent` route exists and otherwise cut to
+`chat_view` (names and numbers in a strict charset, no free text); `generate_steps` / `explain_version` run as the person in a chat. `list_machines` and the Fleet list
 filter by `playbook_id` in SQL before the page. The grants live in `docker/postgres-init/assistant-grants.sql`, which the migration
 applies (the `Dockerfile` copies it) and which a role script will apply again.
 
@@ -572,7 +579,10 @@ has prices (or `fake`); a workspace `agent` assignment never falls back and is n
 (`ASSISTANT_DAILY_LIMIT_USD`, default 0.50 per person per UTC day) lives in Redis (`RedisAiAllowance`, one Lua reserve, **fails
 closed** -> `503 ai_allowance_unavailable`) and is held and settled by `LedgerCallback`; every call is an `ai_usage` row with
 `session_id` and `agent`, and settle adds tokens and dollars to `assistant.sessions.spent_*` as the app role. `GET
-/workspaces/{id}/assistant` carries the caller's `allowance`.
+/workspaces/{id}/assistant` carries the caller's `allowance`. On a workspace's own `agent` / `transcribe` model each person has a daily cap
+(`workspace_policies.assistant_person_daily_usd`, default 5.00, 0 off, `…/ai/person-limit`), held by the same Lua reserve under
+`ai:person:<workspace>:<user>:<day>` before the budget and failing closed (`402 ai_person_limit_reached`). The gateway's body is refused past
+64 levels of nesting (`400 invalid_body`); OpenAI-compatible kinds bind tools with `parallel_tool_calls=False`.
 
 The assistant process (`docs/ASSISTANT1_SPEC.md` 5d): `python -m src.app.assistant` (compose service `assistant`, the API image) is a
 strict MCP client that imports **nothing** of the monolith - an import-linter contract (`allow_indirect_imports = "False"`) and a
@@ -585,7 +595,7 @@ returned with the chat header, tool output stays in the calling specialist's scr
 destinations and ids found at `format: uuid` positions of structured outputs (`seen_ids`), a turn is bounded to 4 hops and 40 calls
 (local tools included), and every write runs under its wake-up's lease. The assistant key is minted by the API at the first chat
 (`OpenChat`), sealed under `ASSISTANT_KEY`, and unsealed only inside a turn; it is in no checkpoint, part, log or exception. Models only
-through `POST /assistant/model`. The supervisor's `reply` may carry `suggestions` (a part `suggestions {items}`, at most 3 items of 3-80 characters, links removed, before `done`); `fleet` and `insights` have local `chart` / `table` tools validated in the process like `navigate`, each part carrying `sources` (the capabilities the specialist called this turn; refused when none). Every assistant part carries `answers_seq` (nullable `messages` column), the highest person `seq` its
+through `POST /assistant/model`. The supervisor's `reply` may carry `suggestions` (a part `suggestions {items}`, at most 3 items of 3-80 characters, links removed, before `done`); `fleet` and `insights` have local `chart` / `table` tools validated in the process like `navigate`, each part carrying `sources` (the capabilities the specialist called successfully this turn; refused when none). A local refusal is written as a `tool` part with `local: true` and its code; a `navigate` part carries `auto`, false for settings pages; only the first tool call of an answer runs (`one_call_per_answer`); every MCP and gateway request carries the wake-up's lease. Every assistant part carries `answers_seq` (nullable `messages` column), the highest person `seq` its
 turn had read when it wrote it, so a client knows which message a part answers; the reaper that kills a wake-up and pauses the chat as
 `failed` writes the `paused {failed}` part in the same transaction.
 

@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
 SESSION_HEADER: Final = "X-Assistant-Session"
+LEASE_HEADER: Final = "X-Assistant-Lease"
 MCP_PATH: Final = "/mcp"
 UNAVAILABLE: Final = "tools_unavailable"
 MAX_ERRORS: Final = 20
@@ -79,11 +80,15 @@ class McpTools:
 
 @contextlib.asynccontextmanager
 async def open_tools(
-    base_url: str, key: str, session_id: uuid.UUID, timeout: float
+    base_url: str, key: str, session_id: uuid.UUID, lease_token: uuid.UUID, timeout: float
 ) -> AsyncIterator[McpTools]:
     async with (
         httpx2.AsyncClient(
-            headers={"Authorization": f"Bearer {key}", SESSION_HEADER: str(session_id)},
+            headers={
+                "Authorization": f"Bearer {key}",
+                SESSION_HEADER: str(session_id),
+                LEASE_HEADER: str(lease_token),
+            },
             timeout=timeout,
         ) as http,
         Client(

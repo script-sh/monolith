@@ -111,6 +111,7 @@ class ScriptedGateway:
         self,
         key: str,
         session_id: uuid.UUID,
+        lease_token: uuid.UUID,
         agent: str,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],

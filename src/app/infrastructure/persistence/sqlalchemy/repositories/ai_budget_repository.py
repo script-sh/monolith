@@ -8,9 +8,11 @@ from sqlalchemy.dialects.postgresql import insert
 
 from src.app.domain.ai.assignments import Purpose
 from src.app.domain.ai.budget import (
+    DEFAULT_PERSON_DAILY_USD,
     UNSETTLED,
     Budget,
     BudgetRepository,
+    PersonUsage,
     Spend,
     UsageLine,
     UsageRepository,
@@ -23,6 +25,10 @@ from src.app.infrastructure.persistence.sqlalchemy.models.ai_model import (
     AiProviderModel,
     AiUsageModel,
 )
+from src.app.infrastructure.persistence.sqlalchemy.models.policy_model import (
+    WorkspacePolicyModel,
+)
+from src.app.infrastructure.persistence.sqlalchemy.models.user_model import UserModel
 from src.app.infrastructure.persistence.sqlalchemy.repositories.ai_spend import spend_of
 
 if TYPE_CHECKING:
@@ -113,6 +119,28 @@ class SqlAlchemyBudgetRepository(BudgetRepository):
         )
         return bool(found)
 
+    async def person_limit(self, workspace_id: WorkspaceId) -> Decimal:
+        found = await self._session.scalar(
+            select(WorkspacePolicyModel.assistant_person_daily_usd).where(
+                WorkspacePolicyModel.workspace_id == workspace_id.value
+            )
+        )
+        return DEFAULT_PERSON_DAILY_USD if found is None else Decimal(found)
+
+    async def set_person_limit(self, workspace_id: WorkspaceId, daily_usd: Decimal) -> None:
+        await self._session.execute(
+            insert(WorkspacePolicyModel)
+            .values(
+                workspace_id=workspace_id.value,
+                analysis_gate="off",
+                assistant_person_daily_usd=daily_usd,
+            )
+            .on_conflict_do_update(
+                index_elements=[WorkspacePolicyModel.workspace_id],
+                set_={"assistant_person_daily_usd": daily_usd},
+            )
+        )
+
 
 class SqlAlchemyUsageRepository(UsageRepository):
     def __init__(self, session: AsyncSession) -> None:
@@ -173,6 +201,38 @@ class SqlAlchemyUsageRepository(UsageRepository):
                 unknown,
                 audio_ms,
             ) in rows.tuples()
+        ]
+
+    async def people(self, workspace_id: WorkspaceId, days: int) -> list[PersonUsage]:
+        cost = func.coalesce(func.sum(AiUsageModel.cost_usd), 0)
+        rows = await self._session.execute(
+            select(
+                AiUsageModel.user_id,
+                UserModel.username,
+                func.count(),
+                cost,
+                func.count().filter(AiUsageModel.cost_usd.is_(None)),
+            )
+            .join(UserModel, UserModel.id == AiUsageModel.user_id, isouter=True)
+            .where(
+                AiUsageModel.workspace_id == workspace_id.value,
+                AiUsageModel.source == "workspace",
+                AiUsageModel.user_id.is_not(None),
+                AiUsageModel.at >= func.now() - func.make_interval(0, 0, 0, days),
+            )
+            .group_by(AiUsageModel.user_id, UserModel.username)
+            .order_by(cost.desc(), AiUsageModel.user_id)
+        )
+        return [
+            PersonUsage(
+                user_id=int(user_id),
+                username=username,
+                calls=int(calls),
+                cost_usd=Decimal(spent or 0),
+                unknown_cost_calls=int(unknown),
+            )
+            for user_id, username, calls, spent, unknown in rows.tuples()
+            if user_id is not None
         ]
 
     async def convert_expired(self) -> int:

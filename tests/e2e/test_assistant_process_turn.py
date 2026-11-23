@@ -221,6 +221,7 @@ async def test_a_message_reaches_the_navigator_and_its_navigate_part_is_streamed
         "destination": "playbook",
         "params": {"playbook_id": playbook},
         "label": "Nginx",
+        "auto": True,
     }
     assert '"kind":"navigate"' in streamed.replace(" ", "")
     offered = {

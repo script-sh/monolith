@@ -215,6 +215,8 @@ class NoChangeRequests(ChangeRequestRepository):
         state: RequestState | None,
         limit: int,
         offset: int,
+        requested_for_user_id: int | None = None,
+        hidden_from_user_id: int | None = None,
     ) -> tuple[list[ChangeRequest], int]:
         return [], 0
 

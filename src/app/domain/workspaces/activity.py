@@ -65,6 +65,7 @@ class Action(StrEnum):
     AI_ASSIGNMENT_SET = "ai_assignment.set"
     AI_ASSIGNMENT_REMOVED = "ai_assignment.removed"
     AI_BUDGET_SET = "ai_budget.set"
+    AI_PERSON_LIMIT_SET = "ai_person_limit.set"
     ASSISTANT_CREATED = "assistant.created"
     ASSISTANT_OFF = "assistant.off"
     ASSISTANT_ON = "assistant.on"

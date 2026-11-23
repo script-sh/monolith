@@ -134,6 +134,7 @@ class ListMachines(Capability[ListMachinesInput, ListMachinesOutput]):
     risk: ClassVar[RiskClass] = RiskClass.READ
     input_model: ClassVar[type[CapabilityModel]] = ListMachinesInput
     output_model: ClassVar[type[CapabilityModel]] = ListMachinesOutput
+    machine_paths: ClassVar[tuple[tuple[str, ...], ...]] = (("machines", "id"),)
 
     def __init__(self, machines: MachineRepository, playbooks: MachinePlaybooks) -> None:
         self._machines = machines
@@ -184,6 +185,7 @@ class GetMachine(Capability[GetMachineInput, GetMachineOutput]):
     input_model: ClassVar[type[CapabilityModel]] = GetMachineInput
     output_model: ClassVar[type[CapabilityModel]] = GetMachineOutput
     fact_fields: ClassVar[tuple[str, ...]] = ("facts",)
+    machine_paths: ClassVar[tuple[tuple[str, ...], ...]] = (("machine", "id"),)
 
     def __init__(self, machines: MachineRepository, playbooks: MachinePlaybooks) -> None:
         self._machines = machines

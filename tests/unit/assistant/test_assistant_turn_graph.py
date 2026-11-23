@@ -137,25 +137,20 @@ async def test_a_card_naming_an_unseen_machine_is_dropped() -> None:
     assert [d["error"]["code"] for d in dropped] == ["card_dropped", "card_dropped"]
 
 
-async def test_fifty_tool_calls_in_one_message_run_forty_and_pause_without_repeating() -> None:
+async def test_fifty_calls_in_one_answer_run_only_the_first_and_refuse_the_rest() -> None:
     fifty = calls(*[("list_playbooks", {"n": n}) for n in range(50)])
     gateway = ScriptedGateway(navigator_script(fifty))
     tools = ScriptedTools([spec("list_playbooks")])
-    store = FakeStore()
-    graph = build_graph(ROSTER, make_turn(gateway, tools, store), InMemorySaver())
+    graph = build_graph(ROSTER, make_turn(gateway, tools, FakeStore()), InMemorySaver())
 
-    paused = await run(graph)
+    result = await run(graph)
 
-    assert paused["__interrupt__"][0].value == {"reason": "tool_calls"}
-    assert len(tools.calls) + 1 == 40
-
-    resumed = await graph.ainvoke(
-        Command(resume="continue", update={"conversation": [], "tool_calls": 0, "hops": 0}),
-        CONFIG,
-    )
-
-    assert "__interrupt__" not in resumed
-    assert [arguments["n"] for _, arguments in tools.calls] == list(range(50))
+    assert "__interrupt__" not in result
+    assert [arguments["n"] for _, arguments in tools.calls] == [0]
+    navigator = [r for r in gateway.requests if r.agent == "navigator"]
+    answers = [json.loads(m["content"]) for m in navigator[-1].messages if m.get("role") == "tool"]
+    assert len(answers) == 50
+    assert [a["error"]["code"] for a in answers[1:]] == ["one_call_per_answer"] * 49
 
 
 async def test_a_supervisor_that_routes_every_time_ends_after_four_hops_paused_hops() -> None:

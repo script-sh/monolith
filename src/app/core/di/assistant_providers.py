@@ -10,10 +10,16 @@ from src.app.application.assistant.chats import (
     ReadChat,
     StreamChat,
 )
-from src.app.application.assistant.throttle import AssistantThrottle, DictationThrottle
+from src.app.application.assistant.throttle import (
+    DICTATION_LOCK_SECONDS,
+    AssistantThrottle,
+    DictationLocks,
+    DictationThrottle,
+)
 from src.app.application.assistant.transcribe import TranscribeAudio
 from src.app.application.common.ports.ai_allowance import AiAllowance
 from src.app.application.common.ports.assistant_keys import AssistantKeys, AssistantSealer
+from src.app.application.common.ports.cache import Cache
 from src.app.application.common.ports.event_bus import EventBus
 from src.app.application.common.ports.rate_limiter import RateLimiter
 from src.app.application.common.ports.unit_of_work import UnitOfWork
@@ -54,6 +60,10 @@ class AssistantProvider(Provider):
     @provide
     def dictation_throttle(self, limiter: RateLimiter, settings: Settings) -> DictationThrottle:
         return DictationThrottle(limiter, limit=settings.assistant.dictations_per_minute)
+
+    @provide
+    def dictation_locks(self, cache: Cache) -> DictationLocks:
+        return DictationLocks(cache, ttl_seconds=DICTATION_LOCK_SECONDS)
 
     @provide
     def transcribe_audio(

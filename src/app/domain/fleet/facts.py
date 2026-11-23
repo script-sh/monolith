@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime
 from typing import Annotated, Any, Final, Literal
 
@@ -83,3 +84,102 @@ def canonical_bytes(stable: dict[str, Any]) -> bytes:
 
 def merged_document(stable: dict[str, Any], volatile: dict[str, Any]) -> dict[str, Any]:
     return Facts.model_validate({**stable, **volatile}).model_dump(mode="json", by_alias=True)
+
+
+CHAT_PACKAGES: Final = 500
+CHAT_SERVICES: Final = 200
+_NAME: Final = re.compile(r"^[a-z0-9][a-z0-9.+:@_-]{0,127}$")
+_TOKEN: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.+:~_-]{0,127}$")
+_MOUNT: Final = re.compile(r"^/[A-Za-z0-9._/-]{0,199}$")
+
+
+def _token(value: object) -> str | None:
+    return value if isinstance(value, str) and _TOKEN.match(value) else None
+
+
+def _mapping(value: object) -> dict[Any, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _sequence(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _count(value: object) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+
+
+def _packages(raw: object) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    items = _mapping(raw.get("items"))
+    kept: dict[str, str | None] = {}
+    dropped = 0
+    for name, version in sorted(items.items(), key=lambda pair: str(pair[0])):
+        if not isinstance(name, str) or not _NAME.match(name):
+            dropped += 1
+            continue
+        if len(kept) < CHAT_PACKAGES:
+            kept[name] = _token(version)
+    valid = len(items) - dropped
+    return {
+        "manager": raw.get("manager") if raw.get("manager") in ("apt", "apk", "none") else None,
+        "items": kept,
+        "dropped": dropped,
+        "omitted": valid - len(kept),
+        "truncated": raw.get("truncated") is True,
+    }
+
+
+def _services(raw: object) -> dict[str, Any]:
+    entries = _sequence(raw)
+    kept: list[dict[str, Any]] = []
+    dropped = 0
+    for entry in entries:
+        name = entry.get("name") if isinstance(entry, dict) else None
+        if not isinstance(name, str) or not _NAME.match(name):
+            dropped += 1
+            continue
+        if len(kept) < CHAT_SERVICES:
+            kept.append(
+                {
+                    "name": name,
+                    "active": entry.get("active") is True,
+                    "enabled": entry.get("enabled") is True,
+                }
+            )
+    return {"items": kept, "dropped": dropped, "omitted": len(entries) - dropped - len(kept)}
+
+
+def chat_view(document: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The facts a model may read (B5 F1b): numbers and names in a strict charset, counted when
+    dropped. Nothing a machine writes as free text - hostname, pretty name, a name outside the
+    charset - reaches it; the person's own views keep the whole document."""
+    if not isinstance(document, dict):
+        return None
+    os = _mapping(document.get("os"))
+    disks = _sequence(document.get("disks"))
+    return {
+        "os": {"id": _token(os.get("id")), "version_id": _token(os.get("version_id"))},
+        "kernel": _token(document.get("kernel")),
+        "arch": _token(document.get("arch")),
+        "cpus": _count(document.get("cpus")),
+        "memory_mb": _count(document.get("memory_mb")),
+        "disks": [
+            {
+                "mount": disk["mount"],
+                "size_mb": _count(disk.get("size_mb")),
+                "free_mb": _count(disk.get("free_mb")),
+            }
+            for disk in disks[:MAX_DISKS]
+            if isinstance(disk, dict)
+            and isinstance(disk.get("mount"), str)
+            and _MOUNT.match(disk["mount"])
+        ],
+        "uptime_seconds": _count(document.get("uptime_seconds")),
+        "packages": _packages(document.get("packages")),
+        "services": _services(document.get("services")),
+        "collected_at": document.get("collected_at")
+        if isinstance(document.get("collected_at"), str)
+        else None,
+    }

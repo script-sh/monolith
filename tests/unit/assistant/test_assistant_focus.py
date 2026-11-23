@@ -6,10 +6,10 @@ PLAYBOOK = "0b6f2b8e-4a35-4a8e-9a4f-3f1f3d0c2a11"
 
 
 def test_focus_fills_the_tab_it_lives_on() -> None:
-    body = navigation("workspace_settings", {}, "Members", [], "invitations")
+    body = navigation("workspace_settings", {}, "Policy", [], "network_rules")
 
-    assert body["params"] == {"tab": "members"}
-    assert body["focus"] == "invitations"
+    assert body["params"] == {"tab": "policy"}
+    assert body["focus"] == "network_rules"
 
 
 def test_focus_on_another_tab_than_the_one_asked_for_is_refused() -> None:
@@ -24,7 +24,7 @@ def test_focus_on_another_tab_than_the_one_asked_for_is_refused() -> None:
 
 
 def test_focus_on_a_tabless_page_leaves_the_params_alone() -> None:
-    body = navigation("account_settings", None, "Settings", [], "two_factor")
+    body = navigation("account_settings", None, "Settings", [], "sign_in_methods")
 
     assert body["params"] == {}
 

@@ -999,7 +999,10 @@ owner is the admin.
 - `GET /api/v1/operators/{id}/events?limit=&offset=` → `{items: [{id, created_at, capability, risk,
   outcome: ok|refused|failed, code, duration_ms, session_id}], total}`, newest first, a year;
   `session_id` is the assistant's chat, null for an external operator. Inputs and outputs
-  are never stored.
+  are never stored. `chats: [{session_id, id_not_seen}]` (B5 F9) counts, per chat of the **assistant**
+  operator (empty for an external one, at most 100, highest first), the cards and navigations its model
+  asked for with an id no tool had returned - a sign that text it read was steering it. Show the counter
+  beside the chat's events.
 - Errors: `409 operator_limit` (20 live), `key_limit`, `operator_name_taken` (case-insensitive),
   `operator_revoked`; `422 invalid_operator` with `fields` naming `name`, `selector`, `playbook_ids`,
   `capabilities` or `limits`.
@@ -1045,8 +1048,12 @@ owner is the admin.
   `503 transcription_unavailable` (kill switch `ASSISTANT_DICTATION` or no route), `403`/`410`, `409
   assistant_disabled`, `429 dictation_rate_limited` (6 a minute per person, `Retry-After`), `503
   ai_provider_disabled` / `ai_providers_disabled` / `ai_invalid_key`, `402 ai_insufficient_funds`,
-  `503 dictation_busy` (`Retry-After: 5`, retryable), `413`, `408 audio_upload_timeout` (the part must
-  arrive within 30 s of admission; retryable), `422 invalid_audio_form`, `415 unsupported_audio`, `422
+  `402 ai_person_limit_reached` (today's per-person cap on the workspace's own models, see Budget),
+  `503 dictation_busy` (`Retry-After: 5`, retryable: the person already has a dictation running - one at a
+  time per person (B5 F7) - or, after the body arrived, the server has no free slot), `413`, `408
+  audio_upload_timeout` (the part must arrive within 30 s of admission, and after the first 3 s at no less
+  than 16 KiB/s on average; retryable), `422 invalid_audio_form`, `415 unsupported_audio` (also a track whose `TrackEntry` carries anything but
+  the plain Opus fields - `ContentEncodings` above all), `422
   audio_unreadable` / `audio_too_short` (under 0.5 s) / `audio_too_long`, `402 ai_budget_exceeded` /
   `ai_cost_unknown` / `ai_allowance_spent`, `503 ai_allowance_unavailable` (retryable), `429
   ai_rate_limited` (`Retry-After`), `503 ai_provider_down` (retryable). **A client-side timeout is not
@@ -1110,28 +1117,38 @@ admin's view of a member's chat, a deleted one, and a chat of a workspace the ca
     it as text; it carries no HTML.
   - `handoff {to, task}` - the supervisor gave the request to a specialist (`agent` is `supervisor`, `to` is
     who answers next): show "who is answering".
-  - `tool {capability, input, outcome: ok|refused, code?}` - one capability call the specialist made; the
-    result itself is not stored. Show it as a quiet step line.
+  - `tool {capability, input, outcome: ok|refused, code?, local?}` - one capability call the specialist made; the
+    result itself is not stored. Show it as a quiet step line. With `local: true` (B5 F9) it is a card,
+    navigation, chart or table the process refused (`capability` is `show`, `navigate`, `chart` or `table`;
+    `code` is `id_not_seen`, `invalid_params`, `invalid_card`, `unknown_destination`, `invalid_display` or
+    `no_data_read`): show it like a refused call - an `id_not_seen` may mean the model read something trying to
+    steer it.
   - `card {card, params}` - something to render inline. `card` is `machines`, `playbook`, `version`, `diff`,
     `stats`, `jobs` or `change_request`; `params` holds only ids the assistant read from the platform
     (`machine_ids` or `selector`; `playbook_id`; `version_id`; `base_version_id` + `head_version_id` or
     `change_request_id`; `playbook_id` + `days`; one of `machine_id`, `change_request_id`, `playbook_id`,
     `job_ids`; `change_request_id`). Fetch the data with the person's own endpoints.
-  - `navigate {destination, params, label}` - never a URL: `destination` is one of the `context`
-    destinations above and `params` its allow-listed, string-valued params (every id was returned by a tool).
-    **Execute it only when it arrives live over the stream in answer to the person's newest message**, after
-    switching the current workspace to the chat's; when read back later show it as a button labelled `label`.
+  - `navigate {destination, params, label, auto}` - never a URL: `destination` is one of the `context`
+    destinations above and `params` its allow-listed, string-valued params (every id was returned by a tool);
+    `label` and text params have links removed like `text`.
+    **Execute it only when `auto` is true and it arrives live over the stream in answer to the person's newest
+    message**, after switching the current workspace to the chat's; otherwise, and when read back later, show it
+    as a button labelled `label`. `auto` is `false` for every settings page (B5 F5): `workspace_settings`,
+    `account_settings`, `operator` and a `playbook` whose `params.tab` is `settings` - the person clicks.
     It may carry `focus`, one section of that page (`FOCUS` in `src/app/assistant/destinations.py`: e.g.
-    `account_settings` `two_factor`, `workspace_settings` `invitations`, `playbook` `run_command`); `params.tab`
-    is already the tab the section lives on. After navigating, scroll to that section and highlight it; an
+    `account_settings` `sign_in_methods`, `workspace_settings` `policy`, `playbook` `run_command`; the model can
+    no longer spotlight `danger_zone`, `access_tokens`, `two_factor`, `machine_tokens`, `invitations`, `members`,
+    `ip_rules` or `access`); `params.tab` is already the tab the section lives on. After navigating, scroll to that section and highlight it; an
     unknown `focus` navigates without it.
   - `suggestions {items}` - up to 3 follow-up messages the person may send next (`items`: strings of 3 to 80
     characters, plain text, links removed like `text`), written by the supervisor after its `text`, before `done`;
-    absent when it offered none. Show them as chips that send the string as a new message.
+    absent when it offered none. Show them as chips that send the string as a new message, captioned
+    "suggested by the assistant" (B5 F5): a chip is the model's text, not the person's.
   - `chart {kind, title, unit?, x, series, sources}` - `kind` is `bar`, `line`, `area` or `pie` (a pie has one
     series); `x` is 1 to 200 labels, `series` 1 to 6 of `{name, values}` with exactly one finite number per `x`,
-    every string at most 80 characters. The model composed it from numbers its tools returned: label it as drawn
-    by the assistant from `sources`, the capability names the specialist had called in that turn (never empty).
+    every string at most 80 characters. The model composed it; the values are not checked against any tool output:
+    caption it "Written by the assistant after reading: …" with `sources`, the capabilities the specialist called
+    **successfully** in that turn (never empty; a chart after only refused calls is refused, B5 F8).
   - `table {columns, rows, sources}` - 1 to 12 column names, 1 to 100 rows each with one cell per column, a cell
     a string (at most 200 characters) or a finite number; `sources` as for `chart`. A chart or table the process
     refused writes no part.
@@ -1165,14 +1182,24 @@ approving. The page is the inbox of A4.3.
 
 - `GET /api/v1/workspaces/{id}/change-requests?state=&limit=&offset=` (viewer+) → `{items:
   [ChangeRequest], total}`, newest first; `state` is `pending`, `approved`, `rejected`, `withdrawn` or
-  `superseded`.
+  `superseded`. **An assistant's request (`requested_for` set) that no person has decided yet** - pending,
+  withdrawn or superseded - is listed only to its person and to admins (B5 F2): its text was written by a
+  model that may have read that person's private chat. Once approved or rejected everyone may see it.
 - `GET /api/v1/change-requests/{id}` (viewer+) → `ChangeRequest` plus `context` (the proposed
   playbook context, `null` to keep the playbook's), `base_targets` and `base_context` (of the version
   it was opened against), `base_steps` and `proposed_steps` - both `[{index, hash_id, payload,
   context}]` in the **stored, canonical** form, so a step the agent left alone has the base step's
   `hash_id`, payload and context and diffs like two versions do; `base_steps` is `null` when that
-  version is gone - and `jobs: [{job_id, machine_id, machine_name, state, outcome, error, steps}]`.
-- `POST /api/v1/change-requests/{id}/approve` · `/reject` `{reason?}` (admin+) → the same detail.
+  version is gone - and `jobs: [{job_id, machine_id, machine_name, state, outcome, error, steps}]`. A
+  request hidden from the caller by the rule above is `404 change_request_not_found`.
+- `POST /api/v1/change-requests/{id}/approve` `{reason?, confirm?}` · `/reject` `{reason?}` (admin+) → the
+  same detail. **A high-impact assistant request needs a typed confirmation** (B5 F1c): while it is pending
+  its `confirm_phrase` is not null - `"<N> machines"` for a rollout to more than 5 machines, otherwise the
+  playbook's title for a `raw_shell`, `command`, `download` or `user` step or a `file` / `line_in_file` /
+  `template` under `/root/.ssh`, `/home/*/.ssh`, `/etc/ssh` or `/etc/sudoers*` (or a path with a `${…}`
+  placeholder). Ask the person to type it and send it as `confirm` (case and spacing are ignored); without
+  it, or with another text, approval is `409 confirmation_required` with `error.details.expected` the phrase.
+  Four-eyes, where on, applies on top.
   Approval publishes the proposed steps as the playbook's next version **with the approver as its
   publisher** (gate, denylist and four-eyes as any publish), then the rollout, if any, runs in the
   background: poll while `rollout_state` is `waiting`.
@@ -1181,7 +1208,12 @@ approving. The page is the inbox of A4.3.
   decided_by: {id, username} | null, decided_at, reason, version_id, targets, rollout: {kind: "apply",
   machine_ids, skipped: [{machine_id, reason}]} | null, rollout_state, rollout_reason, dispatch_id,
   created_at}`, plus `requested_for: {user_id, username} | null` (the person whose chat the assistant was
-  in; null for an external operator). A **create** (`PROPOSE_PLAYBOOK_SPEC.md`) proposes a new playbook: `title` is its name,
+  in; null for an external operator), `confirm_phrase: string | null` (above) and `provenance:
+  {capabilities: [string], machines: [{id, name}], more_machines} | null` (B5 F1a): for an assistant's
+  request, the capabilities that succeeded in the turn that opened it, in the order first called, and the
+  machines whose own reports (facts, names, job output) that turn read - at most 50 named, `more_machines`
+  counting the rest; `null` for an external operator. Show a banner on the request page and its card:
+  "Drafted by the assistant after reading facts from web-3"; machine-sourced input is lower-trust. A **create** (`PROPOSE_PLAYBOOK_SPEC.md`) proposes a new playbook: `title` is its name,
   `playbook_id` is `null` until approval and then the new playbook, `base_version_id` and `base_steps`
   are always `null` (show every proposed step as added). Approving it creates a **private** playbook with
   the approver as author; its errors are the create path's (`gate_failed`, `policy_violation`,
@@ -1195,7 +1227,8 @@ approving. The page is the inbox of A4.3.
   `409 change_request_decided`, `409 change_request_stale` (the playbook got a newer version since
   the request was opened: reject it and let the agent propose again), and a publish's own (`422
   gate_failed`, `policy_violation`, `409 version_unchanged`), which leave the request `pending`.
-- Notifications gain `change_request.opened` and `change_request.decided`, each carrying `kind`; for a create, `opened` has `playbook_id: null` and the proposed `title`, and `decided` the new playbook's id when approved or `null` when rejected; the activity log gains
+- Notifications gain `change_request.opened` and `change_request.decided`, each carrying `kind` (an
+  assistant's `opened` carries no `rationale`, B5 F2); for a create, `opened` has `playbook_id: null` and the proposed `title`, and `decided` the new playbook's id when approved or `null` when rejected; the activity log gains
   `change_request.approved` and `change_request.rejected`.
 
 ### Model providers: a workspace's own AI key `A`
@@ -1276,7 +1309,15 @@ composer, `POST /api/v1/assistant/transcribe`).
   test | transcribe, source: workspace | platform, provider_id, provider_kind, model, calls, input_tokens,
   output_tokens, cost_usd, unknown_cost_calls, audio_seconds}], total_cost_usd}`. `audio_seconds` is the
   audio of the line rounded up (0 unless dictation or a dictation test). `unknown_cost_calls` are calls whose cost
-  could not be measured; show them as "n calls of unknown cost" rather than as zero.
+  could not be measured; show them as "n calls of unknown cost" rather than as zero. `people: [{user_id,
+  username, calls, cost_usd, unknown_cost_calls}]` (B5 F4) is the same window's spend on the workspace's own
+  models per person who caused it, highest first.
+- `GET …/ai/person-limit` → `{daily_usd}`; `PUT …/ai/person-limit {daily_usd}` → the same (B5 F4). What one
+  person may spend per UTC day on the workspace's **own** `agent` and `transcribe` models; `5.00` until an
+  admin changes it, `0` turns it off, otherwise 0.01 to 1 000 000 in whole cents (`422 validation_error`,
+  `fields` names `daily_usd`). A call over it is `402 ai_person_limit_reached` (a chat pauses with that reason;
+  a new message the next day continues it); the counter lives in Redis and fails closed (`503
+  ai_allowance_unavailable`). An unpriced, non-OpenRouter model counts each call at 0.01.
 - New errors on a call that spends a workspace's money (`POST /playbooks/generate`, `POST
   /versions/{id}/explain`): `402 ai_budget_exceeded` (the cap has no room for this call; nothing was sent and
   no draft exists) and `402 ai_cost_unknown` (a budget exists but the model has no cost source, which the
@@ -1306,11 +1347,14 @@ whether the check was a schema rule or a domain one:
 blames nothing in particular. Registering with both the address and the handle taken
 reports both at once, so the form is corrected in one round trip.
 
+A few errors carry what the client needs to recover in `details` (absent otherwise):
+`409 confirmation_required` has `details: {expected}`, the phrase to type to approve a change request.
+
 | Status | When | Notes |
 |---|---|---|
 | `400` | `Host` not in `ALLOWED_HOSTS` | rejected before routing |
 | `401` | bad credentials, bad/expired/rotated token, revoked access token | carries `WWW-Authenticate: Bearer` |
-| `402` | a workspace's own model provider has no funds (`ai_insufficient_funds`), its budget has no room (`ai_budget_exceeded`) or cannot be measured (`ai_cost_unknown`) | fix it in Settings → AI |
+| `402` | a workspace's own model provider has no funds (`ai_insufficient_funds`), its budget has no room (`ai_budget_exceeded`) or cannot be measured (`ai_cost_unknown`), or the person's daily share is spent (`ai_person_limit_reached`) | fix it in Settings → AI |
 | `403` | not allowed to touch the resource | |
 | `404` | missing resource | |
 | `409` | email taken; the handle is taken, look-alike, reserved, or retired; or a version is unchanged | `fields` names which |

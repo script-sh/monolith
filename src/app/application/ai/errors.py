@@ -66,6 +66,16 @@ class AllowanceSpentError(PaymentRequiredError):
         super().__init__("Today's free assistant allowance is spent; it renews at midnight UTC.")
 
 
+class PersonLimitReachedError(PaymentRequiredError):
+    code = "ai_person_limit_reached"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "You have used today's share of this workspace's AI spend; it renews at midnight UTC, "
+            "or an admin can raise it."
+        )
+
+
 class AllowanceUnavailableError(ServiceUnavailableError):
     code = "ai_allowance_unavailable"
 

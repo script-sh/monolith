@@ -11,6 +11,7 @@ from src.app.application.common.policies.access_policy import OperatorPrincipal,
 from src.app.application.common.policies.operator_standing import session_cap, standing
 from src.app.application.common.ports.rate_limiter import RateLimiterUnavailableError
 from src.app.core.logging.logger import get_logger
+from src.app.domain.fleet.facts import chat_view
 from src.app.domain.operators.errors import OperatorRefusedError
 from src.app.domain.operators.operator import (
     KEY_TOUCH_EVERY,
@@ -21,7 +22,6 @@ from src.app.domain.operators.operator import (
     looks_like_a_key,
 )
 from src.app.domain.users.entities.api_token import hash_secret
-from src.app.domain.workspaces.value_objects import Role
 
 if TYPE_CHECKING:
     import uuid
@@ -89,14 +89,30 @@ def principal(holder: KeyHolder, session: LiveSession | None = None) -> Operator
         else SessionGrant(
             session_id=session.session_id,
             user_id=session.user_id,
-            manages=session.role.at_least(Role.ADMIN),
+            lease_token=session.lease_token,
+            turn_started_at=session.turn_started_at,
         ),
     )
 
 
 async def live_session(
+    sessions: AssistantSessions,
+    operator: Operator,
+    session_id: uuid.UUID | None,
+    lease_token: uuid.UUID | None,
+) -> LiveSession | None:
+    """A request from the assistant's key counts as a chat's only while it also carries the
+    lease of the wake-up running that chat's turn (B5 F10)."""
+    if operator.kind is not OperatorKind.ASSISTANT or session_id is None or lease_token is None:
+        return None
+    return await sessions.live(session_id, lease_token)
+
+
+async def background_session(
     sessions: AssistantSessions, operator: Operator, session_id: uuid.UUID | None
 ) -> LiveSession | None:
+    """The worker's re-check of a call the gate admitted earlier: the turn may have ended, so
+    the chat only has to be live."""
     if operator.kind is not OperatorKind.ASSISTANT or session_id is None:
         return None
     return await sessions.live(session_id)
@@ -179,7 +195,13 @@ class InvokeCapability:
         self._capabilities = CAPABILITIES if capabilities is None else capabilities
 
     async def execute(
-        self, bearer: str | None, name: str, raw: object, *, session_id: uuid.UUID | None = None
+        self,
+        bearer: str | None,
+        name: str,
+        raw: object,
+        *,
+        session_id: uuid.UUID | None = None,
+        lease_token: uuid.UUID | None = None,
     ) -> CallResult:
         started = time.monotonic()
         holder = await authenticate(self._operators, self._workspaces, bearer)
@@ -187,7 +209,7 @@ class InvokeCapability:
             await self._unit_of_work.rollback()
             return CallResult.refused(UNAUTHENTICATED)
         cls = self._capabilities.get(name)
-        session = await live_session(self._sessions, holder.operator, session_id)
+        session = await live_session(self._sessions, holder.operator, session_id, lease_token)
         caller = principal(holder, session)
         recorded = session_id if holder.operator.kind is OperatorKind.ASSISTANT else None
         risk = None if cls is None else cls.risk
@@ -198,8 +220,9 @@ class InvokeCapability:
         except Exception:
             logger.exception("Capability %s failed", name)
             return await self._settle(caller, name, risk, started, "failed", FAILED, recorded)
+        read = () if cls is None or recorded is None else tuple(sorted(cls.machines_read(output)))
         try:
-            await self._record(caller, name, risk, started, "ok", None, recorded)
+            await self._record(caller, name, risk, started, "ok", None, recorded, read)
             await self._unit_of_work.commit()
         except Exception:
             logger.exception("Could not record the call of %s; nothing was kept", name)
@@ -244,13 +267,10 @@ class InvokeCapability:
         capability = await self._resolver.resolve(cls)
         result = await capability(caller, request)
         output = cls.output_model.model_validate(result.model_dump()).model_dump(mode="json")
-        if (
-            caller.session is not None
-            and cls.fact_fields
-            and not await self._agent_route.available(caller.workspace_id)
-        ):
+        if caller.session is not None and cls.fact_fields:
+            routed = await self._agent_route.available(caller.workspace_id)
             for field in cls.fact_fields:
-                output[field] = None
+                output[field] = chat_view(output.get(field)) if routed else None
         return output
 
     async def _limit(self, caller: OperatorPrincipal, risk: RiskClass, per_minute: int) -> None:
@@ -306,6 +326,7 @@ class InvokeCapability:
         outcome: str,
         code: str | None,
         session_id: uuid.UUID | None,
+        machine_ids: tuple[uuid.UUID, ...] = (),
     ) -> None:
         await self._events.record(
             NewEvent(
@@ -318,6 +339,7 @@ class InvokeCapability:
                 code=code,
                 duration_ms=int((time.monotonic() - started) * 1000),
                 session_id=session_id,
+                machine_ids=machine_ids,
             )
         )
         await self._operators.touch_key(caller.key_id, KEY_TOUCH_EVERY)

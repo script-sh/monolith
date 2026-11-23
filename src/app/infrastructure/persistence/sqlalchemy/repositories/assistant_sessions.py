@@ -12,15 +12,29 @@ if TYPE_CHECKING:
 
     from sqlalchemy.ext.asyncio import AsyncSession
 
-_LIVE: Final = text(
+_SESSION: Final = (
     "SELECT s.id, s.workspace_id, s.operator_id, s.user_id, m.role, s.state, "
     "s.stop_requested_at IS NOT NULL AS stop_requested, "
     "(s.spent_usd >= s.allotment_usd "
-    "OR s.spent_input_tokens + s.spent_output_tokens >= s.allotment_tokens) AS over_allotment "
-    "FROM assistant.sessions s "
+    "OR s.spent_input_tokens + s.spent_output_tokens >= s.allotment_tokens) AS over_allotment"
+)
+_FROM: Final = (
+    " FROM assistant.sessions s "
     "JOIN workspace_members m ON m.workspace_id = s.workspace_id AND m.user_id = s.user_id "
     "JOIN users u ON u.id = s.user_id AND u.deleted_at IS NULL "
     "JOIN workspaces w ON w.id = s.workspace_id AND w.deleted_at IS NULL "
+)
+_LIVE: Final = text(
+    _SESSION + ", NULL AS turn_started_at" + _FROM + "WHERE s.id = :id AND s.deleted_at IS NULL"
+)
+
+
+_LEASED: Final = text(
+    _SESSION
+    + ", k.created_at AS turn_started_at"
+    + _FROM
+    + "JOIN assistant.wakeups k ON k.session_id = s.id AND k.lease_token = :lease "
+    "AND k.state = 'running' AND k.lease_until > now() "
     "WHERE s.id = :id AND s.deleted_at IS NULL"
 )
 
@@ -36,8 +50,14 @@ class SqlAlchemyAssistantSessions(AssistantSessions):
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def live(self, session_id: uuid.UUID) -> LiveSession | None:
-        row = (await self._session.execute(_LIVE, {"id": session_id})).mappings().first()
+    async def live(
+        self, session_id: uuid.UUID, lease_token: uuid.UUID | None = None
+    ) -> LiveSession | None:
+        if lease_token is None:
+            found = await self._session.execute(_LIVE, {"id": session_id})
+        else:
+            found = await self._session.execute(_LEASED, {"id": session_id, "lease": lease_token})
+        row = found.mappings().first()
         if row is None:
             return None
         return LiveSession(
@@ -49,7 +69,22 @@ class SqlAlchemyAssistantSessions(AssistantSessions):
             state=row["state"],
             stop_requested=bool(row["stop_requested"]),
             over_allotment=bool(row["over_allotment"]),
+            lease_token=lease_token,
+            turn_started_at=row["turn_started_at"],
         )
+
+    async def refusals(self, operator_id: uuid.UUID, code: str, limit: int) -> dict[uuid.UUID, int]:
+        rows = await self._session.execute(
+            text(
+                "SELECT m.session_id, count(*) AS refused FROM assistant.messages m "
+                "JOIN assistant.sessions s ON s.id = m.session_id "
+                "WHERE s.operator_id = :operator AND m.role = 'assistant' AND m.kind = 'tool' "
+                "AND m.body ->> 'code' = :code GROUP BY m.session_id "
+                "ORDER BY refused DESC, m.session_id LIMIT :limit"
+            ),
+            {"operator": operator_id, "code": code, "limit": limit},
+        )
+        return {row.session_id: int(row.refused) for row in rows}
 
     async def pause(self, session_id: uuid.UUID, reason: str) -> bool:
         paused = await self._session.execute(_PAUSE, {"id": session_id, "reason": reason[:40]})

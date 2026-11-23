@@ -830,6 +830,7 @@ class GateResolver(ScopedResolver):
             await get(Notifier),
             await get(UnitOfWork),
             await get(AssistantSessions),
+            await get(OperatorEventLog),
         )
         return OpenChangeRequest(propose)  # type: ignore[return-value]
 

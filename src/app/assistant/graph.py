@@ -10,6 +10,7 @@ from langgraph.types import interrupt
 from src.app.assistant import ids
 from src.app.assistant.destinations import CARDS, DESTINATIONS, RefusedError, focus_guide
 from src.app.assistant.displays import CHART_KINDS
+from src.app.assistant.links import clean_text
 from src.app.assistant.roster import SUPERVISOR, names, prompt_of, supervisor_prompt
 from src.app.assistant.turn import TurnEndedError, shown, stored_input
 
@@ -279,6 +280,22 @@ def pending(scratch: list[dict[str, Any]]) -> dict[str, Any] | None:
     return None
 
 
+def is_extra(scratch: list[dict[str, Any]], call: dict[str, Any]) -> bool:
+    for message in reversed(scratch):
+        listed = [each.get("id") for each in message.get("tool_calls") or ()]
+        if call.get("id") in listed:
+            return listed.index(call.get("id")) > 0
+    return False
+
+
+ONE_CALL: Final = {
+    "error": {
+        "code": "one_call_per_answer",
+        "message": "Only the first tool call of an answer runs; call this one again on its own.",
+    }
+}
+
+
 def normalized(message: dict[str, Any]) -> dict[str, Any]:
     calls = []
     for position, call in enumerate(message.get("tool_calls") or []):
@@ -390,7 +407,8 @@ def specialist_graph(entry: Specialist, turn: Turn) -> Any:
         else:
             used = state.get("hops", 0)
         route = state.get("route") or {}
-        await turn.part(SUPERVISOR, "handoff", {"to": entry.name, "task": route.get("task", "")})
+        task = clean_text(str(route.get("task", "")))
+        await turn.part(SUPERVISOR, "handoff", {"to": entry.name, "task": task})
         return {"hops": used + 1, "scratch": []}
 
     async def think(state: State) -> dict[str, Any]:
@@ -414,6 +432,8 @@ def specialist_graph(entry: Specialist, turn: Turn) -> Any:
         call = pending(scratch)
         if call is None:
             return {}
+        if is_extra(scratch, call):
+            return {"scratch": [*scratch, _reply(call, ONE_CALL)]}
         await turn.check_live()
         if _over(state, turn):
             interrupt({"reason": "tool_calls"})
@@ -438,12 +458,12 @@ def specialist_graph(entry: Specialist, turn: Turn) -> Any:
                     **({} if result.ok else {"code": result.code}),
                 },
             )
-            known = state.get("called", {}).get(entry.name, [])
-            update["called"] = {
-                **state.get("called", {}),
-                entry.name: [*known, *([] if name in known else [name])],
-            }
             if result.ok:
+                known = state.get("called", {}).get(entry.name, [])
+                update["called"] = {
+                    **state.get("called", {}),
+                    entry.name: [*known, *([] if name in known else [name])],
+                }
                 schema = turn.specs[name].output_schema or {}
                 update["seen_ids"] = sorted(ids.typed_ids(result.output, schema))
                 content: Any = result.output
@@ -483,6 +503,17 @@ def specialist_graph(entry: Specialist, turn: Turn) -> Any:
                 body = turn.card(arguments, seen)
                 await turn.part(entry.name, "card", body)
         except RefusedError as refused:
+            await turn.part(
+                entry.name,
+                "tool",
+                {
+                    "capability": name,
+                    "input": stored_input(arguments),
+                    "outcome": "refused",
+                    "code": refused.code,
+                    "local": True,
+                },
+            )
             code = {"show": "card_dropped", "navigate": "navigation_refused"}.get(
                 name, "display_refused"
             )

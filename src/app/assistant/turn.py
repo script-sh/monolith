@@ -28,6 +28,7 @@ PAUSING: Final = frozenset(
     {
         "session_cap",
         "ai_allowance_spent",
+        "ai_person_limit_reached",
         "ai_budget_exceeded",
         "ai_insufficient_funds",
         "ai_cost_unknown",
@@ -132,7 +133,13 @@ class Turn:
             await self.check_live()
             try:
                 return await self.gateway.complete(
-                    self.key, self.lease.session_id, agent, messages, tools, tool_choice
+                    self.key,
+                    self.lease.session_id,
+                    self.lease.token,
+                    agent,
+                    messages,
+                    tools,
+                    tool_choice,
                 )
             except GatewayRefusedError as refused:
                 if refused.code in PAUSING:

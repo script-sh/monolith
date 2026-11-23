@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
 from src.app.assistant.ids import normalized
+from src.app.assistant.links import clean_text
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping
@@ -93,24 +94,20 @@ def _checked(name: str, param: Param, value: object, seen: Collection[str]) -> s
     if param.kind == ID:
         return _identifier(name, value, seen)
     text = _text(name, value)
-    if param.kind == CHOICE and text not in param.choices:
-        raise RefusedError("invalid_params", f"{name} is not one of {sorted(param.choices)}")
-    return text
+    if param.kind == CHOICE:
+        if text not in param.choices:
+            raise RefusedError("invalid_params", f"{name} is not one of {sorted(param.choices)}")
+        return text
+    return clean_text(text)
 
 
 FOCUS: Final[dict[str, dict[str, tuple[str | None, ...]]]] = {
     "account_settings": {
         "username": (None,),
         "sign_in_methods": (None,),
-        "two_factor": (None,),
-        "access_tokens": (None,),
     },
     "workspace_settings": {
-        "members": ("members",),
-        "invitations": ("members",),
         "rename": ("general",),
-        "danger_zone": ("general",),
-        "machine_tokens": ("machines",),
         "pending_approvals": ("policy",),
         "policy": ("policy",),
         "network_rules": ("policy",),
@@ -126,11 +123,8 @@ FOCUS: Final[dict[str, dict[str, tuple[str | None, ...]]]] = {
         "link": ("run",),
         "rename": ("settings",),
         "tags": ("settings",),
-        "access": ("settings",),
         "listing": ("settings",),
-        "ip_rules": ("settings",),
         "move": ("settings",),
-        "danger_zone": ("settings",),
     },
     "machine": {
         "playbooks": (None, "overview"),
@@ -139,6 +133,16 @@ FOCUS: Final[dict[str, dict[str, tuple[str | None, ...]]]] = {
         "services": ("services",),
     },
 }
+
+
+SETTINGS_DESTINATIONS: Final = frozenset({"workspace_settings", "account_settings", "operator"})
+SETTINGS_TAB: Final = "settings"
+
+
+def runs_itself(destination: str, checked: dict[str, str]) -> bool:
+    if destination in SETTINGS_DESTINATIONS:
+        return False
+    return not (destination == "playbook" and checked.get("tab") == SETTINGS_TAB)
 
 
 def focus_guide() -> str:
@@ -183,12 +187,15 @@ def navigation(
     for name, param in allowed.items():
         if param.required and name not in checked:
             raise RefusedError("invalid_params", f"{destination} needs {name}")
-    shown = _text("label", label)[:MAX_LABEL]
+    shown = clean_text(_text("label", label)).strip()[:MAX_LABEL]
+    if not shown:
+        raise RefusedError("invalid_params", "label must be a short text")
     body: dict[str, Any] = {
         "schema": 1,
         "destination": destination,
         "params": checked,
         "label": shown,
+        "auto": runs_itself(destination, checked),
     }
     if focused is not None:
         body["focus"] = focused
@@ -231,7 +238,7 @@ def _card_value(name: str, kind: str, value: object, seen: Collection[str]) -> A
         if not isinstance(value, int) or isinstance(value, bool) or not 1 <= value <= 90:
             raise RefusedError("invalid_card", "days must be 1 to 90")
         return value
-    return _text(name, value)
+    return clean_text(_text(name, value))
 
 
 def card(kind: object, params: object, seen: Collection[str]) -> dict[str, Any]:

@@ -48,7 +48,9 @@ class Sessions:
     def __init__(self, session: LiveSession | None) -> None:
         self._session = session
 
-    async def live(self, session_id: uuid.UUID) -> LiveSession | None:
+    async def live(
+        self, session_id: uuid.UUID, lease_token: uuid.UUID | None = None
+    ) -> LiveSession | None:
         return self._session
 
 
@@ -101,9 +103,10 @@ async def test_frozen_and_paused_refuse_a_chat_in_the_list_and_in_the_call(
 
     admission = await gate.admit(KEY)
     assert admission is not None
-    listed = await gate.listable(admission, session_id)
+    listed = await gate.listable(admission, session_id, session_id)
     refused = [
-        (await pipeline.execute(KEY, name, {}, session_id=session_id)).error for name in REGISTRY
+        (await pipeline.execute(KEY, name, {}, session_id=session_id, lease_token=session_id)).error
+        for name in REGISTRY
     ]
 
     assert listed == []
@@ -133,11 +136,11 @@ async def test_a_chat_lists_exactly_what_it_may_call_whatever_its_role_ceiling_a
 
     admission = await gate.admit(KEY)
     assert admission is not None
-    listed = {view.name for view in await gate.listable(admission, session_id)}
+    listed = {view.name for view in await gate.listable(admission, session_id, session_id)}
     callable_names = {
         name
         for name in REGISTRY
-        if (await pipeline.execute(KEY, name, {}, session_id=session_id)).ok
+        if (await pipeline.execute(KEY, name, {}, session_id=session_id, lease_token=session_id)).ok
     }
 
     assert listed == callable_names

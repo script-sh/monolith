@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import uuid
 from contextlib import contextmanager
 from decimal import Decimal
@@ -124,11 +125,13 @@ async def ask(
     running: Running,
     key: str,
     session: uuid.UUID | str | None,
+    lease: uuid.UUID | str | None = None,
     **body: Any,
 ) -> httpx.Response:
     headers = {"Authorization": f"Bearer {key}"}
     if session is not None:
         headers["X-Assistant-Session"] = str(session)
+        headers["X-Assistant-Lease"] = str(lease or session)
     payload = {"agent": "fleet", "messages": MESSAGES, **body}
     async with httpx.AsyncClient(timeout=20) as http:
         return await http.post(
@@ -441,7 +444,11 @@ async def test_an_unknown_agent_and_oversized_or_malformed_bodies_never_reach_th
         garbage = await http.post(
             f"http://127.0.0.1:{gateway.port}/assistant/model",
             content=b"{not json",
-            headers={"Authorization": f"Bearer {team.key}", "X-Assistant-Session": str(session)},
+            headers={
+                "Authorization": f"Bearer {team.key}",
+                "X-Assistant-Session": str(session),
+                "X-Assistant-Lease": str(session),
+            },
         )
 
     assert [
@@ -502,3 +509,57 @@ async def test_the_assistant_status_shows_the_persons_allowance_only_on_the_plat
     assert before["allowance"] == {"limit_usd": 0.5, "spent_usd": 0.0}
     assert after["allowance"] == {"limit_usd": 0.5, "spent_usd": 0.0002}
     assert (own["source"], own["allowance"]) == ("workspace", None)
+
+
+async def test_without_its_turns_lease_the_key_reaches_no_model(
+    client: httpx.AsyncClient,
+    mailbox: Mailbox,
+    migrated_url: str,
+    gateway: Running,
+    provider: Provider,
+) -> None:
+    team = await crew(client, mailbox, migrated_url)
+    session = await chat(migrated_url, team.workspace, team.owner.id, team.operator)
+
+    guessed = await ask(gateway, team.key, session, lease=uuid.uuid4())
+    held = await ask(gateway, team.key, session)
+
+    assert (guessed.status_code, error_code(guessed)) == (403, "session_required")
+    assert held.status_code == 200, held.text
+    assert provider.calls == 1
+
+
+async def test_one_answer_asks_for_one_tool_call_and_a_deep_body_is_refused_not_crashed(
+    client: httpx.AsyncClient,
+    mailbox: Mailbox,
+    migrated_url: str,
+    gateway: Running,
+    provider: Provider,
+) -> None:
+    team = await crew(client, mailbox, migrated_url)
+    session = await chat(migrated_url, team.workspace, team.owner.id, team.operator)
+    tool = {"type": "function", "function": {"name": "t", "parameters": {"type": "object"}}}
+    deep = "[" * 10_000 + "]" * 10_000
+    nested: Any = {}
+    for _ in range(100):
+        nested = {"a": nested}
+
+    answered = await ask(gateway, team.key, session, tools=[tool])
+    sent = json.loads(provider.route.calls.last.request.content)
+    async with httpx.AsyncClient(timeout=20) as http:
+        crashed = await http.post(
+            f"http://127.0.0.1:{gateway.port}/assistant/model",
+            content=deep.encode(),
+            headers={
+                "Authorization": f"Bearer {team.key}",
+                "X-Assistant-Session": str(session),
+                "X-Assistant-Lease": str(session),
+            },
+        )
+    too_deep = await ask(gateway, team.key, session, tool_choice="auto", extra=nested)
+
+    assert answered.status_code == 200, answered.text
+    assert sent["parallel_tool_calls"] is False
+    assert (crashed.status_code, error_code(crashed)) == (400, "invalid_body")
+    assert (too_deep.status_code, error_code(too_deep)) == (400, "invalid_body")
+    assert provider.calls == 1

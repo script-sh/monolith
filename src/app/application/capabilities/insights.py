@@ -334,6 +334,7 @@ class ListPlaybookMachines(Capability[PlaybookInput, PlaybookMachinesOutput]):
     risk: ClassVar[RiskClass] = RiskClass.READ
     input_model: ClassVar[type[CapabilityModel]] = PlaybookInput
     output_model: ClassVar[type[CapabilityModel]] = PlaybookMachinesOutput
+    machine_paths: ClassVar[tuple[tuple[str, ...], ...]] = (("machines", "machine_id"),)
 
     def __init__(
         self,
@@ -448,6 +449,7 @@ class ListJobs(Capability[ListJobsInput, ListJobsOutput]):
     risk: ClassVar[RiskClass] = RiskClass.READ
     input_model: ClassVar[type[CapabilityModel]] = ListJobsInput
     output_model: ClassVar[type[CapabilityModel]] = ListJobsOutput
+    machine_paths: ClassVar[tuple[tuple[str, ...], ...]] = (("jobs", "machine_id"),)
 
     def __init__(self, playbooks: PlaybookRepository, jobs: JobRepository) -> None:
         self._playbooks = playbooks
@@ -483,6 +485,7 @@ class GetJob(Capability[JobInput, JobOut]):
     risk: ClassVar[RiskClass] = RiskClass.READ
     input_model: ClassVar[type[CapabilityModel]] = JobInput
     output_model: ClassVar[type[CapabilityModel]] = JobOut
+    machine_paths: ClassVar[tuple[tuple[str, ...], ...]] = (("machine_id",),)
 
     def __init__(self, playbooks: PlaybookRepository, jobs: JobRepository) -> None:
         self._playbooks = playbooks
@@ -540,6 +543,7 @@ class ListVulnerabilities(Capability[PlaybookInput, VulnerabilitiesOutput]):
     risk: ClassVar[RiskClass] = RiskClass.READ
     input_model: ClassVar[type[CapabilityModel]] = PlaybookInput
     output_model: ClassVar[type[CapabilityModel]] = VulnerabilitiesOutput
+    machine_paths: ClassVar[tuple[tuple[str, ...], ...]] = (("machines", "machine_id"),)
 
     def __init__(
         self,

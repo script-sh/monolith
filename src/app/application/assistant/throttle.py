@@ -1,17 +1,28 @@
 from __future__ import annotations
 
+import secrets
+from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Final
 
+from src.app.application.common.ports.cache import CacheUnavailableError
 from src.app.application.common.ports.rate_limiter import RateLimiterUnavailableError
 from src.app.core.logging.logger import get_logger
-from src.app.domain.assistant.errors import AssistantRateLimitedError, DictationRateLimitedError
+from src.app.domain.assistant.errors import (
+    AssistantRateLimitedError,
+    DictationBusyError,
+    DictationRateLimitedError,
+)
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
+
+    from src.app.application.common.ports.cache import Cache
     from src.app.application.common.ports.rate_limiter import RateLimiter
 
 logger = get_logger(__name__)
 
 _KEY: Final = "assistant:messages:user"
+DICTATION_LOCK_SECONDS: Final = 120
 _WINDOW_SECONDS: Final = 60
 
 
@@ -49,3 +60,33 @@ class DictationThrottle:
             return
         if not decision.allowed:
             raise DictationRateLimitedError(max(decision.retry_after_seconds, 1))
+
+
+class DictationLocks:
+    """One dictation at a time per person across every API process (B5 F7): an upload, its
+    measurement and the provider call hold it, so one person cannot occupy every slot. A store
+    that cannot answer lets the dictation through - the per-process slots still bound it."""
+
+    def __init__(self, cache: Cache, *, ttl_seconds: int) -> None:
+        self._cache = cache
+        self._ttl = ttl_seconds
+
+    @asynccontextmanager
+    async def hold(self, user_id: int) -> AsyncIterator[None]:
+        key = f"assistant:dictation:running:{user_id}"
+        token = secrets.token_hex(16)
+        try:
+            taken = await self._cache.add(key, token, self._ttl)
+        except CacheUnavailableError:
+            logger.warning("Cache unavailable; the dictation runs without its per-person lock")
+            yield
+            return
+        if not taken:
+            raise DictationBusyError
+        try:
+            yield
+        finally:
+            try:
+                await self._cache.delete_if(key, token)
+            except CacheUnavailableError:
+                logger.warning("Could not release a dictation lock; it expires on its own")

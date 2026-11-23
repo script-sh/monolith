@@ -99,7 +99,11 @@ class TurnRunner:
         turn: Turn | None = None
         try:
             async with self._opener(
-                self._settings.mcp_url, key, lease.session_id, self._settings.tool_timeout_seconds
+                self._settings.mcp_url,
+                key,
+                lease.session_id,
+                lease.token,
+                self._settings.tool_timeout_seconds,
             ) as tools:
                 specs = {spec.name: spec for spec in await tools.listing()}
                 turn = Turn(

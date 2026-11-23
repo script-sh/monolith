@@ -158,7 +158,7 @@ async def test_the_model_gateway_holds_no_connection_while_the_model_answers_and
     peak.reset()
     async with app.state.dishka_container(scope=Scope.REQUEST) as scope:
         gate = await scope.get(AssistantModelGate)
-        admission = await gate.admit(team.key, session)
+        admission = await gate.admit(team.key, session, session)
         reply = await gate.complete(
             admission, {"agent": "fleet", "messages": [{"role": "user", "content": "hi"}]}
         )

@@ -240,6 +240,25 @@ run is still counted at its amount; a timed-out call counts at its estimate; a s
 returns the draft; no connection is checked out while a fake model call is in progress (generate, explain,
 provider test); purging a workspace with providers and assignments succeeds.
 
+## Security findings B5 (2026-11-22, F4 of `.plans/security/AUDIT-assistant.md`)
+
+- **AP44** A per-person daily cap on a workspace's **own** `agent` and `transcribe` models:
+  `workspace_policies.assistant_person_daily_usd` (numeric, default 5.00, 0 = off), set by `PUT
+  /workspaces/{id}/ai/person-limit` (admin, 0.01 to 1 000 000 in whole cents) and carried on the `Route`
+  (`person_daily_usd`). `CallMeter.open` holds the estimate (priced, or the amount for audio, else 0.01)
+  with the allowance's Lua reserve under `ai:person:<workspace>:<user>:<UTC day>` **before** the budget
+  reservation, and settles it like the allowance; over the cap is `402 ai_person_limit_reached` (on the
+  assistant's pausing list), Redis down is `503 ai_allowance_unavailable` - it fails closed. Dictation checks
+  it at admission too.
+- **AP45** `GET …/ai/usage` gains `people`: the window's spend on the workspace's own models per person.
+- **AP46** (F6, F7, override AP42-43) A `TrackEntry` may hold only TrackNumber, TrackUID, TrackType, CodecID,
+  CodecPrivate, CodecDelay, SeekPreRoll, Audio - and the recorder flags FlagLacing, FlagDefault and Language,
+  which Chrome- and Firefox-like recordings carry - anything else (`ContentEncodings` 0x6D80 above all) is
+  `415 unsupported_audio`. One dictation per person at a time across processes (`DictationLocks`, Redis `SET NX`,
+  120 s, released in `finally`; `503 dictation_busy`, failing open when Redis is down); the body is read
+  **before** a process slot is taken, and an upload below 16 KiB/s on average after its first 3 s is `408
+  audio_upload_timeout`.
+
 ## Error contract (people)
 
 | Situation | HTTP | `code` |

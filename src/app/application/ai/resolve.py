@@ -27,6 +27,7 @@ REFUSALS: Final = (
     InvalidKeyError,
     PaymentRequiredError,
 )
+PERSON_CAPPED: Final = frozenset({Purpose.AGENT, Purpose.TRANSCRIBE})
 FAKE_IDENTITY: Final = "fake"
 FAKE_MODEL: Final = "fake"
 
@@ -126,6 +127,9 @@ class ResolveModel:
             input_usd_per_mtok=assigned.input_usd_per_mtok,
             output_usd_per_mtok=assigned.output_usd_per_mtok,
             usd_per_minute=assigned.usd_per_minute,
+            person_daily_usd=assigned.person_daily_usd
+            if purpose in PERSON_CAPPED and assigned.person_daily_usd
+            else None,
         )
 
     def _transcription_route(self, workspace_id: WorkspaceId) -> Route | None:

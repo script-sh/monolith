@@ -10,7 +10,11 @@ import pytest
 import respx
 from sqlalchemy import JSON, LargeBinary, Text
 
-from src.app.application.ai.errors import AllowanceSpentError, AllowanceUnavailableError
+from src.app.application.ai.errors import (
+    AllowanceSpentError,
+    AllowanceUnavailableError,
+    PersonLimitReachedError,
+)
 from src.app.application.common.ports.ai_allowance import AiAllowance, AllowanceHold
 from src.app.application.common.ports.ai_ledger import Reservation
 from src.app.application.common.ports.ai_models import Caller, ProviderError, Route, RouteSource
@@ -319,10 +323,23 @@ class Allowance(AiAllowance):
         self.held.append(estimate_usd)
         return AllowanceHold("20261120", user_id, estimate_usd)
 
+    async def reserve_person(
+        self, workspace_id: uuid.UUID, user_id: int, estimate_usd: Decimal, limit_usd: Decimal
+    ) -> AllowanceHold:
+        if self._down:
+            raise AllowanceUnavailableError
+        if estimate_usd > limit_usd:
+            raise PersonLimitReachedError
+        self.held.append(estimate_usd)
+        return AllowanceHold("20261120", user_id, estimate_usd, workspace_id)
+
     async def settle(self, hold: AllowanceHold, actual_usd: Decimal) -> None:
         return None
 
     async def spent(self, user_id: int) -> Decimal | None:
+        return None
+
+    async def spent_person(self, workspace_id: uuid.UUID, user_id: int) -> Decimal | None:
         return None
 
 

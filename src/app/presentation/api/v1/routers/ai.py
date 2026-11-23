@@ -15,7 +15,15 @@ from src.app.application.ai.assignments import (
     RouteDTO,
     SetAssignment,
 )
-from src.app.application.ai.budget import BudgetDTO, GetBudget, GetUsage, SetBudget, UsageDTO
+from src.app.application.ai.budget import (
+    BudgetDTO,
+    GetBudget,
+    GetUsage,
+    PersonLimit,
+    PersonLimitDTO,
+    SetBudget,
+    UsageDTO,
+)
 from src.app.application.ai.providers import (
     AddProvider,
     ChangeProvider,
@@ -319,6 +327,7 @@ async def list_routes(
 
 BUDGET = "/workspaces/{workspace_id}/ai/budget"
 USAGE = "/workspaces/{workspace_id}/ai/usage"
+PERSON_LIMIT = "/workspaces/{workspace_id}/ai/person-limit"
 
 
 class BudgetRequest(BaseModel):
@@ -348,9 +357,26 @@ class UsageLineResponse(BaseModel):
     audio_seconds: int
 
 
+class PersonUsageResponse(BaseModel):
+    user_id: int
+    username: str | None
+    calls: int
+    cost_usd: Decimal
+    unknown_cost_calls: int
+
+
 class UsageResponse(BaseModel):
     items: list[UsageLineResponse]
     total_cost_usd: Decimal
+    people: list[PersonUsageResponse]
+
+
+class PersonLimitRequest(BaseModel):
+    daily_usd: Decimal
+
+
+class PersonLimitResponse(BaseModel):
+    daily_usd: Decimal
 
 
 def _budget(found: BudgetDTO) -> BudgetResponse:
@@ -400,3 +426,29 @@ async def get_usage(
     """Admin or owner. Calls grouped by purpose, source and model over the last `days`;
     `unknown_cost_calls` are calls whose cost could not be measured."""
     return _usage(await usage.execute(actor, WorkspaceId(workspace_id), days))
+
+
+def _person_limit(found: PersonLimitDTO) -> PersonLimitResponse:
+    return PersonLimitResponse(daily_usd=found.daily_usd)
+
+
+@router.get(PERSON_LIMIT, responses=SCOPED, summary="Each person's daily AI spend cap here")
+async def get_person_limit(
+    workspace_id: UUID, actor: CurrentPrincipal, limit: FromDishka[PersonLimit]
+) -> PersonLimitResponse:
+    """Admin or owner. What one person may spend a UTC day on the workspace's own models for the
+    assistant and dictation; 5.00 until an admin changes it, 0 is off."""
+    return _person_limit(await limit.get(actor, WorkspaceId(workspace_id)))
+
+
+@router.put(PERSON_LIMIT, responses=SCOPED, summary="Set each person's daily AI spend cap here")
+async def set_person_limit(
+    workspace_id: UUID,
+    actor: CurrentPrincipal,
+    payload: PersonLimitRequest,
+    limit: FromDishka[PersonLimit],
+) -> PersonLimitResponse:
+    """Admin or owner. 0 (off) or 0.01 to 1 000 000 in whole cents (`422 validation_error` on
+    `daily_usd`). A call over it is `402 ai_person_limit_reached`, which pauses the chat; the hold
+    is kept in Redis and fails closed (`503 ai_allowance_unavailable`)."""
+    return _person_limit(await limit.set(actor, WorkspaceId(workspace_id), payload.daily_usd))

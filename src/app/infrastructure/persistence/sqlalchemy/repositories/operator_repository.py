@@ -18,6 +18,7 @@ from src.app.domain.operators.operator import (
     OperatorRepository,
     OperatorState,
     RiskClass,
+    TurnReads,
 )
 from src.app.domain.workspaces.value_objects import WorkspaceId
 from src.app.infrastructure.persistence.sqlalchemy.models.operator_model import (
@@ -32,7 +33,7 @@ from src.app.infrastructure.persistence.sqlalchemy.models.user_model import User
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-    from datetime import timedelta
+    from datetime import datetime, timedelta
 
     from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -310,6 +311,7 @@ class SqlAlchemyOperatorEventLog(OperatorEventLog):
                 code=event.code,
                 duration_ms=event.duration_ms,
                 session_id=event.session_id,
+                machine_ids=list(event.machine_ids) or None,
             )
         )
         await self._session.flush()
@@ -345,3 +347,44 @@ class SqlAlchemyOperatorEventLog(OperatorEventLog):
 
     async def maintain(self) -> None:
         await self._session.execute(text("SELECT operator_events_maintain()"))
+
+    async def turn_reads(
+        self,
+        operator_id: uuid.UUID,
+        session_id: uuid.UUID,
+        since: datetime | None,
+        machine_limit: int,
+    ) -> TurnReads:
+        window = {"operator": operator_id, "session": session_id, "since": since}
+        scope = (
+            "operator_id = :operator AND session_id = :session AND outcome = 'ok' "
+            "AND (CAST(:since AS timestamptz) IS NULL OR created_at >= :since)"
+        )
+        names = (
+            await self._session.execute(
+                text(
+                    "SELECT capability FROM operator_events WHERE "
+                    + scope
+                    + " GROUP BY capability ORDER BY min(created_at), capability"
+                ),
+                window,
+            )
+        ).scalars()
+        machines = (
+            await self._session.execute(
+                text(
+                    "WITH read AS (SELECT DISTINCT unnest(machine_ids) AS id "
+                    "FROM operator_events WHERE " + scope + ") "
+                    "SELECT read.id, coalesce(m.name, '') AS name, count(*) OVER () AS total "
+                    "FROM read LEFT JOIN machines m ON m.id = read.id "
+                    "ORDER BY m.name NULLS LAST, read.id LIMIT :limit"
+                ),
+                {**window, "limit": machine_limit},
+            )
+        ).all()
+        total = int(machines[0].total) if machines else 0
+        return TurnReads(
+            capabilities=tuple(names),
+            machines=tuple((row.id, row.name) for row in machines),
+            more_machines=max(total - len(machines), 0),
+        )

@@ -1,12 +1,12 @@
 from __future__ import annotations
 
+import uuid
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Final
 
 if TYPE_CHECKING:
-    import uuid
     from collections.abc import Sequence
     from datetime import datetime
 
@@ -26,6 +26,9 @@ class RequestState(StrEnum):
     SUPERSEDED = "superseded"
 
 
+DECIDED: Final = frozenset({RequestState.APPROVED, RequestState.REJECTED})
+
+
 class RequestKind(StrEnum):
     CHANGE = "change"
     CREATE = "create"
@@ -37,6 +40,44 @@ class RolloutState(StrEnum):
     DISPATCHED = "dispatched"
     CANCELLED = "cancelled"
     FAILED = "failed"
+
+
+MAX_PROVENANCE_MACHINES: Final = 50
+
+
+@dataclass(frozen=True, slots=True)
+class ReadMachine:
+    id: uuid.UUID
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
+class Provenance:
+    """What the assistant's turn read before it opened a request: the capabilities that
+    succeeded and the machines whose own reports (facts, names, job output) it saw - the
+    lower-trust input an approver should weigh (B5 F1)."""
+
+    capabilities: tuple[str, ...]
+    machines: tuple[ReadMachine, ...]
+    more_machines: int = 0
+
+    def document(self) -> dict[str, Any]:
+        return {
+            "capabilities": list(self.capabilities),
+            "machines": [{"id": str(item.id), "name": item.name} for item in self.machines],
+            "more_machines": self.more_machines,
+        }
+
+    @classmethod
+    def of(cls, document: dict[str, Any]) -> Provenance:
+        return cls(
+            capabilities=tuple(str(name) for name in document.get("capabilities", [])),
+            machines=tuple(
+                ReadMachine(uuid.UUID(str(item["id"])), str(item["name"]))
+                for item in document.get("machines", [])
+            ),
+            more_machines=int(document.get("more_machines", 0)),
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,6 +108,11 @@ class ChangeRequest:
     title: str | None = None
     requested_for_user_id: int | None = None
     requested_for_username: str | None = None
+    provenance: Provenance | None = None
+
+    @property
+    def decided(self) -> bool:
+        return self.state in DECIDED
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,6 +129,7 @@ class NewChangeRequest:
     kind: RequestKind = RequestKind.CHANGE
     title: str | None = None
     requested_for_user_id: int | None = None
+    provenance: Provenance | None = None
 
 
 class ChangeRequestRepository(ABC):
@@ -101,7 +148,11 @@ class ChangeRequestRepository(ABC):
         state: RequestState | None,
         limit: int,
         offset: int,
-    ) -> tuple[list[ChangeRequest], int]: ...
+        requested_for_user_id: int | None = None,
+        hidden_from_user_id: int | None = None,
+    ) -> tuple[list[ChangeRequest], int]:
+        """`hidden_from_user_id` drops another person's assistant requests a person has not
+        decided yet."""
 
     @abstractmethod
     async def count_pending(

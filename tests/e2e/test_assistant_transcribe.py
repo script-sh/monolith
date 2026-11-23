@@ -23,7 +23,7 @@ from tests.e2e.test_ai_assignments import assign
 from tests.e2e.test_ai_dictation_assignments import dictation_provider, transcribing
 from tests.e2e.test_ai_providers import SEALING_KEY
 from tests.e2e.test_fleet import team
-from tests.e2e.test_workspaces import WORKSPACES
+from tests.e2e.test_workspaces import WORKSPACES, invite_and_accept, verified
 from tests.webm_builder import FIXTURES, padded_to
 
 if TYPE_CHECKING:
@@ -377,11 +377,15 @@ async def test_a_measured_length_is_billed_through_the_workspace_budget_and_one_
     budget = await client.put(
         f"{WORKSPACES}/{workspace}/ai/budget", headers=owner, json={"daily_usd": "0.02"}
     )
+    colleague = await verified(client, mailbox, "editor@example.com", "editor")
+    await invite_and_accept(
+        client, mailbox, workspace, owner, colleague, email="editor@example.com", role="editor"
+    )
     calls = Calls(delay=0.4)
     answering(monkeypatch, calls)
 
     answers = await asyncio.gather(
-        upload(client, owner, workspace), upload(client, owner, workspace)
+        upload(client, owner, workspace), upload(client, colleague, workspace)
     )
 
     rows = await sql(
@@ -498,7 +502,7 @@ async def test_a_slow_upload_times_out_and_a_dropped_one_leaves_nothing_and_both
         )
         free_after_drop = slots.free
         async with slots.take(), slots.take():
-            busy = await asgi(served, refusing_to_read(), headers=headers, workspace=workspace)
+            busy = await asgi(served, chunks([body]), headers=headers, workspace=workspace)
     leftovers = await sql(
         migrated_url,
         f"SELECT (SELECT count(*) FROM ai_usage WHERE workspace_id = '{workspace}' "

@@ -28,6 +28,7 @@ MAX_CALLS_PER_MINUTE: Final = 600
 LIMITS_SCHEMA: Final = 1
 KEY_TOUCH_EVERY: Final = timedelta(minutes=1)
 EVENTS_PAGE: Final = 100
+ID_NOT_SEEN: Final = "id_not_seen"
 
 
 class RiskClass(StrEnum):
@@ -173,6 +174,14 @@ class NewEvent:
     code: str | None
     duration_ms: int
     session_id: uuid.UUID | None = None
+    machine_ids: tuple[uuid.UUID, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class TurnReads:
+    capabilities: tuple[str, ...]
+    machines: tuple[tuple[uuid.UUID, str], ...]
+    more_machines: int = 0
 
 
 def new_assistant(workspace_id: WorkspaceId, now: datetime) -> Operator:
@@ -268,3 +277,14 @@ class OperatorEventLog(ABC):
 
     @abstractmethod
     async def maintain(self) -> None: ...
+
+    @abstractmethod
+    async def turn_reads(
+        self,
+        operator_id: uuid.UUID,
+        session_id: uuid.UUID,
+        since: datetime | None,
+        machine_limit: int,
+    ) -> TurnReads:
+        """What a chat's calls read successfully since `since`: the capability names in the order
+        first called, and the machines those calls reported on, at most `machine_limit` named."""
