@@ -162,6 +162,18 @@ def test_a_lying_content_length_is_still_caught_by_the_counter() -> None:
         assert response.status_code == 413
 
 
+def test_an_auth_body_is_capped_at_16_kib_below_the_global_limit(client: TestClient) -> None:
+    """AV-5: the sign-in routes take a few short fields; the 1 MiB global limit let anonymous
+    callers make every one of them parse a megabyte."""
+    capped = client.post("/api/v1/auth/login", content=b"x" * (16 * 1024 + 1))
+    fits = client.post("/api/v1/auth/login", content=b"x" * (16 * 1024))
+    elsewhere = client.post("/api/v1/playbooks/validate", content=b"x" * (16 * 1024 + 1))
+
+    assert capped.status_code == 413
+    assert fits.status_code != 413
+    assert elsewhere.status_code != 413
+
+
 def test_a_response_from_the_api_is_never_stored(client: TestClient) -> None:
     """W12: login, refresh, MFA setup and token creation answer secrets in the body."""
     refused = client.post("/api/v1/auth/login", json={"email": "a@example.com", "password": "x"})

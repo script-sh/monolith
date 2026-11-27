@@ -53,6 +53,9 @@ class MachineTokenRequest(BaseModel):
     # Left out or null: every playbook of the workspace, now and later.
     playbook_ids: list[UUID] | None = Field(default=None, max_length=100)
     expires_in_days: int | None = Field(default=None, ge=1, le=MAX_EXPIRY_DAYS)
+    # True lets a machine enrolling with this token keep the labels it sends; false (the
+    # default) drops them, and an admin labels the machine.
+    agent_labels: bool = False
 
 
 class ScopedPlaybookResponse(BaseModel):
@@ -76,6 +79,8 @@ class MachineTokenResponse(BaseModel):
     enroll_until: datetime | None
     enrollments_left: int | None
     purpose: TokenPurpose
+    # Whether a machine enrolling with it keeps the labels it sends.
+    agent_labels: bool
 
 
 class CreatedMachineTokenResponse(MachineTokenResponse):
@@ -163,6 +168,7 @@ def _token(found: MachineTokenDTO) -> MachineTokenResponse:
         enroll_until=found.enroll_until,
         enrollments_left=found.enrollments_left,
         purpose=found.purpose,
+        agent_labels=found.agent_labels,
     )
 
 
@@ -250,7 +256,8 @@ async def create_machine_token(
 ) -> CreatedMachineTokenResponse:
     """Admin or owner. `token` is returned once. It opens `/pull` and run reports of the
     chosen playbooks - or all of the workspace's - and nothing else. `409 token_limit` past
-    fifty active tokens; `422 invalid_token_scope` for a playbook outside the workspace."""
+    fifty active tokens; `422 invalid_token_scope` for a playbook outside the workspace.
+    `agent_labels` (default false) decides whether an enrolling machine keeps its own labels."""
     created = await create.execute(
         actor,
         WorkspaceId(workspace_id),
@@ -261,6 +268,7 @@ async def create_machine_token(
             else [PlaybookId(playbook_id) for playbook_id in payload.playbook_ids]
         ),
         expires_in_days=payload.expires_in_days,
+        agent_labels=payload.agent_labels,
     )
     return CreatedMachineTokenResponse(**_token(created.token).model_dump(), token=created.secret)
 

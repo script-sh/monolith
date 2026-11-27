@@ -12,9 +12,11 @@ from src.app.application.assistant.chats import (
 )
 from src.app.application.assistant.throttle import (
     DICTATION_LOCK_SECONDS,
+    STREAM_SLOT_SLACK_SECONDS,
     AssistantThrottle,
     DictationLocks,
     DictationThrottle,
+    StreamSlots,
 )
 from src.app.application.assistant.transcribe import TranscribeAudio
 from src.app.application.common.ports.ai_allowance import AiAllowance
@@ -60,6 +62,14 @@ class AssistantProvider(Provider):
     @provide
     def dictation_throttle(self, limiter: RateLimiter, settings: Settings) -> DictationThrottle:
         return DictationThrottle(limiter, limit=settings.assistant.dictations_per_minute)
+
+    @provide
+    def stream_slots(self, cache: Cache, settings: Settings) -> StreamSlots:
+        return StreamSlots(
+            cache,
+            limit=settings.assistant.streams_per_person,
+            ttl_seconds=int(settings.assistant.stream_seconds) + STREAM_SLOT_SLACK_SECONDS,
+        )
 
     @provide
     def dictation_locks(self, cache: Cache) -> DictationLocks:
@@ -150,8 +160,14 @@ class AssistantProvider(Provider):
         bus: EventBus,
         throttle: AssistantThrottle,
         unit_of_work: UnitOfWork,
+        slots: StreamSlots,
         settings: Settings,
     ) -> StreamChat:
         return StreamChat(
-            chats, bus, throttle, unit_of_work, stream_seconds=settings.assistant.stream_seconds
+            chats,
+            bus,
+            throttle,
+            unit_of_work,
+            slots,
+            stream_seconds=settings.assistant.stream_seconds,
         )

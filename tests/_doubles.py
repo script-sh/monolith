@@ -147,10 +147,13 @@ class NoApprovalRows(ApprovalRepository):
         *,
         workspace_id: WorkspaceId | None = None,
         playbook_id: PlaybookId | None = None,
-        by: UserId,
+        by: UserId | None,
         at: datetime,
         reason: str,
     ) -> list[VersionId]:
+        return []
+
+    async def waiting_without_four_eyes(self) -> list[WorkspaceId]:
         return []
 
 
@@ -176,7 +179,7 @@ class NoApprovals(ApprovalRequests):
         *,
         workspace_id: WorkspaceId | None = None,
         playbook_id: PlaybookId | None = None,
-        by: UserId,
+        by: UserId | None,
         at: datetime,
     ) -> list[VersionId]:
         return []

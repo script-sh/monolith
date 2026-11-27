@@ -193,3 +193,24 @@ async def test_the_detail_shows_the_steps_and_counts_only_public_forks(
     assert body["forks"] == 1
     assert unlisted.status_code == 404
     assert unlisted.json()["error"]["code"] == "catalog_entry_not_found"
+
+
+async def test_a_move_into_another_workspace_unlists(
+    client: httpx.AsyncClient, bare_client: httpx.AsyncClient, mailbox: Mailbox
+) -> None:
+    """W13: the listing was the source's admins' decision; the target's admins never made it."""
+    owner = await verified(client, mailbox, "owner@example.com", "owner")
+    team = await organization(client, owner)
+    playbook_id, _ = await create(client, owner, "Nginx")
+    await listed(client, owner, playbook_id)
+    before = await titles(bare_client)
+
+    moved = await client.post(
+        f"{PLAYBOOKS}/{playbook_id}/move", headers=owner, json={"workspace_id": team}
+    )
+    status = await client.get(f"{PLAYBOOKS}/{playbook_id}/listing", headers=owner)
+
+    assert moved.status_code == 200, moved.text
+    assert before == ["Nginx"]
+    assert await titles(bare_client) == []
+    assert status.json()["listed"] is False

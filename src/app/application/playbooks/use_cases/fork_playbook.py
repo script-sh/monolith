@@ -10,7 +10,6 @@ from pydantic import TypeAdapter
 from src.app.application.common.policies.access_policy import Permission, can
 from src.app.application.playbooks.dto.commands import NewPlaybookCommand, NewStepCommand
 from src.app.domain.playbooks.errors.playbook_errors import VersionNotFoundError
-from src.app.domain.playbooks.repositories.approval_repository import ApprovalState
 from src.app.domain.playbooks.value_objects.os_target import Visibility
 from src.app.domain.playbooks.value_objects.playbook_title import MAX_TITLE_LENGTH
 from src.app.domain.steps.payloads.modules import StepPayload
@@ -19,14 +18,12 @@ if TYPE_CHECKING:
     from src.app.application.common.policies.access_policy import Principal
     from src.app.application.playbooks.dto.playbook_dto import PlaybookDetailDTO
     from src.app.application.playbooks.use_cases.create_playbook import CreatePlaybook
+    from src.app.application.playbooks.use_cases.pull_script import PullScript
     from src.app.domain.playbooks.entities.playbook import Playbook
     from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
-    from src.app.domain.playbooks.repositories.approval_repository import ApprovalRepository
     from src.app.domain.playbooks.repositories.version_repository import VersionRepository
     from src.app.domain.playbooks.value_objects.identifiers import VersionId
     from src.app.domain.steps.repositories.step_repository import StepRepository
-    from src.app.domain.workspaces.policy import WorkspacePolicyRepository
-    from src.app.domain.workspaces.repositories import WorkspaceRepository
     from src.app.domain.workspaces.value_objects import WorkspaceId
 
 _PAYLOADS: Final[TypeAdapter[StepPayload]] = TypeAdapter(StepPayload)
@@ -38,6 +35,7 @@ class ForkCommand:
     version_id: VersionId
     workspace_id: WorkspaceId | None = None
     title: str | None = None
+    client_ip: str | None = None
 
 
 def fork_title(source: str) -> str:
@@ -50,21 +48,17 @@ class ForkPlaybook:
         self,
         versions: VersionRepository,
         steps: StepRepository,
-        workspaces: WorkspaceRepository,
-        approvals: ApprovalRepository,
-        policies: WorkspacePolicyRepository,
+        pull: PullScript,
         create: CreatePlaybook,
     ) -> None:
         self._versions = versions
         self._steps = steps
-        self._workspaces = workspaces
-        self._approvals = approvals
-        self._policies = policies
+        self._pull = pull
         self._create = create
 
     async def execute(self, actor: Principal, command: ForkCommand) -> PlaybookDetailDTO:
         found = await self._versions.get_with_playbook(command.version_id)
-        if found is None or not await self._readable(actor, *found):
+        if found is None or not await self._readable(actor, *found, command.client_ip):
             raise VersionNotFoundError
         version, playbook = found
         stored = await self._steps.get_many([step.step_hash for step in version.steps])
@@ -89,20 +83,15 @@ class ForkPlaybook:
         )
 
     async def _readable(
-        self, actor: Principal, version: PlaybookVersion, playbook: Playbook
+        self,
+        actor: Principal,
+        version: PlaybookVersion,
+        playbook: Playbook,
+        client_ip: str | None,
     ) -> bool:
         """K2: a member reads anything in the workspace; anybody else only what an anonymous
-        pull would be served."""
+        pull from the same address would be served now - the very checks of `/pull` (W9), so
+        a held, expired, used-up or address-denied version is the plain 404 here too."""
         if can(actor, playbook.workspace_id, Permission.VIEW):
             return True
-        if not playbook.is_public or version.revoked_at is not None:
-            return False
-        if await self._workspaces.get(playbook.workspace_id) is None:
-            return False
-        approval = await self._approvals.get(version.id)
-        if approval is None:
-            return True
-        if approval.state is ApprovalState.REJECTED:
-            return False
-        four_eyes = (await self._policies.get(playbook.workspace_id)).four_eyes
-        return not approval.blocks(four_eyes=four_eyes)
+        return await self._pull.servable(version.id, client_ip=client_ip)

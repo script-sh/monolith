@@ -64,3 +64,9 @@ semantic search, listing an older version than the current one.
   the more-pulled playbook first; a revoked current version and a deleted playbook drop out; a
   version waiting for approval is not shown; private forks are not counted.
 - e2e: the detail carries the steps and the required variables, and `404` for anything unlisted.
+
+## Security gap S10 (2026-11-27)
+
+A move into another workspace **unlists** (`MovePlaybook` calls `ListingRepository.unlist` in the move's
+transaction): listing was the source admins' decision, and the target's admins list it again if they want.
+Test: `test_catalog.py::test_a_move_into_another_workspace_unlists`.

@@ -787,3 +787,10 @@ middlewares, and the e2e helpers across the four e2e modules.
   both move earlier. Add the account-lifecycle and username/profile work as
   🎯 MVP items with their dependencies.
 - Phase 4 — MFA/TOTP stays, with a note that `SessionIssuer` is the seam (D20).
+
+## 18. Security gap S8 - a tighter body cap on `/auth` (2026-11-27)
+
+`BodySizeLimitMiddleware` takes `prefix_caps`, which only ever **tighten** the limit for every path under a
+prefix (exact-path `overrides` still replace it). `/api/v1/auth/` is capped at **16 KiB**: the sign-in
+routes take a few short fields, and the 1 MiB global limit let anonymous callers make each parse a megabyte
+(AV-5). Over it is the usual `413 payload_too_large`. Test: `test_middleware.py`.

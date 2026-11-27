@@ -38,18 +38,32 @@ class BodySizeLimitMiddleware:
     ServerErrorMiddleware above and become a 500 that has already begun sending."""
 
     def __init__(
-        self, app: ASGIApp, *, max_bytes: int, overrides: Mapping[str, int] | None = None
+        self,
+        app: ASGIApp,
+        *,
+        max_bytes: int,
+        overrides: Mapping[str, int] | None = None,
+        prefix_caps: Mapping[str, int] | None = None,
     ) -> None:
+        """`overrides` replace the limit for one exact path; `prefix_caps` only ever tighten it
+        for every path under a prefix."""
         self._app = app
         self._max_bytes = max_bytes
         self._overrides = overrides or {}
+        self._prefix_caps = prefix_caps or {}
+
+    def _limit_for(self, path: str) -> int:
+        if path in self._overrides:
+            return self._overrides[path]
+        caps = [cap for prefix, cap in self._prefix_caps.items() if path.startswith(prefix)]
+        return min([self._max_bytes, *caps])
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self._app(scope, receive, send)
             return
 
-        limit = self._overrides.get(scope["path"], self._max_bytes)
+        limit = self._limit_for(scope["path"])
         declared = _declared_length(scope)
         if declared is not None and declared > limit:
             await _reject(send)

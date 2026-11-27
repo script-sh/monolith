@@ -43,3 +43,13 @@ playbooks to fork.
   awaiting approval - the same body as an unknown id.
 - A fork into a workspace whose denylist refuses a step is `422 policy_violation` and creates nothing.
 - Creating needs edit in the target workspace: a viewer there gets `403`.
+
+## Security gap S9 (2026-11-27)
+
+K2 for a caller outside the workspace is now **the pull's own predicate**: `PullScript.servable(version_id,
+client_ip)` runs every check of a `HEAD` on the pinned version (revocation, deleted workspace, IP rules of
+the playbook and the workspace, approval, compiled, expiry, holds, a used-up counted link) and spends and
+records nothing. Whatever `/pull` would refuse the caller's address is the plain `404 version_not_found`
+here too; a member still forks anything in the workspace. The pull's per-address throttle applies to the
+check (its `429` passes through). Test: `test_fork.py::test_a_stranger_cannot_fork_what_the_pull_refuses_after_its_access_check`
+(mutation-checked).

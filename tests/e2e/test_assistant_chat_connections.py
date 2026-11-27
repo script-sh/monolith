@@ -112,3 +112,37 @@ async def test_posting_peaks_at_one_connection_and_a_waiting_stream_holds_none(
     assert "id: 1" in replay
     assert (idle_now, idle_highest) == (0, 1)
     assert '"live"' in woken
+
+
+async def status_of(stream: OpenStream) -> int:
+    while True:
+        message = await asyncio.wait_for(stream.messages.get(), timeout=5)
+        if message["type"] == "http.response.start":
+            return int(message["status"])
+
+
+async def test_a_person_holds_a_bounded_number_of_streams_and_a_closed_one_frees_its_slot(
+    app: FastAPI, client: httpx.AsyncClient, mailbox: Mailbox, migrated_url: str
+) -> None:
+    """AV-7: every open stream re-reads the table every few seconds, so one token opening a
+    thousand of them was a database flood. The seventh is refused; closing one lets one more in."""
+    crew = await crew_of(client, mailbox, migrated_url)
+    owner = crew.owner.headers
+    chat = await start(client, owner, crew.workspace)
+    path = f"{SESSIONS}/{chat}/stream"
+
+    streams = [OpenStream(app, path, owner) for _ in range(6)]
+    try:
+        opened = [await status_of(stream) for stream in streams]
+        refused = await client.get(path, headers=owner)
+        await streams.pop().close()
+        streams.append(OpenStream(app, path, owner))
+        reopened = await status_of(streams[-1])
+    finally:
+        for stream in streams:
+            await stream.close()
+
+    assert opened == [200] * 6
+    assert (refused.status_code, refused.json()["error"]["code"]) == (429, "too_many_streams")
+    assert refused.headers["retry-after"] == "10"
+    assert reopened == 200

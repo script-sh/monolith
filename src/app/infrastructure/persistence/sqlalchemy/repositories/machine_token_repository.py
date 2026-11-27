@@ -48,6 +48,7 @@ def _entity(model: MachineTokenModel, playbook_ids: Iterable[PlaybookId] = ()) -
         enroll_until=model.enroll_until,
         enrollments_left=model.enrollments_left,
         purpose=TokenPurpose(model.purpose),
+        agent_labels=model.agent_labels,
     )
 
 
@@ -67,6 +68,7 @@ class SqlAlchemyMachineTokenRepository(MachineTokenRepository):
             enroll_until=token.enroll_until,
             enrollments_left=token.enrollments_left,
             purpose=token.purpose.value,
+            agent_labels=token.agent_labels,
         )
         self._session.add(model)
         await self._session.flush()

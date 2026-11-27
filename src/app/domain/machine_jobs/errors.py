@@ -2,7 +2,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from src.app.core.errors.base import ConflictError, NotFoundError, ValidationError
+from src.app.core.errors.base import (
+    ConflictError,
+    NotFoundError,
+    ServiceUnavailableError,
+    ValidationError,
+)
 
 if TYPE_CHECKING:
     import uuid
@@ -110,3 +115,13 @@ class ConcurrentDispatchError(ConflictError):
 
     def __init__(self) -> None:
         super().__init__("Another dispatch to these machines landed at the same moment; try again.")
+
+
+class SigningOffError(ServiceUnavailableError):
+    code = "signing_off"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "Signing is off on this platform, and a machine runs only a signed job; "
+            "an administrator has to set SIGNING_KEY first."
+        )

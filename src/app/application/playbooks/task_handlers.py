@@ -26,5 +26,5 @@ class AnalyzeVersionHandler:
 ANALYZE: Final = Registration(
     AnalyzeVersionTask,
     AnalyzeVersionHandler,
-    TaskPolicy(lease=timedelta(seconds=120), concurrency=2),
+    TaskPolicy(lease=timedelta(seconds=120), concurrency=2, fair=True),
 )

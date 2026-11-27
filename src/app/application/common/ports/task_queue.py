@@ -67,7 +67,11 @@ class LeasePolicy:
 
 class TaskStore(ABC):
     @abstractmethod
-    async def claim(self, kind: str, limit: int, lease: timedelta) -> Sequence[ClaimedTask]: ...
+    async def claim(
+        self, kind: str, limit: int, lease: timedelta, *, fair: bool = False
+    ) -> Sequence[ClaimedTask]:
+        """`fair` takes the workspaces in turns - each one's oldest due task before anybody's
+        second - so one workspace's flood cannot hold everyone else's work back (AV-6)."""
 
     @abstractmethod
     async def extend(self, task: ClaimedTask, lease: timedelta) -> bool: ...

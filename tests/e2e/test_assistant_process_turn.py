@@ -103,6 +103,7 @@ async def process(
     mcp_base: str,
     handler: Handler,
     seen: list[dict[str, Any]],
+    **overrides: Any,
 ) -> AsyncIterator[None]:
     async def respond(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
@@ -118,7 +119,7 @@ async def process(
             produced if isinstance(produced, httpx.Response) else httpx.Response(200, json=produced)
         )
 
-    settings = process_settings_for(url, MCP_INTERNAL_URL=mcp_base)
+    settings = process_settings_for(url, MCP_INTERNAL_URL=mcp_base, **overrides)
     host, port = redis_endpoint
     signals = Signals(Redis(host=host, port=port))
     async with (
@@ -298,6 +299,37 @@ async def test_a_pause_the_gateway_made_is_a_no_op_and_a_message_resumes_the_sam
     assert found[3]["body"]["text"] == "Hi, how can I help?"
     assert [r["agent"] for r in seen] == ["supervisor", "supervisor"]
     assert len([m for m in seen[1]["messages"] if m["role"] == "user"]) == 2
+
+
+async def test_a_turn_past_its_deadline_is_paused_with_the_reason_deadline(
+    client: httpx.AsyncClient,
+    mailbox: Mailbox,
+    migrated_url: str,
+    process_url: str,
+    redis_endpoint: tuple[str, int],
+    mcp_base: str,
+) -> None:
+    """AV-11: a slow provider used to hold one of the platform's few turn slots for as long as
+    it liked; now the turn stops at its wall clock and the chat waits for the person."""
+    owner, workspace = await team(client, mailbox)
+    chat = await start(client, owner, workspace, "hello")
+    seen: list[dict[str, Any]] = []
+
+    async def script(body: dict[str, Any], _: httpx.Request) -> dict[str, Any]:
+        await asyncio.sleep(30)
+        return answer(tool_call("reply", {"text": "too late"}))
+
+    async with process(
+        migrated_url, redis_endpoint, mcp_base, script, seen, ASSISTANT_TURN_SECONDS=1
+    ):
+        found = await until(client, owner, chat, "paused")
+        state = await sql(
+            migrated_url, f"SELECT state, pause_reason FROM assistant.sessions WHERE id = '{chat}'"
+        )
+
+    assert [p["kind"] for p in found] == ["text", "paused"]
+    assert found[1]["body"] == {"schema": 1, "reason": "deadline"}
+    assert state == [("paused", "deadline")]
 
 
 async def test_stop_ends_the_turn_at_the_next_call_and_the_next_message_starts_a_new_one(

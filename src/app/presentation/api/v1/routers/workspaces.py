@@ -290,7 +290,8 @@ async def invite_member(
     invite: FromDishka[InviteMember],
 ) -> InvitationResponse:
     """Mails a link valid for seven days. Re-inviting an address replaces its pending
-    invitation. Twenty invitations per hour per inviter."""
+    invitation. Twenty invitations per hour per inviter. The inviter's own address must be
+    verified (`403 email_unverified`)."""
     return _invitation(
         await invite.execute(actor, WorkspaceId(workspace_id), payload.email, payload.role)
     )

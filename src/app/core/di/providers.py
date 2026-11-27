@@ -56,6 +56,7 @@ from src.app.application.common.ports.unit_of_work import UnitOfWork
 from src.app.application.common.ports.vulnerability_database import VulnerabilityDatabase
 from src.app.application.common.ports.webhook_sender import WebhookSender
 from src.app.application.common.signals import CommitSignals
+from src.app.application.fleet.enrol_throttle import EnrolThrottle
 from src.app.application.fleet.use_cases import EnrolMachine, Fleet, Heartbeat
 from src.app.application.jobs.deliver_notifications import DeliverNotifications
 from src.app.application.jobs.prune_activity import PruneActivity
@@ -656,9 +657,12 @@ class RequestProvider(Provider):
 
     @provide
     def get_approval(
-        self, versions: VersionRepository, approvals: ApprovalRepository
+        self,
+        versions: VersionRepository,
+        approvals: ApprovalRepository,
+        signatures: VersionSignatureRepository,
     ) -> GetApproval:
-        return GetApproval(versions, approvals)
+        return GetApproval(versions, approvals, signatures)
 
     @provide
     def decide_approval(
@@ -1099,9 +1103,11 @@ class RequestProvider(Provider):
         self,
         signatures: VersionSignatureRepository,
         signing: VersionSigning,
+        approvals: ApprovalRepository,
+        release: ApprovalRequests,
         unit_of_work: UnitOfWork,
     ) -> SignExisting:
-        return SignExisting(signatures, signing, unit_of_work)
+        return SignExisting(signatures, signing, approvals, release, unit_of_work)
 
     @provide
     def approval_requests(
@@ -1461,12 +1467,10 @@ class RequestProvider(Provider):
         self,
         versions: VersionRepository,
         steps: StepRepository,
-        workspaces: WorkspaceRepository,
-        approvals: ApprovalRepository,
-        policies: WorkspacePolicyRepository,
+        pull: PullScript,
         create: CreatePlaybook,
     ) -> ForkPlaybook:
-        return ForkPlaybook(versions, steps, workspaces, approvals, policies, create)
+        return ForkPlaybook(versions, steps, pull, create)
 
     @provide
     def mint_version(
@@ -1565,6 +1569,10 @@ class RequestProvider(Provider):
         return SqlAlchemyCatalogReader(session)
 
     @provide
+    def enrol_throttle(self, limiter: RateLimiter) -> EnrolThrottle:
+        return EnrolThrottle(limiter)
+
+    @provide
     def heartbeat_throttle(self, limiter: RateLimiter) -> HeartbeatThrottle:
         return HeartbeatThrottle(limiter, limit=1, window_seconds=HEARTBEAT_EVERY_SECONDS)
 
@@ -1575,8 +1583,9 @@ class RequestProvider(Provider):
         tokens: MachineTokenRepository,
         blobs: BlobStore,
         unit_of_work: UnitOfWork,
+        throttle: EnrolThrottle,
     ) -> EnrolMachine:
-        return EnrolMachine(machines, tokens, blobs, unit_of_work)
+        return EnrolMachine(machines, tokens, blobs, unit_of_work, throttle)
 
     @provide
     def heartbeat(

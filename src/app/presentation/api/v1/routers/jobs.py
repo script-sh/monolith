@@ -321,7 +321,7 @@ async def next_job(
     take: FromDishka[NextJob],
     wait: Annotated[int, Query(ge=0, le=MAX_POLL_WAIT)] = MAX_POLL_WAIT,
 ) -> ClaimResponse | Response:
-    claimed = await take.execute(_bearer(request), wait)
+    claimed = await take.execute(_bearer(request), wait, request.is_disconnected)
     if claimed is None:
         return Response(status_code=status.HTTP_204_NO_CONTENT)
     return ClaimResponse(

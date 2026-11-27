@@ -244,6 +244,13 @@ class FakeCache(Cache):
             self.expiries[key] = ttl_seconds
         return count
 
+    async def adjust(self, key: str, delta: int, ttl_seconds: int) -> int:
+        self._guard()
+        count = max(int(self.values.get(key, "0")) + delta, 0)
+        self.values[key] = str(count)
+        self.expiries[key] = ttl_seconds
+        return count
+
     async def ttl(self, key: str) -> int | None:
         self._guard()
         return self.expiries.get(key)

@@ -96,3 +96,10 @@ wave.
 - Invitation mail goes through `InvitationMailer`; the per-inviter limit fails **closed**.
 - Mutation-checked: role lookup on pull, the deleted-organisation 410, the verified-email check,
   re-invite revocation, the lone-organisation soft delete, the live-only role read, the rank rule.
+
+## Security gap S11 (2026-11-27)
+
+Sending an invitation needs the inviter's **own verified address**: `InviteMember` reads the inviter before
+anything else is checked or spent and answers `403 email_unverified` otherwise, so an unverified account
+cannot mail strangers from our domain with a workspace name it chose (W14). Test:
+`test_workspaces.py::test_an_unverified_owner_sends_no_invitation_until_they_verify` (mutation-checked).

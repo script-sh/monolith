@@ -18,6 +18,16 @@ end
 return count
 """
 
+_ADJUST: Final = """
+local count = redis.call('INCRBY', KEYS[1], ARGV[1])
+if count < 0 then
+  count = 0
+  redis.call('SET', KEYS[1], 0)
+end
+redis.call('EXPIRE', KEYS[1], ARGV[2])
+return count
+"""
+
 _DELETE_IF: Final = """
 if redis.call('GET', KEYS[1]) == ARGV[1] then
   return redis.call('DEL', KEYS[1])
@@ -36,6 +46,7 @@ class RedisCache(Cache):
         self._client = client
         self._increment: AsyncScript = client.register_script(_INCREMENT_WITH_TTL)
         self._delete_if: AsyncScript = client.register_script(_DELETE_IF)
+        self._adjust: AsyncScript = client.register_script(_ADJUST)
 
     async def get(self, key: str) -> str | None:
         try:
@@ -52,6 +63,13 @@ class RedisCache(Cache):
     async def increment(self, key: str, ttl_seconds: int) -> int:
         try:
             result: Any = await self._increment(keys=[key], args=[ttl_seconds])
+        except RedisError as exc:
+            raise CacheUnavailableError(str(exc)) from exc
+        return int(result)
+
+    async def adjust(self, key: str, delta: int, ttl_seconds: int) -> int:
+        try:
+            result: Any = await self._adjust(keys=[key], args=[delta, ttl_seconds])
         except RedisError as exc:
             raise CacheUnavailableError(str(exc)) from exc
         return int(result)

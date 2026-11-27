@@ -19,6 +19,12 @@ class Cache(ABC):
         expires a fixed time after it started rather than being extended by every hit."""
 
     @abstractmethod
+    async def adjust(self, key: str, delta: int, ttl_seconds: int) -> int:
+        """Adds `delta` to a counter that never goes below zero and returns the new count. Every
+        call sets the expiry again, so a counter of things that are open lives while they keep
+        opening and a count leaked by a crashed process ends with it."""
+
+    @abstractmethod
     async def ttl(self, key: str) -> int | None:
         """Seconds remaining, or None when the key is absent or has no expiry."""
 

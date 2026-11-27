@@ -29,10 +29,12 @@ RUN = "status=ok&step=1&total=1&exit=0&seconds=3&os=ubuntu-24.04"
 async def machine_token(
     client: httpx.AsyncClient, headers: dict[str, str], workspace_id: str, **body: Any
 ) -> dict[str, Any]:
+    """`agent_labels` on unless a test says otherwise: most tests enrol machines with labels to
+    select them, and only `test_fleet` is about who may set them."""
     created = await client.post(
         f"{WORKSPACES}/{workspace_id}/machine-tokens",
         headers=headers,
-        json={"name": "prod-web-01", **body},
+        json={"name": "prod-web-01", "agent_labels": True, **body},
     )
     assert created.status_code == 201, created.text
     token: dict[str, Any] = created.json()

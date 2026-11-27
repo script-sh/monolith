@@ -193,6 +193,26 @@ async def test_an_invitation_opens_only_for_its_address(
     assert refused.json()["error"]["code"] == "invitation_mismatch"
 
 
+async def test_an_unverified_owner_sends_no_invitation_until_they_verify(
+    client: httpx.AsyncClient, mailbox: Mailbox
+) -> None:
+    """W14: an invitation is mail on our domain naming a workspace the sender chose."""
+    owner = await sign_in(client, email="owner@example.com", username="owner")
+    team = await organization(client, owner)
+    body = {"email": "invited@example.com", "role": "editor"}
+
+    mailed = len(mailbox.messages)
+    refused = await client.post(f"{WORKSPACES}/{team}/invitations", headers=owner, json=body)
+    mailed_by_refusal = len(mailbox.messages) - mailed
+    await client.post(f"{AUTH}/verify-email/request", headers=owner)
+    await client.post(f"{AUTH}/verify-email/confirm", json={"token": mailbox.last_token()})
+    sent = await client.post(f"{WORKSPACES}/{team}/invitations", headers=owner, json=body)
+
+    assert (refused.status_code, refused.json()["error"]["code"]) == (403, "email_unverified")
+    assert mailed_by_refusal == 0
+    assert sent.status_code == 201, sent.text
+
+
 async def test_deleting_an_organisation_kills_its_links_and_restoring_revives_them(
     client: httpx.AsyncClient, mailbox: Mailbox
 ) -> None:

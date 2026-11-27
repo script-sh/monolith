@@ -68,6 +68,7 @@ class AssistantProcessSettings(BaseSettings):
     turns_per_person: int = Field(default=1, alias="ASSISTANT_TURNS_PER_PERSON", ge=1, le=16)
     hops_per_turn: int = Field(default=4, alias="ASSISTANT_HOPS_PER_TURN", ge=1, le=32)
     tool_calls_per_turn: int = Field(default=40, alias="ASSISTANT_TOOL_CALLS_PER_TURN", ge=1)
+    turn_seconds: float = Field(default=300, alias="ASSISTANT_TURN_SECONDS", gt=0)
     context_chars: int = Field(default=120_000, alias="ASSISTANT_CONTEXT_CHARS", ge=1000)
     recursion_limit: int = Field(default=200, alias="ASSISTANT_RECURSION_LIMIT", ge=10)
     lease_seconds: int = Field(default=120, alias="ASSISTANT_LEASE_SECONDS", ge=5)
