@@ -132,6 +132,7 @@ from src.app.application.playbooks.use_cases.read_playbooks import (
     ListTags,
     ListVersions,
 )
+from src.app.application.playbooks.use_cases.resolve_short_id import ResolveShortId
 from src.app.application.playbooks.use_cases.restore_version import RestoreVersion
 from src.app.application.playbooks.use_cases.run_history import ListRuns, RecordRun
 from src.app.application.playbooks.use_cases.sign_script import SignScript
@@ -1674,6 +1675,10 @@ class RequestProvider(Provider):
         insights: PlaybookInsights,
     ) -> GetVersion:
         return GetVersion(versions, steps, compiled, insights)
+
+    @provide
+    def resolve_short_id(self, versions: VersionRepository) -> ResolveShortId:
+        return ResolveShortId(versions)
 
     @provide
     def get_version_script(

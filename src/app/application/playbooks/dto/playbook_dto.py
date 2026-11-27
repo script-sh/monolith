@@ -37,6 +37,7 @@ class StepDTO:
 @dataclass(frozen=True, slots=True)
 class VersionDTO:
     id: UUID
+    short_id: str
     playbook_id: UUID
     version_number: int
     targets: tuple[str, ...]
@@ -53,6 +54,7 @@ class VersionDTO:
 @dataclass(frozen=True, slots=True)
 class VersionSummaryDTO:
     id: UUID
+    short_id: str
     version_number: int
     targets: tuple[str, ...]
     step_count: int
@@ -66,6 +68,7 @@ class VersionSummaryDTO:
 @dataclass(frozen=True, slots=True)
 class PlaybookSummaryDTO:
     id: UUID
+    short_id: str
     workspace_id: UUID
     title: str
     # Named `default_` because that is what it is: the value the next mint will start from,

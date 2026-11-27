@@ -50,6 +50,7 @@ def version_to_dto(
 ) -> VersionDTO:
     return VersionDTO(
         id=version.id.value,
+        short_id=version.short_id.value,
         playbook_id=version.playbook_id.value,
         version_number=version.version_number,
         targets=tuple(target.value for target in version.targets.values),
@@ -82,6 +83,7 @@ def version_summary(
 ) -> VersionSummaryDTO:
     return VersionSummaryDTO(
         id=version.id.value,
+        short_id=version.short_id.value,
         version_number=version.version_number,
         targets=tuple(target.value for target in version.targets.values),
         step_count=len(version.steps),
@@ -98,6 +100,7 @@ def version_summary(
 def listing_to_summary(listing: VersionListing, *, pulls: PullsDTO) -> VersionSummaryDTO:
     return VersionSummaryDTO(
         id=listing.id,
+        short_id=listing.short_id,
         version_number=listing.version_number,
         targets=listing.targets,
         step_count=listing.step_count,
@@ -114,6 +117,7 @@ def playbook_listing_to_summary(
 ) -> PlaybookSummaryDTO:
     return PlaybookSummaryDTO(
         id=listing.id,
+        short_id=listing.short_id,
         workspace_id=listing.workspace_id,
         title=listing.title,
         default_targets=listing.default_targets,
@@ -137,6 +141,7 @@ def playbook_summary(
 ) -> PlaybookSummaryDTO:
     return PlaybookSummaryDTO(
         id=playbook.id.value,
+        short_id=playbook.short_id.value,
         workspace_id=playbook.workspace_id.value,
         title=playbook.title.value,
         default_targets=tuple(target.value for target in playbook.targets.values),

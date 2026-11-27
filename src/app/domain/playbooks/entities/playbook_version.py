@@ -14,6 +14,7 @@ if TYPE_CHECKING:
 
     from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
     from src.app.domain.playbooks.value_objects.os_target import OsTarget, Targets
+    from src.app.domain.playbooks.value_objects.short_id import ShortId
     from src.app.domain.playbooks.value_objects.version_fingerprint import VersionFingerprint
     from src.app.domain.playbooks.value_objects.version_step import VersionStep
     from src.app.domain.steps.payloads.context import StepContext
@@ -29,6 +30,8 @@ class PlaybookVersion(Entity[VersionId]):
     # Narrowed from Entity's `IdT | None`: mint requires an id, so there is no unsaved
     # version without one and no caller should have to handle a None that cannot occur.
     id: VersionId
+    # The pinned link's short form (`/r/<short>`), as frozen as the id it stands beside.
+    short_id: ShortId
     playbook_id: PlaybookId
     version_number: int
     targets: Targets
@@ -43,6 +46,7 @@ class PlaybookVersion(Entity[VersionId]):
         cls,
         *,
         id: VersionId,
+        short_id: ShortId,
         playbook_id: PlaybookId,
         version_number: int,
         targets: Targets,
@@ -73,6 +77,7 @@ class PlaybookVersion(Entity[VersionId]):
             raise ValueError("A version number starts at 1.")
         return cls(
             id=id,
+            short_id=short_id,
             playbook_id=playbook_id,
             version_number=version_number,
             targets=targets,

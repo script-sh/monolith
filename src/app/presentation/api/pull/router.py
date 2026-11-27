@@ -1,4 +1,4 @@
-"""`GET /pull/{id}` - the one endpoint whose client is a shell.
+"""`GET /pull/{id}` and `GET /r/{short}` - the endpoints whose client is a shell.
 
 Everything unusual about this router follows from one fact: the body is piped into `bash`. No
 response it produces is JSON, not even for an error, and no exception reaches the app-global
@@ -56,6 +56,7 @@ from src.app.domain.playbooks.value_objects.run_report import (
     RunStatus,
     parse_steps,
 )
+from src.app.domain.playbooks.value_objects.short_id import ShortId
 from src.app.presentation.api.client_ip import resolve_client_ip
 
 logger = get_logger(__name__)
@@ -197,7 +198,38 @@ async def pull(
     """`raw_id` is a `str`, deliberately. A `UUID` annotation would move the parsing into
     FastAPI's parameter solving, which raises before this function runs and answers JSON - so a
     copy-pasted link that lost one character would pipe `{"error": …}` into a shell.
+
+    It may be a version or playbook uuid, or either one's short id: `PullScript` resolves all
+    four and runs the same checks after.
     """
+    return await _serve(request, raw_id, pull_script, settings, bearer=_bearer(request))
+
+
+@router.api_route("/r/{short}", methods=_METHODS, include_in_schema=False)
+@inject
+async def short_link(
+    request: Request,
+    short: str,
+    pull_script: FromDishka[PullScript],
+    settings: FromDishka[Settings],
+) -> Response:
+    """`curl -fsSL …/r/<short> | sh`: the public short link. Anonymous only - an
+    `Authorization` header is ignored, so a private playbook answers the plain 404 here exactly
+    as `/pull` answers it without a credential - and a short id only, so this is never a second
+    spelling of a uuid link. Everything else is `/pull`'s path, unchanged."""
+    if not ShortId.is_well_formed(short):
+        return _comment(404, "no script at this address.")
+    return await _serve(request, short, pull_script, settings, bearer=None)
+
+
+async def _serve(
+    request: Request,
+    raw_id: str,
+    pull_script: PullScript,
+    settings: Settings,
+    *,
+    bearer: str | None,
+) -> Response:
     if request.method not in {"GET", "HEAD"}:
         return _comment(405, "only GET is supported here.")
 
@@ -208,7 +240,7 @@ async def pull(
             raw_id,
             client_ip=client_ip,
             count=request.method == "GET",
-            bearer=_bearer(request),
+            bearer=bearer,
             user_agent=request.headers.get("user-agent"),
             cached_hash=_held_hash(request),
         )
@@ -285,13 +317,38 @@ async def signature(
 ) -> Response:
     """The script's minisign signature (`SIGNED_SCRIPTS_SPEC.md` S5): the checks of a `HEAD` of
     the link, so it is exactly as private as the script and never spends a use."""
+    return await _sign(request, raw_id, sign_script, settings, bearer=_bearer(request))
+
+
+@router.api_route("/r/{short}/signature", methods=_METHODS, include_in_schema=False)
+@inject
+async def short_link_signature(
+    request: Request,
+    short: str,
+    sign_script: FromDishka[SignScript],
+    settings: FromDishka[Settings],
+) -> Response:
+    """The signature of `/r/<short>`, anonymous like it."""
+    if not ShortId.is_well_formed(short):
+        return _comment(404, "no script at this address.")
+    return await _sign(request, short, sign_script, settings, bearer=None)
+
+
+async def _sign(
+    request: Request,
+    raw_id: str,
+    sign_script: SignScript,
+    settings: Settings,
+    *,
+    bearer: str | None,
+) -> Response:
     if request.method not in {"GET", "HEAD"}:
         return _comment(405, "only GET is supported here.")
     try:
         signed = await sign_script.execute(
             raw_id,
             client_ip=resolve_client_ip(request, settings.platform.trusted_proxy_hops),
-            bearer=_bearer(request),
+            bearer=bearer,
         )
     except SigningDisabledError:
         return _comment(404, "this server does not sign scripts.")
@@ -309,6 +366,8 @@ async def signature(
 
 @router.api_route("/pull", methods=_METHODS, include_in_schema=False)
 @router.api_route("/pull/{rest:path}", methods=_METHODS, include_in_schema=False)
+@router.api_route("/r", methods=_METHODS, include_in_schema=False)
+@router.api_route("/r/{rest:path}", methods=_METHODS, include_in_schema=False)
 async def pull_nowhere() -> Response:
     """Registered after the real route, so it only sees what that one did not match: `/pull`
     with no id, and anything with extra segments. Without it Starlette answers its own 404

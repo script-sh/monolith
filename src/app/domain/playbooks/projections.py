@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 @dataclass(frozen=True, slots=True)
 class VersionListing:
     id: UUID
+    short_id: str
     version_number: int
     targets: tuple[str, ...]
     step_count: int
@@ -32,6 +33,7 @@ class VersionListing:
 @dataclass(frozen=True, slots=True)
 class PlaybookListing:
     id: UUID
+    short_id: str
     workspace_id: UUID
     title: str
     default_targets: tuple[str, ...]

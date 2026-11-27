@@ -25,6 +25,7 @@ from src.app.domain.playbooks.errors.playbook_errors import VersionNotFoundError
 from src.app.domain.playbooks.repositories.approval_repository import ApprovalState
 from src.app.domain.playbooks.repositories.machine_activity_repository import PullEvent
 from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
+from src.app.domain.playbooks.value_objects.short_id import ShortId
 
 if TYPE_CHECKING:
     from src.app.application.common.ports.pull_allowance import PullAllowance
@@ -311,7 +312,18 @@ class PullScript:
         The playbook form is **opt-in**: it stays unresolvable until its owner turns it on,
         because a playbook id is a uuid7 and therefore carries its creation time, and because
         nobody who shared a pinned link agreed to a moving one.
+
+        A short id resolves the same way, in the same order, and to the same pair: everything
+        after this method is identical whichever form was asked for, so `/r/<short>` and
+        `/pull/<short>` are never a weaker door than `/pull/<uuid>`.
         """
+        short = ShortId.parse(raw_id)
+        if short is not None:
+            by_version = await self._versions.for_pull_by_short(short)
+            if by_version is not None:
+                return by_version, True
+            return self._latest(await self._versions.current_for_pull_by_short(short)), False
+
         parsed = self._parse(raw_id)
         if parsed is None:
             return None, True
@@ -319,11 +331,13 @@ class PullScript:
         by_version = await self._versions.for_pull(VersionId(parsed))
         if by_version is not None:
             return by_version, True
+        return self._latest(await self._versions.current_for_pull(PlaybookId(parsed))), False
 
-        by_playbook = await self._versions.current_for_pull(PlaybookId(parsed))
-        if by_playbook is None or not by_playbook[1].latest_link_enabled:
-            return None, False
-        return by_playbook, False
+    @staticmethod
+    def _latest(
+        found: tuple[PlaybookVersion, Playbook] | None,
+    ) -> tuple[PlaybookVersion, Playbook] | None:
+        return None if found is None or not found[1].latest_link_enabled else found
 
     @staticmethod
     def _parse(raw_id: str) -> UUID | None:

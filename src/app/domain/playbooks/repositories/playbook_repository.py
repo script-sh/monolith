@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
     from src.app.domain.playbooks.value_objects.os_target import Visibility
     from src.app.domain.playbooks.value_objects.playbook_title import PlaybookTitle
+    from src.app.domain.playbooks.value_objects.short_id import ShortId
     from src.app.domain.users.value_objects.user_id import UserId
     from src.app.domain.workspaces.value_objects import WorkspaceId
 
@@ -37,6 +38,11 @@ class PlaybookRepository(ABC):
 
     @abstractmethod
     async def get(self, playbook_id: PlaybookId) -> Playbook | None: ...
+
+    @abstractmethod
+    async def short_id_taken(self, short_id: ShortId) -> bool:
+        """Whether a playbook **or a version** has it, deleted ones included: the two share one
+        namespace, so `/r/<short>` and `/pull/<short>` always name exactly one thing."""
 
     @abstractmethod
     async def lock(self, playbook_id: PlaybookId) -> Playbook | None:

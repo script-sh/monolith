@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from src.app.domain.playbooks.value_objects.identifiers import VersionId
     from src.app.domain.playbooks.value_objects.os_target import OsTarget, Targets
     from src.app.domain.playbooks.value_objects.playbook_title import PlaybookTitle
+    from src.app.domain.playbooks.value_objects.short_id import ShortId
     from src.app.domain.steps.payloads.context import StepContext
     from src.app.domain.users.value_objects.user_id import UserId
     from src.app.domain.workspaces.value_objects import WorkspaceId
@@ -30,6 +31,8 @@ class Playbook(Entity[PlaybookId]):
 
     # Narrowed from Entity's `IdT | None`, as on PlaybookVersion: create requires an id.
     id: PlaybookId
+    # The latest link's short form (`/r/<short>`): opens nothing the latest link does not.
+    short_id: ShortId
     # Where it lives decides who may touch it; `user_id` only records who wrote it (K3).
     workspace_id: WorkspaceId
     user_id: UserId
@@ -54,6 +57,7 @@ class Playbook(Entity[PlaybookId]):
         cls,
         *,
         id: PlaybookId,
+        short_id: ShortId,
         workspace_id: WorkspaceId,
         user_id: UserId,
         title: PlaybookTitle,
@@ -78,6 +82,7 @@ class Playbook(Entity[PlaybookId]):
         now = created_at or datetime.now(UTC)
         return cls(
             id=id,
+            short_id=short_id,
             workspace_id=workspace_id,
             user_id=user_id,
             title=title,

@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
 from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
 from src.app.domain.playbooks.value_objects.os_target import OsTarget, Targets
+from src.app.domain.playbooks.value_objects.short_id import ShortId
 from src.app.domain.playbooks.value_objects.version_step import VersionStep
 from src.app.domain.steps.payloads.context import StepContext
 from src.app.domain.steps.value_objects.step_hash import StepHash
@@ -23,6 +24,7 @@ def _version(
     *, steps: list[VersionStep], targets: Targets = Targets.of([OsTarget.UBUNTU])
 ) -> PlaybookVersion:
     return PlaybookVersion.mint(
+        short_id=ShortId.random(),
         id=VersionId.generate(),
         playbook_id=PLAYBOOK,
         version_number=1,
