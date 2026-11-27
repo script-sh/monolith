@@ -8,6 +8,7 @@ if TYPE_CHECKING:
     from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
     from src.app.domain.playbooks.projections import VersionListing
     from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
+    from src.app.domain.playbooks.value_objects.short_id import ShortId
 
 
 class VersionRepository(ABC):
@@ -39,6 +40,16 @@ class VersionRepository(ABC):
         self, playbook_id: PlaybookId
     ) -> tuple[PlaybookVersion, Playbook] | None:
         """The same, resolved through a playbook's current version, for the opt-in latest link."""
+
+    @abstractmethod
+    async def for_pull_by_short(self, short_id: ShortId) -> tuple[PlaybookVersion, Playbook] | None:
+        """`for_pull` by the version's short id."""
+
+    @abstractmethod
+    async def current_for_pull_by_short(
+        self, short_id: ShortId
+    ) -> tuple[PlaybookVersion, Playbook] | None:
+        """`current_for_pull` by the playbook's short id."""
 
     @abstractmethod
     async def next_version_number(self, playbook_id: PlaybookId) -> int:

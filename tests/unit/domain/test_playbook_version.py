@@ -17,6 +17,7 @@ from src.app.domain.playbooks.errors.playbook_errors import EmptyVersionError, T
 from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
 from src.app.domain.playbooks.value_objects.os_target import OsTarget, Targets, Visibility
 from src.app.domain.playbooks.value_objects.playbook_title import PlaybookTitle
+from src.app.domain.playbooks.value_objects.short_id import ShortId
 from src.app.domain.playbooks.value_objects.version_step import VersionStep
 from src.app.domain.steps.payloads.context import StepContext
 from src.app.domain.steps.value_objects.step_hash import StepHash
@@ -36,6 +37,7 @@ def _steps(count: int) -> list[VersionStep]:
 
 def _mint(steps: list[VersionStep], *, version_number: int = 1) -> PlaybookVersion:
     return PlaybookVersion.mint(
+        short_id=ShortId.random(),
         id=VersionId.generate(),
         playbook_id=PLAYBOOK,
         version_number=version_number,
@@ -86,6 +88,7 @@ def test_a_playbook_is_created_public_and_has_no_way_to_be_created_otherwise() -
     """Decision 27 gives the column no API surface, so 'written once, always public' has to
     be true by construction rather than by convention."""
     playbook = Playbook.create(
+        short_id=ShortId.random(),
         id=PLAYBOOK,
         workspace_id=WorkspaceId(uuid.uuid4()),
         user_id=UserId(1),
@@ -104,6 +107,7 @@ def test_pointing_at_a_version_carries_its_defaults_forward_but_not_its_visibili
     """os_target and context on the playbook are defaults for the next mint, not properties
     of the playbook - which is why a version freezes its own copy."""
     playbook = Playbook.create(
+        short_id=ShortId.random(),
         id=PLAYBOOK,
         workspace_id=WorkspaceId(uuid.uuid4()),
         user_id=UserId(1),
@@ -114,6 +118,7 @@ def test_pointing_at_a_version_carries_its_defaults_forward_but_not_its_visibili
         created_at=AT,
     )
     moved = PlaybookVersion.mint(
+        short_id=ShortId.random(),
         id=VersionId.generate(),
         playbook_id=PLAYBOOK,
         version_number=2,

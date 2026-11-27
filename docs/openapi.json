@@ -6619,6 +6619,10 @@
           "pulls": {
             "$ref": "#/components/schemas/PullsResponse"
           },
+          "short_id": {
+            "title": "Short Id",
+            "type": "string"
+          },
           "tags": {
             "items": {
               "type": "string"
@@ -6647,6 +6651,7 @@
         },
         "required": [
           "id",
+          "short_id",
           "workspace_id",
           "title",
           "default_targets",
@@ -6728,6 +6733,10 @@
           "pulls": {
             "$ref": "#/components/schemas/PullsResponse"
           },
+          "short_id": {
+            "title": "Short Id",
+            "type": "string"
+          },
           "tags": {
             "items": {
               "type": "string"
@@ -6756,6 +6765,7 @@
         },
         "required": [
           "id",
+          "short_id",
           "workspace_id",
           "title",
           "default_targets",
@@ -8083,6 +8093,38 @@
         "title": "SessionStatusResponse",
         "type": "object"
       },
+      "ShortIdResponse": {
+        "properties": {
+          "playbook_id": {
+            "format": "uuid",
+            "title": "Playbook Id",
+            "type": "string"
+          },
+          "short_id": {
+            "title": "Short Id",
+            "type": "string"
+          },
+          "version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Id"
+          }
+        },
+        "required": [
+          "short_id",
+          "playbook_id",
+          "version_id"
+        ],
+        "title": "ShortIdResponse",
+        "type": "object"
+      },
       "SigningKeyResponse": {
         "properties": {
           "enabled": {
@@ -9268,6 +9310,10 @@
             ],
             "title": "Revoked At"
           },
+          "short_id": {
+            "title": "Short Id",
+            "type": "string"
+          },
           "steps": {
             "items": {
               "$ref": "#/components/schemas/StepResponse"
@@ -9289,6 +9335,7 @@
         },
         "required": [
           "id",
+          "short_id",
           "playbook_id",
           "version_number",
           "targets",
@@ -9360,6 +9407,10 @@
             ],
             "title": "Revoked At"
           },
+          "short_id": {
+            "title": "Short Id",
+            "type": "string"
+          },
           "step_count": {
             "title": "Step Count",
             "type": "integer"
@@ -9378,6 +9429,7 @@
         },
         "required": [
           "id",
+          "short_id",
           "version_number",
           "targets",
           "os_target",
@@ -17948,6 +18000,85 @@
         "summary": "Known vulnerabilities in the packages its machines reported",
         "tags": [
           "machines"
+        ]
+      }
+    },
+    "/api/v1/short-ids/{short_id}": {
+      "get": {
+        "description": "For a member of the playbook's workspace; anybody else, and a deleted playbook, gets\n`404 short_id_not_found`, the same as an id nothing has.",
+        "operationId": "resolve_short_id_api_v1_short_ids__short_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "short_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9A-Za-z]{8}$",
+              "title": "Short Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShortIdResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired access token."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such resource."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Which playbook or version a short id names",
+        "tags": [
+          "playbooks"
         ]
       }
     },

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from src.app.application.common.policies.access_policy import Permission, assert_can
 from src.app.application.playbooks.dto.playbook_dto import PlaybookInsightDTO, PullsDTO
 from src.app.application.playbooks.mappers.playbook_dto_mapper import playbook_detail
+from src.app.application.playbooks.services.short_ids import issue_short_id
 from src.app.application.playbooks.services.step_assembly import (
     assemble_steps,
     indexed_documents,
@@ -111,9 +112,14 @@ class CreatePlaybook:
         # is the one that can see both ids at once.
         playbook_id = PlaybookId.generate()
         version_id = VersionId.generate()
+        version_short = await issue_short_id(self._playbooks)
+        playbook_short = await issue_short_id(self._playbooks)
+        while playbook_short == version_short:
+            playbook_short = await issue_short_id(self._playbooks)
 
         version = PlaybookVersion.mint(
             id=version_id,
+            short_id=version_short,
             playbook_id=playbook_id,
             version_number=1,
             targets=targets,
@@ -122,6 +128,7 @@ class CreatePlaybook:
         )
         playbook = Playbook.create(
             id=playbook_id,
+            short_id=playbook_short,
             workspace_id=workspace_id,
             user_id=actor.user_id,
             title=title,

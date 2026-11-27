@@ -7,6 +7,7 @@ from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
 from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
 from src.app.domain.playbooks.value_objects.os_target import OsTarget, Targets, Visibility
 from src.app.domain.playbooks.value_objects.playbook_title import PlaybookTitle
+from src.app.domain.playbooks.value_objects.short_id import ShortId
 from src.app.domain.playbooks.value_objects.version_step import VersionStep
 from src.app.domain.steps.payloads.context import StepContext
 from src.app.domain.steps.value_objects.step_hash import StepHash
@@ -25,6 +26,7 @@ if TYPE_CHECKING:
 def playbook_to_domain(model: PlaybookModel) -> Playbook:
     return Playbook(
         id=PlaybookId(model.id),
+        short_id=ShortId(model.short_id),
         workspace_id=WorkspaceId(model.workspace_id),
         user_id=UserId(model.user_id),
         title=PlaybookTitle(model.title),
@@ -47,6 +49,7 @@ def playbook_to_domain(model: PlaybookModel) -> Playbook:
 def playbook_to_model(playbook: Playbook) -> PlaybookModel:
     return PlaybookModel(
         id=playbook.id.value,
+        short_id=playbook.short_id.value,
         workspace_id=playbook.workspace_id.value,
         user_id=playbook.user_id.value,
         title=playbook.title.value,
@@ -68,6 +71,7 @@ def version_to_domain(
 ) -> PlaybookVersion:
     return PlaybookVersion(
         id=VersionId(model.id),
+        short_id=ShortId(model.short_id),
         playbook_id=PlaybookId(model.playbook_id),
         version_number=model.version_number,
         targets=Targets.of(OsTarget(target) for target in model.targets),
@@ -93,6 +97,7 @@ def version_to_domain(
 def version_to_model(version: PlaybookVersion) -> PlaybookVersionModel:
     return PlaybookVersionModel(
         id=version.id.value,
+        short_id=version.short_id.value,
         playbook_id=version.playbook_id.value,
         version_number=version.version_number,
         os_target=None if version.os_target is None else version.os_target.value,

@@ -20,6 +20,7 @@ from src.app.presentation.api.v1.routers.operators import router as operators_ro
 from src.app.presentation.api.v1.routers.overview import router as overview_router
 from src.app.presentation.api.v1.routers.playbooks import router as playbooks_router
 from src.app.presentation.api.v1.routers.policies import router as policies_router
+from src.app.presentation.api.v1.routers.short_ids import router as short_ids_router
 from src.app.presentation.api.v1.routers.signing import router as signing_router
 from src.app.presentation.api.v1.routers.tags import router as tags_router
 from src.app.presentation.api.v1.routers.users import router as users_router
@@ -45,6 +46,7 @@ v1_router.include_router(users_router)
 v1_router.include_router(generation_router)
 v1_router.include_router(playbooks_router)
 v1_router.include_router(versions_router)
+v1_router.include_router(short_ids_router)
 v1_router.include_router(tags_router)
 v1_router.include_router(modules_router)
 v1_router.include_router(signing_router)

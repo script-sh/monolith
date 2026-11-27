@@ -35,6 +35,7 @@ class StubVersions(GetVersion):
     async def execute(self, actor: Principal, version_id: VersionId) -> VersionDTO:
         return VersionDTO(
             id=VERSION_ID.value,
+            short_id="Ab3dE6gH",
             playbook_id=uuid.uuid4(),
             version_number=1,
             targets=("debian",),

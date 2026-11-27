@@ -133,6 +133,8 @@ class StepResponse(BaseModel):
 
 class VersionResponse(BaseModel):
     id: UUID
+    # `/r/<short_id>` serves this version: the pinned link's short form.
+    short_id: str
     playbook_id: UUID
     version_number: int
     targets: list[str]
@@ -153,6 +155,8 @@ class VersionResponse(BaseModel):
 
 class VersionSummaryResponse(BaseModel):
     id: UUID
+    # `/r/<short_id>` serves this version: the pinned link's short form.
+    short_id: str
     version_number: int
     targets: list[str]
     # UNIVERSAL_SPEC U13: the one target, or null for more than one.
@@ -171,6 +175,8 @@ class VersionSummaryResponse(BaseModel):
 
 class PlaybookSummaryResponse(BaseModel):
     id: UUID
+    # `/r/<short_id>` follows the latest link, so it answers only while that is on.
+    short_id: str
     workspace_id: UUID
     title: str
     default_targets: list[str]
@@ -189,6 +195,8 @@ class PlaybookSummaryResponse(BaseModel):
 
 class PlaybookResponse(BaseModel):
     id: UUID
+    # `/r/<short_id>` follows the latest link, so it answers only while that is on.
+    short_id: str
     workspace_id: UUID
     title: str
     default_targets: list[str]

@@ -392,6 +392,32 @@ response, and **`pullable`** on every version object — false for a version min
 gate existed, which is how an owner learns it is not servable without waiting for somebody's
 `curl` to answer 409.
 
+### Short ids and `/r/{short}` `P`
+
+Every playbook and every version carries **`short_id`**: eight characters of `[0-9A-Za-z]` from a
+CSPRNG, unique across playbooks and versions together, never changing. It is on every playbook
+response (`short_id` at the top level) and every version object (detail, summary, list).
+
+- **`GET /r/{short}`** (and `HEAD`, and **`GET /r/{short}/signature`**) `P` — the public short link,
+  for `curl -fsSL https://<api>/r/<short> | bash`. A version's short id serves that version (pinned);
+  a playbook's serves its latest servable version **only while its latest link is on**, exactly as
+  `/pull/<playbook id>` does. It runs the same `PullScript` as `/pull`, so every check applies -
+  IP rules, the analysis gate, four-eyes, expiry and counted uses (a `GET` here spends a use like
+  one on `/pull`) - and every answer above, status and `#`-commented body, is the same.
+  **Anonymous only:** an `Authorization` header is ignored, so a private playbook is the plain
+  `404` here even for its owner. A uuid is not accepted (`404`). Show the curl line only for a
+  public playbook; for a private one show `scriptsh run <short>`.
+- **`/pull/{id}` and `/pull/{id}/signature` accept a short id too**, behind the same checks and
+  with a token honoured as for a uuid - this is what `scriptsh run <short>` fetches.
+  `POST /pull/{version_id}/runs` stays uuid-only.
+- **`GET /api/v1/short-ids/{short_id}`** `A` → `{short_id, playbook_id, version_id | null}`
+  (`version_id` null when the short id is the playbook's). For a member who can view the playbook;
+  anybody else, a deleted playbook and an unknown id are all **`404 short_id_not_found`** - a short
+  id is handed around like a link, so a 403 would confirm it is live. A malformed one is `422`.
+
+The served bytes are the same whichever form asked for them (signing v2): nothing about the
+caller, the form or the query reaches the script.
+
 ### Forking a playbook `A`
 
 Specified in [`FORK_SPEC.md`](./FORK_SPEC.md).

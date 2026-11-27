@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from src.app.domain.playbooks.repositories.playbook_repository import PlaybookFilter
     from src.app.domain.playbooks.value_objects.identifiers import PlaybookId
     from src.app.domain.playbooks.value_objects.playbook_title import PlaybookTitle
+    from src.app.domain.playbooks.value_objects.short_id import ShortId
     from src.app.domain.users.value_objects.user_id import UserId
     from src.app.domain.workspaces.value_objects import WorkspaceId
 
@@ -92,6 +93,15 @@ class SqlAlchemyPlaybookRepository(PlaybookRepository):
         )
         return playbook_to_domain(model) if model else None
 
+    async def short_id_taken(self, short_id: ShortId) -> bool:
+        taken = await self._session.scalar(
+            select(
+                exists().where(PlaybookModel.short_id == short_id.value)
+                | exists().where(PlaybookVersionModel.short_id == short_id.value)
+            )
+        )
+        return bool(taken)
+
     async def lock(self, playbook_id: PlaybookId) -> Playbook | None:
         """Under READ COMMITTED this re-reads the row once the lock is granted, so a waiter
         sees the winner's committed result rather than the snapshot it started with. That is
@@ -148,6 +158,7 @@ class SqlAlchemyPlaybookRepository(PlaybookRepository):
         listings = [
             PlaybookListing(
                 id=playbook.id,
+                short_id=playbook.short_id,
                 workspace_id=playbook.workspace_id,
                 title=playbook.title,
                 default_targets=tuple(playbook.targets),
@@ -155,6 +166,7 @@ class SqlAlchemyPlaybookRepository(PlaybookRepository):
                 latest_link_enabled=playbook.latest_link_enabled,
                 current_version=VersionListing(
                     id=version.id,
+                    short_id=version.short_id,
                     version_number=version.version_number,
                     targets=tuple(version.targets),
                     step_count=step_count,

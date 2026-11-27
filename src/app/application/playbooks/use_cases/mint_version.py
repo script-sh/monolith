@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 from src.app.application.common.policies.access_policy import Permission, assert_can
 from src.app.application.playbooks.dto.playbook_dto import PullsDTO
 from src.app.application.playbooks.mappers.playbook_dto_mapper import version_to_dto
+from src.app.application.playbooks.services.short_ids import issue_short_id
 from src.app.application.playbooks.services.step_assembly import (
     assemble_steps,
     indexed_documents,
@@ -102,6 +103,7 @@ class MintVersion:
 
         candidate = PlaybookVersion.mint(
             id=VersionId.generate(),
+            short_id=await issue_short_id(self._playbooks),
             playbook_id=playbook_id,
             version_number=await self._versions.next_version_number(playbook_id),
             targets=targets,

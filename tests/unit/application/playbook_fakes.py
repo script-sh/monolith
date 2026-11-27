@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
     from src.app.domain.playbooks.value_objects.os_target import Visibility
     from src.app.domain.playbooks.value_objects.playbook_title import PlaybookTitle
+    from src.app.domain.playbooks.value_objects.short_id import ShortId
     from src.app.domain.steps.entities.step import Step
     from src.app.domain.steps.services.step_factory import CanonicalStep
     from src.app.domain.steps.value_objects.step_hash import StepHash
@@ -85,6 +86,13 @@ class FakePlaybookRepository(PlaybookRepository):
     async def get(self, playbook_id: PlaybookId) -> Playbook | None:
         return self._active(playbook_id)
 
+    async def short_id_taken(self, short_id: ShortId) -> bool:
+        return any(row.short_id == short_id for row in self.rows.values()) or any(
+            version.short_id == short_id
+            for versions in self.versions.values()
+            for version in versions
+        )
+
     async def lock(self, playbook_id: PlaybookId) -> Playbook | None:
         # Deliberately not delegating to get(): a subclass that records calls would
         # otherwise see a read that the production code never makes.
@@ -99,6 +107,7 @@ class FakePlaybookRepository(PlaybookRepository):
         return [
             PlaybookListing(
                 id=row.id.value,
+                short_id=row.short_id.value,
                 workspace_id=row.workspace_id.value,
                 title=row.title.value,
                 default_targets=tuple(row.targets),
@@ -106,6 +115,7 @@ class FakePlaybookRepository(PlaybookRepository):
                 latest_link_enabled=row.latest_link_enabled,
                 current_version=VersionListing(
                     id=row.current_version_id.value,
+                    short_id="00000000",
                     version_number=1,
                     targets=tuple(row.targets),
                     step_count=0,
@@ -190,6 +200,21 @@ class FakeVersionRepository(VersionRepository):
             return None
         return await self.for_pull(playbook.current_version_id)
 
+    async def for_pull_by_short(self, short_id: ShortId) -> tuple[PlaybookVersion, Playbook] | None:
+        for key, versions in self._playbooks.versions.items():
+            for version in versions:
+                if version.short_id == short_id:
+                    return version, self._playbooks.rows[key]
+        return None
+
+    async def current_for_pull_by_short(
+        self, short_id: ShortId
+    ) -> tuple[PlaybookVersion, Playbook] | None:
+        for playbook in self._playbooks.rows.values():
+            if playbook.short_id == short_id:
+                return await self.for_pull(playbook.current_version_id)
+        return None
+
     async def get_with_playbook(
         self, version_id: VersionId
     ) -> tuple[PlaybookVersion, Playbook] | None:
@@ -213,6 +238,7 @@ class FakeVersionRepository(VersionRepository):
         return [
             VersionListing(
                 id=version.id.value,
+                short_id=version.short_id.value,
                 version_number=version.version_number,
                 targets=tuple(version.targets),
                 step_count=len(version.steps),

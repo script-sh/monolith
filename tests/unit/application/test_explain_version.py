@@ -47,6 +47,7 @@ QUOTA_KEY = "generate:user:7"
 def version(step_count: int = 2) -> VersionDTO:
     return VersionDTO(
         id=VERSION_ID.value,
+        short_id="Ab3dE6gH",
         playbook_id=uuid.uuid4(),
         version_number=1,
         targets=("ubuntu",),

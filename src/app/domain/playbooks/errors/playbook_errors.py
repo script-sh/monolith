@@ -127,3 +127,10 @@ class TooManyTagsError(ValidationError):
 
     def __init__(self, limit: int) -> None:
         super().__init__(f"A playbook may have at most {limit} tags.")
+
+
+class ShortIdNotFoundError(NotFoundError):
+    code = "short_id_not_found"
+
+    def __init__(self) -> None:
+        super().__init__("No playbook or version you can read has this short id.")

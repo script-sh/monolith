@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from src.app.domain.playbooks.entities.playbook import Playbook
     from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
     from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
+    from src.app.domain.playbooks.value_objects.short_id import ShortId
 
 
 class SqlAlchemyVersionRepository(VersionRepository):
@@ -77,6 +78,17 @@ class SqlAlchemyVersionRepository(VersionRepository):
     ) -> tuple[PlaybookVersion, Playbook] | None:
         return await self._pull_row(
             PlaybookModel.id == playbook_id.value,
+            PlaybookModel.current_version_id == PlaybookVersionModel.id,
+        )
+
+    async def for_pull_by_short(self, short_id: ShortId) -> tuple[PlaybookVersion, Playbook] | None:
+        return await self._pull_row(PlaybookVersionModel.short_id == short_id.value)
+
+    async def current_for_pull_by_short(
+        self, short_id: ShortId
+    ) -> tuple[PlaybookVersion, Playbook] | None:
+        return await self._pull_row(
+            PlaybookModel.short_id == short_id.value,
             PlaybookModel.current_version_id == PlaybookVersionModel.id,
         )
 
@@ -150,6 +162,7 @@ class SqlAlchemyVersionRepository(VersionRepository):
         listings = [
             VersionListing(
                 id=version.id,
+                short_id=version.short_id,
                 version_number=version.version_number,
                 targets=tuple(version.targets),
                 step_count=step_count,

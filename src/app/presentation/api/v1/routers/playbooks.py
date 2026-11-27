@@ -116,6 +116,7 @@ def _single(targets: tuple[str, ...]) -> str | None:
 def version_response(version: VersionDTO) -> VersionResponse:
     return VersionResponse(
         id=version.id,
+        short_id=version.short_id,
         playbook_id=version.playbook_id,
         version_number=version.version_number,
         targets=list(version.targets),
@@ -146,6 +147,7 @@ def pulls_response(pulls: PullsDTO) -> PullsResponse:
 def version_summary_response(version: VersionSummaryDTO) -> VersionSummaryResponse:
     return VersionSummaryResponse(
         id=version.id,
+        short_id=version.short_id,
         version_number=version.version_number,
         targets=list(version.targets),
         os_target=_single(version.targets),
@@ -161,6 +163,7 @@ def version_summary_response(version: VersionSummaryDTO) -> VersionSummaryRespon
 def summary_response(summary: PlaybookSummaryDTO) -> PlaybookSummaryResponse:
     return PlaybookSummaryResponse(
         id=summary.id,
+        short_id=summary.short_id,
         workspace_id=summary.workspace_id,
         title=summary.title,
         default_targets=list(summary.default_targets),
@@ -178,6 +181,7 @@ def summary_response(summary: PlaybookSummaryDTO) -> PlaybookSummaryResponse:
 def detail_response(detail: PlaybookDetailDTO) -> PlaybookResponse:
     return PlaybookResponse(
         id=detail.summary.id,
+        short_id=detail.summary.short_id,
         workspace_id=detail.summary.workspace_id,
         title=detail.summary.title,
         default_targets=list(detail.summary.default_targets),

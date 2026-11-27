@@ -609,6 +609,13 @@ through `POST /assistant/model`. The supervisor's `reply` may carry `suggestions
 turn had read when it wrote it, so a client knows which message a part answers; the reaper that kills a wake-up and pauses the chat as
 `failed` writes the `paused {failed}` part in the same transaction.
 
+Short ids (`docs/FRONTEND_INTEGRATION.md`, batch 2026-11-27): every playbook and version has `short_id`, 8 base62
+characters from `secrets`, one namespace across both tables (`issue_short_id` checks both and redraws; the unique
+index per table is the backstop; the column default `scriptsh_short_id()` exists for the backfill and the previous
+image, to drop in a contract migration). `PullScript._resolve` takes a short id beside the uuids, so `/pull/<short>`
+and `GET /r/<short>` (anonymous only, short ids only, plus `/signature`) run every check of `/pull`. `GET
+/api/v1/short-ids/{short}` resolves one for a viewer (anybody else `404 short_id_not_found`), for `scriptsh run`.
+
 Root and family checks (compiler v10): a script whose version has a `package`, `service`, `user`, `group` or `sysctl`
 step stops **before the index refresh and step 1** when it is not root (`must run as root … sudo bash`), except in a
 drift check, which changes nothing; a non-root run used to pass the steps that needed no change and fail half-way. The

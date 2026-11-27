@@ -45,6 +45,12 @@ class PlaybookModel(Base):
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    # Eight base62 characters from a CSPRNG (`ShortId`), one namespace across playbooks and
+    # versions. The default is the migration's `scriptsh_short_id()`, for the backfill and for rows
+    # an older image inserts during a rollout; this code always supplies its own.
+    short_id: Mapped[str] = mapped_column(
+        String(8), nullable=False, unique=True, server_default=text("scriptsh_short_id()")
+    )
     # Cascades: an organisation is purged with everything in it (WORKSPACES_SPEC K14). The
     # author column below keeps its loud NO ACTION, since a person leaving is a different event.
     workspace_id: Mapped[UUID] = mapped_column(
@@ -119,6 +125,12 @@ class PlaybookVersionModel(Base):
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    # Eight base62 characters from a CSPRNG (`ShortId`), one namespace across playbooks and
+    # versions. The default is the migration's `scriptsh_short_id()`, for the backfill and for rows
+    # an older image inserts during a rollout; this code always supplies its own.
+    short_id: Mapped[str] = mapped_column(
+        String(8), nullable=False, unique=True, server_default=text("scriptsh_short_id()")
+    )
     playbook_id: Mapped[UUID] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("playbooks.id", ondelete="CASCADE"),
