@@ -17,7 +17,7 @@ run: ## Run the API locally with autoreload
 	uv run uvicorn src.app.main:app --reload
 
 test: ## Run the test suite, minus the slow shell layer
-	uv run pytest -m "not shell"
+	uv run pytest -m "not shell" -n auto
 
 test-shell: ## Run compiled scripts on real Ubuntu, Debian and Alpine images
 	uv run pytest -m shell
