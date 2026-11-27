@@ -297,7 +297,11 @@ only the machines that pulled or applied that playbook in the last 30 days, befo
 `total` counts only them), `GET /api/v1/machines/{id}` (view;
 with `facts` - OS, kernel, arch, CPUs, memory, disks, installed packages, services, uptime),
 `PATCH /api/v1/machines/{id} {name?, labels?: ["key=value"]}` and `DELETE /api/v1/machines/{id}`
-(manage; revokes, the row stays). Labels come back as an object `{key: value}`. `online` is "seen in
+(manage; revokes, the row stays). Labels come back as an object `{key: value}`. **A machine keeps the
+labels it sent at enrolment only when its token has `agent_labels: true`** (security gap S12); by default
+it enrols with none and an admin labels it here, so say "label it" beside a freshly enrolled machine.
+Enrolment is throttled - 10 per address and 60 per token every 10 minutes, `429` with `Retry-After`,
+and also `429` for a minute when the limiter is down. `online` is "seen in
 the last 15 minutes". On a playbook's Machines tab an enrolled server is its own row, keyed
 `host:<machine id>`, with the machine's name as `token_name`. Every machine in the list and the
 detail carries `playbooks: [{playbook_id, title, version_id, version_number, current, last_at, via:
@@ -422,7 +426,10 @@ Specified in [`FORK_SPEC.md`](./FORK_SPEC.md).
   exactly like a create. `workspace_id` omitted means the caller's personal workspace; creating there
   needs editor or above (`403`). The title defaults to `<source> (fork)`.
 - A version the caller cannot read - private and not their workspace's, revoked, awaiting approval,
-  rejected, or unknown - is **`404 version_not_found`** with one body. A member of the source's
+  rejected, or unknown - is **`404 version_not_found`** with one body. For anybody outside the
+  workspace the test is exactly what an anonymous pull from the caller's address would be served now,
+  so a held version, an expired or used-up link and an address a deny rule names are the same `404`
+  (security gap S9); a member still forks them. A member of the source's
   workspace can fork any of its versions; anybody signed in can fork a public one, which is how a
   pull link someone shared becomes their own playbook.
 - **A fork of a private playbook starts private**; otherwise public, as any new playbook.
@@ -615,7 +622,9 @@ without a title. Runs the whole publish gate and **stores nothing**.
 - `ok: true` carries `script` (what the gate checked; its header shows the nil id and version 0,
   because no version exists) and `required_variables`.
 - Throttled per account (60 per 10 minutes) → `429` with `Retry-After`; `503 gate_unavailable`
-  when the checker is down.
+  when the checker is down. Every path that runs the gate (create, mint, fork, restore, validate,
+  generate, approving a change request) may also answer **`503 gate_busy`** when the server's few
+  check slots stayed taken for 10 seconds (S5): nothing was saved, retry in a moment.
 
 **`required_variables: string[]`** on every version shape. Variables the target must provide or
 the run stops under `set -u`: every `${NAME}` placeholder in an `env` value (exact), plus what an
@@ -658,7 +667,7 @@ from nothing. The answer:
 - `422 generation_failed` — no attempt produced valid steps; ask for a more concrete description.
 - `429` — the daily allowance (default 30 per rolling 24 h) is spent; `Retry-After` says when one
   frees up.
-- `503 generation_disabled` / `generation_unavailable` / `gate_unavailable` — try again later.
+- `503 generation_disabled` / `generation_unavailable` / `gate_unavailable` / `gate_busy` — try again later.
   Losing Redis refuses generation (it costs money per call), unlike the dry run.
 - Only on a workspace's own provider: `402 ai_insufficient_funds` (the provider reports no funds),
   `503 ai_invalid_key`, `503 ai_providers_disabled` (the deployment cannot open sealed keys),
@@ -785,7 +794,8 @@ the caller's personal one, or an organisation. Every playbook shape carries `wor
   own id leaves). A member acts only on members below their own role and grants only roles below
   it; owners may do anything. `409 last_owner` when the organisation would have none.
 - **Invitations.** `GET|POST /workspaces/{id}/invitations {email, role}` (role `admin` only by an
-  owner; `409 already_member`, `409 invitation_limit`, `429` past 20 per hour), `DELETE
+  owner; `409 already_member`, `409 invitation_limit`, `429` past 20 per hour; **`403
+  email_unverified`** when the inviter's own address is not verified - send them to verify it, S11), `DELETE
   /workspaces/{id}/invitations/{invitation_id}`. The email links to `<frontend>/invite?token=…`:
   that page, signed in, calls `POST /api/v1/invitations/inspect {token}` → `{workspace_name,
   role, invited_by, email, expires_at}` and then `POST /api/v1/invitations/accept {token}` →
@@ -849,15 +859,18 @@ Specified in [`FOUR_EYES_SPEC.md`](./FOUR_EYES_SPEC.md).
   two or more admins/owners (`409 four_eyes_quorum`); while on, demoting, removing or leaving that
   would leave fewer than two answers the same `409`.
 - **State.** `GET /api/v1/versions/{id}/approval` (viewer+) → `{state: "pending" | "approved" |
-  "rejected", requested_by, requested_at, decided_by, decided_at, reason, can_decide}`. A version
-  minted without four-eyes is `approved` with nobody named.
+  "rejected", requested_by, requested_at, decided_by, decided_at, reason, can_decide, signed}`. A
+  version minted without four-eyes is `approved` with nobody named, and so is a pending version the
+  signing backfill approved because its workspace had switched four-eyes off (`reason` `four-eyes
+  turned off`, `decided_by` null). **`signed: true`** means the version carries a signature and can
+  no longer be rejected (S2): show only Approve for it.
 - **Deciding.** `POST /api/v1/versions/{id}/approval {decision: "approve" | "reject", reason?}`
   (admin+, not the one who published it: `403 own_version`; `409 not_pending` once decided).
   **`409 version_signed`** on a reject of a version that already carries a signature: one approved
   or released earlier, or one that was servable in another workspace and was moved into this one
   (it waits, held from `/pull`, but can only be approved - or the playbook moved back or deleted).
-  The UI should offer only "Approve" for it; `GET …/approval` does not say so yet, so treat the
-  409 as "this one cannot be rejected" and show that message.
+  The UI offers only "Approve" when `GET …/approval` says `signed: true`; a 409 still means "this
+  one cannot be rejected" if the state moved between the read and the click.
   `GET /api/v1/workspaces/{id}/approvals` (admin+) → `{items: [{version_id, playbook_id,
   playbook_title, version_number, requested_by, requested_at}]}`, oldest first.
 - **Effect.** While four-eyes is on, a pending version is not served (`/pull` 404 with a
@@ -912,14 +925,17 @@ Specified in [`MACHINES_SPEC.md`](./MACHINES_SPEC.md).
 - **Machine tokens** belong to a workspace, not a person - for servers and CI. Admin+ only
   (`403` otherwise; hide the section using `role`). `GET /api/v1/workspaces/{id}/machine-tokens`
   → `{items: [{id, name, prefix, all_playbooks, playbooks: [{id, title}], created_by, created_at,
-  expires_at, last_used_at, revoked_at, enroll_until, enrollments_left, purpose}]}`, newest first,
+  expires_at, last_used_at, revoked_at, enroll_until, enrollments_left, purpose, agent_labels}]}`,
+  newest first,
   revoked and expired included. `purpose` is `manual` or `onboarding`; `enroll_until` and
   `enrollments_left` are the **enrolment window** (null = no limit): past `enroll_until`, or at
   `enrollments_left = 0`, the token enrols no more machines - show "enrolment closed" - while the
   machines it already enrolled keep working. An onboarding token carries `expires_at = enroll_until`
   until its first enrolment, which clears it: an unused one expires with its window. `POST`
-  the same path with `{name, playbook_ids?, expires_in_days?}` → `201` with `token`, **shown
-  once** (`ssmt_…`); `playbook_ids` left out means every playbook of the workspace, a list names
+  the same path with `{name, playbook_ids?, expires_in_days?, agent_labels?}` → `201` with `token`,
+  **shown once** (`ssmt_…`); `agent_labels` (default `false`, and `false` on every onboarding token)
+  lets machines enrolling with it keep the labels they send - offer it as an advanced checkbox, "let
+  servers label themselves"; `playbook_ids` left out means every playbook of the workspace, a list names
   1-100 of them (`422 invalid_token_scope` for one outside the workspace or an empty list),
   `expires_in_days` is 1-365 or left out; `409 token_limit` past 50 active. `DELETE
   .../machine-tokens/{token_id}` revokes (`404 token_not_found` if already revoked).
@@ -971,7 +987,9 @@ Specified in [`COMMAND_CHANNEL_SPEC.md`](./COMMAND_CHANNEL_SPEC.md).
   is left to run on (its message names the skipped machines), `422 unknown_machines` for an id that
   is not a machine of this workspace (nothing is dispatched), `409 version_revoked`,
   `version_rejected`, `awaiting_approval`, `version_not_compiled`, and for a check
-  `check_unsupported` (compiled before drift checks).
+  `check_unsupported` (compiled before drift checks). **`503 signing_off`** when the server has no
+  signing key: an agent runs only signed jobs, so nothing is written - disable the Run buttons when
+  `GET /signing-key` answers `enabled: false` (S1).
 - **Say it beside Apply:** a machine that follows the playbook's latest link applies the newest
   version again within one interval, so applying an older version is momentary; **Restore** is the
   durable way back.
@@ -989,9 +1007,10 @@ Specified in [`COMMAND_CHANNEL_SPEC.md`](./COMMAND_CHANNEL_SPEC.md).
     (check). `error` says why when there is one: `superseded`, `machine revoked`, `the machine
     stopped reporting`, or the pull's refusal (`pull answered 410 …`). An operator's drift check
     stays `queued` until the worker has re-checked and signed it (seconds); one refused then is
-    `cancelled` with `error` `refused: <code>` (e.g. `refused: operator_paused`). With signing off
-    on the server no job is ever taken, so the jobs UI should say so when `GET /signing-key`
-    answers `enabled: false`.
+    `cancelled` with `error` `refused: <code>` (e.g. `refused: operator_paused`, or `refused:
+    signing_off` when the worker has no key). With signing off a person's dispatch is `503
+    signing_off`, an operator's drift check is refused (`conflict`, reason `signing_off`), and a
+    change request's rollout is `cancelled` with reason `signing off`.
   - Step `status`: `ok` (already so), `changed`, `ran` (a command - whether it changed anything is
     unknowable), `drift`, `unchecked`, `failed`. `steps_reported: false` means the version was
     compiled before per-step status (compiler < 9): show the outcome only.
@@ -1179,8 +1198,8 @@ admin's view of a member's chat, a deleted one, and a chat of a workspace the ca
     a string (at most 200 characters) or a finite number; `sources` as for `chart`. A chart or table the process
     refused writes no part.
   - `paused {reason}` - the turn stopped and the chat is `paused`; `reason` is one of the codes above or
-    `tool_calls` (40 calls in one turn), `hops` (4 specialist runs in one turn) or `failed` (a turn that lost
-    its worker three times). The next message continues the chat from where it stopped.
+    `tool_calls` (40 calls in one turn), `hops` (4 specialist runs in one turn), `deadline` (the turn ran past
+    its wall clock, 5 minutes by default, S7) or `failed` (a turn that lost its worker three times). The next message continues the chat from where it stopped.
   - `stopped {}` - the person's Stop took effect. `error {code}` - the turn ended: `assistant_unavailable`
     (no key for the assistant on this server), `invalid_route`, `tools_unavailable`, `session_ended`,
     `operator_kind`, `session_required` or `failed`. `done {}` - the turn finished normally; nothing follows
@@ -1198,7 +1217,9 @@ admin's view of a member's chat, a deleted one, and a chat of a workspace the ca
   a number it wins over `after`. Each part is delivered once and in order; a client that kept the last
   `seq` loses and repeats nothing across reconnects. Open it with `fetch` and the bearer token (an
   `EventSource` cannot send one). The stream re-reads on every wake-up and every 5 s, so a person removed
-  from the workspace or a deleted chat ends it within seconds, with no event.
+  from the workspace or a deleted chat ends it within seconds, with no event. **A person holds at most 6
+  open streams** (all chats, every tab); one more is **`429 too_many_streams`** with `Retry-After: 10`
+  (S6) - close the streams of chats that are not on screen.
 
 ### Change requests: what an operator proposes `A`
 
@@ -1384,7 +1405,7 @@ A few errors carry what the client needs to recover in `details` (absent otherwi
 | `403` | not allowed to touch the resource | |
 | `404` | missing resource | |
 | `409` | email taken; the handle is taken, look-alike, reserved, or retired; or a version is unchanged | `fields` names which |
-| `413` | body over `MAX_REQUEST_BYTES` (1 MiB), or over 10 MiB + 64 KiB on `POST /assistant/transcribe` (the one exception) | fires **before** any per-step check — see below |
+| `413` | body over `MAX_REQUEST_BYTES` (1 MiB), over 16 KiB on any `/api/v1/auth/*` route (S8), or over 10 MiB + 64 KiB on `POST /assistant/transcribe` (the one exception that loosens it) | fires **before** any per-step check — see below |
 | `422` | schema or domain validation | `fields` names each one |
 | `429` | throttled | carries **`Retry-After`** in seconds; the per-account block is per address, so it no longer follows a person to another network |
 | `500` | unexpected | message is always generic, by design |

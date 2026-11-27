@@ -24,6 +24,7 @@ from src.app.domain.machine_jobs.errors import (
     LeaseLostError,
     LogTooLargeError,
     NoMachinesError,
+    SigningOffError,
     UnknownMachinesError,
     VersionRejectedError,
 )
@@ -62,7 +63,7 @@ from src.app.domain.users.value_objects.user_id import UserId
 from src.app.domain.workspaces.activity import Action
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Awaitable, Callable, Mapping, Sequence
 
     from src.app.application.common.policies.access_policy import Principal
     from src.app.application.common.ports.blob_store import BlobStore
@@ -155,9 +156,15 @@ class DispatchJobs:
         self._signals = signals
         self._signer = signer
 
+    @property
+    def signs(self) -> bool:
+        return self._signer.public_key() is not None
+
     async def execute(
         self, actor: Principal, version_id: uuid.UUID, kind: JobKind, target: Target
     ) -> Dispatched:
+        if not self.signs:
+            raise SigningOffError
         found = await self._versions.for_pull(VersionId(version_id))
         if found is None:
             raise VersionNotFoundError
@@ -202,7 +209,11 @@ class DispatchJobs:
         sign: bool = True,
     ) -> Dispatched:
         """`sign=False` leaves the rows unsigned, so no agent can claim them until a worker
-        re-checks and signs them (an operator's drift check, which `mcp` dispatches)."""
+        re-checks and signs them (an operator's drift check, which `mcp` dispatches). With
+        signing off a signed dispatch is refused before anything is written: its rows could
+        never be claimed."""
+        if sign and not self.signs:
+            raise SigningOffError
         workspace_id = playbook.workspace_id
         candidates = await self._jobs.candidates(
             workspace_id, selector=target.selector, machine_ids=target.machine_ids
@@ -375,7 +386,11 @@ class NextJob:
         self._bus = bus
         self._unit_of_work = unit_of_work
 
-    async def execute(self, bearer: str | None, wait: int) -> ClaimedJob | None:
+    async def execute(
+        self, bearer: str | None, wait: int, gone: Callable[[], Awaitable[bool]] | None = None
+    ) -> ClaimedJob | None:
+        """`gone` tells whether the agent hung up while it waited: a job claimed for a closed
+        connection would be leased to nobody and sit until the lease lapsed."""
         machine = await live_machine(self._machines, self._tokens, bearer)
         await self._throttle.check(client_ip=str(machine.id))
         await self._jobs.stamp_polled(machine.id, POLLED_STAMP_EVERY)
@@ -383,6 +398,8 @@ class NextJob:
         if claimed is not None or wait <= 0:
             return claimed
         await self._bus.wait([Signal.JOBS], min(wait, MAX_POLL_WAIT), key=str(machine.id))
+        if gone is not None and await gone():
+            return None
         machine = await live_machine(self._machines, self._tokens, bearer)
         return await self._attempt(machine)
 

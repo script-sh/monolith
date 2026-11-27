@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Final
 from uuid import UUID
 
 from src.app.application.common.policies.access_policy import PullContext, assert_can_pull
+from src.app.core.errors.base import NotFoundError
 from src.app.core.logging.logger import get_logger
 from src.app.domain.playbooks.errors.playbook_errors import VersionNotFoundError
 from src.app.domain.playbooks.repositories.approval_repository import ApprovalState
@@ -96,6 +97,20 @@ class LinkCounterUnavailableError(Exception):
 class ScriptNotCompiledError(Exception):
     """A version minted before the gate existed. It was never checked, so it is never served -
     the owner republishes, and that is the only way it becomes servable."""
+
+
+REFUSED: Final = (
+    VersionNotFoundError,
+    NotFoundError,
+    ScriptRevokedError,
+    AwaitingApprovalError,
+    VersionRejectedError,
+    LinkExpiredError,
+    LinkUsedUpError,
+    LinkCounterUnavailableError,
+    ScriptHeldError,
+    ScriptNotCompiledError,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -223,6 +238,16 @@ class PullScript:
             pinned=pinned,
             version_id=version.id,
         )
+
+    async def servable(self, version_id: VersionId, *, client_ip: str | None) -> bool:
+        """Whether an anonymous pull from `client_ip` would be served this version now - every
+        check of a `HEAD`, which spends and records nothing. The one predicate a read outside
+        `/pull` asks before it hands over what `/pull` would refuse (fork, W9)."""
+        try:
+            await self.execute(str(version_id.value), client_ip=client_ip, count=False)
+        except REFUSED:
+            return False
+        return True
 
     async def _latest_servable(
         self, found: tuple[PlaybookVersion, Playbook], *, four_eyes: bool

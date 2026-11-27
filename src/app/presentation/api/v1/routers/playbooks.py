@@ -2,7 +2,7 @@ from typing import Annotated
 from uuid import UUID
 
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, Query, Request, status
 
 from src.app.application.catalog.use_cases import ManageListing
 from src.app.application.playbooks.dto.commands import (
@@ -42,12 +42,14 @@ from src.app.application.playbooks.use_cases.read_playbooks import (
 from src.app.application.playbooks.use_cases.restore_version import RestoreVersion
 from src.app.application.playbooks.use_cases.run_history import MAX_LISTED_RUNS, ListRuns
 from src.app.application.playbooks.use_cases.validate_steps import ValidateSteps
+from src.app.core.config.settings import Settings
 from src.app.domain.playbooks.repositories.playbook_repository import PlaybookFilter
 from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
 from src.app.domain.playbooks.value_objects.ip_rule import IpRuleMode
 from src.app.domain.playbooks.value_objects.os_target import Visibility
 from src.app.domain.playbooks.value_objects.tag import MAX_TAG_LENGTH
 from src.app.domain.workspaces.value_objects import WorkspaceId
+from src.app.presentation.api.client_ip import resolve_client_ip
 from src.app.presentation.api.v1.dependencies.auth import CurrentPrincipal
 from src.app.presentation.api.v1.dependencies.scope import WorkspaceFilter, workspace_scope
 from src.app.presentation.api.v1.responses import (
@@ -231,10 +233,12 @@ async def create_playbook(
     summary="Create a playbook from a version you can read",
 )
 async def fork_playbook(
+    request: Request,
     actor: CurrentPrincipal,
     payload: ForkPlaybookRequest,
     fork: FromDishka[ForkPlaybook],
     throttle: FromDishka[PublishThrottle],
+    settings: FromDishka[Settings],
 ) -> PlaybookResponse:
     """`FORK_SPEC.md`. A version the caller cannot read is `404 version_not_found`, the answer
     for one that does not exist; the target workspace's policy and four-eyes apply as on any
@@ -246,6 +250,7 @@ async def fork_playbook(
             version_id=VersionId(payload.version_id),
             workspace_id=workspace_scope(payload.workspace_id),
             title=payload.title,
+            client_ip=resolve_client_ip(request, settings.platform.trusted_proxy_hops),
         ),
     )
     return detail_response(detail)

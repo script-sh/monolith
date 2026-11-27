@@ -68,6 +68,9 @@ class MachineToken:
     enroll_until: datetime | None = None
     enrollments_left: int | None = None
     purpose: TokenPurpose = TokenPurpose.MANUAL
+    # T6: whether a machine enrolling with it may choose its own labels. Off, the labels it sends
+    # are dropped and an admin sets them, so a server cannot name itself `env=prod`.
+    agent_labels: bool = False
 
     def is_live(self, now: datetime) -> bool:
         return self.revoked_at is None and (self.expires_at is None or now < self.expires_at)

@@ -47,6 +47,7 @@ if TYPE_CHECKING:
     from src.app.application.common.policies.access_policy import Principal
     from src.app.application.common.ports.blob_store import BlobStore
     from src.app.application.common.ports.unit_of_work import UnitOfWork
+    from src.app.application.fleet.enrol_throttle import EnrolThrottle
     from src.app.application.playbooks.services.pull_throttle import HeartbeatThrottle
     from src.app.domain.fleet.machine import MachinePlaybooks, MachineRepository
     from src.app.domain.machine_jobs.job import JobRepository
@@ -107,6 +108,7 @@ async def store_facts(
 class Enrolled:
     machine_id: uuid.UUID
     credential: str
+    labels: dict[str, str]
 
 
 class EnrolMachine:
@@ -116,11 +118,13 @@ class EnrolMachine:
         tokens: MachineTokenRepository,
         blobs: BlobStore,
         unit_of_work: UnitOfWork,
+        throttle: EnrolThrottle,
     ) -> None:
         self._machines = machines
         self._tokens = tokens
         self._blobs = blobs
         self._unit_of_work = unit_of_work
+        self._throttle = throttle
 
     async def execute(
         self,
@@ -130,13 +134,19 @@ class EnrolMachine:
         labels: list[str],
         facts: dict[str, Any] | None,
         agent_version: str | None,
+        client_ip: str | None = None,
     ) -> Enrolled:
+        """Labels the machine sends are kept only when its token allows it (T6); otherwise it
+        enrols with none and an admin labels it."""
         now = datetime.now(UTC)
+        await self._throttle.check_address(client_ip)
         if bearer is None or not looks_like_a_machine_token(bearer):
             raise EnrolmentRefusedError
         token = await self._tokens.find(hash_secret(bearer))
         if token is None or token.id is None or not token.is_live(now):
             raise EnrolmentRefusedError
+        await self._throttle.check_token(token.id)
+        chosen = labels_from(labels)
         checked = None if facts is None else facts_document(facts)
         if await self._machines.count_live(token.workspace_id) >= MAX_MACHINES:
             raise MachineLimitError(MAX_MACHINES)
@@ -146,7 +156,7 @@ class EnrolMachine:
         machine = Machine(
             workspace_id=token.workspace_id,
             name=machine_name(name),
-            labels=labels_from(labels),
+            labels=chosen if token.agent_labels else {},
             credential_hash=hash_secret(credential),
             credential_prefix=credential[:12],
             token_id=token.id,
@@ -159,7 +169,7 @@ class EnrolMachine:
             checked.record_on(machine, now)
         await self._machines.add(machine)
         await self._unit_of_work.commit()
-        return Enrolled(machine.id, credential)
+        return Enrolled(machine.id, credential, dict(machine.labels))
 
 
 class Heartbeat:

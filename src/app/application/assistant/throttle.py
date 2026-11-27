@@ -11,6 +11,7 @@ from src.app.domain.assistant.errors import (
     AssistantRateLimitedError,
     DictationBusyError,
     DictationRateLimitedError,
+    TooManyStreamsError,
 )
 
 if TYPE_CHECKING:
@@ -23,6 +24,7 @@ logger = get_logger(__name__)
 
 _KEY: Final = "assistant:messages:user"
 DICTATION_LOCK_SECONDS: Final = 120
+STREAM_SLOT_SLACK_SECONDS: Final = 30
 _WINDOW_SECONDS: Final = 60
 
 
@@ -90,3 +92,38 @@ class DictationLocks:
                 await self._cache.delete_if(key, token)
             except CacheUnavailableError:
                 logger.warning("Could not release a dictation lock; it expires on its own")
+
+
+class StreamSlots:
+    """At most `limit` open chat streams per person across every API process (AV-7): each one
+    re-reads the table every few seconds. A Redis counter whose expiry outlives one stream, so
+    a process that died holding slots gives them back on its own; a store that cannot answer
+    lets the stream through uncounted."""
+
+    def __init__(self, cache: Cache, *, limit: int, ttl_seconds: int) -> None:
+        self._cache = cache
+        self._limit = limit
+        self._ttl = ttl_seconds
+
+    async def take(self, user_id: int) -> bool:
+        """True when a slot was counted and must be given back."""
+        key = _streams_key(user_id)
+        try:
+            count = await self._cache.adjust(key, 1, self._ttl)
+        except CacheUnavailableError:
+            logger.warning("Cache unavailable; the stream opens without its per-person cap")
+            return False
+        if count > self._limit:
+            await self.give_back(user_id)
+            raise TooManyStreamsError(self._limit)
+        return True
+
+    async def give_back(self, user_id: int) -> None:
+        try:
+            await self._cache.adjust(_streams_key(user_id), -1, self._ttl)
+        except CacheUnavailableError:
+            logger.warning("Could not give a stream slot back; it expires on its own")
+
+
+def _streams_key(user_id: int) -> str:
+    return f"assistant:streams:{user_id}"

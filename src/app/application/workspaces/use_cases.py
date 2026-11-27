@@ -26,6 +26,7 @@ from src.app.application.workspaces.dto import (
 from src.app.application.workspaces.policies import approvers_in
 from src.app.core.errors.base import ForbiddenError, TooManyRequestsError
 from src.app.core.logging.logger import get_logger
+from src.app.domain.users.errors.user_errors import EmailNotVerifiedError
 from src.app.domain.users.value_objects.email import Email
 from src.app.domain.workspaces.activity import Action
 from src.app.domain.workspaces.entities import (
@@ -444,6 +445,11 @@ class InviteMember:
         mine = actor.role_in(workspace_id)
         if role not in INVITABLE_ROLES or mine is None or not _outranks(mine, role):
             raise ForbiddenError("You can only invite to roles below your own.")
+        inviter = await self._users.get_by_id(actor.user_id)
+        if inviter is None or not inviter.is_email_verified:
+            # W14: each invitation is mail on our domain carrying a workspace name the sender
+            # chose; an account that never proved its own address may not send any.
+            raise EmailNotVerifiedError
         workspace = await _organization(self._workspaces, workspace_id, lock=True)
 
         now = datetime.now(UTC)
@@ -478,13 +484,12 @@ class InviteMember:
         )
         await self._unit_of_work.commit()
 
-        inviter = await self._users.get_by_id(actor.user_id)
         await self._mailer.send(
             to=email,
             token=secret,
             workspace=workspace.name.value,
             role=role.value,
-            inviter=None if inviter is None or inviter.username is None else str(inviter.username),
+            inviter=None if inviter.username is None else str(inviter.username),
         )
         return _invitation_dto(stored)
 

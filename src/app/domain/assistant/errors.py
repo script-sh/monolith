@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import ClassVar
+from typing import ClassVar, Final
 
 from src.app.core.errors.base import (
     ConflictError,
@@ -12,6 +12,8 @@ from src.app.core.errors.base import (
     UnsupportedMediaTypeError,
     ValidationError,
 )
+
+STREAM_RETRY: Final = 10
 
 
 class ChatNotFoundError(NotFoundError):
@@ -47,6 +49,15 @@ class AssistantRateLimitedError(TooManyRequestsError):
 
     def __init__(self, retry_after_seconds: int) -> None:
         super().__init__("Too many messages; wait before sending another.", retry_after_seconds)
+
+
+class TooManyStreamsError(TooManyRequestsError):
+    code = "too_many_streams"
+
+    def __init__(self, limit: int) -> None:
+        super().__init__(
+            f"At most {limit} chat streams may be open at once; close one first.", STREAM_RETRY
+        )
 
 
 class InvalidMessageError(ValidationError):

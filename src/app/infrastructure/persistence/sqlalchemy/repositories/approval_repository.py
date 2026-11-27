@@ -14,12 +14,14 @@ from src.app.domain.playbooks.repositories.approval_repository import (
 )
 from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
 from src.app.domain.users.value_objects.user_id import UserId
+from src.app.domain.workspaces.value_objects import WorkspaceId
 from src.app.infrastructure.persistence.sqlalchemy.models.playbook_model import (
     PlaybookModel,
     PlaybookVersionModel,
 )
 from src.app.infrastructure.persistence.sqlalchemy.models.policy_model import (
     VersionApprovalModel,
+    WorkspacePolicyModel,
 )
 from src.app.infrastructure.persistence.sqlalchemy.models.user_model import UserModel
 
@@ -27,8 +29,6 @@ if TYPE_CHECKING:
     from datetime import datetime
 
     from sqlalchemy.ext.asyncio import AsyncSession
-
-    from src.app.domain.workspaces.value_objects import WorkspaceId
 
 
 class SqlAlchemyApprovalRepository(ApprovalRepository):
@@ -98,7 +98,7 @@ class SqlAlchemyApprovalRepository(ApprovalRepository):
         *,
         workspace_id: WorkspaceId | None = None,
         playbook_id: PlaybookId | None = None,
-        by: UserId,
+        by: UserId | None,
         at: datetime,
         reason: str,
     ) -> list[VersionId]:
@@ -121,7 +121,7 @@ class SqlAlchemyApprovalRepository(ApprovalRepository):
             )
             .values(
                 state=ApprovalState.APPROVED.value,
-                decided_by=by.value,
+                decided_by=None if by is None else by.value,
                 decided_at=at,
                 reason=reason,
             )
@@ -129,6 +129,27 @@ class SqlAlchemyApprovalRepository(ApprovalRepository):
             .execution_options(synchronize_session=False)
         )
         return [VersionId(row) for row in sorted(approved.scalars())]
+
+    async def waiting_without_four_eyes(self) -> list[WorkspaceId]:
+        four_eyes = select(WorkspacePolicyModel.workspace_id).where(
+            WorkspacePolicyModel.four_eyes.is_(True)
+        )
+        found = await self._session.scalars(
+            select(PlaybookModel.workspace_id)
+            .distinct()
+            .join(PlaybookVersionModel, PlaybookVersionModel.playbook_id == PlaybookModel.id)
+            .join(
+                VersionApprovalModel,
+                VersionApprovalModel.version_id == PlaybookVersionModel.id,
+            )
+            .where(
+                VersionApprovalModel.state == ApprovalState.PENDING.value,
+                PlaybookModel.deleted_at.is_(None),
+                PlaybookModel.workspace_id.not_in(four_eyes),
+            )
+            .order_by(PlaybookModel.workspace_id)
+        )
+        return [WorkspaceId(workspace_id) for workspace_id in found]
 
     async def latest_servable(
         self, playbook_id: PlaybookId, *, four_eyes: bool

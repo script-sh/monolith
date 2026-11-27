@@ -89,6 +89,9 @@ if TYPE_CHECKING:
     from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
     from src.app.domain.playbooks.repositories.approval_repository import ApprovalRepository
     from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRepository
+    from src.app.domain.playbooks.repositories.signature_repository import (
+        VersionSignatureRepository,
+    )
     from src.app.domain.playbooks.repositories.version_repository import VersionRepository
     from src.app.domain.playbooks.value_objects.os_target import Targets
     from src.app.domain.playbooks.value_objects.version_step import VersionStep
@@ -163,6 +166,7 @@ class Baseline:
 
 
 ALL_TARGETS: Final = ("ubuntu", "debian", "alpine")
+SIGNING_OFF: Final = "signing off"
 
 
 @dataclass(frozen=True, slots=True)
@@ -520,6 +524,7 @@ class DriftChecks:
         dispatch: DispatchJobs,
         sessions: AssistantSessions,
         tasks: TaskQueue,
+        signatures: VersionSignatureRepository,
     ) -> None:
         self._versions = versions
         self._operators = operators
@@ -527,6 +532,7 @@ class DriftChecks:
         self._dispatch = dispatch
         self._sessions = sessions
         self._tasks = tasks
+        self._signatures = signatures
 
     async def authorize(
         self,
@@ -565,8 +571,17 @@ class DriftChecks:
         selector: str | None,
     ) -> tuple[list[str], list[dict[str, str]]]:
         """The rows are inserted here, unsigned, so the answer and `checks_per_day` see them; an
-        agent can claim them only after the worker's task signs them."""
+        agent can claim them only after the worker's task signs them. `mcp` holds no signing key,
+        so it cannot tell whether the worker will sign; a version without a stored signature is
+        what signing off leaves behind, and an agent would refuse its script anyway."""
         authorized = await self.authorize(caller, version_id, machine_ids, selector)
+        if await self._signatures.get(authorized.version.id) is None:
+            raise OperatorRefusedError(
+                "conflict",
+                "This version carries no signature, so no machine would run a check of it; "
+                "signing is off on this platform.",
+                reason="signing_off",
+            )
         operator = authorized.operator
         used = await self._jobs.count_operator_checks(caller.operator_id)
         if used + len(authorized.machines) > operator.limits.checks_per_day:
@@ -952,6 +967,8 @@ class RunRollout:
             return "operator paused"
         if operator.playbook_ids is not None and playbook.id.value not in operator.playbook_ids:
             return "out of scope"
+        if not self._dispatch.signs:
+            return SIGNING_OFF
         await self._roll_out(request, version, playbook, operator)
         return None
 

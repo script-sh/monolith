@@ -409,3 +409,19 @@ title; prefilled New playbook.
 ## Open questions
 
 None for the owner; the **(verify)** items are implementation checks with stated fallbacks.
+
+## Security gaps S6, S7 (2026-11-27)
+
+- **S6 streams per person.** `StreamChat.open` takes a slot in `StreamSlots` (Redis counter
+  `assistant:streams:<user>` through `Cache.adjust`: `INCRBY`, never below zero, expiry set again on every
+  change to the stream length + 30 s, so a process that died holding slots gives them back on its own). Past
+  `ASSISTANT_STREAMS_PER_PERSON` (default **6**) the slot is given back and the open is **`429
+  too_many_streams`** (`Retry-After: 10`); the stream gives its slot back when it ends however it ends (the
+  router closes the generator with `aclosing`). A cache that cannot answer lets the stream through
+  uncounted. Test: `test_assistant_chat_connections.py` (mutation-checked: without the give-back the seventh
+  stays refused).
+- **S7 turn deadline.** `ASSISTANT_TURN_SECONDS` (default **300**) bounds `graph.ainvoke` in
+  `TurnRunner._drive` (`asyncio.timeout`; only its own expiry counts, a provider's `TimeoutError` keeps its
+  old path). On expiry the chat is paused with reason `deadline` (`assistant.pause`), a `paused {reason:
+  deadline}` part is written and the wake-up finishes; the next message continues the chat like any pause.
+  Test: `test_assistant_process_turn.py::test_a_turn_past_its_deadline_is_paused_with_the_reason_deadline`.

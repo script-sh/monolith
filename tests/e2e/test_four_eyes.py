@@ -107,10 +107,11 @@ async def test_a_waiting_version_is_approved_by_somebody_else_and_then_served(
     own = await decide(client, owner, version_id, "approve")
     assert (own.status_code, own.json()["error"]["code"]) == (403, "own_version")
     state = (await client.get(f"{VERSIONS}/{version_id}/approval", headers=admin)).json()
-    assert (state["state"], state["requested_by"], state["can_decide"]) == (
+    assert (state["state"], state["requested_by"], state["can_decide"], state["signed"]) == (
         "pending",
         "owner",
         True,
+        False,
     )
 
     assert (await decide(client, admin, version_id, "approve")).status_code == 204

@@ -130,3 +130,19 @@ notifications), Windows and macOS facts, inventory import from clouds.
   second heartbeat within 20 s is `429`.
 - e2e: a selector matches only machines carrying every pair; a viewer cannot change labels.
 - CLI: facts collection on Debian and Alpine images produces a document the server accepts.
+
+## Security gap S12 - enrolment throttle and who sets labels (2026-11-27)
+
+- **Throttle** (`application/fleet/enrol_throttle.py`): 10 enrolments per address (IPv6 /64) before the
+  token is looked up, and 60 per token after, each per 10 minutes; past either, `429` with `Retry-After`.
+  It fails **closed** (`429`, retry in 60 s) - an enrolment mints a credential and is a person's setup
+  step, so a minute's delay costs little; an unresolved address shares one bucket.
+- **Labels**: `machine_tokens.agent_labels bool NOT NULL DEFAULT false` (migration `b3d8f1a6c2e4`, expand
+  only). Off - the default, and always for an onboarding token - the labels a machine sends at enrolment
+  are **dropped** and an admin sets them (`PATCH /machines/{id}`); on, they are kept as before. Existing
+  tokens get `false`, so their new machines enrol unlabelled from this release on. `POST …/machine-tokens
+  {agent_labels?}`, `agent_labels` in every token response, and `labels` (what was kept) in the enrol
+  response so the agent can say its labels were not applied.
+- Test: `test_fleet.py::test_a_machine_names_its_own_labels_only_when_its_token_allows_and_enrolment_is_throttled`
+  (mutation-checked, both halves). The e2e helper `machine_token` turns `agent_labels` on, since most tests
+  select machines by the labels they enrol with.

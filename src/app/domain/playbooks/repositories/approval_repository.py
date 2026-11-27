@@ -92,13 +92,19 @@ class ApprovalRepository(ABC):
         *,
         workspace_id: WorkspaceId | None = None,
         playbook_id: PlaybookId | None = None,
-        by: UserId,
+        by: UserId | None,
         at: datetime,
         reason: str,
     ) -> list[VersionId]:
         """Approves every pending row of a workspace's or a playbook's versions with one
         conditional UPDATE and returns only the rows it changed: a concurrent reject keeps its
-        row, and the caller signs nothing it did not approve."""
+        row, and the caller signs nothing it did not approve. `by` is None only for the signing
+        backfill, which no person decided."""
+
+    @abstractmethod
+    async def waiting_without_four_eyes(self) -> list[WorkspaceId]:
+        """Workspaces whose four-eyes is off but that still hold pending rows: switched off
+        before switching off approved what waited, so nothing ever signed them."""
 
     @abstractmethod
     async def latest_servable(

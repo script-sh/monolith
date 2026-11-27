@@ -52,6 +52,7 @@ from src.app.application.workspaces.use_cases import (
     RevokeInvitation,
 )
 from src.app.core.config.settings import Settings
+from src.app.domain.catalog.listing import ListingRepository
 from src.app.domain.change_requests.request import ChangeRequestRepository
 from src.app.domain.fleet.machine import MachineRepository
 from src.app.domain.machine_jobs.job import JobRepository
@@ -257,6 +258,7 @@ class WorkspaceProvider(Provider):
         requests: ChangeRequestRepository,
         approvals: ApprovalRepository,
         approval_requests: ApprovalRequests,
+        listings: ListingRepository,
     ) -> MovePlaybook:
         return MovePlaybook(
             playbooks,
@@ -271,6 +273,7 @@ class WorkspaceProvider(Provider):
             requests,
             approvals,
             approval_requests,
+            listings,
         )
 
     @provide

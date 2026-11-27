@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import uuid
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import TYPE_CHECKING, ClassVar
@@ -398,3 +399,35 @@ async def test_without_any_signal_tasks_and_notifications_still_run_on_the_poll(
 
     assert log.calls == [Succeeds.kind]
     assert CountingWorker.deliveries >= 2
+
+
+async def test_a_fair_claim_takes_each_workspaces_oldest_before_a_floods_second(
+    factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """AV-6: one workspace queued five tasks first; a FIFO claim of two would take two of them
+    and leave the other workspace's single task behind the whole flood."""
+    flood, quiet = uuid.uuid4(), uuid.uuid4()
+    async with factory() as session, session.begin():
+        for minutes, workspace in [(10, flood), (9, flood), (8, flood), (7, flood), (1, quiet)]:
+            await session.execute(
+                text(
+                    "INSERT INTO tasks (id, kind, payload, run_at, workspace_id) VALUES "
+                    "(gen_random_uuid(), 'test.succeeds', '{}', "
+                    "now() - make_interval(mins => :minutes), :workspace)"
+                ),
+                {"minutes": minutes, "workspace": workspace},
+            )
+
+    claimed = await SqlAlchemyTaskStore(factory).claim(
+        "test.succeeds", 2, timedelta(seconds=60), fair=True
+    )
+    async with factory() as session:
+        taken = (
+            await session.execute(
+                text("SELECT workspace_id FROM tasks WHERE state = 'running' ORDER BY run_at")
+            )
+        ).scalars()
+        owners = list(taken)
+
+    assert len(claimed) == 2
+    assert owners == [flood, quiet]

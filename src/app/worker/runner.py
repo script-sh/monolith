@@ -151,7 +151,12 @@ class Worker:
             if free <= 0:
                 continue
             claimed.extend(
-                await self._store.claim(registration.kind, free, registration.policy.lease)
+                await self._store.claim(
+                    registration.kind,
+                    free,
+                    registration.policy.lease,
+                    fair=registration.policy.fair,
+                )
             )
         return claimed
 

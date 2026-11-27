@@ -347,6 +347,9 @@ class ApprovalResponse(BaseModel):
     reason: str | None
     # True when the caller may approve or reject it now.
     can_decide: bool
+    # True once the version carries a signature: it may still be approved, never rejected
+    # (`409 version_signed`).
+    signed: bool
 
 
 class DecisionRequest(BaseModel):
@@ -383,6 +386,7 @@ async def read_approval(
         decided_at=found.decided_at,
         reason=found.reason,
         can_decide=found.can_decide,
+        signed=found.signed,
     )
 
 

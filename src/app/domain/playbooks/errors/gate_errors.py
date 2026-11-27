@@ -26,6 +26,16 @@ class GateFailedError(ValidationError):
         return list(self._findings)
 
 
+class GateBusyError(ServiceUnavailableError):
+    """Each API process runs a few checks at once; one that waited too long for its turn refuses
+    rather than piling up processes and scratch files (AV-6)."""
+
+    code = "gate_busy"
+
+    def __init__(self) -> None:
+        super().__init__("The safety checks are busy. Nothing was published; try again shortly.")
+
+
 class GateUnavailableError(ServiceUnavailableError):
     """A gate that can be bypassed by killing a subprocess is not a gate, so a checker that is
     missing, crashed or hung refuses the publish instead of waving it through.

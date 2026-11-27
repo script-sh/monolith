@@ -40,6 +40,7 @@ if TYPE_CHECKING:
 
 NOT_A_CHECK: Final = "not an operator check"
 OPERATOR_GONE: Final = "operator revoked"
+SIGNING_OFF: Final = "refused: signing_off"
 
 
 class SignOperatorChecks:
@@ -71,6 +72,11 @@ class SignOperatorChecks:
             for job in await self._jobs.many(task.job_ids)
             if job.state is JobState.QUEUED and job.signature is None
         ]
+        if self._signer.public_key() is None:
+            for job in waiting:
+                await self._cancel(job, SIGNING_OFF)
+            await self._unit_of_work.commit()
+            return
         groups: dict[tuple[uuid.UUID, uuid.UUID], list[Job]] = defaultdict(list)
         for job in waiting:
             if job.kind is not JobKind.CHECK or job.requested_by_operator_id is None:

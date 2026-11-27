@@ -21,13 +21,18 @@ from pydantic import TypeAdapter
 
 from src.app.application.common.ports.script_checker import (
     ScriptChecker,
+    ScriptCheckerBusyError,
     ScriptCheckerUnavailableError,
     ScriptFinding,
 )
 from src.app.core.errors.base import FieldError
 from src.app.domain.compiler import COMPILER_VERSION, compile_version, step_fragment
 from src.app.domain.playbooks.entities.compiled_script import CompiledScript
-from src.app.domain.playbooks.errors.gate_errors import GateFailedError, GateUnavailableError
+from src.app.domain.playbooks.errors.gate_errors import (
+    GateBusyError,
+    GateFailedError,
+    GateUnavailableError,
+)
 from src.app.domain.playbooks.value_objects.identifiers import VersionId
 from src.app.domain.playbooks.value_objects.os_target import Family, OsTarget, Targets
 from src.app.domain.steps.allowlist import ALLOWED_BINARIES, ALLOWLIST_VERSION
@@ -573,6 +578,8 @@ class PublishGate:
 
         try:
             found = await self._checker.check(fragments)
+        except ScriptCheckerBusyError as cause:
+            raise GateBusyError from cause
         except ScriptCheckerUnavailableError as cause:
             raise GateUnavailableError from cause
 

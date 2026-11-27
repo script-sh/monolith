@@ -26,6 +26,8 @@ if TYPE_CHECKING:
 # from curl and fails only in the browser, at the preflight - test_cors pins the two together.
 TRANSCRIBE_PATH: Final = "/api/v1/assistant/transcribe"
 TRANSCRIBE_BODY_LIMIT: Final = MAX_AUDIO_BYTES + 64 * 1024
+AUTH_PREFIX: Final = "/api/v1/auth/"
+AUTH_BODY_LIMIT: Final = 16 * 1024
 CORS_METHODS: Final = ("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
 
 
@@ -40,6 +42,7 @@ def _add_middleware(app: FastAPI, platform: PlatformSettings) -> None:
         BodySizeLimitMiddleware,
         max_bytes=platform.max_request_bytes,
         overrides={TRANSCRIBE_PATH: TRANSCRIBE_BODY_LIMIT},
+        prefix_caps={AUTH_PREFIX: AUTH_BODY_LIMIT},
     )
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(platform.allowed_hosts))
     app.add_middleware(

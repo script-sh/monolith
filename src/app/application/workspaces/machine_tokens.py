@@ -69,6 +69,7 @@ class MachineTokenDTO:
     enroll_until: datetime | None
     enrollments_left: int | None
     purpose: TokenPurpose
+    agent_labels: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,6 +98,7 @@ def _dto(listing: MachineTokenListing) -> MachineTokenDTO:
         enroll_until=token.enroll_until,
         enrollments_left=token.enrollments_left,
         purpose=token.purpose,
+        agent_labels=token.agent_labels,
     )
 
 
@@ -132,6 +134,7 @@ class CreateMachineToken:
         *,
         playbook_ids: Sequence[PlaybookId] | None,
         expires_in_days: int | None,
+        agent_labels: bool = False,
     ) -> CreatedMachineTokenDTO:
         assert_can(actor, workspace_id, Permission.MANAGE)
         label = name.strip()
@@ -157,13 +160,19 @@ class CreateMachineToken:
                 playbook_ids=frozenset(chosen),
                 created_by=actor.user_id,
                 expires_at=expiry_after(now, expires_in_days),
+                agent_labels=agent_labels,
             )
         )
         await self._activity.record(
             workspace_id,
             actor.user_id,
             Action.MACHINE_TOKEN_CREATED,
-            {"token_id": stored.id, "name": label, "all_playbooks": playbook_ids is None},
+            {
+                "token_id": stored.id,
+                "name": label,
+                "all_playbooks": playbook_ids is None,
+                "agent_labels": agent_labels,
+            },
             now,
         )
         await self._unit_of_work.commit()

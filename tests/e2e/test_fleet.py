@@ -223,3 +223,31 @@ async def test_a_selector_matches_every_pair_and_only_an_admin_relabels(
     assert refused.status_code == 403
     assert relabelled.json()["labels"] == {"env": "stage", "role": "web"}
     assert duplicate.status_code == 422
+
+
+async def test_a_machine_names_its_own_labels_only_when_its_token_allows_and_enrolment_is_throttled(
+    client: httpx.AsyncClient, mailbox: Mailbox
+) -> None:
+    """T6: a server holding a plain token could enrol as `env=prod` and be picked by every prod
+    selector; and nothing slowed a burst of enrolments from one address."""
+    owner, workspace = await team(client, mailbox)
+    plain = await machine_token(client, owner, workspace, agent_labels=False)
+    trusted = await machine_token(client, owner, workspace, name="trusted")
+
+    dropped = await enrol(client, plain["token"], "web-1", "env=prod")
+    kept = await enrol(client, trusted["token"], "web-2", "env=prod")
+    listed = await client.get(f"{WORKSPACES}/{workspace}/machines?selector=env=prod", headers=owner)
+    burst = [
+        await client.post(
+            ENROL,
+            headers=bearer(plain["token"]),
+            json={"name": f"burst-{n}", "facts": facts(hostname=f"burst-{n}")},
+        )
+        for n in range(9)
+    ]
+
+    assert plain["agent_labels"] is False
+    assert (dropped["labels"], kept["labels"]) == ([], ["env=prod"])
+    assert [machine["name"] for machine in listed.json()["items"]] == ["web-2"]
+    assert [response.status_code for response in burst] == [201] * 8 + [429]
+    assert "retry-after" in burst[-1].headers

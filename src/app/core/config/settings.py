@@ -657,6 +657,7 @@ class AssistantSettings(BaseSettings):
     session_tokens: int = Field(default=500_000, alias="ASSISTANT_SESSION_TOKENS", gt=0)
     messages_per_minute: int = Field(default=20, alias="ASSISTANT_MESSAGES_PER_MINUTE", gt=0)
     stream_seconds: float = Field(default=300, alias="ASSISTANT_STREAM_SECONDS", gt=0)
+    streams_per_person: int = Field(default=6, alias="ASSISTANT_STREAMS_PER_PERSON", ge=1, le=100)
     daily_limit_usd: Decimal = Field(
         default=Decimal("0.50"), alias="ASSISTANT_DAILY_LIMIT_USD", ge=0, le=1000
     )

@@ -25,6 +25,7 @@ class TaskPolicy:
     waits: tuple[timedelta, ...] = DEFAULT_WAITS
     lease: timedelta = timedelta(seconds=60)
     concurrency: int | None = None
+    fair: bool = False
 
     def __post_init__(self) -> None:
         if self.max_attempts < 1 or not self.waits:

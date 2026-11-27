@@ -17,6 +17,7 @@ from src.app.domain.fleet.machine import (
     MachineListing,
     MachineQuery,
     Selector,
+    as_texts,
 )
 from src.app.domain.workspaces.value_objects import WorkspaceId
 from src.app.presentation.api.client_ip import resolve_client_ip
@@ -50,6 +51,9 @@ class EnrolResponse(BaseModel):
     machine_id: UUID
     # Shown once (E2): the agent stores it; the server keeps only its hash.
     credential: str
+    # The labels the machine was enrolled with: the ones it sent when its token lets it choose
+    # (`agent_labels`), none otherwise - an admin sets them.
+    labels: list[str]
 
 
 class HeartbeatRequest(BaseModel):
@@ -154,17 +158,27 @@ def _detail(detail: MachineDetail) -> MachineResponse:
     summary="Enrol this server with a machine token",
 )
 async def enroll(
-    request: Request, payload: EnrolRequest, enrol: FromDishka[EnrolMachine]
+    request: Request,
+    payload: EnrolRequest,
+    enrol: FromDishka[EnrolMachine],
+    settings: FromDishka[Settings],
 ) -> EnrolResponse:
-    """`FLEET_SPEC.md` E2: `Authorization: Bearer ssmt_…`. The credential is returned once."""
+    """`FLEET_SPEC.md` E2: `Authorization: Bearer ssmt_…`. The credential is returned once.
+    Ten enrolments per address and sixty per token every ten minutes (`429`, failing closed).
+    `labels` are kept only when the token's `agent_labels` is on."""
     enrolled = await enrol.execute(
         _bearer(request),
         name=payload.name,
         labels=payload.labels,
         facts=payload.facts,
         agent_version=payload.agent_version,
+        client_ip=resolve_client_ip(request, settings.platform.trusted_proxy_hops),
     )
-    return EnrolResponse(machine_id=enrolled.machine_id, credential=enrolled.credential)
+    return EnrolResponse(
+        machine_id=enrolled.machine_id,
+        credential=enrolled.credential,
+        labels=as_texts(enrolled.labels),
+    )
 
 
 @router.post(

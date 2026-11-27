@@ -1102,3 +1102,13 @@ amend.
 | `CLAUDE.md` | `:99-101`, `:161-170` | "`assert_can_pull` … Phase 3, not built" and "the `visibility` column … has no API surface" both become false (D7, D8); so does "Not built: the compiler backends, the blocking deterministic validation gate, and `/pull`" |
 | `FEATURES.md` | `:150-152` | Keep "opt-in" and say what opts in: `latest_link_enabled` (D24) |
 | `BACKEND_ISSUES.md` | P-3 | **Not** marked answered. P-3 is about `StepPayloadTooLargeError` naming `steps` with no index, raised from `step_assembly.py:57` *before* the gate runs; §4.7 answers the same complaint only for gate findings. Closing it would hide a live client issue — the two-line index fix is a separate change |
+
+## 14. Security gap S5 - bounded shellcheck (2026-11-27)
+
+`ShellcheckAdapter.check` runs under a per-process `asyncio.Semaphore` of **2** slots; a check that waits
+more than **10 s** for one raises `ScriptCheckerBusyError` (a `ScriptCheckerUnavailableError`), which the
+gate turns into **`503 gate_busy`** - a refusal like `gate_unavailable`, never a pass, and nothing is
+stored. The bound also bounds the scratch files in the 16 MiB `/tmp` (AV-6); an `OSError` writing them is
+now `gate_unavailable` rather than a 500. The numbers are constants (`CHECK_SLOTS`, `CHECK_QUEUE_SECONDS`),
+per API or worker process; the semaphore is capacity, not correctness state, so it may live in process
+memory. Test: `test_shellcheck_slots.py`.
