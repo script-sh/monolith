@@ -154,3 +154,42 @@ async def test_forking_into_an_organisation_needs_edit_there(
     )
 
     assert refused.status_code == 403
+
+
+async def test_a_stranger_cannot_fork_what_the_pull_refuses_after_its_access_check(
+    client: httpx.AsyncClient, migrated_url: str
+) -> None:
+    """W9: an expired or used-up link and a denied address used to fork the full steps that
+    `/pull` refused; the author, a member, still forks them."""
+    author = await sign_in(client)
+    stranger = await sign_in(client, email="stranger@example.com", username="stranger")
+    _, expired = await playbook(client, author)
+    await client.put(
+        f"/api/v1/versions/{expired}/limits",
+        headers=author,
+        json={"expires_at": "2099-01-01T00:00:00Z"},
+    )
+    await sql(
+        migrated_url,
+        f"UPDATE version_limits SET expires_at = now() - interval '1 second' "
+        f"WHERE version_id = '{expired}'",
+    )
+    _, used_up = await playbook(client, author)
+    await client.put(f"/api/v1/versions/{used_up}/limits", headers=author, json={"max_pulls": 1})
+    assert (await client.get(f"/pull/{used_up}")).status_code == 200
+    denied_id, denied = await playbook(client, author)
+    await client.post(
+        f"{PLAYBOOKS}/{denied_id}/ip-rules",
+        headers=author,
+        json={"mode": "deny", "cidr": "127.0.0.1/32"},
+    )
+
+    refused = [
+        await client.post(FORK, headers=stranger, json={"version_id": version_id})
+        for version_id in (expired, used_up, denied)
+    ]
+    own = await client.post(FORK, headers=author, json={"version_id": used_up})
+
+    assert [response.status_code for response in refused] == [404, 404, 404]
+    assert {response.json()["error"]["code"] for response in refused} == {"version_not_found"}
+    assert own.status_code == 201, own.text

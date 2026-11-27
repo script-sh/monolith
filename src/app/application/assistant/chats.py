@@ -29,10 +29,10 @@ from src.app.domain.users.entities.api_token import hash_secret
 from src.app.domain.workspaces.activity import Action
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncGenerator, AsyncIterator
     from decimal import Decimal
 
-    from src.app.application.assistant.throttle import AssistantThrottle
+    from src.app.application.assistant.throttle import AssistantThrottle, StreamSlots
     from src.app.application.common.policies.access_policy import Principal
     from src.app.application.common.ports.assistant_keys import AssistantKeys, AssistantSealer
     from src.app.application.common.ports.event_bus import EventBus
@@ -234,20 +234,36 @@ class StreamChat(_Chats):
         bus: EventBus,
         throttle: AssistantThrottle,
         unit_of_work: UnitOfWork,
+        slots: StreamSlots,
         *,
         stream_seconds: float,
     ) -> None:
         super().__init__(chats, bus, throttle, unit_of_work)
+        self._slots = slots
         self._stream_seconds = stream_seconds
 
     async def open(
         self, actor: Principal, session_id: uuid.UUID, after: int
-    ) -> AsyncIterator[Part | None]:
+    ) -> AsyncGenerator[Part | None]:
+        """Takes one of the person's stream slots (`429 too_many_streams` past the cap); the
+        stream gives it back when it ends, however it ends."""
         await self._own(actor, session_id)
         await self._unit_of_work.rollback()
-        return self._follow(actor.user_id.value, session_id, after)
+        user_id = actor.user_id.value
+        counted = await self._slots.take(user_id)
+        return self._follow(user_id, session_id, after, counted=counted)
 
     async def _follow(
+        self, user_id: int, session_id: uuid.UUID, after: int, *, counted: bool
+    ) -> AsyncGenerator[Part | None]:
+        try:
+            async for part in self._parts(user_id, session_id, after):
+                yield part
+        finally:
+            if counted:
+                await self._slots.give_back(user_id)
+
+    async def _parts(
         self, user_id: int, session_id: uuid.UUID, after: int
     ) -> AsyncIterator[Part | None]:
         clock = asyncio.get_running_loop().time

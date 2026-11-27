@@ -74,3 +74,15 @@ keys valid after a rotation, a script that verifies itself.
 - Fetching the signature of a one-time link spends nothing: the script is still served once.
 - Signing off: the signature URL is the commented 404 and the key endpoint says `enabled: false`.
 - A malformed `SIGNING_KEY` stops startup.
+
+## Security gap S3 - the backfill and four-eyes switched off early (2026-11-27)
+
+A workspace that switched four-eyes off before switching off approved what waited still holds `pending`
+rows; with four-eyes off `/pull` serves them, but `servable_unsigned` skips pending rows, so they were
+never signed. `sign-existing` now first asks `ApprovalRepository.waiting_without_four_eyes()` (workspaces
+with pending rows and no `four_eyes` policy), approves each workspace's pending rows through
+`ApprovalRequests.release` - the same conditional `UPDATE … RETURNING` as switching four-eyes off, reason
+`four-eyes turned off`, **`decided_by` null** (no person decided; `release` and `approve_pending` take
+`by: UserId | None` for this one caller) - signs exactly those, commits per workspace, then runs the
+ordinary backfill. A workspace with four-eyes on keeps its pending rows. Test:
+`test_signed_scripts.py::test_the_backfill_approves_what_waits_where_four_eyes_is_off_and_then_signs_it`.

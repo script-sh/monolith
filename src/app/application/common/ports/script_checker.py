@@ -42,3 +42,8 @@ class ScriptChecker(ABC):
 class ScriptCheckerUnavailableError(Exception):
     """Deliberately not an `AppError`: the application layer decides what a failed checker means
     for a publish, and what it means is a refusal rather than a pass."""
+
+
+class ScriptCheckerBusyError(ScriptCheckerUnavailableError):
+    """Every slot stayed taken for the whole wait: a refusal like any other, but one worth
+    retrying in a moment."""

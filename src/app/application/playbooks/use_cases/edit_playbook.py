@@ -241,7 +241,8 @@ class MovePlaybook:
     What the source decided does not travel (FOUR_EYES_SPEC F10): a release of the analysis gate
     is dropped, and into a workspace with four-eyes the current version waits for one of that
     workspace's admins like any version minted there - an approval given in the source was
-    somebody else's. A rejection is kept: a move does not wash it.
+    somebody else's. A rejection is kept: a move does not wash it. A catalog listing was the
+    source's admins' decision, so a move unlists (W13); the target's admins list it again.
     """
 
     def __init__(
@@ -258,7 +259,9 @@ class MovePlaybook:
         requests: ChangeRequestRepository,
         approvals: ApprovalRepository,
         approval_requests: ApprovalRequests,
+        listings: ListingRepository,
     ) -> None:
+        self._listings = listings
         self._requests = requests
         self._approvals = approvals
         self._approval_requests = approval_requests
@@ -303,6 +306,7 @@ class MovePlaybook:
             # them again (MACHINES_SPEC M5).
             await self._machine_tokens.unscope(playbook_id)
             await self._requests.withdraw_pending(playbook_id=playbook_id.value)
+            await self._listings.unlist(playbook_id)
             if not target_policy.four_eyes:
                 await self._approval_requests.release(
                     playbook_id=playbook_id, by=actor.user_id, at=now

@@ -207,3 +207,14 @@ Job dispatch for machines (A3, the first new kind after this), the blob store (A
 cache, PgBouncer and OpenTelemetry (A0.3), a queue UI, per-workspace fairness (the column exists),
 priorities, scheduled recurring tasks inside the worker (cron stays the scheduler of sweeps), the
 read/write seam (TQ19).
+
+## Security gap S5 - fair claims (2026-11-27)
+
+`TaskPolicy.fair` (default false) makes the worker claim that kind with `TaskStore.claim(..., fair=True)`:
+the due rows are ranked within their `workspace_id` by `run_at` (`row_number()` in a CTE) and taken by
+(rank, `run_at`), still `FOR UPDATE SKIP LOCKED` and `LIMIT`, so every workspace's oldest task goes before
+any workspace's second. A null `workspace_id` is one more tenant. Only `analysis.analyze` is fair today
+(a loop of mints used to queue its analyses ahead of everyone else's); the partial index
+`ix_tasks_queued_by_workspace (kind, workspace_id, run_at) WHERE state = 'queued'` serves the ranking.
+Test: `test_task_queue.py::test_a_fair_claim_takes_each_workspaces_oldest_before_a_floods_second`
+(mutation-checked).

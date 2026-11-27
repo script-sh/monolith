@@ -14,6 +14,13 @@ class TaskModel(Base):
     __table_args__ = (
         CheckConstraint("state IN ('queued', 'running', 'done', 'dead')", name="state"),
         Index("ix_tasks_due", "run_at", postgresql_where=text("state = 'queued'")),
+        Index(
+            "ix_tasks_queued_by_workspace",
+            "kind",
+            "workspace_id",
+            "run_at",
+            postgresql_where=text("state = 'queued'"),
+        ),
         Index("ix_tasks_leases", "lease_until", postgresql_where=text("state = 'running'")),
         Index(
             "uq_tasks_dedupe",

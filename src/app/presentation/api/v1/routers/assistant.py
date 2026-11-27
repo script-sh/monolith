@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import AsyncIterator
+from contextlib import aclosing
 from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Any, Final, Literal
@@ -253,15 +254,18 @@ async def stream_session(
     last_event_id: Annotated[str | None, Header(alias="Last-Event-ID")] = None,
 ) -> StreamingResponse:
     """Each event is `id: <seq>`, `event: part`, `data: <Part>`; a comment every 15 s; the
-    stream closes after 5 minutes. `Last-Event-ID`, when a number, wins over `after`."""
+    stream closes after 5 minutes. `Last-Event-ID`, when a number, wins over `after`. A person
+    holds at most `ASSISTANT_STREAMS_PER_PERSON` (6) open streams; one more is
+    `429 too_many_streams`."""
     cursor = after or 0
     if last_event_id is not None and last_event_id.isdecimal():
         cursor = int(last_event_id)
     parts = await stream.open(actor, session_id, cursor)
 
     async def frames() -> AsyncIterator[str]:
-        async for part in parts:
-            yield _frame(part)
+        async with aclosing(parts):
+            async for part in parts:
+                yield _frame(part)
 
     return StreamingResponse(frames(), media_type="text/event-stream", headers=_STREAM_HEADERS)
 

@@ -19,7 +19,7 @@ from tests._doubles import (
     NoPolicy,
     principal,
 )
-from tests.unit.application.playbook_fakes import no_insights
+from tests.unit.application.playbook_fakes import InMemoryListings, no_insights
 from tests.unit.application.test_playbook_access import MEMBER, TEAM, _seeded
 from tests.unit.application.workspace_fakes import (
     FakeMachineTokenRepository,
@@ -92,6 +92,7 @@ async def move(
         NoChangeRequests(),
         rows,
         approvals,
+        InMemoryListings(),
     ).execute(actor, playbook_id, ELSEWHERE)
     return playbook_id, version_id
 

@@ -414,6 +414,10 @@
             ],
             "title": "Requested By"
           },
+          "signed": {
+            "title": "Signed",
+            "type": "boolean"
+          },
           "state": {
             "title": "State",
             "type": "string"
@@ -426,7 +430,8 @@
           "decided_by",
           "decided_at",
           "reason",
-          "can_decide"
+          "can_decide",
+          "signed"
         ],
         "title": "ApprovalResponse",
         "type": "object"
@@ -2198,6 +2203,10 @@
       },
       "CreatedMachineTokenResponse": {
         "properties": {
+          "agent_labels": {
+            "title": "Agent Labels",
+            "type": "boolean"
+          },
           "all_playbooks": {
             "title": "All Playbooks",
             "type": "boolean"
@@ -2318,6 +2327,7 @@
           "enroll_until",
           "enrollments_left",
           "purpose",
+          "agent_labels",
           "token"
         ],
         "title": "CreatedMachineTokenResponse",
@@ -2945,6 +2955,13 @@
             "title": "Credential",
             "type": "string"
           },
+          "labels": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Labels",
+            "type": "array"
+          },
           "machine_id": {
             "format": "uuid",
             "title": "Machine Id",
@@ -2953,7 +2970,8 @@
         },
         "required": [
           "machine_id",
-          "credential"
+          "credential",
+          "labels"
         ],
         "title": "EnrolResponse",
         "type": "object"
@@ -4756,6 +4774,11 @@
       },
       "MachineTokenRequest": {
         "properties": {
+          "agent_labels": {
+            "default": false,
+            "title": "Agent Labels",
+            "type": "boolean"
+          },
           "expires_in_days": {
             "anyOf": [
               {
@@ -4800,6 +4823,10 @@
       },
       "MachineTokenResponse": {
         "properties": {
+          "agent_labels": {
+            "title": "Agent Labels",
+            "type": "boolean"
+          },
           "all_playbooks": {
             "title": "All Playbooks",
             "type": "boolean"
@@ -4915,7 +4942,8 @@
           "revoked_at",
           "enroll_until",
           "enrollments_left",
-          "purpose"
+          "purpose",
+          "agent_labels"
         ],
         "title": "MachineTokenResponse",
         "type": "object"
@@ -9973,7 +10001,7 @@
   "paths": {
     "/api/v1/agent/enroll": {
       "post": {
-        "description": "`FLEET_SPEC.md` E2: `Authorization: Bearer ssmt_\u2026`. The credential is returned once.",
+        "description": "`FLEET_SPEC.md` E2: `Authorization: Bearer ssmt_\u2026`. The credential is returned once.\nTen enrolments per address and sixty per token every ten minutes (`429`, failing closed).\n`labels` are kept only when the token's `agent_labels` is on.",
         "operationId": "enroll_api_v1_agent_enroll_post",
         "requestBody": {
           "content": {
@@ -10807,7 +10835,7 @@
     },
     "/api/v1/assistant/sessions/{session_id}/stream": {
       "get": {
-        "description": "Each event is `id: <seq>`, `event: part`, `data: <Part>`; a comment every 15 s; the\nstream closes after 5 minutes. `Last-Event-ID`, when a number, wins over `after`.",
+        "description": "Each event is `id: <seq>`, `event: part`, `data: <Part>`; a comment every 15 s; the\nstream closes after 5 minutes. `Last-Event-ID`, when a number, wins over `after`. A person\nholds at most `ASSISTANT_STREAMS_PER_PERSON` (6) open streams; one more is\n`429 too_many_streams`.",
         "operationId": "stream_session_api_v1_assistant_sessions__session_id__stream_get",
         "parameters": [
           {
@@ -23154,7 +23182,7 @@
         ]
       },
       "post": {
-        "description": "Mails a link valid for seven days. Re-inviting an address replaces its pending\ninvitation. Twenty invitations per hour per inviter.",
+        "description": "Mails a link valid for seven days. Re-inviting an address replaces its pending\ninvitation. Twenty invitations per hour per inviter. The inviter's own address must be\nverified (`403 email_unverified`).",
         "operationId": "invite_member_api_v1_workspaces__workspace_id__invitations_post",
         "parameters": [
           {
@@ -23745,7 +23773,7 @@
         ]
       },
       "post": {
-        "description": "Admin or owner. `token` is returned once. It opens `/pull` and run reports of the\nchosen playbooks - or all of the workspace's - and nothing else. `409 token_limit` past\nfifty active tokens; `422 invalid_token_scope` for a playbook outside the workspace.",
+        "description": "Admin or owner. `token` is returned once. It opens `/pull` and run reports of the\nchosen playbooks - or all of the workspace's - and nothing else. `409 token_limit` past\nfifty active tokens; `422 invalid_token_scope` for a playbook outside the workspace.\n`agent_labels` (default false) decides whether an enrolling machine keeps its own labels.",
         "operationId": "create_machine_token_api_v1_workspaces__workspace_id__machine_tokens_post",
         "parameters": [
           {

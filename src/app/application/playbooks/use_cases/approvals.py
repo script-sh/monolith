@@ -49,6 +49,7 @@ class ApprovalDTO:
     decided_at: datetime | None
     reason: str | None
     can_decide: bool
+    signed: bool
 
 
 async def _playbook_of(
@@ -63,13 +64,22 @@ async def _playbook_of(
 
 
 class GetApproval:
-    def __init__(self, versions: VersionRepository, approvals: ApprovalRepository) -> None:
+    def __init__(
+        self,
+        versions: VersionRepository,
+        approvals: ApprovalRepository,
+        signatures: VersionSignatureRepository,
+    ) -> None:
         self._versions = versions
         self._approvals = approvals
+        self._signatures = signatures
 
     async def execute(self, actor: Principal, version_id: VersionId) -> ApprovalDTO:
+        """`signed` is what makes a reject `409 version_signed`, so a client can leave Reject out
+        instead of learning it from the refusal."""
         playbook = await _playbook_of(self._versions, actor, version_id, Permission.VIEW)
         approval = await self._approvals.get(version_id)
+        signed = await self._signatures.get(version_id) is not None
         if approval is None:
             return ApprovalDTO(
                 state=ApprovalState.APPROVED.value,
@@ -79,6 +89,7 @@ class GetApproval:
                 decided_at=None,
                 reason=None,
                 can_decide=False,
+                signed=signed,
             )
         return ApprovalDTO(
             state=approval.state.value,
@@ -90,6 +101,7 @@ class GetApproval:
             can_decide=approval.state is ApprovalState.PENDING
             and allows(actor.role_in(playbook.workspace_id), Permission.MANAGE)
             and approval.requested_by != actor.user_id,
+            signed=signed,
         )
 
 

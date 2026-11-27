@@ -44,7 +44,7 @@ class ApprovalRequests(ABC):
         *,
         workspace_id: WorkspaceId | None = None,
         playbook_id: PlaybookId | None = None,
-        by: UserId,
+        by: UserId | None,
         at: datetime,
     ) -> list[VersionId]:
         """Four-eyes no longer governs these versions (switched off, or the playbook moved into
@@ -68,7 +68,7 @@ class RequestApproval(ApprovalRequests):
         *,
         workspace_id: WorkspaceId | None = None,
         playbook_id: PlaybookId | None = None,
-        by: UserId,
+        by: UserId | None,
         at: datetime,
     ) -> list[VersionId]:
         approved = await self._approvals.approve_pending(

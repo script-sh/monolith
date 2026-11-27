@@ -79,6 +79,9 @@ from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRe
 from src.app.domain.playbooks.repositories.playbook_stats_repository import (
     PlaybookStatsRepository,
 )
+from src.app.domain.playbooks.repositories.signature_repository import (
+    VersionSignatureRepository,
+)
 from src.app.domain.playbooks.repositories.version_repository import VersionRepository
 from src.app.domain.steps.repositories.step_repository import StepRepository
 from src.app.domain.workspaces.activity import ActivityLog
@@ -317,8 +320,9 @@ class OperatorProvider(Provider):
         dispatch: DispatchJobs,
         sessions: AssistantSessions,
         tasks: TaskQueue,
+        signatures: VersionSignatureRepository,
     ) -> DriftChecks:
-        return DriftChecks(versions, operators, jobs, dispatch, sessions, tasks)
+        return DriftChecks(versions, operators, jobs, dispatch, sessions, tasks, signatures)
 
     @provide
     def read_change_requests(

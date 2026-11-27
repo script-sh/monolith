@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Final
 
 from src.app.application.common.ports.script_checker import (
     ScriptChecker,
+    ScriptCheckerBusyError,
     ScriptCheckerUnavailableError,
     ScriptFinding,
 )
@@ -25,6 +26,12 @@ if TYPE_CHECKING:
 
 _TIMEOUT_SECONDS: Final = 20.0
 
+# AV-6: a process runs at most this many checks at once, so a burst of publishes cannot fill the
+# pids limit or the scratch tmpfs; a check that waits longer than the queue time for a slot is
+# refused as busy (`503 gate_busy`) rather than queued without end.
+CHECK_SLOTS: Final = 2
+CHECK_QUEUE_SECONDS: Final = 10.0
+
 # The container runs with a read-only root filesystem and /tmp as its only writable mount, a
 # 16 MiB tmpfs. Writing beside the working directory gets EROFS in production while passing every
 # local test, and by the fail-closed rule that would turn every publish into a 503.
@@ -32,13 +39,32 @@ _SCRATCH_ROOT: Final = Path("/tmp")
 
 
 class ShellcheckAdapter(ScriptChecker):
-    def __init__(self, binary: str = "shellcheck") -> None:
+    def __init__(
+        self,
+        binary: str = "shellcheck",
+        *,
+        slots: int = CHECK_SLOTS,
+        queue_seconds: float = CHECK_QUEUE_SECONDS,
+    ) -> None:
         self._binary = binary
+        self._slots = asyncio.Semaphore(slots)
+        self._queue_seconds = queue_seconds
 
     async def check(self, fragments: Mapping[str, str]) -> Sequence[ScriptFinding]:
         if not fragments:
             return []
+        try:
+            await asyncio.wait_for(self._slots.acquire(), self._queue_seconds)
+        except TimeoutError as cause:
+            raise ScriptCheckerBusyError("every shellcheck slot stayed taken") from cause
+        try:
+            return await self._check(fragments)
+        except OSError as cause:
+            raise ScriptCheckerUnavailableError(str(cause)) from cause
+        finally:
+            self._slots.release()
 
+    async def _check(self, fragments: Mapping[str, str]) -> Sequence[ScriptFinding]:
         with TemporaryDirectory(dir=_SCRATCH_ROOT) as scratch:
             # The label becomes the file name, so the file name can carry it back: shellcheck
             # reports a path and nothing else about where a fragment came from.

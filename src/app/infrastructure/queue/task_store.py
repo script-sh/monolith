@@ -34,6 +34,27 @@ _CLAIM: Final = text(
     """
 )
 
+_FAIR_CLAIM: Final = text(
+    """
+    WITH turns AS (
+        SELECT id, run_at,
+               row_number() OVER (PARTITION BY workspace_id ORDER BY run_at, id) AS turn
+        FROM tasks
+        WHERE state = 'queued' AND run_at <= now() AND kind = :kind
+    ),
+    picked AS (
+        SELECT tasks.id FROM tasks JOIN turns ON turns.id = tasks.id
+        ORDER BY turns.turn, turns.run_at, turns.id
+        LIMIT :limit
+        FOR UPDATE OF tasks SKIP LOCKED
+    )
+    UPDATE tasks SET state = 'running', attempts = attempts + 1,
+           lease_until = now() + make_interval(secs => :lease), lease_token = :token
+    WHERE id IN (SELECT id FROM picked) AND state = 'queued'
+    RETURNING id, kind, payload, attempts
+    """
+)
+
 _HELD: Final = "id = :id AND state = 'running' AND lease_token = :token"
 
 _EXTEND: Final = text(
@@ -93,13 +114,15 @@ class SqlAlchemyTaskStore(TaskStore):
     def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
         self._session_factory = session_factory
 
-    async def claim(self, kind: str, limit: int, lease: timedelta) -> Sequence[ClaimedTask]:
+    async def claim(
+        self, kind: str, limit: int, lease: timedelta, *, fair: bool = False
+    ) -> Sequence[ClaimedTask]:
         if limit <= 0:
             return ()
         token = uuid.uuid4()
         async with self._session_factory() as session, session.begin():
             rows = await session.execute(
-                _CLAIM,
+                _FAIR_CLAIM if fair else _CLAIM,
                 {"kind": kind, "limit": limit, "lease": lease.total_seconds(), "token": token},
             )
             return tuple(

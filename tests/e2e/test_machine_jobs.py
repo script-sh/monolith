@@ -300,6 +300,45 @@ async def test_a_long_poll_holds_no_connection_and_finds_its_job_without_a_signa
     assert str(claimed.id) == dispatched.json()["jobs"][0]["id"]
 
 
+async def test_a_long_poll_whose_agent_hung_up_claims_nothing(
+    app: FastAPI,
+    client: httpx.AsyncClient,
+    mailbox: Mailbox,
+    migrated_url: str,
+    forget_polls: Any,
+) -> None:
+    """The job lands while the poll waits; the agent is gone by the wake, so a claim would lease
+    the job to a dead connection until the lease lapsed."""
+    owner, workspace = await team(client, mailbox)
+    _, version = await team_playbook(client, owner, workspace, private=True)
+    token = await machine_token(client, owner, workspace)
+    machine = await ready_machine(client, token["token"], "web-1")
+    forget_polls()
+
+    async def hung_up() -> bool:
+        return True
+
+    async with app.state.dishka_container(scope=Scope.REQUEST) as scope:
+        take = NextJob(
+            await scope.get(MachineRepository),
+            await scope.get(MachineTokenRepository),
+            await scope.get(JobRepository),
+            await scope.get(JobPollThrottle),
+            WatchingBus(await scope.get(AsyncSession)),
+            await scope.get(UnitOfWork),
+        )
+        waiting = asyncio.create_task(take.execute(machine["credential"], 1, hung_up))
+        await asyncio.sleep(0.3)
+        dispatched = await dispatch(client, owner, version, machine_ids=[machine["machine_id"]])
+        claimed = await waiting
+    state = await sql(
+        migrated_url, f"SELECT state FROM jobs WHERE id = '{dispatched.json()['jobs'][0]['id']}'"
+    )
+
+    assert claimed is None
+    assert state == [("queued",)]
+
+
 async def test_a_lapsed_lease_requeues_once_and_then_fails(
     app: FastAPI,
     client: httpx.AsyncClient,

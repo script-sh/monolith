@@ -56,6 +56,9 @@ class MachineTokenModel(Base):
     purpose: Mapped[str] = mapped_column(
         String(16), nullable=False, server_default=text("'manual'")
     )
+    agent_labels: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
 
 
 class MachineTokenPlaybookModel(Base):

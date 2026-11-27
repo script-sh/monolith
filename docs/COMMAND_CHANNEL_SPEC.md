@@ -331,3 +331,22 @@ Few, each aimed at a way the code can be silently wrong.
   a hand edit reports `drift` at that step and `ok` elsewhere; a failing step reports `failed` and
   nothing after it. Without the variable stdout and stderr are byte-identical to v8's. A Dockerfile
   and an Ansible task of the same steps still pass the gate.
+
+## Security gaps S1, S4 (2026-11-27)
+
+- **S1 signing off.** With `SIGNING_KEY` unset no job can be signed, and the claim never hands out an
+  unsigned row, so a dispatch used to write rows nothing would ever run. Every dispatch path now refuses
+  up front: a person's dispatch is `503 signing_off` before anything is read or written
+  (`DispatchJobs.execute`, and `dispatch(sign=True)` itself as a guard); a change request's rollout is
+  `cancelled` with reason `signing off` at the moment it would dispatch (after every other rollout
+  check); an operator's drift check in `mcp` - which holds no key and cannot ask the worker - is refused
+  (`conflict`, reason `signing_off`) when the version has no stored signature, which is what signing off
+  leaves behind and what an agent would refuse anyway; and the worker's `sign_checks` task, if it has no
+  key, cancels the rows it was given (`refused: signing_off`) instead of leaving them queued. The claim
+  path is unchanged. Test: `test_signing_off.py` (mutation-checked, both the person and the operator path).
+- **S4 a poll whose agent hung up.** `NextJob.execute(bearer, wait, gone)`: after the wake and before the
+  second claim it asks `gone()` (the router passes `request.is_disconnected`); an agent that left gets
+  nothing claimed, so the job stays `queued` for its next poll instead of being leased to a dead
+  connection until the 2-minute lease lapses. The first, immediate claim is unchanged (the connection is
+  fresh). Test: `test_machine_jobs.py::test_a_long_poll_whose_agent_hung_up_claims_nothing`
+  (mutation-checked).

@@ -23,7 +23,7 @@ from src.app.domain.signing.comments import SCRIPT_COMMENT_PATTERN
 from tests.conftest import settings_for
 from tests.e2e.test_access_tokens import sql
 from tests.e2e.test_assistant_operator import personal_of
-from tests.e2e.test_four_eyes import decide, four_eyes, mint, two_admins
+from tests.e2e.test_four_eyes import VERSIONS, decide, four_eyes, mint, two_admins
 from tests.e2e.test_policies import limit, owner_and_team
 from tests.e2e.test_pull import PLAYBOOKS, assert_is_commented, publish, sign_in
 from tests.e2e.test_workspaces import team_playbook
@@ -249,12 +249,14 @@ async def test_a_signed_version_moved_into_four_eyes_is_held_but_cannot_be_rejec
         f"{PLAYBOOKS}/{playbook_id}/move", headers=owner, json={"workspace_id": team}
     )
     held = await client.get(f"/pull/{version_id}")
+    shown = (await client.get(f"{VERSIONS}/{version_id}/approval", headers=admin)).json()
     rejected = await decide(client, admin, version_id, "reject")
     approved = await decide(client, admin, version_id, "approve")
     served = await client.get(f"/pull/{version_id}")
 
     assert moved.status_code == 200, moved.text
     assert held.status_code == 404
+    assert (shown["state"], shown["can_decide"], shown["signed"]) == ("pending", True, True)
     assert (rejected.status_code, rejected.json()["error"]["code"]) == (409, "version_signed")
     assert approved.status_code == 204
     assert served.status_code == 200
@@ -290,3 +292,41 @@ async def test_the_backfill_signs_what_is_servable_and_skips_the_rest(
     assert (first, again) == (1, 0)
     assert signed == [(servable,)]
     assert pending not in {row[0] for row in signed}
+
+
+async def test_the_backfill_approves_what_waits_where_four_eyes_is_off_and_then_signs_it(
+    client: httpx.AsyncClient, mailbox: Mailbox, migrated_url: str, redis_endpoint: tuple[str, int]
+) -> None:
+    """A pending row in a workspace without four-eyes is what switching it off left behind before
+    switching off approved what waited: `/pull` serves it, so it must not stay unsigned."""
+    owner, _, team = await two_admins(client, mailbox)
+    playbook_id, _ = await team_playbook(client, owner, team, private=False)
+    held = await mint(client, owner, playbook_id, "git")
+    _, stranded = await publish(client, owner)
+    await sql(migrated_url, f"DELETE FROM version_signatures WHERE version_id = '{stranded}'")
+    await sql(
+        migrated_url,
+        "INSERT INTO version_approvals (version_id, state, requested_by, requested_at) "
+        f"SELECT '{stranded}', 'pending', user_id, now() FROM playbooks "
+        f"WHERE current_version_id = '{stranded}'",
+    )
+
+    host, port = redis_endpoint
+    container = make_container(settings_for(migrated_url, redis_host=host, redis_port=port))
+    try:
+        async with container(scope=Scope.REQUEST) as scope:
+            signed = await (await scope.get(SignExisting)).execute()
+    finally:
+        await container.close()
+    rows = await sql(
+        migrated_url,
+        "SELECT version_id::text, state || ':' || coalesce(reason, '') || ':' || "
+        "coalesce(decided_by::text, 'nobody') FROM version_approvals",
+    )
+    states = {str(row[0]): str(row[1]) for row in rows}
+
+    assert signed == 1
+    assert states[stranded] == "approved:four-eyes turned off:nobody"
+    assert states[held].startswith("pending:")
+    assert (await client.get(f"/pull/{stranded}/signature")).status_code == 200
+    assert (await client.get(f"/pull/{held}/signature")).status_code == 404

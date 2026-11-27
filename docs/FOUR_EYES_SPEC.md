@@ -57,3 +57,10 @@ policy changes themselves.
   formerly pending version cannot be rejected (`409 version_signed`).
 - A signed version moved into a workspace with four-eyes on is pending and held (404), a reject is
   `409 version_signed`, an approval serves it (`test_signed_scripts.py`).
+
+## Security gap S2 (2026-11-27)
+
+`GET /versions/{id}/approval` carries **`signed: bool`** - whether the version has a row in
+`version_signatures`. A signed version may be approved and never rejected (`409 version_signed`), so a
+client shows only Approve for it instead of learning it from the 409. Tests: the pending, signed version
+moved into four-eyes (`test_signed_scripts.py`) and an unsigned waiting one (`test_four_eyes.py`).

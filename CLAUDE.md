@@ -256,7 +256,8 @@ workflow (GHCR, `sha-<7>` tags) and `deploy/deploy.sh` rolls one side at a time.
 
 Workspaces (`docs/WORKSPACES_SPEC.md`, wave plan `docs/ORGS_WAVE.md`): every user has a personal
 workspace, organisations are workspaces with owners, admins, editors and viewers, joined by
-emailed invitation (7 days, verified matching address only). Listings, tags and the overview take
+emailed invitation (7 days, verified matching address only; the inviter's own address must be verified too,
+`403 email_unverified`). Listings, tags and the overview take
 `?workspace=`; a deleted organisation answers 410 on every link and is purged after 30 days.
 
 Machines (`docs/MACHINES_SPEC.md`): a workspace mints **machine tokens** (`ssmt_…`, admin+), all
@@ -299,7 +300,10 @@ never carries a signature. **Jobs are signed at dispatch** (`job_signature` in t
 machine= kind= version= not_after= key=`); the claim never hands out an unsigned row, and an operator's drift check is
 inserted unsigned by `mcp` and signed - after `DriftChecks.authorize` runs again - or cancelled by the worker task
 `machine_jobs.sign_checks`. The key is mounted in `api` and `worker` only; `sign-existing` (run in the worker,
-`DEPLOY_SPEC.md`) backfills servable versions. Compiler v12: with `SCRIPTSH_REPORT_FILE` the script writes its report
+`DEPLOY_SPEC.md`) backfills servable versions - first approving (reason four-eyes off, decided by nobody) and
+signing the pending rows of workspaces whose four-eyes is already off. With signing off every dispatch refuses up
+front: a person's is `503 signing_off`, a rollout is cancelled `signing off`, an operator's check of an unsigned
+version is refused (`conflict`, reason `signing_off`). `GET /versions/{id}/approval` carries `signed`. Compiler v12: with `SCRIPTSH_REPORT_FILE` the script writes its report
 there and sends nothing (the agent posts it); a `SCRIPTSH_TOKEN` reaches curl only through a `mktemp` header file, and
 a BusyBox-only machine skips a token's report with a stderr line. The public key is `GET /api/v1/signing-key`.
 
@@ -312,7 +316,8 @@ time step is spent once; ten recovery codes (80 bits, SHA-256). A password reset
 Forking (`docs/FORK_SPEC.md`): `POST /playbooks/fork {version_id, workspace_id?}` makes a new playbook
 from one version through the **create path** (gate, target denylist, four-eyes). A member may fork
 anything in their workspace, anybody a version an anonymous pull would serve; everything else is
-the plain `404`. **A fork of a private playbook starts private.** `forked_from_version_id` is history
+the plain `404` - for a stranger, exactly what `PullScript.servable` (every check of a `HEAD` from the caller's
+address) allows, so a held, expired, used-up or address-denied version is refused too. **A fork of a private playbook starts private.** `forked_from_version_id` is history
 only and grants nothing.
 
 Ansible (`docs/ANSIBLE_TARGET_SPEC.md`): `targets/ansible` is one play with one `ansible.builtin.shell`
@@ -344,7 +349,7 @@ otherwise), and a new account is verified, passwordless, with a generated handle
 Provider tokens are never stored.
 
 Catalog (`docs/CATALOG_SPEC.md`): **public is not listed** - an admin opts a public playbook in
-(`PUT /playbooks/{id}/listing`), and making it private unlists it. `GET /catalog` and
+(`PUT /playbooks/{id}/listing`), and making it private or moving it to another workspace unlists it. `GET /catalog` and
 `GET /catalog/{id}` need no credentials and show the current version only while an anonymous fork
 would be allowed (alive, not revoked, compiled, not waiting or rejected). It does not evaluate IP
 rules, the analysis gate or link limits; the pull still does.
@@ -369,7 +374,9 @@ Fleet (`docs/FLEET_SPEC.md`, A2 of `docs/AGENT_WAVE.md`): a server **enrols** wi
 credential pulls and reports **as the enrolling token** (its scope read live) and checks in at `POST
 /agent/heartbeat` (one per 20 s, failing open) with bounded, schema-checked **facts**; revoking the
 machine or its token closes it (`live_machine`). Its pulls are keyed `host:<id>`, so each server is
-its own row on the Machines tab. Labels `key=value`, selectors `role=web,env=prod` (AND, JSONB `@>`).
+its own row on the Machines tab. Labels `key=value`, selectors `role=web,env=prod` (AND, JSONB `@>`). A machine keeps
+the labels it sends at enrolment only when its token has `agent_labels` (default false: an admin labels it);
+enrolment is throttled per address and per token, failing closed.
 
 Task queue (`docs/TASK_QUEUE_SPEC.md`, A0.1 of `docs/AGENT_PLATFORM.md`): durable work goes into `tasks`
 **in the transaction of the change** (`TaskQueue.enqueue`) and runs in `python -m src.app.worker`:
@@ -377,7 +384,9 @@ claimed by **lease** (`lease_token`, database clock), at least once, so every ha
 a kind is a typed `Task` that may only gain optional fields; a worker claims only kinds it has
 handlers for. `EventBus` signals (Redis pub/sub) are **hints** published after the commit
 (`UnitOfWork.after_commit`); without them the worker polls. Analysis is the task `analysis.analyze`;
-notifications keep their own outbox and the worker drives it. import-linter (`make lint`) keeps
+notifications keep their own outbox and the worker drives it. A kind whose `TaskPolicy.fair` is set
+(`analysis.analyze`) is claimed in turns per workspace. The gate's shellcheck runs in 2 slots per process;
+10 s without one is `503 gate_busy`. import-linter (`make lint`) keeps
 `domain` and `application` free of frameworks and outer layers.
 
 Blob store (`docs/BLOB_STORE_SPEC.md`, A0.2): large immutable bytes live in `blobs`, named by their
@@ -406,7 +415,7 @@ Command channel (`docs/COMMAND_CHANNEL_SPEC.md`, A3.1): a person addresses a **v
 `apply` (manage) or `check` (edit) - and each becomes a **job** row; a selector is expanded once, and a
 machine is skipped when revoked, out of its token's scope or never polled. The agent long-polls
 `GET /agent/jobs/next`, which **holds no database connection while it waits** on the keyed
-`Signal.JOBS`; every transition is a conditional update on the database clock, `uq_jobs_running` (one
+`Signal.JOBS` and claims nothing after the wake if the agent hung up (`request.is_disconnected`); every transition is a conditional update on the database clock, `uq_jobs_running` (one
 running job per machine) and `uq_jobs_queued` (one queued per machine, playbook and kind) settle the
 races, and the worker's reaper requeues a lapsed lease once. Compiler v9: with
 `SCRIPTSH_STATUS_FILE` set, the guards mark `changed` / `ran` and `_settle` writes one `step <i>
@@ -530,7 +539,7 @@ is larger, in `asyncio.to_thread`, bounded in elements and packets; a `TrackEntr
 reserves and calls. The money rules of `LedgerCallback` are `CallMeter`
 (`infrastructure/ai/meter.py`), shared with `OpenAiTranscriber`, the second model call outside LangChain (`ModelClients.spec_for` refuses
 a non-offline platform `transcribe` route, so audio never meets the generation key). `BodySizeLimitMiddleware` has an exact-path override for
-this one path; `configure_logging` pins `openai`, `httpx` and `httpcore` to INFO so a debug root cannot dump the audio.
+this one path, and `prefix_caps` only tighten it (`/api/v1/auth/` is capped at 16 KiB); `configure_logging` pins `openai`, `httpx` and `httpcore` to INFO so a debug root cannot dump the audio.
 `GET /workspaces/{id}/assistant` carries `dictation {usable, source, max_seconds, max_bytes}`. The platform route may be `openrouter` (`PLATFORM_TRANSCRIBE_PROVIDER`): `openai/whisper-large-v3` through the generation key and `GENERATION_BASE_URL`, built only when that host is `openrouter.ai` (`on_openrouter`), billed to the free allowance at `PLATFORM_TRANSCRIBE_USD_PER_MINUTE` or OpenRouter's `usage.cost` / `usage.seconds` when larger; `spec_for` lets exactly this platform transcription through. A workspace may assign its own OpenRouter key to `transcribe` too. When `GENERATION_BASE_URL` is OpenRouter, the platform `Route.kind` is `openrouter`, so a call settles at the cost OpenRouter reports.
 
 AI over MCP (`docs/AI_PROVIDERS_SPEC.md` 4d): `generate_steps` (propose) and `explain_version` (read) in
@@ -565,7 +574,8 @@ admin is no exception (`404 chat_not_found`). A message to a paused chat calls `
 row lock (fresh allotment from `ASSISTANT_SESSION_USD` / `ASSISTANT_SESSION_TOKENS`, stored as `grant_*` at creation);
 the API also clears Stop. Titles are the first message truncated, never a model call. The SSE stream
 (`StreamChat`) re-reads the table on every wake (`Signal.ASSISTANT_SESSION`, keyed by chat) and every 5 s and **rolls back
-before it waits**, so an idle stream holds no connection; delete ends a chat, closes its wake-ups and keeps the audit rows.
+before it waits**, so an idle stream holds no connection; a person holds at most `ASSISTANT_STREAMS_PER_PERSON` (6)
+streams (`StreamSlots`, a Redis counter failing open; `429 too_many_streams`); delete ends a chat, closes its wake-ups and keeps the audit rows.
 The grants file guards each table with `to_regclass`, so it applies in any order against the migrations.
 
 The model gateway (`docs/ASSISTANT1_SPEC.md` 5c): `POST /assistant/model` on the **mcp** process (`mcp_app` route; in
@@ -593,7 +603,7 @@ person at a time) and runs one LangGraph turn per wake-up with the Postgres chec
 specialists whose **roster is data** (`roster.py`); each specialist's tools are the intersection of its roster list and what `tools/list`
 returned with the chat header, tool output stays in the calling specialist's scratch, `navigate` / `show` accept only allow-listed
 destinations and ids found at `format: uuid` positions of structured outputs (`seen_ids`), a turn is bounded to 4 hops and 40 calls
-(local tools included), and every write runs under its wake-up's lease. The assistant key is minted by the API at the first chat
+(local tools included) and to `ASSISTANT_TURN_SECONDS` (300) of wall clock (`paused {deadline}`), and every write runs under its wake-up's lease. The assistant key is minted by the API at the first chat
 (`OpenChat`), sealed under `ASSISTANT_KEY`, and unsealed only inside a turn; it is in no checkpoint, part, log or exception. Models only
 through `POST /assistant/model`. The supervisor's `reply` may carry `suggestions` (a part `suggestions {items}`, at most 3 items of 3-80 characters, links removed, before `done`); `fleet` and `insights` have local `chart` / `table` tools validated in the process like `navigate`, each part carrying `sources` (the capabilities the specialist called successfully this turn; refused when none). A local refusal is written as a `tool` part with `local: true` and its code; a `navigate` part carries `auto`, false for settings pages; only the first tool call of an answer runs (`one_call_per_answer`); every MCP and gateway request carries the wake-up's lease. Every assistant part carries `answers_seq` (nullable `messages` column), the highest person `seq` its
 turn had read when it wrote it, so a client knows which message a part answers; the reaper that kills a wake-up and pauses the chat as
