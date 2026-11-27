@@ -54,6 +54,16 @@
       "dependencyDashboardApproval": true
     },
     {
+      "description": "A Python minor (3.14 -> 3.15) changes the interpreter wheels build against: a tick on the dashboard, never a grouped PR",
+      "matchPackageNames": [
+        "python"
+      ],
+      "matchUpdateTypes": [
+        "minor"
+      ],
+      "dependencyDashboardApproval": true
+    },
+    {
       "description": "A Postgres or Redis major needs a data migration: by hand, never a bot PR",
       "matchDatasources": [
         "docker"
