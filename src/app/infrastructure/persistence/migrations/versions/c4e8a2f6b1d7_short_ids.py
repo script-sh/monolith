@@ -11,14 +11,14 @@ Rolled back by the downgrade: the columns, their constraints and the function go
 names them.
 
 Revision ID: c4e8a2f6b1d7
-Revises: a9c4e2f7b1d3
+Revises: b3d8f1a6c2e4
 """
 
 import sqlalchemy as sa
 from alembic import op
 
 revision: str = "c4e8a2f6b1d7"
-down_revision: str | None = "a9c4e2f7b1d3"
+down_revision: str | None = "b3d8f1a6c2e4"
 branch_labels = None
 depends_on = None
 

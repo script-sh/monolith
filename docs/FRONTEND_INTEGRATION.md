@@ -399,7 +399,7 @@ CSPRNG, unique across playbooks and versions together, never changing. It is on 
 response (`short_id` at the top level) and every version object (detail, summary, list).
 
 - **`GET /r/{short}`** (and `HEAD`, and **`GET /r/{short}/signature`**) `P` — the public short link,
-  for `curl -fsSL https://<api>/r/<short> | sh`. A version's short id serves that version (pinned);
+  for `curl -fsSL https://<api>/r/<short> | bash`. A version's short id serves that version (pinned);
   a playbook's serves its latest servable version **only while its latest link is on**, exactly as
   `/pull/<playbook id>` does. It runs the same `PullScript` as `/pull`, so every check applies -
   IP rules, the analysis gate, four-eyes, expiry and counted uses (a `GET` here spends a use like
