@@ -5,6 +5,7 @@ on:
 
 jobs:
   check:
+    # Static checks only; the test suite runs beside it in `test`, so the slowest of the two sets the time.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -13,6 +14,7 @@ jobs:
         uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with:
           python-version: "3.14"
+          enable-cache: true
 
       - name: Install dependencies
         run: uv sync --frozen
@@ -32,8 +34,24 @@ jobs:
       - name: OpenAPI schema is current
         run: make openapi-check
 
+  test:
+    # One worker per core (pytest-xdist); each worker starts its own Postgres and Redis containers, so
+    # tests never share a database.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+        with:
+          python-version: "3.14"
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
       - name: Test
-        run: uv run pytest -m "not shell"
+        run: uv run pytest -m "not shell" -n auto
 
   shell:
     # Separate so the compiled-script layer runs on every PR without adding its minutes to the
@@ -46,9 +64,10 @@ jobs:
         uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with:
           python-version: "3.14"
+          enable-cache: true
 
       - name: Install dependencies
         run: uv sync --frozen
 
       - name: Run compiled scripts on real images
-        run: uv run pytest -m shell
+        run: uv run pytest -m shell -n auto
