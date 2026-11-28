@@ -132,6 +132,14 @@ def registration(**overrides: object) -> dict[str, object]:
     return {"email": EMAIL, "password": PASSWORD, "username": USERNAME} | overrides
 
 
+async def make_public(client: httpx.AsyncClient, headers: dict[str, str], playbook_id: str) -> None:
+    """A playbook is created private; a test about a public one opens it the way a person does."""
+    opened = await client.patch(
+        f"/api/v1/playbooks/{playbook_id}/access", headers=headers, json={"visibility": "public"}
+    )
+    assert opened.status_code == 200, opened.text
+
+
 @pytest.fixture
 def age_revocations(migrated_url: str) -> Callable[[int], None]:
     """Backdates every revocation so the rotation grace window has demonstrably passed.

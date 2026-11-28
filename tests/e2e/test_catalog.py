@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from tests.e2e.conftest import make_public
 from tests.e2e.test_access_tokens import sql
 from tests.e2e.test_four_eyes import two_admins
 from tests.e2e.test_pull import PLAYBOOKS, package, sign_in
@@ -29,6 +30,7 @@ async def create(
     os_target: str = "ubuntu",
     tags: list[str] | None = None,
     steps: list[dict[str, Any]] | None = None,
+    public: bool = True,
 ) -> tuple[str, str]:
     created = await client.post(
         PLAYBOOKS,
@@ -37,6 +39,8 @@ async def create(
     )
     assert created.status_code == 201, created.text
     body = created.json()
+    if public:
+        await make_public(client, headers, body["id"])
     if tags:
         tagged = await client.put(
             f"{PLAYBOOKS}/{body['id']}/tags", headers=headers, json={"tags": tags}
@@ -170,17 +174,13 @@ async def test_the_detail_shows_the_steps_and_counts_only_public_forks(
     other_id, _ = await create(client, author, "Not listed")
     await listed(client, author, playbook_id)
     stranger = await sign_in(client, email="stranger@example.com", username="stranger")
-    for private in (False, True):
+    for public in (True, False):
         forked = await client.post(
             f"{PLAYBOOKS}/fork", headers=stranger, json={"version_id": version_id}
         )
         assert forked.status_code == 201, forked.text
-        if private:
-            await client.patch(
-                f"{PLAYBOOKS}/{forked.json()['id']}/access",
-                headers=stranger,
-                json={"visibility": "private"},
-            )
+        if public:
+            await make_public(client, stranger, forked.json()["id"])
 
     detail = await bare_client.get(f"{CATALOG}/{playbook_id}")
     unlisted = await bare_client.get(f"{CATALOG}/{other_id}")

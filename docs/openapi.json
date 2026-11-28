@@ -15558,7 +15558,7 @@
         ]
       },
       "post": {
-        "description": "One transaction: a playbook with no versions never exists. The new version's advisory\nanalysis is scheduled after the response (`ANALYSIS_SPEC.md`).",
+        "description": "One transaction: a playbook with no versions never exists. It starts private; making it\npublic is `PATCH /playbooks/{id}/access`. The new version's advisory analysis is scheduled\nafter the response (`ANALYSIS_SPEC.md`).",
         "operationId": "create_playbook_api_v1_playbooks_post",
         "requestBody": {
           "content": {
@@ -15635,7 +15635,7 @@
     },
     "/api/v1/playbooks/fork": {
       "post": {
-        "description": "`FORK_SPEC.md`. A version the caller cannot read is `404 version_not_found`, the answer\nfor one that does not exist; the target workspace's policy and four-eyes apply as on any\ncreate, and a fork of a private playbook starts private.",
+        "description": "`FORK_SPEC.md`. A version the caller cannot read is `404 version_not_found`, the answer\nfor one that does not exist; the target workspace's policy and four-eyes apply as on any\ncreate, and the fork starts private, as every new playbook does.",
         "operationId": "fork_playbook_api_v1_playbooks_fork_post",
         "requestBody": {
           "content": {

@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from tests.e2e.conftest import make_public
 from tests.e2e.test_pull import PLAYBOOKS, package, sign_in
 
 if TYPE_CHECKING:
@@ -79,6 +80,7 @@ async def test_the_served_script_refuses_a_machine_it_was_not_made_for(
         json={"title": "Tools", "targets": ["alpine", "debian"], "steps": [BUILD_TOOLS]},
     )
     version_id = created.json()["current_version"]["id"]
+    await make_public(client, headers, created.json()["id"])
 
     script = (await bare_client.get(f"/pull/{version_id}")).text
 
@@ -93,6 +95,7 @@ async def test_the_catalog_finds_a_universal_playbook_under_each_of_its_targets(
     created = await client.post(
         PLAYBOOKS, headers=headers, json={"title": "Any", "steps": [package("curl")]}
     )
+    await make_public(client, headers, created.json()["id"])
     await client.put(f"{PLAYBOOKS}/{created.json()['id']}/listing", headers=headers)
 
     found = {

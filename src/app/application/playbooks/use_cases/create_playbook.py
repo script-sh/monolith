@@ -18,7 +18,6 @@ from src.app.application.playbooks.tasks import schedule_analysis
 from src.app.domain.playbooks.entities.playbook import Playbook
 from src.app.domain.playbooks.entities.playbook_version import PlaybookVersion
 from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
-from src.app.domain.playbooks.value_objects.os_target import Visibility
 from src.app.domain.playbooks.value_objects.playbook_title import PlaybookTitle
 from src.app.domain.steps.payloads.context import StepContext
 
@@ -81,11 +80,9 @@ class CreatePlaybook:
         command: NewPlaybookCommand,
         *,
         forked_from: VersionId | None = None,
-        private: bool = False,
     ) -> PlaybookDetailDTO:
-        """`forked_from` and `private` are the fork's (FORK_SPEC K3, K5); a plain create
-        leaves both alone."""
-        created = await self.create(actor, command, forked_from=forked_from, private=private)
+        """`forked_from` is the fork's (FORK_SPEC K3); a plain create leaves it alone."""
+        created = await self.create(actor, command, forked_from=forked_from)
         await self._unit_of_work.commit()
         return created.detail
 
@@ -95,7 +92,6 @@ class CreatePlaybook:
         command: NewPlaybookCommand,
         *,
         forked_from: VersionId | None = None,
-        private: bool = False,
     ) -> CreatedPlaybook:
         workspace_id = command.workspace_id or actor.personal_workspace_id
         assert_can(actor, workspace_id, Permission.EDIT)
@@ -137,8 +133,6 @@ class CreatePlaybook:
             current_version_id=version_id,
             forked_from=forked_from,
         )
-        if private:
-            playbook.set_access(visibility=Visibility.PRIVATE)
 
         compiled = await self._gate.verify(version, canonical)
 

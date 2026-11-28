@@ -21,6 +21,7 @@ from src.app.infrastructure.blobs.postgres_blob_sweep import (
     PostgresBlobSweep,
 )
 from tests.conftest import alembic_config
+from tests.e2e.conftest import make_public
 from tests.e2e.test_access_tokens import bearer, sql
 from tests.e2e.test_fleet import ENROL, HEARTBEAT, facts, team
 from tests.e2e.test_machines import machine_token
@@ -61,15 +62,17 @@ async def one_machine(
 
 
 async def greeting_version(client: httpx.AsyncClient) -> str:
+    headers = await sign_in(client)
     created = await client.post(
         PLAYBOOKS,
-        headers=await sign_in(client),
+        headers=headers,
         json={
             "title": "Greeting",
             "steps": [{"payload": {"module": "file", "path": "/etc/motd", "content": GREETING}}],
         },
     )
     assert created.status_code == 201, created.text
+    await make_public(client, headers, created.json()["id"])
     version_id: str = created.json()["current_version"]["id"]
     return version_id
 

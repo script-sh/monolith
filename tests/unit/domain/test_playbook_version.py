@@ -84,9 +84,9 @@ def test_revocation_keeps_the_first_timestamp() -> None:
     assert version.revoked_at == AT
 
 
-def test_a_playbook_is_created_public_and_has_no_way_to_be_created_otherwise() -> None:
-    """Decision 27 gives the column no API surface, so 'written once, always public' has to
-    be true by construction rather than by convention."""
+def test_a_playbook_is_created_private_and_has_no_way_to_be_created_otherwise() -> None:
+    """Nothing a person or an agent creates is downloadable until somebody opens it, so
+    'created private' has to be true by construction rather than by convention."""
     playbook = Playbook.create(
         short_id=ShortId.random(),
         id=PLAYBOOK,
@@ -99,7 +99,7 @@ def test_a_playbook_is_created_public_and_has_no_way_to_be_created_otherwise() -
         created_at=AT,
     )
 
-    assert playbook.visibility is Visibility.PUBLIC
+    assert playbook.visibility is Visibility.PRIVATE
     assert "visibility" not in Playbook.create.__annotations__
 
 
@@ -133,4 +133,4 @@ def test_pointing_at_a_version_carries_its_defaults_forward_but_not_its_visibili
     assert playbook.current_version_id == moved.id
     assert playbook.os_target is OsTarget.ALPINE
     assert playbook.context.cwd == "/srv"
-    assert playbook.visibility is Visibility.PUBLIC
+    assert playbook.visibility is Visibility.PRIVATE

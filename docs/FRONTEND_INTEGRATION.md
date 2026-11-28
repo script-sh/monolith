@@ -365,6 +365,11 @@ Caching: the pinned form sends `Cache-Control: private, no-cache` with an `ETag`
 fetch costs a 304 but revocation and a visibility change take effect on the next request. The
 latest form sends `no-store`.
 
+**A new playbook is private.** Every create starts `visibility: "private"` — a plain create, a
+fork, and a playbook created by approving a change request — so its `/pull` link answers `404`
+to everyone until it is made public, and it cannot be listed in the catalog. Say so after
+creating, and offer the switch below rather than letting a copied run command fail silently.
+
 **`PATCH /api/v1/playbooks/{id}/access`** `A` — `{"visibility": "public"|"private", "latest_link_enabled": bool}`,
 both optional, and an omitted field is left alone rather than reset. Returns the playbook
 summary. Separate from the rename PATCH because the write underneath is a targeted update of
@@ -432,7 +437,7 @@ Specified in [`FORK_SPEC.md`](./FORK_SPEC.md).
   (security gap S9); a member still forks them. A member of the source's
   workspace can fork any of its versions; anybody signed in can fork a public one, which is how a
   pull link someone shared becomes their own playbook.
-- **A fork of a private playbook starts private**; otherwise public, as any new playbook.
+- **A fork starts private**, whatever the source, as every new playbook does.
 - The target workspace's rules apply: a denylisted step is `422 policy_violation` on the step field,
   four-eyes puts version 1 up for approval.
 - The playbook response has **`forked_from_version_id`** (`null` when not a fork). It grants nothing:

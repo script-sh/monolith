@@ -317,7 +317,7 @@ Forking (`docs/FORK_SPEC.md`): `POST /playbooks/fork {version_id, workspace_id?}
 from one version through the **create path** (gate, target denylist, four-eyes). A member may fork
 anything in their workspace, anybody a version an anonymous pull would serve; everything else is
 the plain `404` - for a stranger, exactly what `PullScript.servable` (every check of a `HEAD` from the caller's
-address) allows, so a held, expired, used-up or address-denied version is refused too. **A fork of a private playbook starts private.** `forked_from_version_id` is history
+address) allows, so a held, expired, used-up or address-denied version is refused too. **A fork starts private, as every new playbook does.** `forked_from_version_id` is history
 only and grants nothing.
 
 Ansible (`docs/ANSIBLE_TARGET_SPEC.md`): `targets/ansible` is one play with one `ansible.builtin.shell`
@@ -476,7 +476,7 @@ Proposing a playbook (`docs/PROPOSE_PLAYBOOK_SPEC.md`, stage 3): a change reques
 has a `title`, no `base_version_id`, and `playbook_id` null until approval writes the playbook it created
 (a CHECK ties kind to the columns). `propose_playbook` shares `open`'s pipeline (`ProposeChanges._submit`);
 an operator with a playbook list is refused (`assert_operator_can(creates_playbook=True)`). Approval calls
-`CreatePlaybook.create` - the commit-less core of `publish` - **private**, the approver as author, in the
+`CreatePlaybook.create` - the commit-less core of `publish` - private like every new playbook, the approver as author, in the
 request's workspace. **Its migration is rolled back downgrade-first** (`DEPLOY_SPEC.md`).
 
 Model providers (`docs/AI_PROVIDERS_SPEC.md` 4a, stage 4 of `docs/ASSISTANT_SPEC.md`): a workspace's admins

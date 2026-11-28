@@ -858,7 +858,11 @@ keeps tenancy a later, localized change instead of a codebase-wide hunt for leak
 Two **orthogonal** axes; do not conflate them:
 - **Visibility** (`playbooks.visibility` = `public | private`) — the primary switch.
   The **column exists** from Phase 1; its API surface, the transition that can set it to
-  `private`, and every read of it outside the purge job are **Phase 3**.
+  `private`, and every read of it outside the purge job are **Phase 3**. **A new playbook
+  is created private** (`Playbook.create`) — a plain create, a fork and an approved create
+  request alike — and is made public only by an explicit `PATCH /playbooks/{id}/access`.
+  The column's `DEFAULT 'public'` is the historical DDL; the application always writes the
+  value and never relies on it.
 - **IP policy** (`playbook_ip_rules`, allow/deny CIDRs) — a network-layer refinement.
   **Built** — `IP_RULES_SPEC.md` settles what this section leaves open: deny applies in both
   visibilities and wins, allow only opens a private playbook, an unresolved address serves

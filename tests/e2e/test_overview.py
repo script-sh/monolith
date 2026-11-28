@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from tests.e2e.conftest import make_public
 from tests.e2e.test_pull import PLAYBOOKS, package, sign_in
 
 if TYPE_CHECKING:
@@ -16,13 +17,17 @@ pytestmark = pytest.mark.integration
 OVERVIEW = "/api/v1/overview"
 
 
-async def create(client: httpx.AsyncClient, headers: dict[str, str], title: str) -> tuple[str, str]:
+async def create(
+    client: httpx.AsyncClient, headers: dict[str, str], title: str, *, public: bool = True
+) -> tuple[str, str]:
     created = await client.post(
         PLAYBOOKS,
         headers=headers,
         json={"title": title, "os_target": "ubuntu", "steps": [package("nginx")]},
     )
     assert created.status_code == 201, created.text
+    if public:
+        await make_public(client, headers, created.json()["id"])
     return created.json()["id"], created.json()["current_version"]["id"]
 
 

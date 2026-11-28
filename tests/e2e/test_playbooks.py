@@ -137,7 +137,7 @@ class TestTheLifecycle:
         ):
             payload = body.json()
             playbook = payload["items"][0] if "items" in payload else payload
-            assert playbook["visibility"] == "public", body.url
+            assert playbook["visibility"] == "private", body.url
             assert playbook["latest_link_enabled"] is False, body.url
             assert "visibility" not in json.dumps(playbook["current_version"]), body.url
 

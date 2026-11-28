@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from tests.e2e.conftest import AUTH
+from tests.e2e.conftest import AUTH, make_public
 from tests.e2e.test_access_tokens import bearer, new_token
 from tests.e2e.test_pull import PLAYBOOKS, package, sign_in
 
@@ -81,11 +81,8 @@ async def team_playbook(
     assert created.status_code == 201, created.text
     body = created.json()
     assert body["workspace_id"] == workspace_id
-    if private:
-        changed = await client.patch(
-            f"{PLAYBOOKS}/{body['id']}/access", headers=headers, json={"visibility": "private"}
-        )
-        assert changed.status_code == 200, changed.text
+    if not private:
+        await make_public(client, headers, body["id"])
     return body["id"], body["current_version"]["id"]
 
 
@@ -240,6 +237,7 @@ async def test_moving_a_playbook_keeps_its_link(
         json={"title": "Mine", "os_target": "ubuntu", "steps": [package("nginx")]},
     )
     playbook_id, version_id = created.json()["id"], created.json()["current_version"]["id"]
+    await make_public(client, owner, playbook_id)
 
     moved = await client.post(
         f"{PLAYBOOKS}/{playbook_id}/move", headers=owner, json={"workspace_id": team}

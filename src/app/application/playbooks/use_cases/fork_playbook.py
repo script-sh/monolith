@@ -10,7 +10,6 @@ from pydantic import TypeAdapter
 from src.app.application.common.policies.access_policy import Permission, can
 from src.app.application.playbooks.dto.commands import NewPlaybookCommand, NewStepCommand
 from src.app.domain.playbooks.errors.playbook_errors import VersionNotFoundError
-from src.app.domain.playbooks.value_objects.os_target import Visibility
 from src.app.domain.playbooks.value_objects.playbook_title import MAX_TITLE_LENGTH
 from src.app.domain.steps.payloads.modules import StepPayload
 
@@ -79,7 +78,6 @@ class ForkPlaybook:
                 workspace_id=command.workspace_id,
             ),
             forked_from=version.id,
-            private=playbook.visibility is not Visibility.PUBLIC,
         )
 
     async def _readable(

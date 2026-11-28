@@ -71,9 +71,9 @@ class Playbook(Entity[PlaybookId]):
         `latest_link_enabled`.
 
         Both are access decisions, and a playbook is created with the safe value of
-        each: public, because that is what sharing a pinned link means, and no moving
-        link at all. Changing either goes through `set_access`, which is where a reader
-        will look for it.
+        each: private, so nothing a person or an agent creates is downloadable by anyone
+        until someone decides it should be, and no moving link at all. Changing either goes
+        through `set_access`, which is where a reader will look for it.
 
         Both ids are supplied rather than generated here. They are what resolves the
         circular foreign key: this row is inserted first, pointing at a version row that
@@ -87,7 +87,7 @@ class Playbook(Entity[PlaybookId]):
             user_id=user_id,
             title=title,
             targets=targets,
-            visibility=Visibility.PUBLIC,
+            visibility=Visibility.PRIVATE,
             latest_link_enabled=False,
             context=context,
             current_version_id=current_version_id,
