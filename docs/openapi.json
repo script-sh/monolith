@@ -1,6 +1,15 @@
 {
   "components": {
     "schemas": {
+      "AccessMode": {
+        "enum": [
+          "normal",
+          "read",
+          "auto"
+        ],
+        "title": "AccessMode",
+        "type": "string"
+      },
       "AccessTokenResponse": {
         "properties": {
           "access_token": {
@@ -720,6 +729,13 @@
       },
       "AssistantResponse": {
         "properties": {
+          "access_modes": {
+            "items": {
+              "$ref": "#/components/schemas/AccessMode"
+            },
+            "title": "Access Modes",
+            "type": "array"
+          },
           "allowance": {
             "anyOf": [
               {
@@ -781,7 +797,8 @@
           "source",
           "model",
           "dictation",
-          "allowance"
+          "allowance",
+          "access_modes"
         ],
         "title": "AssistantResponse",
         "type": "object"
@@ -5106,6 +5123,10 @@
       },
       "MessageRequest": {
         "properties": {
+          "access_mode": {
+            "$ref": "#/components/schemas/AccessMode",
+            "default": "normal"
+          },
           "context": {
             "anyOf": [
               {

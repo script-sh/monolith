@@ -7,10 +7,16 @@ from typing import TYPE_CHECKING, Any, Final
 from pydantic import ValidationError
 
 from src.app.application.capabilities import CAPABILITIES
-from src.app.application.common.policies.access_policy import OperatorPrincipal, SessionGrant
+from src.app.application.common.policies.access_policy import (
+    OperatorPrincipal,
+    Permission,
+    SessionGrant,
+    allows,
+)
 from src.app.application.common.policies.operator_standing import session_cap, standing
 from src.app.application.common.ports.rate_limiter import RateLimiterUnavailableError
 from src.app.core.logging.logger import get_logger
+from src.app.domain.assistant.access_mode import AccessMode
 from src.app.domain.fleet.facts import chat_view
 from src.app.domain.operators.errors import OperatorRefusedError
 from src.app.domain.operators.operator import (
@@ -91,6 +97,9 @@ def principal(holder: KeyHolder, session: LiveSession | None = None) -> Operator
             user_id=session.user_id,
             lease_token=session.lease_token,
             turn_started_at=session.turn_started_at,
+            access_mode=session.access_mode,
+            message_seq=session.message_seq,
+            person_text=session.person_text,
         ),
     )
 
@@ -147,6 +156,15 @@ def refusal(
     if cls is None:
         return OperatorRefusedError(
             "unknown_capability", f"There is no capability named {name[:100]!r}."
+        )
+    if cls.auto_only and (
+        operator.kind is not OperatorKind.ASSISTANT
+        or session is None
+        or session.access_mode is not AccessMode.AUTO
+        or not allows(session.role, Permission.MANAGE)
+    ):
+        return OperatorRefusedError(
+            "auto_not_allowed", "This tool requires a workspace admin using Auto."
         )
     if not cls.risk.within(operator.risk_ceiling):
         return OperatorRefusedError(

@@ -4,6 +4,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from src.app.domain.assistant.access_mode import AccessMode
+
 if TYPE_CHECKING:
     import uuid
     from datetime import datetime
@@ -23,6 +25,9 @@ class LiveSession:
     over_allotment: bool
     lease_token: uuid.UUID | None = None
     turn_started_at: datetime | None = None
+    access_mode: AccessMode = AccessMode.NORMAL
+    message_seq: int | None = None
+    person_text: str | None = None
 
 
 class AssistantSessions(ABC):

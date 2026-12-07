@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 from src.app.application.common.policies.access_policy import Permission, assert_can, can
 from src.app.application.common.ports.event_bus import Signal
+from src.app.domain.assistant.access_mode import AccessMode
 from src.app.domain.assistant.chat import (
     PAGE_DEFAULT,
     PAGE_MAX,
@@ -105,8 +106,10 @@ class OpenChat(_Chats):
         workspace_id: WorkspaceId,
         text: str,
         context: dict[str, Any] | None,
+        access_mode: AccessMode = AccessMode.NORMAL,
     ) -> Chat:
-        assert_can(actor, workspace_id, Permission.VIEW)
+        permission = Permission.MANAGE if access_mode is AccessMode.AUTO else Permission.VIEW
+        assert_can(actor, workspace_id, permission)
         cleaned = clean_text(text)
         checked = validated_context(context)
         await self._throttle.check(actor.user_id.value)
@@ -122,8 +125,8 @@ class OpenChat(_Chats):
         )
         await self._chats.add(created)
         chat = await self._own(actor, created.id)
-        await self._chats.append_person(chat, cleaned, checked)
-        await self._chats.enqueue_wakeup(chat)
+        seq = await self._chats.append_person(chat, cleaned, checked, access_mode)
+        await self._chats.enqueue_wakeup(chat, seq, access_mode)
         self._announce(chat.id)
         await self._unit_of_work.commit()
         return chat
@@ -167,6 +170,7 @@ class PostMessage(_Chats):
         session_id: uuid.UUID,
         text: str,
         context: dict[str, Any] | None,
+        access_mode: AccessMode = AccessMode.NORMAL,
     ) -> int:
         cleaned = clean_text(text)
         checked = validated_context(context)
@@ -174,11 +178,13 @@ class PostMessage(_Chats):
         chat = await self._own(actor, session_id, lock=True)
         if chat.state == "ended":
             raise SessionEndedError
-        seq = await self._chats.append_person(chat, cleaned, checked)
+        if access_mode is AccessMode.AUTO:
+            assert_can(actor, chat.workspace_id, Permission.MANAGE)
+        seq = await self._chats.append_person(chat, cleaned, checked, access_mode)
         if chat.state == "paused":
             await self._chats.continue_paused(chat.id)
         await self._chats.clear_stop(chat.id)
-        await self._chats.enqueue_wakeup(chat)
+        await self._chats.enqueue_wakeup(chat, seq, access_mode)
         self._announce(chat.id)
         await self._unit_of_work.commit()
         return seq

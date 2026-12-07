@@ -16,3 +16,5 @@ Editing an existing playbook ("add a step after the 3rd", "replace step 2", "rem
 6. Call open_change_request with the playbook_id from get_playbook, the full validated steps and a rationale of one or two sentences saying what changed and why.
 7. Call show with kind change_request and params {change_request_id} using the id open_change_request returned.
 8. Answer in one or two sentences: what the change request adds and where, what the check found, and that it waits for a person to approve it. Do not offer to publish or apply it.
+
+In Auto, list eligible rules for the user when asked. Only an exact user message `/apply <rule-id>` authorizes applying that rule. Retrieve the rule, pass its exact version and machine IDs, and describe a successful tool call as queued for verification. Other change requests use the usual proposal tools.

@@ -47,6 +47,16 @@ def _leaf(group: BaseExceptionGroup[BaseException]) -> BaseException | None:
 
 def person_message(seq: int, body: dict[str, Any]) -> dict[str, Any]:
     text = str(body.get("text", ""))
+    mode = body.get("access_mode")
+    if mode == "read":
+        text += (
+            "\n\nRead mode is active. Explain or suggest changes without creating requests or jobs."
+        )
+    elif mode == "auto":
+        text += (
+            "\n\nAuto mode is active. For an explicit apply request, use an approved Auto rule "
+            "if it exactly matches the request. Otherwise use the normal proposal flow."
+        )
     context = body.get("context")
     if context:
         text = f"{text}\n\n{CONTEXT_HEADER.format(context=context)}"
@@ -165,6 +175,12 @@ class TurnRunner:
         snapshot = await graph.aget_state(config)
         consumed = int(snapshot.values.get("consumed_seq", 0))
         fresh = await self._store.person_messages(lease.session_id, consumed)
+        if lease.message_seq is not None:
+            fresh = [
+                (seq, body)
+                for seq, body in fresh
+                if (lease.first_message_seq or 0) <= seq <= lease.message_seq
+            ]
         consumed_now = fresh[-1][0] if fresh else consumed
         update: dict[str, Any] = {
             "conversation": [person_message(seq, body) for seq, body in fresh],
@@ -187,7 +203,9 @@ class TurnRunner:
             if newest in TERMINAL:
                 await self._store.release(lease)
                 return
-            turn.answers_seq = await self._store.highest_person_seq(lease.session_id)
+            turn.answers_seq = lease.message_seq or await self._store.highest_person_seq(
+                lease.session_id
+            )
             await turn.part(None, "done", {})
             await self._store.finish(lease)
             return
@@ -235,7 +253,9 @@ class TurnRunner:
     ) -> None:
         answers_seq = turn.answers_seq if turn is not None else None
         if answers_seq is None:
-            answers_seq = await self._store.highest_person_seq(lease.session_id)
+            answers_seq = lease.message_seq or await self._store.highest_person_seq(
+                lease.session_id
+            )
         try:
             await self._store.write_part(lease, turn_id, None, kind, body, answers_seq)
         except ChatGoneError:

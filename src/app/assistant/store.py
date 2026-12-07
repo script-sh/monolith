@@ -33,6 +33,8 @@ class Lease:
     session_id: uuid.UUID
     workspace_id: uuid.UUID
     user_id: int
+    message_seq: int | None = None
+    first_message_seq: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,19 +71,32 @@ class Store:
                 " WHERE w.state = 'queued' AND w.run_at <= now()"
                 " AND NOT EXISTS (SELECT 1 FROM assistant.wakeups r"
                 "   WHERE r.session_id = w.session_id AND r.state = 'running')"
+                " AND NOT EXISTS (SELECT 1 FROM assistant.wakeups q"
+                "   WHERE q.session_id = w.session_id AND q.state = 'queued'"
+                "   AND (q.message_seq IS NOT NULL, COALESCE(q.message_seq, 0), q.id)"
+                "       < (w.message_seq IS NOT NULL, COALESCE(w.message_seq, 0), w.id))"
                 " AND (SELECT count(*) FROM assistant.wakeups r"
                 "   WHERE r.user_id = w.user_id AND r.state = 'running') < %s"
                 " ORDER BY w.run_at, w.id LIMIT 1 FOR UPDATE SKIP LOCKED)"
                 " UPDATE assistant.wakeups w SET state = 'running', lease_token = %s,"
                 " lease_until = now() + make_interval(secs => %s), attempts = w.attempts + 1"
                 " FROM candidate WHERE w.id = candidate.id"
-                " RETURNING w.id, w.session_id, w.workspace_id, w.user_id",
+                " RETURNING w.id, w.session_id, w.workspace_id, w.user_id, w.message_seq,"
+                " w.first_message_seq",
                 (per_person, token, lease_seconds),
             )
             row = await cursor.fetchone()
         if row is None:
             return None
-        return Lease(row["id"], token, row["session_id"], row["workspace_id"], row["user_id"])
+        return Lease(
+            row["id"],
+            token,
+            row["session_id"],
+            row["workspace_id"],
+            row["user_id"],
+            row["message_seq"],
+            row["first_message_seq"],
+        )
 
     async def extend(self, lease: Lease, lease_seconds: int) -> bool:
         async with self._pool.connection() as connection:
@@ -100,7 +115,7 @@ class Store:
         async with self._pool.connection() as connection:
             lapsed = await (
                 await connection.execute(
-                    "SELECT id, session_id, attempts FROM assistant.wakeups"
+                    "SELECT id, session_id, attempts, message_seq FROM assistant.wakeups"
                     " WHERE state = 'running' AND lease_until < now()"
                 )
             ).fetchall()
@@ -122,7 +137,7 @@ class Store:
                             (row["session_id"],),
                         )
                     ).fetchone()
-                    if queued is not None:
+                    if row["message_seq"] is None and queued is not None:
                         await self._set(connection, row["id"], "done")
                         done += 1
                     elif row["attempts"] >= MAX_ATTEMPTS:
@@ -141,7 +156,8 @@ class Store:
                                 None,
                                 "paused",
                                 {"reason": FAILED},
-                                await self._highest_person_seq(connection, row["session_id"]),
+                                row["message_seq"]
+                                or await self._highest_person_seq(connection, row["session_id"]),
                             )
                             failed_chats.append(row["session_id"])
                         dead += 1
