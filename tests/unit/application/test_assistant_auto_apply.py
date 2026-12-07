@@ -17,7 +17,7 @@ async def test_auto_requires_explicit_person_command_and_deduplicates_by_turn() 
     tasks = Mock(enqueue=AsyncMock())
     tool = ApplyApprovedVersion(rules, tasks)
     request = AutoApplyInput(
-        rule_id="nginx-staging", version_id=uuid4(), machine_ids=frozenset({uuid4()})
+        rule="nginx-staging", version_id=uuid4(), machine_ids=frozenset({uuid4()})
     )
     grant = SessionGrant(
         session_id=uuid4(),

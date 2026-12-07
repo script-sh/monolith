@@ -63,7 +63,7 @@ def ineligible(message: str) -> OperatorRefusedError:
 
 
 class AutoApplyInput(CapabilityModel):
-    rule_id: str
+    rule: str
     version_id: UUID
     machine_ids: Annotated[frozenset[UUID], Field(min_length=1, max_length=5)]
 
@@ -129,7 +129,7 @@ class AutoApplyRules:
             (
                 rule
                 for rule in self.rules
-                if rule.id == request.rule_id and rule.workspace_id == workspace_id.value
+                if rule.id == request.rule and rule.workspace_id == workspace_id.value
             ),
             None,
         )
@@ -216,7 +216,7 @@ class ListAutoRules(Capability[CapabilityModel, AutoRulesOutput]):
             if rule.workspace_id != caller.workspace_id.value:
                 continue
             candidate = AutoApplyInput(
-                rule_id=rule.id, version_id=rule.version_id, machine_ids=rule.machine_ids
+                rule=rule.id, version_id=rule.version_id, machine_ids=rule.machine_ids
             )
             try:
                 await self._rules.authorize(caller.workspace_id, candidate, caller)
@@ -248,7 +248,7 @@ class ApplyApprovedVersion(Capability[AutoApplyInput, AutoAccepted]):
             or grant.access_mode is not AccessMode.AUTO
             or grant.message_seq is None
             or grant.person_text is None
-            or grant.person_text.strip() != f"/apply {request.rule_id}"
+            or grant.person_text.strip() != f"/apply {request.rule}"
         ):
             raise ineligible(
                 "To apply an approved rule, send /apply followed by its rule ID in Auto mode."
@@ -314,7 +314,7 @@ class RunAutoApply:
                 Requester(
                     user_id=task.user_id,
                     operator_id=task.operator_id,
-                    auto_rule=task.request.rule_id,
+                    auto_rule=task.request.rule,
                 ),
                 granted.version,
                 granted.playbook,
@@ -380,7 +380,7 @@ class RunAutoApply:
             UserId(task.user_id),
             Action.ASSISTANT_AUTO_APPLY,
             {
-                "rule": task.request.rule_id,
+                "rule": task.request.rule,
                 "version_id": str(task.request.version_id),
                 "machine_ids": sorted(str(value) for value in task.request.machine_ids),
                 "dispatch_id": str(task.dispatch_id),
