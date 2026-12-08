@@ -70,6 +70,7 @@ class ValidateStepsCapability(Capability[ValidateInput, ValidateOutput]):
         "show the script they compile to. Stores nothing."
     )
     risk: ClassVar[RiskClass] = RiskClass.PROPOSE
+    stores_nothing: ClassVar[bool] = True
     input_model: ClassVar[type[CapabilityModel]] = ValidateInput
     output_model: ClassVar[type[CapabilityModel]] = ValidateOutput
 

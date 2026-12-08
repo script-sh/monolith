@@ -23,6 +23,7 @@ class Capability[In: CapabilityModel, Out: CapabilityModel](ABC):
     output_model: ClassVar[type[CapabilityModel]]
     fact_fields: ClassVar[tuple[str, ...]] = ()
     spends_model: ClassVar[bool] = False
+    stores_nothing: ClassVar[bool] = False
     machine_paths: ClassVar[tuple[tuple[str, ...], ...]] = ()
 
     @classmethod

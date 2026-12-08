@@ -43,11 +43,15 @@ def input_schema(name: str) -> dict[str, Any] | None:
     return None if cls is None else cls.input_model.model_json_schema()
 
 
+def is_read_only(cls: type[Capability[Any, Any]]) -> bool:
+    return cls.risk is RiskClass.READ or cls.stores_nothing
+
+
 def _view(cls: type[Capability[Any, Any]]) -> ToolView:
     return ToolView(
         name=cls.name,
         description=f"{cls.summary} (risk: {cls.risk})",
-        read_only=cls.risk is RiskClass.READ,
+        read_only=is_read_only(cls),
         input_schema=cls.input_model.model_json_schema(),
         output_schema=cls.output_model.model_json_schema(),
     )
