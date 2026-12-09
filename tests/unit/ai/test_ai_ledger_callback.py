@@ -150,6 +150,22 @@ async def test_prices_turn_tokens_into_the_cost_when_the_provider_reports_none(
 
     entry = ledger.settled[0][0]
     assert (entry.cost_usd, entry.cost_estimated) == (Decimal("0.007"), False)
+    assert (entry.input_usd_per_mtok, entry.output_usd_per_mtok) == (Decimal(2), Decimal(10))
+
+
+async def test_the_row_keeps_the_prices_it_was_costed_at(respx_mock: respx.MockRouter) -> None:
+    found = provider(ProviderKind.OPENROUTER)
+    ledger = Fresh()
+    respx_mock.post(CHAT).respond(
+        json=completion(ENVELOPE, prompt_tokens=1200, completion_tokens=800)
+    )
+    priced = route_of(found, input_usd_per_mtok=Decimal(3), output_usd_per_mtok=Decimal(15))
+
+    await generator(found, ledger, priced).generate(request())
+
+    entry = ledger.settled[0][0]
+    assert entry.cost_usd == Decimal("0.0156")
+    assert (entry.input_usd_per_mtok, entry.output_usd_per_mtok) == (Decimal(3), Decimal(15))
 
 
 @pytest.mark.parametrize(

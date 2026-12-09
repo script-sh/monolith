@@ -50,6 +50,7 @@ if TYPE_CHECKING:
     from src.app.domain.workspaces.value_objects import WorkspaceId
 
 ROUTED_PURPOSES = tuple(Purpose)
+ASSIGNABLE_PURPOSES = frozenset(Purpose) - {Purpose.AGENT}
 
 
 class InvalidPurposeError(ValidationError):
@@ -88,6 +89,14 @@ class PurposeUnsupportedError(ValidationError):
         super().__init__(
             "This kind of provider cannot do dictation: use OpenAI or an OpenAI-compatible server."
         )
+
+
+class PurposeMovedError(ValidationError):
+    code = "ai_purpose_moved"
+    field = "purpose"
+
+    def __init__(self) -> None:
+        super().__init__("The assistant's models are chosen on the chat models list now.")
 
 
 class ProviderIsDisabledError(ConflictError):
@@ -133,7 +142,7 @@ class RouteDTO:
     usable: bool
 
 
-def _check_prices(input_price: Decimal | None, output_price: Decimal | None) -> None:
+def check_prices(input_price: Decimal | None, output_price: Decimal | None) -> None:
     if (input_price is None) != (output_price is None):
         raise InvalidPriceError
     for price in (input_price, output_price):
@@ -191,6 +200,7 @@ class ListAssignments:
                 usd_per_minute=found.assignment.usd_per_minute,
             )
             for found in await self._assignments.listing(workspace_id)
+            if found.assignment.purpose in ASSIGNABLE_PURPOSES
         ]
 
 
@@ -236,6 +246,8 @@ class SetAssignment:
     ) -> AssignmentDTO:
         assert_can(actor, workspace_id, Permission.MANAGE)
         chosen_purpose = purpose_of(purpose)
+        if chosen_purpose not in ASSIGNABLE_PURPOSES:
+            raise PurposeMovedError
         transcribing = chosen_purpose is Purpose.TRANSCRIBE
         if transcribing:
             if input_usd_per_mtok is not None or output_usd_per_mtok is not None:
@@ -246,7 +258,7 @@ class SetAssignment:
         else:
             if usd_per_minute is not None:
                 raise InvalidMinutePriceError("Only dictation is priced per audio minute.")
-            _check_prices(input_usd_per_mtok, output_usd_per_mtok)
+            check_prices(input_usd_per_mtok, output_usd_per_mtok)
         chosen = model.strip()
         if not 1 <= len(chosen) <= MAX_MODEL:
             raise InvalidModelError(f"A model is 1 to {MAX_MODEL} characters.")
@@ -388,6 +400,8 @@ class ListRoutes:
         return [await self._route(workspace_id, purpose) for purpose in ROUTED_PURPOSES]
 
     async def _route(self, workspace_id: WorkspaceId, purpose: Purpose) -> RouteDTO:
+        if purpose is Purpose.AGENT:
+            return await self._chat_route(workspace_id)
         assigned = await self._routing.assignment(workspace_id, purpose)
         usable = await self._resolve.usable(workspace_id, purpose, platform_allowed=True)
         if assigned is not None:
@@ -403,6 +417,29 @@ class ListRoutes:
             return RouteDTO(purpose.value, "none", None, None, None, usable=False)
         return RouteDTO(
             purpose=purpose.value,
+            source=RouteSource.PLATFORM.value,
+            provider_kind=None if usable.kind is None else usable.kind.value,
+            provider_name=None,
+            model=usable.model,
+            usable=True,
+        )
+
+    async def _chat_route(self, workspace_id: WorkspaceId) -> RouteDTO:
+        found = await self._routing.chat_model(workspace_id, None)
+        usable = await self._resolve.usable_chat(workspace_id, None, platform_allowed=True)
+        if found is not None and found.provider is not None:
+            return RouteDTO(
+                purpose=Purpose.AGENT.value,
+                source=RouteSource.WORKSPACE.value,
+                provider_kind=found.provider.kind.value,
+                provider_name=found.provider.provider_name,
+                model=found.provider.model,
+                usable=usable is not None,
+            )
+        if usable is None:
+            return RouteDTO(Purpose.AGENT.value, "none", None, None, None, usable=False)
+        return RouteDTO(
+            purpose=Purpose.AGENT.value,
             source=RouteSource.PLATFORM.value,
             provider_kind=None if usable.kind is None else usable.kind.value,
             provider_name=None,

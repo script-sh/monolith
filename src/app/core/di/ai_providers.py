@@ -27,6 +27,14 @@ from src.app.application.ai.catalog import (
     RefreshStaleCatalogs,
     RequestCatalogRefresh,
 )
+from src.app.application.ai.chat_models import (
+    AddChatModel,
+    ChangeChatModel,
+    ChatModelChoices,
+    ListChatModels,
+    RemoveChatModel,
+    SetDefaultChatModel,
+)
 from src.app.application.ai.providers import (
     AddProvider,
     ChangeProvider,
@@ -62,6 +70,7 @@ from src.app.core.config.settings import (
 from src.app.domain.ai.assignments import AssignmentRepository
 from src.app.domain.ai.budget import BudgetRepository, UsageRepository
 from src.app.domain.ai.catalog import ModelCatalogRepository
+from src.app.domain.ai.chat_models import ChatModelRepository
 from src.app.domain.ai.providers import ProviderKind, ProviderRepository
 from src.app.domain.operators.operator import OperatorRepository
 from src.app.domain.workspaces.activity import ActivityLog
@@ -86,6 +95,9 @@ from src.app.infrastructure.persistence.sqlalchemy.repositories.ai_budget_reposi
 )
 from src.app.infrastructure.persistence.sqlalchemy.repositories.ai_catalog_repository import (
     SqlAlchemyModelCatalogRepository,
+)
+from src.app.infrastructure.persistence.sqlalchemy.repositories.ai_chat_model_repository import (
+    SqlAlchemyChatModelRepository,
 )
 from src.app.infrastructure.persistence.sqlalchemy.repositories.ai_ledger import (
     SqlAlchemyAiLedger,
@@ -215,6 +227,91 @@ class AiProviderModule(Provider):
         unit_of_work: UnitOfWork,
     ) -> RefreshStaleCatalogs:
         return RefreshStaleCatalogs(catalog, queue, unit_of_work)
+
+    @provide
+    def chat_models(self, session: AsyncSession) -> ChatModelRepository:
+        return SqlAlchemyChatModelRepository(session)
+
+    @provide
+    def chat_model_choices(
+        self, models: ChatModelRepository, budgets: BudgetRepository, resolve: ResolveModel
+    ) -> ChatModelChoices:
+        return ChatModelChoices(models, budgets, resolve)
+
+    @provide
+    def list_chat_models(
+        self, models: ChatModelRepository, budgets: BudgetRepository, resolve: ResolveModel
+    ) -> ListChatModels:
+        return ListChatModels(models, budgets, resolve)
+
+    @provide
+    def add_chat_model(
+        self,
+        models: ChatModelRepository,
+        providers: ProviderRepository,
+        catalog: ModelCatalogRepository,
+        budgets: BudgetRepository,
+        workspaces: WorkspaceRepository,
+        resolve: ResolveModel,
+        unit_of_work: UnitOfWork,
+        activity: ActivityLog,
+        box: ProviderKeyBox,
+        probe: ProviderProbe,
+        limiter: RateLimiter,
+        ledger: AiLedger,
+    ) -> AddChatModel:
+        return AddChatModel(
+            models,
+            providers,
+            catalog,
+            budgets,
+            workspaces,
+            resolve,
+            unit_of_work,
+            activity,
+            box,
+            probe,
+            limiter,
+            ledger,
+        )
+
+    @provide
+    def change_chat_model(
+        self,
+        models: ChatModelRepository,
+        providers: ProviderRepository,
+        budgets: BudgetRepository,
+        workspaces: WorkspaceRepository,
+        resolve: ResolveModel,
+        catalog: ModelCatalogRepository,
+        unit_of_work: UnitOfWork,
+        activity: ActivityLog,
+    ) -> ChangeChatModel:
+        return ChangeChatModel(
+            models, providers, budgets, workspaces, resolve, catalog, unit_of_work, activity
+        )
+
+    @provide
+    def set_default_chat_model(
+        self,
+        models: ChatModelRepository,
+        budgets: BudgetRepository,
+        workspaces: WorkspaceRepository,
+        resolve: ResolveModel,
+        unit_of_work: UnitOfWork,
+        activity: ActivityLog,
+    ) -> SetDefaultChatModel:
+        return SetDefaultChatModel(models, budgets, workspaces, resolve, unit_of_work, activity)
+
+    @provide
+    def remove_chat_model(
+        self,
+        models: ChatModelRepository,
+        workspaces: WorkspaceRepository,
+        unit_of_work: UnitOfWork,
+        activity: ActivityLog,
+    ) -> RemoveChatModel:
+        return RemoveChatModel(models, workspaces, unit_of_work, activity)
 
     @provide
     def ai_routing(self, session: AsyncSession) -> AiRouting:

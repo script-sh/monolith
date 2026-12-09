@@ -44,7 +44,7 @@ _LISTED_COLUMNS = (
 )
 
 
-def _listed(row: AiModelCatalogModel) -> ListedModel:
+def listed_of(row: AiModelCatalogModel) -> ListedModel:
     return ListedModel(
         model=row.model,
         name=row.name,
@@ -79,6 +79,16 @@ def _values(listed: ListedModel) -> dict[str, Any]:
     }
 
 
+def entry_of(row: AiModelCatalogModel) -> CatalogEntry:
+    return CatalogEntry(
+        provider_id=row.provider_id,
+        listed=listed_of(row),
+        first_seen_at=row.first_seen_at,
+        last_seen_at=row.last_seen_at,
+        missing_since=row.missing_since,
+    )
+
+
 class SqlAlchemyModelCatalogRepository(ModelCatalogRepository):
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
@@ -89,16 +99,15 @@ class SqlAlchemyModelCatalogRepository(ModelCatalogRepository):
             .where(AiModelCatalogModel.provider_id == provider_id)
             .order_by(AiModelCatalogModel.model)
         )
-        return [
-            CatalogEntry(
-                provider_id=row.provider_id,
-                listed=_listed(row),
-                first_seen_at=row.first_seen_at,
-                last_seen_at=row.last_seen_at,
-                missing_since=row.missing_since,
+        return [entry_of(row) for row in rows]
+
+    async def entry(self, provider_id: uuid.UUID, model: str) -> CatalogEntry | None:
+        row = await self._session.scalar(
+            select(AiModelCatalogModel).where(
+                AiModelCatalogModel.provider_id == provider_id, AiModelCatalogModel.model == model
             )
-            for row in rows
-        ]
+        )
+        return None if row is None else entry_of(row)
 
     async def state(self, provider_id: uuid.UUID) -> CatalogState | None:
         row = (

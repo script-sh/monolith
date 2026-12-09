@@ -30,6 +30,7 @@ from src.app.presentation.api.v1.responses import (
     FORBIDDEN,
     MAY_BE_MISSING,
 )
+from src.app.presentation.api.v1.routers.ai import ChatModelChoiceResponse
 
 router = APIRouter(tags=["operators"], route_class=DishkaRoute, responses=COMMON_ERRORS)
 
@@ -154,6 +155,8 @@ class AssistantResponse(BaseModel):
     dictation: DictationResponse
     allowance: AllowanceResponse | None
     modes: tuple[ChatMode, ...]
+    models: list[ChatModelChoiceResponse]
+    default_model: UUID | None
 
 
 class AssistantRequest(BaseModel):
@@ -363,6 +366,11 @@ def _assistant(status_: AssistantStatus) -> AssistantResponse:
         source=status_.source,
         model=status_.model,
         modes=status_.modes,
+        models=[
+            ChatModelChoiceResponse.model_validate(found, from_attributes=True)
+            for found in status_.models
+        ],
+        default_model=status_.default_model,
         dictation=DictationResponse(
             usable=status_.dictation.usable,
             source=status_.dictation.source,

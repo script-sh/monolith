@@ -37,6 +37,8 @@ class UsageEntry:
     session_id: uuid.UUID | None = None
     agent: str | None = None
     audio_ms: int | None = None
+    input_usd_per_mtok: Decimal | None = None
+    output_usd_per_mtok: Decimal | None = None
 
 
 class AiLedger(ABC):

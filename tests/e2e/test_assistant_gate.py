@@ -28,8 +28,9 @@ from src.app.domain.operators.operator import (
 from src.app.domain.users.entities.api_token import hash_secret
 from src.app.domain.workspaces.repositories import WorkspaceRepository
 from tests.conftest import settings_for
+from tests.e2e.chat_model_setup import allowed
 from tests.e2e.test_access_tokens import sql
-from tests.e2e.test_ai_capabilities import assigned
+from tests.e2e.test_ai_assignments import provider_in
 from tests.e2e.test_change_requests import GateResolver
 from tests.e2e.test_fleet import enrol, team
 from tests.e2e.test_machines import machine_token
@@ -483,7 +484,8 @@ async def test_facts_reach_the_model_only_when_a_model_will_read_them_and_never_
 
     stripped = await invoke(agent_app, crew.key, "get_machine", ask, session_id=session_id)
     outside = await invoke(agent_app, external["secret"], "get_machine", ask)
-    await assigned(agent_client, crew.owner.headers, crew.workspace, monkeypatch, purpose="agent")
+    owned = await provider_in(agent_client, crew.owner.headers, crew.workspace)
+    await allowed(agent_client, crew.owner.headers, crew.workspace, owned, migrated_url)
     kept = await invoke(agent_app, crew.key, "get_machine", ask, session_id=session_id)
 
     assert stripped.output is not None

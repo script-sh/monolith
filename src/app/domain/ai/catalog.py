@@ -106,6 +106,9 @@ class ModelCatalogRepository(ABC):
     async def for_provider(self, provider_id: uuid.UUID) -> list[CatalogEntry]: ...
 
     @abstractmethod
+    async def entry(self, provider_id: uuid.UUID, model: str) -> CatalogEntry | None: ...
+
+    @abstractmethod
     async def state(self, provider_id: uuid.UUID) -> CatalogState | None: ...
 
     @abstractmethod

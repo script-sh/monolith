@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import dataclasses
 import json
 import uuid
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from langchain_core.language_models import BaseChatModel
@@ -16,6 +18,7 @@ from src.app.application.common.ports.ai_ledger import AiLedger, Reservation, Us
 from src.app.application.common.ports.ai_models import (
     AiAdapters,
     AiRouting,
+    AssignedChatModel,
     AssignedModel,
     Route,
     RouteSource,
@@ -24,6 +27,7 @@ from src.app.application.common.ports.script_explainer import ScriptExplainer
 from src.app.application.common.ports.secret_box import NoSecretBox
 from src.app.application.common.ports.version_analyzer import VersionAnalyzer
 from src.app.domain.ai.assignments import Purpose
+from src.app.domain.ai.chat_models import ChatModelListing, ModelRef, platform_entry
 from src.app.domain.ai.providers import ProviderKind, ProviderStatus
 from src.app.domain.workspaces.value_objects import WorkspaceId
 from src.app.infrastructure.ai.balance import OpenRouterBalance
@@ -74,6 +78,32 @@ class StubRouting(AiRouting):
     async def assignment(self, workspace_id: WorkspaceId, purpose: Purpose) -> AssignedModel | None:
         self.asked.append((workspace_id, purpose))
         return self.found
+
+    async def chat_model(
+        self, workspace_id: WorkspaceId, ref: ModelRef | None
+    ) -> AssignedChatModel | None:
+        self.asked.append((workspace_id, Purpose.AGENT))
+        found = self.found
+        entry = platform_entry(workspace_id, datetime(2026, 1, 1, tzinfo=UTC), is_default=True)
+        if found is not None:
+            entry = dataclasses.replace(
+                entry,
+                ref=ModelRef(found.provider_id, found.model),
+                max_output_tokens=found.max_output_tokens,
+                input_usd_per_mtok=found.input_usd_per_mtok,
+                output_usd_per_mtok=found.output_usd_per_mtok,
+                tool_calling_confirmed=True,
+            )
+        listing = ChatModelListing(
+            entry=entry,
+            provider_name=None if found is None else found.provider_name,
+            provider_kind=None if found is None else found.kind,
+            provider_usable=True,
+            catalog=None,
+            missing_since=None,
+            catalog_complete=False,
+        )
+        return AssignedChatModel(listing, found, has_budget=False)
 
 
 def resolver(
