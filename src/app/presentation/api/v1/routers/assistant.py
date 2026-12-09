@@ -9,7 +9,7 @@ from uuid import UUID
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, Header, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from python_multipart.exceptions import MultipartParseError
 from python_multipart.multipart import MultipartParser, parse_options_header
 from starlette.requests import ClientDisconnect
@@ -24,7 +24,6 @@ from src.app.application.assistant.chats import (
 from src.app.application.assistant.throttle import DictationLocks
 from src.app.application.assistant.transcribe import TranscribeAudio
 from src.app.core.config.settings import Settings
-from src.app.domain.assistant.access_mode import AccessMode
 from src.app.domain.assistant.audio import MAX_AUDIO_BYTES
 from src.app.domain.assistant.chat import MAX_TEXT, MAX_TITLE, PAGE_MAX, PARTS_PAGE, Chat, Part
 from src.app.domain.assistant.errors import (
@@ -32,6 +31,7 @@ from src.app.domain.assistant.errors import (
     AudioUploadTimeoutError,
     InvalidAudioFormError,
 )
+from src.app.domain.assistant.mode import ChatChoice, ChatMode
 from src.app.domain.workspaces.value_objects import WorkspaceId
 from src.app.presentation.api.v1.dependencies.auth import CurrentPrincipal
 from src.app.presentation.api.v1.dependencies.dictation import DictationSlots
@@ -54,10 +54,24 @@ class ContextRequest(BaseModel):
     params: dict[str, str] = {}
 
 
+_Target = Literal["ubuntu", "debian", "alpine"]
+
+
 class MessageRequest(BaseModel):
-    access_mode: AccessMode = AccessMode.NORMAL
     text: _Text
     context: ContextRequest | None = None
+    mode: ChatMode = ChatMode.NORMAL
+    targets: Annotated[list[_Target] | None, Field(min_length=1, max_length=3)] = None
+
+    @field_validator("targets")
+    @classmethod
+    def _unique(cls, targets: list[_Target] | None) -> list[_Target] | None:
+        if targets is not None and len(set(targets)) != len(targets):
+            raise ValueError("targets must be unique")
+        return targets
+
+    def choice(self) -> ChatChoice:
+        return ChatChoice(self.mode, None if self.targets is None else tuple(self.targets))
 
 
 class RenameRequest(BaseModel):
@@ -142,7 +156,7 @@ async def create_session(
 ) -> SessionResponse:
     """The title is the message cut at a word boundary; no model is called for it."""
     chat = await open_chat.execute(
-        actor, WorkspaceId(workspace_id), payload.text, _context(payload), payload.access_mode
+        actor, WorkspaceId(workspace_id), payload.text, _context(payload), payload.choice()
     )
     return _session(chat)
 
@@ -215,9 +229,7 @@ async def post_message(
     post: FromDishka[PostMessage],
 ) -> PostedResponse:
     return PostedResponse(
-        seq=await post.execute(
-            actor, session_id, payload.text, _context(payload), payload.access_mode
-        )
+        seq=await post.execute(actor, session_id, payload.text, _context(payload), payload.choice())
     )
 
 

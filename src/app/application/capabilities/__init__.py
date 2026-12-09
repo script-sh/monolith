@@ -3,7 +3,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Final
 
 from src.app.application.capabilities.ai import ExplainVersionCapability, GenerateStepsCapability
-from src.app.application.capabilities.auto_apply import ApplyApprovedVersion, ListAutoRules
 from src.app.application.capabilities.insights import (
     GetAnalysis,
     GetJob,
@@ -76,7 +75,5 @@ CAPABILITIES: Final = registry(
         ListChangeRequests,
         WithdrawChangeRequest,
         RequestDriftCheck,
-        ListAutoRules,
-        ApplyApprovedVersion,
     )
 )

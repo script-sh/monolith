@@ -253,16 +253,8 @@ async def test_a_chat_is_capped_by_its_persons_live_role_and_a_demotion_caps_the
     viewer, editor = crew.members["viewer0"], crew.members["editor1"]
     as_viewer = await chat(migrated_url, crew.workspace, viewer.id, crew.operator)
     as_editor = await chat(migrated_url, crew.workspace, editor.id, crew.operator)
-    reads = {
-        name
-        for name, cls in CAPABILITIES.items()
-        if cls.risk is RiskClass.READ and not cls.auto_only
-    }
-    proposals = {
-        name
-        for name, cls in CAPABILITIES.items()
-        if cls.risk is RiskClass.PROPOSE and not cls.auto_only
-    }
+    reads = {name for name, cls in CAPABILITIES.items() if cls.risk is RiskClass.READ}
+    proposals = {name for name, cls in CAPABILITIES.items() if cls.risk is RiskClass.PROPOSE}
     steps = {"steps": [package("nginx")]}
 
     viewer_tools = await listed(app, crew.key, as_viewer)
@@ -566,3 +558,38 @@ async def test_a_chat_call_checks_its_session_on_the_connection_it_already_holds
     assert answer.error is None, answer.error
     assert "list_playbooks" in names
     assert held["most"] == 1
+
+
+async def test_a_playbook_turn_proposes_but_never_targets_machines(
+    app: FastAPI, client: httpx.AsyncClient, mailbox: Mailbox, migrated_url: str
+) -> None:
+    crew = await crew_of(client, mailbox, migrated_url)
+    session = await chat(migrated_url, crew.workspace, crew.owner.id, crew.operator)
+    await sql(migrated_url, f"UPDATE assistant.sessions SET last_seq = 1 WHERE id = '{session}'")
+    await sql(
+        migrated_url,
+        "INSERT INTO assistant.messages (session_id, seq, workspace_id, role, kind, body) "
+        f"VALUES ('{session}', 1, '{crew.workspace}', 'person', 'text', "
+        '\'{"schema": 1, "text": "draft it", "mode": "playbook"}\')',
+    )
+    await sql(
+        migrated_url,
+        f"UPDATE assistant.wakeups SET message_seq = 1 WHERE session_id = '{session}'",
+    )
+
+    def proposal(rollout: dict[str, Any] | None) -> dict[str, Any]:
+        body: dict[str, Any] = {"title": "nginx", "steps": [package("nginx")], "rationale": "why"}
+        return body if rollout is None else {**body, "rollout": rollout}
+
+    rollouts: list[dict[str, Any]] = [{"selector": ""}, {"machine_ids": []}]
+    targeted = [
+        await invoke(app, crew.key, "propose_playbook", proposal(r), session_id=session)
+        for r in rollouts
+    ]
+    plain = await invoke(app, crew.key, "propose_playbook", proposal({}), session_id=session)
+    names = await listed(app, crew.key, session)
+
+    assert [code(result) for result in targeted] == ["mode_restricted"] * 2
+    assert plain.error is None, plain.error
+    assert "request_drift_check" not in names
+    assert "propose_playbook" in names

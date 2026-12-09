@@ -61,6 +61,7 @@ PAUSING: Final = frozenset(
         "ai_providers_disabled",
         "workspace_frozen",
         "operator_paused",
+        "turn_message_missing",
     }
 )
 
@@ -173,6 +174,12 @@ class AssistantModelGate:
         admission = ModelAdmission(
             operator.id, operator.workspace_id, session.session_id, session.user_id
         )
+        if session.choice_lost:
+            await self._refuse(
+                admission,
+                "turn_message_missing",
+                "The message this turn answers is gone; send it again.",
+            )
         if session.over_allotment:
             await self._refuse(
                 admission,

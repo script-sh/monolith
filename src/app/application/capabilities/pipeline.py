@@ -7,16 +7,11 @@ from typing import TYPE_CHECKING, Any, Final
 from pydantic import ValidationError
 
 from src.app.application.capabilities import CAPABILITIES
-from src.app.application.common.policies.access_policy import (
-    OperatorPrincipal,
-    Permission,
-    SessionGrant,
-    allows,
-)
+from src.app.application.common.policies.access_policy import OperatorPrincipal, SessionGrant
 from src.app.application.common.policies.operator_standing import session_cap, standing
 from src.app.application.common.ports.rate_limiter import RateLimiterUnavailableError
 from src.app.core.logging.logger import get_logger
-from src.app.domain.assistant.access_mode import AccessMode
+from src.app.domain.assistant.mode import ChatMode
 from src.app.domain.fleet.facts import chat_view
 from src.app.domain.operators.errors import OperatorRefusedError
 from src.app.domain.operators.operator import (
@@ -75,6 +70,21 @@ class CallResult:
         return cls(ok=False, error=error)
 
 
+MODE_RESTRICTED: Final = OperatorRefusedError(
+    "mode_restricted",
+    "Playbook mode drafts and proposes playbooks; it never acts on or targets machines.",
+    bound="mode playbook",
+)
+
+
+def rolls_out(request: object, field: str | None) -> bool:
+    rollout = None if field is None else getattr(request, field, None)
+    return rollout is not None and (
+        getattr(rollout, "machine_ids", None) is not None
+        or getattr(rollout, "selector", None) is not None
+    )
+
+
 FAILED: Final = OperatorRefusedError(
     "failed", "The call failed on the platform's side. Nothing it began was kept; try again later."
 )
@@ -97,9 +107,7 @@ def principal(holder: KeyHolder, session: LiveSession | None = None) -> Operator
             user_id=session.user_id,
             lease_token=session.lease_token,
             turn_started_at=session.turn_started_at,
-            access_mode=session.access_mode,
-            message_seq=session.message_seq,
-            person_text=session.person_text,
+            mode=session.mode,
         ),
     )
 
@@ -157,15 +165,6 @@ def refusal(
         return OperatorRefusedError(
             "unknown_capability", f"There is no capability named {name[:100]!r}."
         )
-    if cls.auto_only and (
-        operator.kind is not OperatorKind.ASSISTANT
-        or session is None
-        or session.access_mode is not AccessMode.AUTO
-        or not allows(session.role, Permission.MANAGE)
-    ):
-        return OperatorRefusedError(
-            "auto_not_allowed", "This tool requires a workspace admin using Auto."
-        )
     if not cls.risk.within(operator.risk_ceiling):
         return OperatorRefusedError(
             "risk_exceeded",
@@ -180,6 +179,8 @@ def refusal(
                 f"{name} is a {cls.risk} capability; this chat's person may only {cap}.",
                 bound=f"session cap {cap}",
             )
+        if session.mode is ChatMode.PLAYBOOK and cls.machine_action:
+            return MODE_RESTRICTED
     if operator.capabilities is not None and name not in operator.capabilities:
         return OperatorRefusedError(
             "not_allowed",
@@ -282,6 +283,12 @@ class InvokeCapability:
                     for error in invalid.errors()
                 ],
             ) from invalid
+        if (
+            session is not None
+            and session.mode is ChatMode.PLAYBOOK
+            and rolls_out(request, cls.rollout_field)
+        ):
+            raise MODE_RESTRICTED
         capability = await self._resolver.resolve(cls)
         result = await capability(caller, request)
         output = cls.output_model.model_validate(result.model_dump()).model_dump(mode="json")

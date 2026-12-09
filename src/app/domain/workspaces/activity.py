@@ -19,7 +19,6 @@ MAX_ACTIVITY_PAGE: Final = 100
 
 
 class Action(StrEnum):
-    ASSISTANT_AUTO_APPLY = "assistant.auto_apply"
     INVITATION_SENT = "invitation.sent"
     INVITATION_REVOKED = "invitation.revoked"
     MEMBER_JOINED = "member.joined"
