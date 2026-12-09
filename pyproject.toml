@@ -53,7 +53,7 @@ dev = [
     "respx>=0.23.1",
     "ruff>=0.15.21",
     "testcontainers>=4.14.2",
-    "types-pyyaml==6.0.12.20261113",
+    "types-pyyaml==6.0.12.20261206",
 ]
 
 [tool.ruff]
