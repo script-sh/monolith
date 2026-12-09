@@ -42,9 +42,12 @@ class Transport:
     is_public: Callable[[str], bool] | None = None
 
     def client(self, spec: ModelSpec) -> httpx.AsyncClient:
-        if not spec.pinned:
+        return self.listing_client(spec.pinned, spec.timeout_seconds)
+
+    def listing_client(self, pinned: bool, timeout_seconds: float) -> httpx.AsyncClient:
+        if not pinned:
             return httpx.AsyncClient(
-                trust_env=False, follow_redirects=False, timeout=spec.timeout_seconds
+                trust_env=False, follow_redirects=False, timeout=timeout_seconds
             )
         options: dict[str, Any] = {"allow_private": self.allow_private}
         if self.resolver is not None:
@@ -55,7 +58,7 @@ class Transport:
             transport=PinnedTransport(**options),
             trust_env=False,
             follow_redirects=False,
-            timeout=spec.timeout_seconds,
+            timeout=timeout_seconds,
         )
 
 

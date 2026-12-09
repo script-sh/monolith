@@ -62,6 +62,7 @@ class Action(StrEnum):
     AI_PROVIDER_ENABLED = "ai_provider.enabled"
     AI_PROVIDER_REMOVED = "ai_provider.removed"
     AI_PROVIDER_TESTED = "ai_provider.tested"
+    AI_CATALOG_REFRESH_REQUESTED = "ai_catalog.refresh_requested"
     AI_ASSIGNMENT_SET = "ai_assignment.set"
     AI_ASSIGNMENT_REMOVED = "ai_assignment.removed"
     AI_BUDGET_SET = "ai_budget.set"

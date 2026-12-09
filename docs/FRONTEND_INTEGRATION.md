@@ -1323,6 +1323,22 @@ provider of another workspace is `404`.
   error status; `status` is the provider's status after the test. `reply` is the model's own text -
   render it as text. Ten per minute per workspace (`429 ai_test_rate_limited`).
 
+**Model catalogue** (console stage 2a). Each provider's model list is read in the background: when it is
+added, when its key changes, when it is enabled again, and every 20 hours (`refresh-ai-catalogs` job).
+Nothing in chat or assignments reads it yet; it is what the model picker will list.
+- `GET …/ai/catalog?provider_id=` → `{provider_id, refreshed_at, outcome, complete, models: [CatalogModel]}`.
+  `outcome` is null until the first read, then `ok`, `invalid_key` or `unsupported` (an OpenAI-compatible
+  server without `/models`; earlier rows are kept). `complete` false means the listing was cut (over 2000
+  models or 8 MiB) or failed, so absence from it proves nothing. `CatalogModel = {model, name,
+  context_window, max_output_tokens, input_usd_per_mtok, output_usd_per_mtok, price_source, tool_calling,
+  effort, forced_tools, image_input, missing, last_seen_at}`; every capability is `null` when the provider
+  does not say. Prices come from OpenRouter's listing (`price_source: provider`) or, for OpenAI and
+  Anthropic, from the server's dated table (`table`); both are `null` together. `missing` models were absent
+  from the last complete listing and disappear 30 days later. `forced_tools: false` marks models that
+  refuse a forced tool choice. Admin or owner; another workspace's provider is `404 ai_provider_not_found`.
+- `POST …/ai/providers/{pid}/catalog/refresh` → `202`, a read queued. Once a minute per provider
+  (`429 ai_catalog_rate_limited`); poll the `GET` for `refreshed_at` to change.
+
 **Assignments and routes** (4b). A provider serves nothing until a purpose is assigned to it; a purpose
 without an assignment is served by the platform's own model while the deployment allows it
 (`source: platform`) and is `none` otherwise. Purposes: `generate`, `explain`, `analyze` (the safety
