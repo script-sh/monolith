@@ -2,6 +2,7 @@ from dishka import AsyncContainer, Provider, Scope, provide
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.app.application.ai.agent_route import AgentRoute, DictationRoute
+from src.app.application.ai.chat_models import ChatModelChoices
 from src.app.application.ai.resolve import ResolveModel
 from src.app.application.capabilities.ai import ExplainVersionCapability, GenerateStepsCapability
 from src.app.application.capabilities.gate import CapabilityGate
@@ -160,8 +161,9 @@ class OperatorProvider(Provider):
         agent: AgentRoute,
         allowance: AiAllowance,
         dictation: DictationRoute,
+        choices: ChatModelChoices,
     ) -> ManageAssistant:
-        return ManageAssistant(operators, manage, agent, allowance, dictation)
+        return ManageAssistant(operators, manage, agent, allowance, dictation, choices)
 
     @provide
     def invoke(

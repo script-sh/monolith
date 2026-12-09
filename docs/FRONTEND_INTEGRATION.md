@@ -1077,7 +1077,7 @@ owner is the admin.
   (a different `operator_id`) at once. `GET /api/v1/workspaces/{id}/assistant` (viewer+) → `{enabled,
   operator_id | null, usable, source: workspace|platform|none, model | null, dictation: {usable,
   source: workspace|platform|none, max_seconds, max_bytes}, allowance: {limit_usd, spent_usd} | null,
-  modes: [ask|playbook|normal]}`
+  modes: [ask|playbook|normal], models: [ChatModelChoice], default_model: uuid | null}`
   (`PUT` answers the same; `dictation` is in "Dictation" below); `usable` means a model would answer: the workspace's own `agent` assignment, or
   else the platform's key while `PLATFORM_AI_FALLBACK_AGENT` is on and the free allowance is above 0.
   `allowance` is the **caller's** free daily allowance in dollars (limit 0.50 by default, counted per UTC
@@ -1339,10 +1339,49 @@ Nothing in chat or assignments reads it yet; it is what the model picker will li
 - `POST …/ai/providers/{pid}/catalog/refresh` → `202`, a read queued. Once a minute per provider
   (`429 ai_catalog_rate_limited`); poll the `GET` for `refreshed_at` to change.
 
+**Chat models** (console stage 2b.1). The assistant's model is no longer an assignment: a workspace keeps a
+list of models its chats may use, with one default, and the `agent` route is the default entry. Every
+workspace starts with the script.sh platform model as its only entry. A workspace that had its own `agent`
+assignment gets that model as the default, and the platform model as a non-default choice; remove the
+platform entry to keep members on your own model. Removing the last entry leaves the assistant with no model
+(`usable: false`).
+- `ChatModelChoice = {id, source: platform|workspace, provider_id, provider_name, provider_kind, model, name,
+  label, is_default, efforts: [low|medium|high], context_window, input_usd_per_mtok, output_usd_per_mtok,
+  price_known, usable, unavailable_reason: null|missing|no_tools|provider|price}`. It is the picker's view,
+  in the assistant status for viewers and up. `price` means the workspace has a budget and the model's price
+  is unknown, so a call would pause with `ai_cost_unknown`; hide such entries. `efforts` is empty until
+  per-message effort ships.
+- `GET /api/v1/workspaces/{id}/ai/chat-models` (admin+) → `{items: [ChatModel]}`, the default first.
+  `ChatModel` = `ChatModelChoice` plus `{max_output_tokens, price_source: override|provider|table|null,
+  override, tool_calling, forced_tools, missing, created_at}`.
+- `POST …/ai/chat-models {provider_id?, model?, label?, max_output_tokens?, input_usd_per_mtok?,
+  output_usd_per_mtok?, tool_calling?, context_window?}` → `201 ChatModel`. Without `provider_id` it adds the
+  platform entry. A provider's model must:
+  - be in its catalogue (`422 ai_model_not_in_catalog`); an OpenAI-compatible id may be typed while the
+    catalogue is incomplete;
+  - not be missing from it (`422 ai_model_unavailable`);
+  - call tools. Listed as not calling them: `422 ai_model_no_tools`. Unknown: `422 ai_model_needs_details`
+    with field `tool_calling`; send `tool_calling: true` to have it tested with one paid call
+    (`422 ai_test_failed`, field code `no_tool_calls`);
+  - have a known price: OpenRouter, a listed price, or the two prices sent together
+    (`422 ai_model_needs_details`, field `input_usd_per_mtok`).
+
+  Other refusals: `409 ai_chat_model_exists`, `409 ai_chat_model_limit` (30), `409 ai_provider_is_disabled`,
+  `422 ai_budget_needs_cost`. The first entry becomes the default.
+- `PATCH …/ai/chat-models/{entry_id} {label?, context_window?, input_usd_per_mtok?, output_usd_per_mtok?}`
+  → `ChatModel`. A field sent as `null` is cleared; clearing the prices under a budget may answer
+  `422 ai_budget_needs_cost`.
+- `PUT …/ai/chat-models/default {entry_id}` → `ChatModel`. A message uses the default at the time it runs.
+- `DELETE …/ai/chat-models/{entry_id}` → `204`, also when it is already gone; the default goes last
+  (`409 ai_chat_model_is_default`).
+- A provider with chat-model entries cannot be deleted (`409 ai_provider_in_use`).
+- A default that its provider no longer lists pauses the chat with `ai_model_unavailable`.
+
 **Assignments and routes** (4b). A provider serves nothing until a purpose is assigned to it; a purpose
 without an assignment is served by the platform's own model while the deployment allows it
 (`source: platform`) and is `none` otherwise. Purposes: `generate`, `explain`, `analyze` (the safety
-review), `agent` (no consumer yet; never falls back to the platform), `transcribe` (dictation in the assistant
+review), `agent` (read-only now: `PUT …/assignments/agent` answers `422 ai_purpose_moved`, the list omits it,
+and its route in `…/ai/routes` is the default chat model), `transcribe` (dictation in the assistant
 composer, `POST /api/v1/assistant/transcribe`).
 
 - `GET /api/v1/workspaces/{id}/ai/assignments` (admin+) → `{items: [{purpose, provider_id, provider_name,

@@ -8,17 +8,21 @@ from src.app.application.ai.errors import (
     AiProviderDisabledError,
     InsufficientFundsError,
     InvalidKeyError,
+    ModelNotAllowedError,
+    ModelUnavailableError,
 )
 from src.app.application.ai.providers import AiProvidersDisabledError
 from src.app.application.common.ports.ai_models import Route, RouteSource
 from src.app.core.errors.base import PaymentRequiredError
 from src.app.domain.ai.assignments import DEFAULT_OUTPUT_TOKENS, Purpose
+from src.app.domain.ai.chat_models import unusable
 from src.app.domain.ai.providers import ProviderKind, ProviderStatus
 
 if TYPE_CHECKING:
     from decimal import Decimal
 
     from src.app.application.common.ports.ai_models import AiRouting, AssignedModel
+    from src.app.domain.ai.chat_models import ModelRef
     from src.app.domain.workspaces.value_objects import WorkspaceId
 
 REFUSALS: Final = (
@@ -26,6 +30,8 @@ REFUSALS: Final = (
     AiProviderDisabledError,
     InvalidKeyError,
     PaymentRequiredError,
+    ModelNotAllowedError,
+    ModelUnavailableError,
 )
 PERSON_CAPPED: Final = frozenset({Purpose.AGENT, Purpose.TRANSCRIBE})
 FAKE_IDENTITY: Final = "fake"
@@ -85,6 +91,8 @@ class ResolveModel:
     async def resolve(
         self, workspace_id: WorkspaceId, purpose: Purpose, *, platform_allowed: bool
     ) -> Route | None:
+        if purpose is Purpose.AGENT:
+            return await self.resolve_chat(workspace_id, None, platform_allowed=platform_allowed)
         assigned = await self._routing.assignment(workspace_id, purpose)
         if assigned is not None:
             return self._workspace_route(workspace_id, purpose, assigned)
@@ -92,9 +100,35 @@ class ResolveModel:
             return None
         if purpose is Purpose.TRANSCRIBE:
             return self._transcription_route(workspace_id)
-        if not (self._agent_fallback if purpose is Purpose.AGENT else self._fallback):
+        if not self._fallback:
             return None
         return self._platform_route(workspace_id, purpose)
+
+    async def resolve_chat(
+        self, workspace_id: WorkspaceId, ref: ModelRef | None, *, platform_allowed: bool
+    ) -> Route | None:
+        found = await self._routing.chat_model(workspace_id, ref)
+        if found is None:
+            if ref is not None:
+                raise ModelNotAllowedError
+            return None
+        if found.provider is None:
+            if not (platform_allowed and self._agent_fallback):
+                return None
+            return self._platform_route(workspace_id, Purpose.AGENT)
+        route = self._workspace_route(workspace_id, Purpose.AGENT, found.provider)
+        reason = unusable(found.listing.effective())
+        if reason is not None:
+            raise ModelUnavailableError(reason.value)
+        return route
+
+    async def usable_chat(
+        self, workspace_id: WorkspaceId, ref: ModelRef | None, *, platform_allowed: bool
+    ) -> Route | None:
+        try:
+            return await self.resolve_chat(workspace_id, ref, platform_allowed=platform_allowed)
+        except REFUSALS:
+            return None
 
     async def usable(
         self, workspace_id: WorkspaceId, purpose: Purpose, *, platform_allowed: bool

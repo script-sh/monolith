@@ -17,11 +17,14 @@ from src.app.domain.ai.budget import (
     UsageLine,
     UsageRepository,
 )
+from src.app.domain.ai.providers import ProviderKind
 from src.app.domain.users.value_objects.user_id import UserId
 from src.app.domain.workspaces.value_objects import WorkspaceId
 from src.app.infrastructure.persistence.sqlalchemy.models.ai_model import (
     AiAssignmentModel,
     AiBudgetModel,
+    AiChatModelModel,
+    AiModelCatalogModel,
     AiProviderModel,
     AiUsageModel,
 )
@@ -104,7 +107,9 @@ class SqlAlchemyBudgetRepository(BudgetRepository):
                             AiAssignmentModel.usd_per_minute.is_(None),
                         ),
                         and_(
-                            AiAssignmentModel.purpose != Purpose.TRANSCRIBE.value,
+                            AiAssignmentModel.purpose.not_in(
+                                (Purpose.TRANSCRIBE.value, Purpose.AGENT.value)
+                            ),
                             AiAssignmentModel.input_usd_per_mtok.is_(None),
                             AiAssignmentModel.provider_id.in_(
                                 select(AiProviderModel.id).where(
@@ -117,7 +122,28 @@ class SqlAlchemyBudgetRepository(BudgetRepository):
                 )
             )
         )
-        return bool(found)
+        return bool(found) or bool(await self._chat_model_without_cost_source(workspace_id))
+
+    async def _chat_model_without_cost_source(self, workspace_id: WorkspaceId) -> bool | None:
+        unpriced = (
+            select(AiChatModelModel.id)
+            .join(
+                AiProviderModel,
+                (AiProviderModel.id == AiChatModelModel.provider_id)
+                & (AiProviderModel.workspace_id == AiChatModelModel.workspace_id),
+            )
+            .where(
+                AiChatModelModel.workspace_id == workspace_id.value,
+                AiChatModelModel.input_usd_per_mtok.is_(None),
+                AiProviderModel.kind != ProviderKind.OPENROUTER.value,
+                ~exists().where(
+                    AiModelCatalogModel.provider_id == AiChatModelModel.provider_id,
+                    AiModelCatalogModel.model == AiChatModelModel.model,
+                    AiModelCatalogModel.input_usd_per_mtok.is_not(None),
+                ),
+            )
+        )
+        return await self._session.scalar(select(exists(unpriced)))
 
     async def person_limit(self, workspace_id: WorkspaceId) -> Decimal:
         found = await self._session.scalar(

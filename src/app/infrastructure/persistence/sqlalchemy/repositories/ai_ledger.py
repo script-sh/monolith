@@ -162,6 +162,8 @@ class SqlAlchemyAiLedger(AiLedger):
                     input_tokens=entry.input_tokens,
                     output_tokens=entry.output_tokens,
                     audio_ms=entry.audio_ms,
+                    input_usd_per_mtok=entry.input_usd_per_mtok,
+                    output_usd_per_mtok=entry.output_usd_per_mtok,
                     cost_usd=entry.cost_usd,
                     cost_estimated=entry.cost_estimated,
                     outcome=entry.outcome,

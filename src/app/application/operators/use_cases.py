@@ -48,6 +48,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from src.app.application.ai.agent_route import AgentRoute, DictationRoute, DictationView
+    from src.app.application.ai.chat_models import ChatModelChoices, ChatModelDTO
     from src.app.application.common.policies.access_policy import Principal
     from src.app.application.common.ports.ai_allowance import AiAllowance
     from src.app.application.common.ports.ai_models import Route
@@ -407,6 +408,8 @@ class AssistantStatus:
     dictation: DictationView
     allowance: AllowanceView | None = None
     modes: tuple[ChatMode, ...] = VIEWER_MODES
+    models: tuple[ChatModelDTO, ...] = ()
+    default_model: uuid.UUID | None = None
 
 
 class ManageAssistant:
@@ -417,7 +420,9 @@ class ManageAssistant:
         agent: AgentRoute,
         allowance: AiAllowance,
         dictation: DictationRoute,
+        choices: ChatModelChoices,
     ) -> None:
+        self._choices = choices
         self._allowance = allowance
         self._operators = operators
         self._manage = manage
@@ -443,6 +448,12 @@ class ManageAssistant:
         assistant = await self._operators.live_assistant(workspace_id)
         route = await self._agent.route(workspace_id)
         dictation = await self._dictation.view(actor, workspace_id, assistant_enabled=enabled)
+        models = tuple(await self._choices.listed(workspace_id))
+        platform = (
+            await self._choices.platform_route(workspace_id)
+            if any(found.source == "platform" and found.usable for found in models)
+            else None
+        )
         return AssistantStatus(
             enabled=enabled,
             operator_id=None if assistant is None else assistant.id,
@@ -450,10 +461,12 @@ class ManageAssistant:
             source="none" if route is None else route.source.value,
             model=None if route is None else route.model,
             dictation=dictation,
-            allowance=await self._view(actor, route, dictation),
+            allowance=await self._view(actor, platform or route, dictation),
             modes=OFFERED_MODES
             if allows(actor.role_in(workspace_id), Permission.EDIT)
             else VIEWER_MODES,
+            models=models,
+            default_model=next((found.id for found in models if found.is_default), None),
         )
 
     async def _view(

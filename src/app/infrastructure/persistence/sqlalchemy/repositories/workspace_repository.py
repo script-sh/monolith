@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import case, delete, func, select, update
 
+from src.app.domain.ai.chat_models import platform_entry
 from src.app.domain.operators.operator import new_assistant
 from src.app.domain.users.value_objects.user_id import UserId
 from src.app.domain.workspaces.activity import Action
@@ -26,6 +27,9 @@ from src.app.infrastructure.persistence.sqlalchemy.models.workspace_model import
     WorkspaceInvitationModel,
     WorkspaceMemberModel,
     WorkspaceModel,
+)
+from src.app.infrastructure.persistence.sqlalchemy.repositories.ai_chat_model_repository import (
+    SqlAlchemyChatModelRepository,
 )
 from src.app.infrastructure.persistence.sqlalchemy.repositories.operator_repository import (
     SqlAlchemyOperatorRepository,
@@ -101,6 +105,9 @@ class SqlAlchemyWorkspaceRepository(WorkspaceRepository):
         await self.add_member(owner)
         assistant = new_assistant(workspace.id, workspace.created_at)
         await SqlAlchemyOperatorRepository(self._session).add(assistant)
+        await SqlAlchemyChatModelRepository(self._session).add(
+            platform_entry(workspace.id, workspace.created_at, is_default=True)
+        )
         await SqlAlchemyActivityLog(self._session).record(
             workspace.id,
             None,
