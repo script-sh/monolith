@@ -618,6 +618,16 @@ role cap but refuses `machine_action` capabilities and any proposal whose `rollo
 Queued messages merge into one wake-up only with an equal mode and targets. The process's `turn.PAUSING` must
 contain every code of the gateway's `PAUSING` (a test compares them).
 
+Model catalogue (`CHAT_MODES_MODELS_SPEC` phase 1, stage 2a): `ai_model_catalog` keeps each provider's listed models
+(`HttpModelCatalogSource`: OpenRouter's public `/models` with its prices, Anthropic's paged `/v1/models`, OpenAI and
+OpenAI-compatible `/models` ids through the pinned client; 20 s, 8 MiB, 2000 models, anything cut is incomplete). The task
+`ai.refresh_catalog` (deduped per provider) is queued in the transaction that adds a provider, changes its key or enables it,
+by `POST …/catalog/refresh` (once a minute) and by the `refresh-ai-catalogs` job; it opens the key, **rolls back**, lists, then
+in one transaction applies `domain/ai/price_table.py` to unpriced OpenAI/Anthropic rows and upserts. **Only a complete listing
+marks the unlisted `missing_since`** (M12); rows missing 30 days are pruned. `invalid_key` and `unsupported` keep the rows; an
+outage or rate limit is a counted retry. `forced_tools` false marks models that 400 on a forced `tool_choice`. Nothing in chat
+reads the catalogue yet.
+
 Short ids (`docs/FRONTEND_INTEGRATION.md`, batch 2026-11-27): every playbook and version has `short_id`, 8 base62
 characters from `secrets`, one namespace across both tables (`issue_short_id` checks both and redraws; the unique
 index per table is the backstop; the column default `scriptsh_short_id()` exists for the backfill and the previous

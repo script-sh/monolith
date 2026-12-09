@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from src.app.application.common.ports.step_generator import StepGenerator
     from src.app.application.common.ports.version_analyzer import VersionAnalyzer
     from src.app.domain.ai.assignments import Purpose
+    from src.app.domain.ai.catalog import Listing
     from src.app.domain.ai.providers import ProviderFailure, ProviderKind, ProviderStatus
     from src.app.domain.workspaces.value_objects import WorkspaceId
 
@@ -126,3 +127,12 @@ class AiAdapters(ABC):
 
     @abstractmethod
     def analyzer(self, route: Route, caller: Caller) -> VersionAnalyzer: ...
+
+
+class CatalogUnsupportedError(Exception):
+    pass
+
+
+class ModelCatalogSource(ABC):
+    @abstractmethod
+    async def list(self, kind: ProviderKind, endpoint: str, key: str) -> Listing: ...
