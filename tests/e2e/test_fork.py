@@ -33,7 +33,7 @@ async def playbook(
     headers: dict[str, str],
     *,
     workspace_id: str | None = None,
-    private: bool = False,
+    public: bool = True,
 ) -> tuple[str, str]:
     created = await client.post(
         PLAYBOOKS,
@@ -48,11 +48,11 @@ async def playbook(
     )
     assert created.status_code == 201, created.text
     body = created.json()
-    if private:
-        closed = await client.patch(
-            f"{PLAYBOOKS}/{body['id']}/access", headers=headers, json={"visibility": "private"}
+    if public:
+        opened = await client.patch(
+            f"{PLAYBOOKS}/{body['id']}/access", headers=headers, json={"visibility": "public"}
         )
-        assert closed.status_code == 200, closed.text
+        assert opened.status_code == 200, opened.text
     return body["id"], body["current_version"]["id"]
 
 
@@ -65,7 +65,7 @@ async def test_a_member_forks_a_private_version_and_the_fork_stays_private(
     await invite_and_accept(
         client, mailbox, team, owner, member, email="member@example.com", role="viewer"
     )
-    _, version_id = await playbook(client, owner, workspace_id=team, private=True)
+    _, version_id = await playbook(client, owner, workspace_id=team, public=False)
 
     forked = await client.post(FORK, headers=member, json={"version_id": version_id})
 
@@ -88,7 +88,7 @@ async def test_a_stranger_forks_only_what_an_anonymous_pull_would_serve(
     author = await sign_in(client)
     stranger = await sign_in(client, email="stranger@example.com", username="stranger")
     _, public = await playbook(client, author)
-    _, private = await playbook(client, author, private=True)
+    _, private = await playbook(client, author, public=False)
     revoked_id, revoked = await playbook(client, author)
     await client.post(
         f"{PLAYBOOKS}/{revoked_id}/delete", headers=author, json={"confirm_title": "Edge proxy"}
@@ -115,7 +115,7 @@ async def test_a_stranger_forks_only_what_an_anonymous_pull_would_serve(
     ]
 
     assert allowed.status_code == 201, allowed.text
-    assert allowed.json()["visibility"] == "public"
+    assert allowed.json()["visibility"] == "private"
     assert {response.status_code for response in refused} == {404}
     assert len({response.text for response in refused}) == 1
 

@@ -44,7 +44,9 @@ def _step(name: str) -> NewStepCommand:
     return NewStepCommand(payload=PackagePayload(module="package", name=name))
 
 
-async def _playbook_for(session: AsyncSession, owner: UserId, title: str) -> str:
+async def _playbook_for(
+    session: AsyncSession, owner: UserId, title: str, *, public: bool = False
+) -> str:
     created = await CreatePlaybook(
         SqlAlchemyPlaybookRepository(session),
         SqlAlchemyStepRepository(session),
@@ -58,6 +60,11 @@ async def _playbook_for(session: AsyncSession, owner: UserId, title: str) -> str
         principal(owner),
         NewPlaybookCommand(title=title, targets=("ubuntu",), steps=[_step("nginx")]),
     )
+    if public:
+        await session.execute(
+            text("UPDATE playbooks SET visibility = 'public' WHERE id = :id"),
+            {"id": str(created.summary.id)},
+        )
     return str(created.summary.id)
 
 
@@ -94,7 +101,7 @@ async def test_a_departing_author_leaves_their_public_playbook_behind(
     """The reason the ghost exists: somebody else's CI is pulling that URL, and it must keep
     working after its author is gone."""
     owner = await insert_user(session, "leaving@example.com", "leavinguser")
-    public_id = await _playbook_for(session, owner, "Kept")
+    public_id = await _playbook_for(session, owner, "Kept", public=True)
     private_id = await _playbook_for(session, owner, "Erased")
     # Directly in SQL so this test does not depend on the access endpoint's own behaviour:
     # what matters here is only that one row is private and the other is not.
@@ -146,7 +153,7 @@ async def test_ip_rules_go_with_a_destroyed_playbook_and_stay_with_a_kept_one(
     rule table - which `DESIGN.md` §3 originally omitted - one rule on one private playbook would
     fail the whole purge on the foreign key, and nobody would see it for thirty days."""
     owner = await insert_user(session, "ruled@example.com", "ruleduser")
-    public_id = await _playbook_for(session, owner, "Kept")
+    public_id = await _playbook_for(session, owner, "Kept", public=True)
     private_id = await _playbook_for(session, owner, "Erased")
     await session.execute(
         text("UPDATE playbooks SET visibility = 'private' WHERE id = :id"), {"id": private_id}
@@ -250,7 +257,7 @@ async def test_an_organisation_keeps_what_a_departing_member_wrote_for_it(
         {"team": team, "owner": owner.value, "leaving": leaving.value},
     )
     team_playbook = await _playbook_for(session, leaving, "Team")
-    personal_playbook = await _playbook_for(session, leaving, "Personal")
+    personal_playbook = await _playbook_for(session, leaving, "Personal", public=True)
     await session.execute(
         text("UPDATE playbooks SET workspace_id = :team, visibility = 'private' WHERE id = :id"),
         {"team": team, "id": team_playbook},

@@ -815,7 +815,6 @@ class DecideChangeRequest:
                 else StepContext.model_validate(steps["context"]),
                 workspace_id=request.workspace_id,
             ),
-            private=True,
         )
         return created.playbook.id.value, created.version.id.value
 

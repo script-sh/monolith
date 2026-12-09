@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from src.app.application.playbooks.services.pull_throttle import PullThrottle
 from src.app.core.errors.base import TooManyRequestsError
-from tests.e2e.conftest import AUTH, registration
+from tests.e2e.conftest import AUTH, make_public, registration
 
 if TYPE_CHECKING:
     import httpx
@@ -36,7 +36,9 @@ async def sign_in(client: httpx.AsyncClient, **overrides: object) -> dict[str, s
     return {"Authorization": f"Bearer {response.json()['access_token']}"}
 
 
-async def publish(client: httpx.AsyncClient, headers: dict[str, str]) -> tuple[str, str]:
+async def publish(
+    client: httpx.AsyncClient, headers: dict[str, str], *, public: bool = True
+) -> tuple[str, str]:
     created = await client.post(
         PLAYBOOKS,
         headers=headers,
@@ -44,6 +46,8 @@ async def publish(client: httpx.AsyncClient, headers: dict[str, str]) -> tuple[s
     )
     assert created.status_code == 201, created.text
     body = created.json()
+    if public:
+        await make_public(client, headers, body["id"])
     return body["id"], body["current_version"]["id"]
 
 

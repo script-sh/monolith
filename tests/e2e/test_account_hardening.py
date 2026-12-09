@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from tests.e2e.conftest import AUTH, EMAIL, ME, PASSWORD
+from tests.e2e.conftest import AUTH, EMAIL, ME, PASSWORD, make_public
 from tests.e2e.test_access_tokens import new_token, sql
 from tests.e2e.test_pull import PLAYBOOKS, package, sign_in
 
@@ -140,6 +140,7 @@ async def test_a_playbook_moved_into_a_four_eyes_workspace_waits_for_its_admin(
         json={"title": "Mine", "os_target": "ubuntu", "steps": [package("nginx")]},
     )
     playbook_id, version_id = created.json()["id"], created.json()["current_version"]["id"]
+    await make_public(client, owner, playbook_id)
     assert (await client.get(f"/pull/{version_id}")).status_code == 200
 
     moved = await client.post(

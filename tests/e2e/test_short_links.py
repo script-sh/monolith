@@ -16,6 +16,7 @@ from src.app.domain.playbooks.value_objects.short_id import ShortId
 from src.app.infrastructure.persistence.sqlalchemy.repositories.playbook_repository import (
     SqlAlchemyPlaybookRepository,
 )
+from tests.e2e.conftest import make_public
 from tests.e2e.test_access_tokens import bearer, new_token
 from tests.e2e.test_four_eyes import decide, two_admins
 from tests.e2e.test_policies import judged, limit, owner_and_team, set_policy
@@ -34,7 +35,9 @@ pytestmark = pytest.mark.integration
 SHORT_IDS = "/api/v1/short-ids"
 
 
-async def created(client: httpx.AsyncClient, headers: dict[str, str]) -> dict[str, Any]:
+async def created(
+    client: httpx.AsyncClient, headers: dict[str, str], *, public: bool = True
+) -> dict[str, Any]:
     response = await client.post(
         PLAYBOOKS,
         headers=headers,
@@ -42,6 +45,8 @@ async def created(client: httpx.AsyncClient, headers: dict[str, str]) -> dict[st
     )
     assert response.status_code == 201, response.text
     body: dict[str, Any] = response.json()
+    if public:
+        await make_public(client, headers, body["id"])
     return body
 
 

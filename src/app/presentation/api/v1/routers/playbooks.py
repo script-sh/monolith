@@ -210,8 +210,9 @@ async def create_playbook(
     create: FromDishka[CreatePlaybook],
     throttle: FromDishka[PublishThrottle],
 ) -> PlaybookResponse:
-    """One transaction: a playbook with no versions never exists. The new version's advisory
-    analysis is scheduled after the response (`ANALYSIS_SPEC.md`)."""
+    """One transaction: a playbook with no versions never exists. It starts private; making it
+    public is `PATCH /playbooks/{id}/access`. The new version's advisory analysis is scheduled
+    after the response (`ANALYSIS_SPEC.md`)."""
     await throttle.check(actor.user_id)
     detail = await create.execute(
         actor,
@@ -242,7 +243,7 @@ async def fork_playbook(
 ) -> PlaybookResponse:
     """`FORK_SPEC.md`. A version the caller cannot read is `404 version_not_found`, the answer
     for one that does not exist; the target workspace's policy and four-eyes apply as on any
-    create, and a fork of a private playbook starts private."""
+    create, and the fork starts private, as every new playbook does."""
     await throttle.check(actor.user_id)
     detail = await fork.execute(
         actor,

@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from tests.e2e.conftest import GENERATING_DAILY_LIMIT
+from tests.e2e.conftest import GENERATING_DAILY_LIMIT, make_public
 from tests.e2e.test_pull import PLAYBOOKS, sign_in
 
 if TYPE_CHECKING:
@@ -41,6 +41,7 @@ async def test_a_generated_draft_publishes_unchanged_and_is_served(
         json={"title": draft["title"], "os_target": "ubuntu", "steps": draft["steps"]},
     )
     assert created.status_code == 201, created.text
+    await make_public(generating, headers, created.json()["id"])
     pulled = await generating.get(f"/pull/{created.json()['current_version']['id']}")
     assert pulled.status_code == 200
     assert "nginx" in pulled.text

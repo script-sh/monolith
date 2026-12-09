@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from tests.e2e.conftest import make_public
 from tests.e2e.test_access_tokens import sql
 from tests.e2e.test_four_eyes import decide, two_admins
 from tests.e2e.test_pull import PLAYBOOKS, package, sign_in
@@ -21,7 +22,9 @@ pytestmark = pytest.mark.integration
 FIRST = {"payload": package("nginx")["payload"], "context": {"cwd": "/srv"}}
 
 
-async def published(client: httpx.AsyncClient, headers: dict[str, str]) -> tuple[str, str]:
+async def published(
+    client: httpx.AsyncClient, headers: dict[str, str], *, public: bool = True
+) -> tuple[str, str]:
     created = await client.post(
         PLAYBOOKS,
         headers=headers,
@@ -33,6 +36,8 @@ async def published(client: httpx.AsyncClient, headers: dict[str, str]) -> tuple
         },
     )
     assert created.status_code == 201, created.text
+    if public:
+        await make_public(client, headers, created.json()["id"])
     return created.json()["id"], created.json()["current_version"]["id"]
 
 
