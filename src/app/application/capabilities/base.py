@@ -22,10 +22,11 @@ class Capability[In: CapabilityModel, Out: CapabilityModel](ABC):
     input_model: ClassVar[type[CapabilityModel]]
     output_model: ClassVar[type[CapabilityModel]]
     fact_fields: ClassVar[tuple[str, ...]] = ()
-    auto_only: ClassVar[bool] = False
     spends_model: ClassVar[bool] = False
     stores_nothing: ClassVar[bool] = False
     machine_paths: ClassVar[tuple[tuple[str, ...], ...]] = ()
+    machine_action: ClassVar[bool] = False
+    rollout_field: ClassVar[str | None] = None
 
     @classmethod
     def machines_read(cls, output: dict[str, Any]) -> frozenset[UUID]:

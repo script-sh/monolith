@@ -172,6 +172,7 @@ class OpenChangeRequest(Capability[OpenInput, Opened]):
         "them to. A person must approve it before a version is published or anything runs."
     )
     risk: ClassVar[RiskClass] = RiskClass.PROPOSE
+    rollout_field: ClassVar[str | None] = "rollout"
     input_model: ClassVar[type[CapabilityModel]] = OpenInput
     output_model: ClassVar[type[CapabilityModel]] = Opened
 
@@ -212,6 +213,7 @@ class ProposePlaybook(Capability[CreateInput, Opened]):
         "created private."
     )
     risk: ClassVar[RiskClass] = RiskClass.PROPOSE
+    rollout_field: ClassVar[str | None] = "rollout"
     input_model: ClassVar[type[CapabilityModel]] = CreateInput
     output_model: ClassVar[type[CapabilityModel]] = Opened
 
@@ -251,6 +253,7 @@ class ProposeRollback(Capability[RollbackInput, Opened]):
         "must approve it."
     )
     risk: ClassVar[RiskClass] = RiskClass.PROPOSE
+    rollout_field: ClassVar[str | None] = "rollout"
     input_model: ClassVar[type[CapabilityModel]] = RollbackInput
     output_model: ClassVar[type[CapabilityModel]] = Opened
 
@@ -373,6 +376,7 @@ class RequestDriftCheck(Capability[DriftInput, DriftOutput]):
         "needed. Results arrive as jobs."
     )
     risk: ClassVar[RiskClass] = RiskClass.PROPOSE
+    machine_action: ClassVar[bool] = True
     input_model: ClassVar[type[CapabilityModel]] = DriftInput
     output_model: ClassVar[type[CapabilityModel]] = DriftOutput
 

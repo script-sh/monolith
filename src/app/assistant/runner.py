@@ -45,18 +45,23 @@ def _leaf(group: BaseExceptionGroup[BaseException]) -> BaseException | None:
     return None
 
 
+ASK_HINT: Final = "Ask mode: answer and explain; do not draft, propose or change anything."
+PLAYBOOK_HINT: Final = (
+    "Playbook mode: draft and propose playbook versions; never choose machines, request drift "
+    "checks or roll out."
+)
+
+
 def person_message(seq: int, body: dict[str, Any]) -> dict[str, Any]:
     text = str(body.get("text", ""))
-    mode = body.get("access_mode")
-    if mode == "read":
-        text += (
-            "\n\nRead mode is active. Explain or suggest changes without creating requests or jobs."
-        )
-    elif mode == "auto":
-        text += (
-            "\n\nAuto mode is active. For an explicit apply request, use an approved Auto rule "
-            "if it exactly matches the request. Otherwise use the normal proposal flow."
-        )
+    mode = body.get("mode")
+    if mode == "ask":
+        text += f"\n\n{ASK_HINT}"
+    elif mode == "playbook":
+        text += f"\n\n{PLAYBOOK_HINT}"
+        targets = body.get("targets")
+        if isinstance(targets, list) and targets:
+            text += " Use these OS targets: " + ", ".join(str(name) for name in targets) + "."
     context = body.get("context")
     if context:
         text = f"{text}\n\n{CONTEXT_HEADER.format(context=context)}"

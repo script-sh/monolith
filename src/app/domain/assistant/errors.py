@@ -153,3 +153,19 @@ class AudioTooLongError(ValidationError):
 
     def __init__(self) -> None:
         super().__init__("Recordings are limited to 2 minutes.")
+
+
+class ModeUnavailableError(ValidationError):
+    code = "assistant_mode_unavailable"
+    field: ClassVar[str | None] = "mode"
+
+    def __init__(self) -> None:
+        super().__init__("This mode is not available.")
+
+
+class TargetsNeedPlaybookError(ValidationError):
+    code = "assistant_targets_need_playbook"
+    field: ClassVar[str | None] = "targets"
+
+    def __init__(self) -> None:
+        super().__init__("Targets apply only in Playbook mode.")

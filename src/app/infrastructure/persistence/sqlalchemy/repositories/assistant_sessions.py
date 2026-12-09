@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Final
 from sqlalchemy import text
 
 from src.app.application.common.ports.assistant_sessions import AssistantSessions, LiveSession
-from src.app.domain.assistant.access_mode import AccessMode
+from src.app.domain.assistant.mode import leased_mode
 from src.app.domain.workspaces.value_objects import Role, WorkspaceId
 
 if TYPE_CHECKING:
@@ -27,17 +27,17 @@ _FROM: Final = (
 )
 _LIVE: Final = text(
     _SESSION
-    + ", NULL AS turn_started_at, NULL AS message_seq, NULL AS person_text, 'normal' AS access_mode"
+    + ", NULL AS turn_started_at, NULL AS message_seq, false AS choice_lost, 'normal' AS mode"
     + _FROM
     + "WHERE s.id = :id AND s.deleted_at IS NULL"
 )
 
 
 _LEASED: Final = text(
-    _SESSION
-    + ", k.created_at AS turn_started_at, k.message_seq, p.body ->> 'text' AS person_text, "
-    "CASE WHEN k.message_seq IS NULL THEN 'normal' WHEN p.seq IS NULL THEN 'read' "
-    "ELSE COALESCE(p.body ->> 'access_mode', 'normal') END AS access_mode"
+    _SESSION + ", k.created_at AS turn_started_at, k.message_seq, "
+    "(k.message_seq IS NOT NULL AND p.seq IS NULL) AS choice_lost, "
+    "CASE WHEN k.message_seq IS NULL THEN 'normal' WHEN p.seq IS NULL THEN 'ask' "
+    "ELSE COALESCE(p.body ->> 'mode', 'normal') END AS mode"
     + _FROM
     + "JOIN assistant.wakeups k ON k.session_id = s.id AND k.lease_token = :lease "
     "AND k.state = 'running' AND k.lease_until > now() "
@@ -79,9 +79,9 @@ class SqlAlchemyAssistantSessions(AssistantSessions):
             over_allotment=bool(row["over_allotment"]),
             lease_token=lease_token,
             turn_started_at=row["turn_started_at"],
-            access_mode=AccessMode(row["access_mode"]),
+            mode=leased_mode(row["mode"]),
             message_seq=row["message_seq"],
-            person_text=row["person_text"],
+            choice_lost=bool(row["choice_lost"]),
         )
 
     async def refusals(self, operator_id: uuid.UUID, code: str, limit: int) -> dict[uuid.UUID, int]:
