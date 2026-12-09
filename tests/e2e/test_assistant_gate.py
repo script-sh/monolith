@@ -253,8 +253,16 @@ async def test_a_chat_is_capped_by_its_persons_live_role_and_a_demotion_caps_the
     viewer, editor = crew.members["viewer0"], crew.members["editor1"]
     as_viewer = await chat(migrated_url, crew.workspace, viewer.id, crew.operator)
     as_editor = await chat(migrated_url, crew.workspace, editor.id, crew.operator)
-    reads = {name for name, cls in CAPABILITIES.items() if cls.risk is RiskClass.READ}
-    proposals = {name for name, cls in CAPABILITIES.items() if cls.risk is RiskClass.PROPOSE}
+    reads = {
+        name
+        for name, cls in CAPABILITIES.items()
+        if cls.risk is RiskClass.READ and not cls.auto_only
+    }
+    proposals = {
+        name
+        for name, cls in CAPABILITIES.items()
+        if cls.risk is RiskClass.PROPOSE and not cls.auto_only
+    }
     steps = {"steps": [package("nginx")]}
 
     viewer_tools = await listed(app, crew.key, as_viewer)

@@ -10,6 +10,8 @@ from urllib.parse import quote, urlparse
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+from src.app.domain.assistant.auto_rule import AutoRule
+
 _DEFAULT_SECRETS_DIR: Final = "/run/secrets"
 _ENV_FILE: Final = ".env"
 
@@ -651,6 +653,9 @@ class AiSettings(BaseSettings):
 
 
 class AssistantSettings(BaseSettings):
+    auto_rules: tuple[AutoRule, ...] = Field(
+        default=(), alias="ASSISTANT_AUTO_RULES", max_length=50
+    )
     model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
 
     session_usd: Decimal = Field(default=Decimal(1), alias="ASSISTANT_SESSION_USD", gt=0, le=1000)
@@ -680,6 +685,13 @@ class AssistantSettings(BaseSettings):
     dictation_provider_timeout_seconds: float = Field(
         default=45, alias="DICTATION_PROVIDER_TIMEOUT_SECONDS", ge=5, le=120
     )
+
+    @field_validator("auto_rules")
+    @classmethod
+    def _unique_auto_rules(cls, rules: tuple[AutoRule, ...]) -> tuple[AutoRule, ...]:
+        if len({(rule.workspace_id, rule.id) for rule in rules}) != len(rules):
+            raise ValueError("Auto rule IDs must be unique within a workspace.")
+        return rules
 
 
 class OAuthSettings(BaseSettings):

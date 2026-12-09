@@ -98,7 +98,7 @@ async def test_a_lapsed_lease_is_requeued_once_and_the_old_turn_writes_nothing_m
     assert written == 2
 
 
-async def test_a_lapsed_lease_with_a_queued_wakeup_present_ends_done(
+async def test_a_lapsed_message_wakeup_is_requeued_even_with_a_later_one_queued(
     client: httpx.AsyncClient, mailbox: Mailbox, migrated_url: str, process_url: str
 ) -> None:
     crew = await crew_of(client, mailbox, migrated_url)
@@ -118,9 +118,10 @@ async def test_a_lapsed_lease_with_a_queued_wakeup_present_ends_done(
         migrated_url,
         f"SELECT count(*) FROM assistant.wakeups WHERE state = 'queued' AND session_id = '{chat}'",
     )
-    assert (reaped.requeued, reaped.done) == (0, 1)
-    assert (await state_of(migrated_url, running.wakeup_id))[0] == "done"
-    assert queued == [(1,)]
+    assert running.message_seq is not None
+    assert (reaped.requeued, reaped.done) == (1, 0)
+    assert (await state_of(migrated_url, running.wakeup_id))[0] == "queued"
+    assert queued == [(2,)]
 
 
 async def test_a_wakeup_that_lapses_three_times_dies_and_pauses_the_chat(

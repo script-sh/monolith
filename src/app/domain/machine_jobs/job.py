@@ -139,6 +139,7 @@ class Requester:
     user_id: int | None = None
     operator_id: uuid.UUID | None = None
     change_request_id: uuid.UUID | None = None
+    auto_rule: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,6 +156,7 @@ class NewJob:
     requested_by_operator_id: uuid.UUID | None = None
     change_request_id: uuid.UUID | None = None
     signature: str | None = field(default=None, repr=False)
+    required_labels: Mapping[str, str] | None = None
 
 
 @dataclass(frozen=True, slots=True)

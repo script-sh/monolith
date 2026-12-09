@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, Final
 from sqlalchemy import bindparam, text
 from sqlalchemy.dialects.postgresql import JSONB
 
+from src.app.domain.assistant.access_mode import AccessMode
 from src.app.domain.assistant.chat import Chat, ChatRepository, NewChat, Part, person_body
 from src.app.domain.workspaces.value_objects import WorkspaceId
 
@@ -135,7 +136,13 @@ class SqlAlchemyChatRepository(ChatRepository):
             {"id": session_id},
         )
 
-    async def append_person(self, chat: Chat, message: str, context: dict[str, Any] | None) -> int:
+    async def append_person(
+        self,
+        chat: Chat,
+        message: str,
+        context: dict[str, Any] | None,
+        access_mode: AccessMode = AccessMode.NORMAL,
+    ) -> int:
         seq = (
             await self._session.execute(
                 text(
@@ -145,25 +152,37 @@ class SqlAlchemyChatRepository(ChatRepository):
                 {"id": chat.id},
             )
         ).scalar_one()
-        body = person_body(message, context)
+        body = person_body(message, context, access_mode)
         await self._session.execute(
             _APPEND,
             {"session": chat.id, "seq": seq, "workspace": chat.workspace_id.value, "body": body},
         )
         return int(seq)
 
-    async def enqueue_wakeup(self, chat: Chat) -> None:
+    async def enqueue_wakeup(
+        self, chat: Chat, message_seq: int, access_mode: AccessMode = AccessMode.NORMAL
+    ) -> None:
         await self._session.execute(
             text(
-                "INSERT INTO assistant.wakeups (id, session_id, workspace_id, user_id, state) "
-                "VALUES (:id, :session, :workspace, :user, 'queued') "
-                "ON CONFLICT (session_id) WHERE state = 'queued' DO NOTHING"
+                "WITH merged AS (UPDATE assistant.wakeups w SET message_seq = :seq "
+                "WHERE w.id = (SELECT id FROM assistant.wakeups "
+                "WHERE session_id = :session AND state = 'queued' "
+                "ORDER BY message_seq DESC NULLS LAST LIMIT 1) AND w.state = 'queued' "
+                "AND :mode <> 'auto' AND EXISTS (SELECT 1 FROM assistant.messages p "
+                "WHERE p.session_id = w.session_id AND p.seq = w.message_seq "
+                "AND COALESCE(p.body ->> 'access_mode', 'normal') = :mode) RETURNING w.id) "
+                "INSERT INTO assistant.wakeups (id, session_id, workspace_id, user_id, state, "
+                "first_message_seq, message_seq) "
+                "SELECT :id, :session, :workspace, :user, 'queued', :seq, :seq "
+                "WHERE NOT EXISTS (SELECT 1 FROM merged)"
             ),
             {
                 "id": uuid.uuid7(),
                 "session": chat.id,
                 "workspace": chat.workspace_id.value,
                 "user": chat.user_id,
+                "seq": message_seq,
+                "mode": access_mode.value,
             },
         )
 

@@ -4,6 +4,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
+from src.app.domain.assistant.access_mode import AccessMode
 from src.app.domain.assistant.errors import InvalidMessageError, InvalidTitleError
 
 if TYPE_CHECKING:
@@ -86,10 +87,14 @@ def title_from(text: str) -> str:
     return cut.rstrip() + ELLIPSIS
 
 
-def person_body(text: str, context: dict[str, Any] | None) -> dict[str, Any]:
+def person_body(
+    text: str, context: dict[str, Any] | None, access_mode: AccessMode = AccessMode.NORMAL
+) -> dict[str, Any]:
     body: dict[str, Any] = {"schema": MESSAGE_SCHEMA, "text": text}
     if context is not None:
         body["context"] = context
+    if access_mode is not AccessMode.NORMAL:
+        body["access_mode"] = access_mode.value
     return body
 
 
@@ -121,11 +126,17 @@ class ChatRepository(ABC):
 
     @abstractmethod
     async def append_person(
-        self, chat: Chat, message: str, context: dict[str, Any] | None
+        self,
+        chat: Chat,
+        message: str,
+        context: dict[str, Any] | None,
+        access_mode: AccessMode = AccessMode.NORMAL,
     ) -> int: ...
 
     @abstractmethod
-    async def enqueue_wakeup(self, chat: Chat) -> None: ...
+    async def enqueue_wakeup(
+        self, chat: Chat, message_seq: int, access_mode: AccessMode = AccessMode.NORMAL
+    ) -> None: ...
 
     @abstractmethod
     async def continue_paused(self, session_id: uuid.UUID) -> bool: ...

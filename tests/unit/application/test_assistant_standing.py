@@ -5,9 +5,11 @@ from typing import Any
 
 import pytest
 
+from src.app.application.capabilities.auto_apply import ApplyApprovedVersion
 from src.app.application.capabilities.gate import CapabilityGate
-from src.app.application.capabilities.pipeline import InvokeCapability
+from src.app.application.capabilities.pipeline import InvokeCapability, refusal
 from src.app.application.common.ports.assistant_sessions import LiveSession
+from src.app.domain.assistant.access_mode import AccessMode
 from src.app.domain.operators.operator import (
     KeyHolder,
     OperatorKind,
@@ -55,7 +57,13 @@ class Sessions:
 
 
 def build(
-    *, frozen: bool, paused: bool, role: Role, ceiling: RiskClass, session_state: str = "active"
+    *,
+    frozen: bool,
+    paused: bool,
+    role: Role,
+    ceiling: RiskClass,
+    session_state: str = "active",
+    access_mode: AccessMode = AccessMode.NORMAL,
 ) -> tuple[CapabilityGate, InvokeCapability, uuid.UUID]:
     operator = an_operator(ceiling, None)
     operator.kind = OperatorKind.ASSISTANT
@@ -72,6 +80,7 @@ def build(
         state=session_state,
         stop_requested=False,
         over_allotment=False,
+        access_mode=access_mode,
     )
     operators: Any = Operators(holder, frozen)
     sessions: Any = Sessions(session)
@@ -149,3 +158,48 @@ async def test_a_chat_lists_exactly_what_it_may_call_whatever_its_role_ceiling_a
     elif role is Role.VIEWER:
         assert "proposes" not in listed
         assert "acts" not in listed
+
+
+async def test_read_turn_refuses_proposals_even_for_an_owner() -> None:
+    gate, pipeline, session_id = build(
+        frozen=False,
+        paused=False,
+        role=Role.OWNER,
+        ceiling=RiskClass.PROPOSE,
+        access_mode=AccessMode.READ,
+    )
+    admission = await gate.admit(KEY)
+    assert admission is not None
+    listed = {view.name for view in await gate.listable(admission, session_id, session_id)}
+    assert "proposes" not in listed
+    result = await pipeline.execute(
+        KEY, "proposes", {}, session_id=session_id, lease_token=session_id
+    )
+    assert result.error is not None and result.error["code"] == "risk_exceeded"
+
+
+@pytest.mark.parametrize(
+    ("mode", "role", "allowed"),
+    [
+        (AccessMode.NORMAL, Role.OWNER, False),
+        (AccessMode.READ, Role.OWNER, False),
+        (AccessMode.AUTO, Role.EDITOR, False),
+        (AccessMode.AUTO, Role.ADMIN, True),
+    ],
+)
+def test_auto_tools_require_an_admin_in_auto(mode: AccessMode, role: Role, allowed: bool) -> None:
+    operator = an_operator(RiskClass.PROPOSE, None)
+    operator.kind = OperatorKind.ASSISTANT
+    session = LiveSession(
+        uuid.uuid4(),
+        operator.workspace_id,
+        operator.id,
+        7,
+        role,
+        "active",
+        False,
+        False,
+        access_mode=mode,
+    )
+    result = refusal(operator, False, session, ApplyApprovedVersion.name, ApplyApprovedVersion)
+    assert (result is None) is allowed

@@ -24,6 +24,7 @@ from src.app.application.assistant.chats import (
 from src.app.application.assistant.throttle import DictationLocks
 from src.app.application.assistant.transcribe import TranscribeAudio
 from src.app.core.config.settings import Settings
+from src.app.domain.assistant.access_mode import AccessMode
 from src.app.domain.assistant.audio import MAX_AUDIO_BYTES
 from src.app.domain.assistant.chat import MAX_TEXT, MAX_TITLE, PAGE_MAX, PARTS_PAGE, Chat, Part
 from src.app.domain.assistant.errors import (
@@ -54,6 +55,7 @@ class ContextRequest(BaseModel):
 
 
 class MessageRequest(BaseModel):
+    access_mode: AccessMode = AccessMode.NORMAL
     text: _Text
     context: ContextRequest | None = None
 
@@ -140,7 +142,7 @@ async def create_session(
 ) -> SessionResponse:
     """The title is the message cut at a word boundary; no model is called for it."""
     chat = await open_chat.execute(
-        actor, WorkspaceId(workspace_id), payload.text, _context(payload)
+        actor, WorkspaceId(workspace_id), payload.text, _context(payload), payload.access_mode
     )
     return _session(chat)
 
@@ -213,7 +215,9 @@ async def post_message(
     post: FromDishka[PostMessage],
 ) -> PostedResponse:
     return PostedResponse(
-        seq=await post.execute(actor, session_id, payload.text, _context(payload))
+        seq=await post.execute(
+            actor, session_id, payload.text, _context(payload), payload.access_mode
+        )
     )
 
 

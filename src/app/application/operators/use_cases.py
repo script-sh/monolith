@@ -7,8 +7,9 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Literal
 
 from src.app.application.capabilities import CAPABILITIES
-from src.app.application.common.policies.access_policy import Permission, assert_can
+from src.app.application.common.policies.access_policy import Permission, allows, assert_can
 from src.app.application.common.ports.ai_models import RouteSource
+from src.app.domain.assistant.access_mode import AccessMode
 from src.app.domain.fleet.errors import InvalidLabelsError
 from src.app.domain.fleet.machine import Selector
 from src.app.domain.operators.errors import (
@@ -52,6 +53,7 @@ if TYPE_CHECKING:
     from src.app.application.common.ports.ai_models import Route
     from src.app.application.common.ports.assistant_sessions import AssistantSessions
     from src.app.application.common.ports.unit_of_work import UnitOfWork
+    from src.app.domain.assistant.auto_rule import AutoRule
     from src.app.domain.change_requests.request import ChangeRequestRepository
     from src.app.domain.machine_jobs.job import JobRepository
     from src.app.domain.operators.operator import (
@@ -405,6 +407,7 @@ class AssistantStatus:
     model: str | None
     dictation: DictationView
     allowance: AllowanceView | None = None
+    access_modes: tuple[AccessMode, ...] = (AccessMode.NORMAL, AccessMode.READ)
 
 
 class ManageAssistant:
@@ -415,12 +418,14 @@ class ManageAssistant:
         agent: AgentRoute,
         allowance: AiAllowance,
         dictation: DictationRoute,
+        auto_rules: tuple[AutoRule, ...] = (),
     ) -> None:
         self._allowance = allowance
         self._operators = operators
         self._manage = manage
         self._agent = agent
         self._dictation = dictation
+        self._auto_rules = auto_rules
 
     async def status(self, actor: Principal, workspace_id: WorkspaceId) -> AssistantStatus:
         assert_can(actor, workspace_id, Permission.VIEW)
@@ -441,6 +446,11 @@ class ManageAssistant:
         assistant = await self._operators.live_assistant(workspace_id)
         route = await self._agent.route(workspace_id)
         dictation = await self._dictation.view(actor, workspace_id, assistant_enabled=enabled)
+        modes: tuple[AccessMode, ...] = (AccessMode.NORMAL, AccessMode.READ)
+        if allows(actor.role_in(workspace_id), Permission.MANAGE) and any(
+            rule.workspace_id == workspace_id.value for rule in self._auto_rules
+        ):
+            modes += (AccessMode.AUTO,)
         return AssistantStatus(
             enabled=enabled,
             operator_id=None if assistant is None else assistant.id,
@@ -449,6 +459,7 @@ class ManageAssistant:
             model=None if route is None else route.model,
             dictation=dictation,
             allowance=await self._view(actor, route, dictation),
+            access_modes=modes,
         )
 
     async def _view(

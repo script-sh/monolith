@@ -120,9 +120,9 @@ class AssistantWakeupModel(Base):
     __table_args__ = (
         CheckConstraint("state IN ('queued', 'running', 'done', 'dead')", name="state"),
         Index(
-            "uq_wakeups_queued",
+            "ix_wakeups_queued",
             "session_id",
-            unique=True,
+            "message_seq",
             postgresql_where=text("state = 'queued'"),
         ),
         Index(
@@ -144,6 +144,8 @@ class AssistantWakeupModel(Base):
     user_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     state: Mapped[str] = mapped_column(String(7), nullable=False)
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    first_message_seq: Mapped[int | None] = mapped_column(BigInteger)
+    message_seq: Mapped[int | None] = mapped_column(BigInteger)
     lease_token: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
     lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     run_at: Mapped[datetime] = mapped_column(

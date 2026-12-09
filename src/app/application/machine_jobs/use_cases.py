@@ -207,6 +207,8 @@ class DispatchJobs:
         within: Mapping[str, str] | None = None,
         require_any: bool = True,
         sign: bool = True,
+        dispatch_id: uuid.UUID | None = None,
+        require_all: bool = False,
     ) -> Dispatched:
         """`sign=False` leaves the rows unsigned, so no agent can claim them until a worker
         re-checks and signs them (an operator's drift check, which `mcp` dispatches). With
@@ -243,11 +245,13 @@ class DispatchJobs:
                 chosen.append(candidate)
             else:
                 skipped.append(SkippedMachine(candidate.machine_id, candidate.name, reason))
+        if require_all and skipped:
+            raise NoMachinesError([(item.machine_name, item.reason.value) for item in skipped])
         if not chosen:
             if require_any:
                 raise NoMachinesError([(item.machine_name, item.reason.value) for item in skipped])
             return Dispatched(uuid.uuid7(), [], skipped)
-        dispatch_id = uuid.uuid7()
+        dispatch_id = dispatch_id or uuid.uuid7()
         expires_at = await self._jobs.now() + JOB_TTL
         new_jobs = []
         for candidate in chosen:
@@ -265,6 +269,7 @@ class DispatchJobs:
                     expires_at=expires_at,
                     requested_by_operator_id=requester.operator_id,
                     change_request_id=requester.change_request_id,
+                    required_labels=within if requester.auto_rule is not None else None,
                     signature=sign_job(
                         self._signer,
                         job_id=job_id,
@@ -280,6 +285,8 @@ class DispatchJobs:
         try:
             replaced = await self._jobs.dispatch(new_jobs)
         except ConcurrentDispatchError:
+            if requester.auto_rule is not None:
+                raise
             replaced = await self._jobs.dispatch(new_jobs)
         actor = None if requester.user_id is None else UserId(requester.user_id)
         details = _attribution(requester)

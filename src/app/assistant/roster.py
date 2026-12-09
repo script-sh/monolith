@@ -7,7 +7,7 @@ from typing import Final
 PROMPTS: Final = Path(__file__).resolve().parent / "prompts"
 SUPERVISOR: Final = "supervisor"
 LOCAL_TOOLS: Final = frozenset({"show", "navigate", "chart", "table"})
-MAX_CAPABILITIES: Final = 14
+MAX_CAPABILITIES: Final = 15
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,6 +44,8 @@ ROSTER: Final = (
             "get_playbook",
             "get_version",
             "list_versions",
+            "list_auto_rules",
+            "apply_approved_version",
             "generate_steps",
             "validate_steps",
             "explain_version",
