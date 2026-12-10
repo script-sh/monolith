@@ -9,7 +9,7 @@ from uuid import UUID
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, Header, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from python_multipart.exceptions import MultipartParseError
 from python_multipart.multipart import MultipartParser, parse_options_header
 from starlette.requests import ClientDisconnect
@@ -24,6 +24,7 @@ from src.app.application.assistant.chats import (
 from src.app.application.assistant.throttle import DictationLocks
 from src.app.application.assistant.transcribe import TranscribeAudio
 from src.app.core.config.settings import Settings
+from src.app.domain.ai.chat_models import MAX_CHAT_MODEL_ID, PLATFORM, Effort, ModelRef
 from src.app.domain.assistant.audio import MAX_AUDIO_BYTES
 from src.app.domain.assistant.chat import MAX_TEXT, MAX_TITLE, PAGE_MAX, PARTS_PAGE, Chat, Part
 from src.app.domain.assistant.errors import (
@@ -57,11 +58,32 @@ class ContextRequest(BaseModel):
 _Target = Literal["ubuntu", "debian", "alpine"]
 
 
+class ProviderModelChoice(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    provider_id: UUID
+    id: Annotated[str, Field(min_length=1, max_length=MAX_CHAT_MODEL_ID)]
+
+    def ref(self) -> ModelRef:
+        return ModelRef(self.provider_id, self.id)
+
+
+class PlatformModelChoice(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    platform: Literal[True]
+
+    def ref(self) -> ModelRef:
+        return PLATFORM
+
+
 class MessageRequest(BaseModel):
     text: _Text
     context: ContextRequest | None = None
     mode: ChatMode = ChatMode.NORMAL
     targets: Annotated[list[_Target] | None, Field(min_length=1, max_length=3)] = None
+    model: ProviderModelChoice | PlatformModelChoice | None = None
+    effort: Effort | None = None
 
     @field_validator("targets")
     @classmethod
@@ -71,7 +93,12 @@ class MessageRequest(BaseModel):
         return targets
 
     def choice(self) -> ChatChoice:
-        return ChatChoice(self.mode, None if self.targets is None else tuple(self.targets))
+        return ChatChoice(
+            self.mode,
+            None if self.targets is None else tuple(self.targets),
+            None if self.model is None else self.model.ref(),
+            self.effort,
+        )
 
 
 class RenameRequest(BaseModel):

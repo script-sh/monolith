@@ -63,9 +63,9 @@ def ref_matches(ref: ModelRef | None) -> ColumnElement[bool]:
     )
 
 
-def provider_usable(provider: AiProviderModel | None) -> bool:
+def provider_usable(entry: AiChatModelModel, provider: AiProviderModel | None) -> bool:
     if provider is None:
-        return True
+        return entry.provider_id is None
     return provider.disabled_at is None and ProviderStatus(provider.status) not in (
         UNUSABLE_STATUSES
     )
@@ -80,7 +80,7 @@ def listing_of(
         entry=chat_model_of(entry),
         provider_name=None if provider is None else provider.name,
         provider_kind=None if provider is None else ProviderKind(provider.kind),
-        provider_usable=provider_usable(provider),
+        provider_usable=provider_usable(entry, provider),
         catalog=None if listed is None else listed_of(listed),
         missing_since=None if listed is None else listed.missing_since,
         catalog_complete=provider is not None and provider.catalog_complete,

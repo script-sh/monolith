@@ -638,6 +638,18 @@ known tool calling (a stated one is proven by `probe_agent`, one paid call) and 
 `422 ai_purpose_moved`; legacy `agent` rows are ignored by routing and the budget rule, and go with their provider.
 `ai_usage` rows carry the price pair the call was costed at.
 
+Model choice (stage 2b.2): a person message may carry `model` (`ModelRef.to_body()`, sorted keys) and `effort`,
+checked in its transaction by `ChoiceCheck` (on the list, else `ai_model_not_allowed`; effort only where `ResolveModel.supports_effort`,
+the platform only with `PLATFORM_AGENT_EFFORT`, else `ai_effort_unsupported`) and merged into a queued wake-up only when equal. The
+gateway reads both from the leased person row (`LiveSession.model` / `effort`; an unparsable model is `choice_lost`) and calls
+`resolve_chat(ref, effort)`, which drops an effort the model no longer supports (M14). `Route.effort` goes to exactly one place:
+OpenRouter `extra_body.reasoning`, Anthropic `output_config.effort`, otherwise `reasoning_effort`, never with a temperature.
+`Route.forced_tools` (the catalogue's `forced_tools is not False`, on assignment routes too) false makes the gateway send `auto`,
+the supervisor's prose a reply, and structured output Anthropic's native format (`NATIVE_FORMAT`; a 400 on a forced tool also
+falls back to it). `probe_agent(tools=, effort=)`: the effort step is a call at `low` with `auto` plus a replay of that tool turn;
+no tool call or a 400 is `effort_rejected`. OpenRouter `anthropic/*` rows list effort as unknown, so an admin's `effort: true`
+is probed.
+
 Short ids (`docs/FRONTEND_INTEGRATION.md`, batch 2026-11-27): every playbook and version has `short_id`, 8 base62
 characters from `secrets`, one namespace across both tables (`issue_short_id` checks both and redraws; the unique
 index per table is the backstop; the column default `scriptsh_short_id()` exists for the backfill and the previous

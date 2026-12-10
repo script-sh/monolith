@@ -208,6 +208,31 @@ async def test_a_default_that_went_missing_is_refused_not_replaced_by_the_platfo
     assert await resolve.usable_chat(WORKSPACE, None, platform_allowed=True) is None
 
 
+async def test_an_entry_whose_provider_did_not_join_is_refused_not_routed_to_the_platform() -> None:
+    listing = ChatModelListing(
+        entry=entry(),
+        provider_name=None,
+        provider_kind=None,
+        provider_usable=False,
+        catalog=None,
+        missing_since=None,
+        catalog_complete=False,
+    )
+    resolve = ResolveModel(
+        OneEntry(AssignedChatModel(listing, None, has_budget=False)),
+        platform=PlatformModel(None, "fake"),
+        fallback=True,
+        providers_enabled=True,
+        agent_fallback=True,
+    )
+
+    with pytest.raises(ModelUnavailableError) as refused:
+        await resolve.resolve_chat(WORKSPACE, None, platform_allowed=True)
+
+    assert refused.value.reason == "provider"
+    assert await resolve.usable_chat(WORKSPACE, None, platform_allowed=True) is None
+
+
 async def test_a_model_off_the_list_is_not_allowed_while_no_default_is_just_unassigned() -> None:
     resolve = ResolveModel(
         OneEntry(None),

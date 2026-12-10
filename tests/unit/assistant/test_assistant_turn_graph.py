@@ -308,3 +308,20 @@ async def test_the_graph_builds_from_a_roster_with_a_sixth_specialist() -> None:
     supervisor_tools = seen[0].tools[0]["function"]["parameters"]["properties"]["agent"]["enum"]
     assert supervisor_tools == ["navigator", "playbooks", "fleet", "insights", "audit", "billing"]
     assert [h["to"] for h in store.of("handoff")] == ["billing"]
+
+
+@pytest.mark.parametrize(
+    "content",
+    ["Two machines are down.", [{"type": "text", "text": "Two machines are down."}]],
+)
+async def test_a_supervisor_answering_in_prose_is_a_reply_kept_in_the_conversation(
+    content: Any,
+) -> None:
+    gateway = ScriptedGateway(lambda request: {"role": "assistant", "content": content})
+    store = FakeStore()
+    graph = build_graph(ROSTER, make_turn(gateway, ScriptedTools([]), store), InMemorySaver())
+
+    result = await run(graph)
+
+    assert store.of("text") == [{"text": "Two machines are down."}]
+    assert result["conversation"][-1]["content"] == "Two machines are down."

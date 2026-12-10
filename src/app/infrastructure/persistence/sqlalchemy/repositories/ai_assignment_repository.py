@@ -10,6 +10,7 @@ from src.app.application.common.ports.ai_models import (
     AiRouting,
     AssignedChatModel,
     AssignedModel,
+    UnreachableAssignment,
 )
 from src.app.domain.ai.assignments import (
     Assignment,
@@ -118,15 +119,18 @@ class SqlAlchemyAiRouting(AiRouting):
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def assignment(self, workspace_id: WorkspaceId, purpose: Purpose) -> AssignedModel | None:
+    async def assignment(
+        self, workspace_id: WorkspaceId, purpose: Purpose
+    ) -> AssignedModel | UnreachableAssignment | None:
         row = (
             await self._session.execute(
                 select(
                     AiAssignmentModel,
                     AiProviderModel,
                     WorkspacePolicyModel.assistant_person_daily_usd,
+                    AiModelCatalogModel.forced_tools,
                 )
-                .join(
+                .outerjoin(
                     AiProviderModel,
                     (AiProviderModel.id == AiAssignmentModel.provider_id)
                     & (AiProviderModel.workspace_id == AiAssignmentModel.workspace_id),
@@ -134,6 +138,11 @@ class SqlAlchemyAiRouting(AiRouting):
                 .outerjoin(
                     WorkspacePolicyModel,
                     WorkspacePolicyModel.workspace_id == AiAssignmentModel.workspace_id,
+                )
+                .outerjoin(
+                    AiModelCatalogModel,
+                    (AiModelCatalogModel.provider_id == AiAssignmentModel.provider_id)
+                    & (AiModelCatalogModel.model == AiAssignmentModel.model),
                 )
                 .where(
                     AiAssignmentModel.workspace_id == workspace_id.value,
@@ -143,7 +152,9 @@ class SqlAlchemyAiRouting(AiRouting):
         ).one_or_none()
         if row is None:
             return None
-        assigned, provider, person_daily_usd = row
+        assigned, provider, person_daily_usd, forced_tools = row
+        if provider is None:
+            return UnreachableAssignment(assigned.provider_id, assigned.model)
         return AssignedModel(
             provider_id=provider.id,
             provider_name=provider.name,
@@ -158,6 +169,7 @@ class SqlAlchemyAiRouting(AiRouting):
             person_daily_usd=DEFAULT_PERSON_DAILY_USD
             if person_daily_usd is None
             else Decimal(person_daily_usd),
+            forced_tools=forced_tools is not False,
         )
 
     async def chat_model(

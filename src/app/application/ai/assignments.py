@@ -16,7 +16,12 @@ from src.app.application.ai.providers import (
     status_after_test,
 )
 from src.app.application.common.policies.access_policy import Permission, assert_can
-from src.app.application.common.ports.ai_models import ProbeOutcome, ProbeTarget, RouteSource
+from src.app.application.common.ports.ai_models import (
+    ProbeOutcome,
+    ProbeTarget,
+    RouteSource,
+    UnreachableAssignment,
+)
 from src.app.core.errors.base import ConflictError, FieldError, ValidationError
 from src.app.domain.ai.assignments import (
     DEFAULT_OUTPUT_TOKENS,
@@ -404,6 +409,10 @@ class ListRoutes:
             return await self._chat_route(workspace_id)
         assigned = await self._routing.assignment(workspace_id, purpose)
         usable = await self._resolve.usable(workspace_id, purpose, platform_allowed=True)
+        if isinstance(assigned, UnreachableAssignment):
+            return RouteDTO(
+                purpose.value, RouteSource.WORKSPACE.value, None, None, assigned.model, usable=False
+            )
         if assigned is not None:
             return RouteDTO(
                 purpose=purpose.value,

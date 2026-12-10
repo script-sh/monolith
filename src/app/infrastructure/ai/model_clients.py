@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from src.app.application.ai.providers import open_key
 from src.app.application.common.ports.ai_models import ProviderError
@@ -43,6 +43,20 @@ class PlatformEndpoint:
     key: str = field(repr=False)
 
 
+def extra_body(route: Route) -> dict[str, Any] | None:
+    if route.kind is not ProviderKind.OPENROUTER:
+        return None
+    if route.effort is None:
+        return COST_INCLUDED
+    return {**COST_INCLUDED, "reasoning": {"effort": route.effort.value}}
+
+
+def spec_effort(route: Route) -> str | None:
+    if route.effort is None or route.kind is ProviderKind.OPENROUTER:
+        return None
+    return route.effort.value
+
+
 class ModelClients:
     def __init__(
         self,
@@ -73,9 +87,8 @@ class ModelClients:
         callback = LedgerCallback(
             self._ledger, route, caller, self._balance_check(route, spec), self._allowance
         )
-        extra_body = COST_INCLUDED if route.kind is ProviderKind.OPENROUTER else None
         async with chat_model(
-            spec, self._transport, extra_body=extra_body, callbacks=[callback]
+            spec, self._transport, extra_body=extra_body(route), callbacks=[callback]
         ) as model:
             yield model
 
@@ -116,6 +129,7 @@ class ModelClients:
             timeout_seconds=self._timeout_seconds,
             pinned=provider.kind is not ProviderKind.ANTHROPIC,
             temperature=temperature,
+            effort=spec_effort(route),
         )
 
     def _platform_spec(self, route: Route, temperature: float | None) -> ModelSpec:
@@ -131,4 +145,5 @@ class ModelClients:
             timeout_seconds=self._timeout_seconds,
             pinned=False,
             temperature=temperature,
+            effort=spec_effort(route),
         )
