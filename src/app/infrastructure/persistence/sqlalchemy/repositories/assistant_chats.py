@@ -171,7 +171,9 @@ class SqlAlchemyChatRepository(ChatRepository):
                 "AND EXISTS (SELECT 1 FROM assistant.messages p "
                 "WHERE p.session_id = w.session_id AND p.seq = w.message_seq "
                 "AND COALESCE(p.body ->> 'mode', 'normal') = :mode "
-                "AND (p.body -> 'targets') IS NOT DISTINCT FROM CAST(:targets AS jsonb)) "
+                "AND (p.body -> 'targets') IS NOT DISTINCT FROM CAST(:targets AS jsonb) "
+                "AND (p.body -> 'model') IS NOT DISTINCT FROM CAST(:model AS jsonb) "
+                "AND (p.body ->> 'effort') IS NOT DISTINCT FROM :effort) "
                 "RETURNING w.id) "
                 "INSERT INTO assistant.wakeups (id, session_id, workspace_id, user_id, state, "
                 "first_message_seq, message_seq) "
@@ -186,6 +188,10 @@ class SqlAlchemyChatRepository(ChatRepository):
                 "seq": message_seq,
                 "mode": choice.mode.value,
                 "targets": None if choice.targets is None else json.dumps(list(choice.targets)),
+                "model": None
+                if choice.model is None
+                else json.dumps(choice.model.to_body(), sort_keys=True),
+                "effort": None if choice.effort is None else choice.effort.value,
             },
         )
 

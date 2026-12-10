@@ -344,6 +344,18 @@ def closed(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return messages if messages[-1].get("role") == "user" else [*messages, NEXT_STEP]
 
 
+def text_of(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(
+            str(block.get("text") or "")
+            for block in content
+            if isinstance(block, dict) and block.get("type") == "text"
+        )
+    return ""
+
+
 def supervisor_node(roster: Roster, turn: Turn) -> Any:
     system = {"role": "system", "content": supervisor_prompt(roster)}
     tools = [route_tool(roster), REPLY_TOOL]
@@ -359,11 +371,12 @@ def supervisor_node(roster: Roster, turn: Turn) -> Any:
         answer = await turn.model(SUPERVISOR, messages, tools, "required")
         calls = normalized(answer.message).get("tool_calls") or []
         used = base + 1
-        if not calls:
-            await turn.text_part(SUPERVISOR, str(answer.message.get("content") or ""))
-            return {"route": None, "tool_calls": used}
-        function = calls[0]["function"]
-        arguments = _arguments(calls[0]) or {}
+        function = calls[0]["function"] if calls else {"name": "reply"}
+        arguments = (
+            _arguments(calls[0]) or {}
+            if calls
+            else {"text": text_of(answer.message.get("content"))}
+        )
         if function["name"] == "reply":
             text = str(arguments.get("text") or "")
             sent = await turn.text_part(SUPERVISOR, text[:MAX_REPLY])

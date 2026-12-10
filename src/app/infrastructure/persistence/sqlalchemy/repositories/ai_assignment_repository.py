@@ -125,6 +125,7 @@ class SqlAlchemyAiRouting(AiRouting):
                     AiAssignmentModel,
                     AiProviderModel,
                     WorkspacePolicyModel.assistant_person_daily_usd,
+                    AiModelCatalogModel.forced_tools,
                 )
                 .join(
                     AiProviderModel,
@@ -135,6 +136,11 @@ class SqlAlchemyAiRouting(AiRouting):
                     WorkspacePolicyModel,
                     WorkspacePolicyModel.workspace_id == AiAssignmentModel.workspace_id,
                 )
+                .outerjoin(
+                    AiModelCatalogModel,
+                    (AiModelCatalogModel.provider_id == AiAssignmentModel.provider_id)
+                    & (AiModelCatalogModel.model == AiAssignmentModel.model),
+                )
                 .where(
                     AiAssignmentModel.workspace_id == workspace_id.value,
                     AiAssignmentModel.purpose == purpose.value,
@@ -143,7 +149,7 @@ class SqlAlchemyAiRouting(AiRouting):
         ).one_or_none()
         if row is None:
             return None
-        assigned, provider, person_daily_usd = row
+        assigned, provider, person_daily_usd, forced_tools = row
         return AssignedModel(
             provider_id=provider.id,
             provider_name=provider.name,
@@ -158,6 +164,7 @@ class SqlAlchemyAiRouting(AiRouting):
             person_daily_usd=DEFAULT_PERSON_DAILY_USD
             if person_daily_usd is None
             else Decimal(person_daily_usd),
+            forced_tools=forced_tools is not False,
         )
 
     async def chat_model(

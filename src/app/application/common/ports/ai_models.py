@@ -15,8 +15,8 @@ if TYPE_CHECKING:
     from src.app.application.common.ports.step_generator import StepGenerator
     from src.app.application.common.ports.version_analyzer import VersionAnalyzer
     from src.app.domain.ai.assignments import Purpose
-    from src.app.domain.ai.catalog import Listing
-    from src.app.domain.ai.chat_models import ChatModelListing, ModelRef
+    from src.app.domain.ai.catalog import EffortStyle, Listing
+    from src.app.domain.ai.chat_models import ChatModelListing, Effort, ModelRef
     from src.app.domain.ai.providers import ProviderFailure, ProviderKind, ProviderStatus
     from src.app.domain.workspaces.value_objects import WorkspaceId
 
@@ -37,6 +37,7 @@ class ProbeOutcome(StrEnum):
     MODEL_REJECTED = "model_rejected"
     NO_STRUCTURED_OUTPUT = "no_structured_output"
     NO_TOOL_CALLS = "no_tool_calls"
+    EFFORT_REJECTED = "effort_rejected"
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,7 +67,13 @@ class ProviderProbe(ABC):
 
     @abstractmethod
     async def probe_agent(
-        self, target: ProbeTarget, key: str, *, forced_tools: bool
+        self,
+        target: ProbeTarget,
+        key: str,
+        *,
+        forced_tools: bool,
+        tools: bool = True,
+        effort: bool = False,
     ) -> ProbeResult: ...
 
 
@@ -89,6 +96,9 @@ class Route:
     output_usd_per_mtok: Decimal | None = None
     usd_per_minute: Decimal | None = None
     person_daily_usd: Decimal | None = None
+    effort: Effort | None = None
+    effort_style: EffortStyle | None = None
+    forced_tools: bool = True
 
     @property
     def offline(self) -> bool:
@@ -116,6 +126,7 @@ class AssignedModel:
     output_usd_per_mtok: Decimal | None = None
     usd_per_minute: Decimal | None = None
     person_daily_usd: Decimal | None = None
+    forced_tools: bool = True
 
 
 @dataclass(frozen=True, slots=True)

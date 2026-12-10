@@ -24,7 +24,7 @@ from src.app.domain.assistant.errors import (
     ChatNotFoundError,
     SessionEndedError,
 )
-from src.app.domain.assistant.mode import NORMAL, ChatChoice, checked_choice
+from src.app.domain.assistant.mode import NORMAL, ChatChoice
 from src.app.domain.operators.operator import KEY_DISPLAY, new_assistant, new_key
 from src.app.domain.users.entities.api_token import hash_secret
 from src.app.domain.workspaces.activity import Action
@@ -33,6 +33,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, AsyncIterator
     from decimal import Decimal
 
+    from src.app.application.assistant.choice import ChoiceCheck
     from src.app.application.assistant.throttle import AssistantThrottle, StreamSlots
     from src.app.application.common.policies.access_policy import Principal
     from src.app.application.common.ports.assistant_keys import AssistantKeys, AssistantSealer
@@ -92,8 +93,10 @@ class OpenChat(_Chats):
         allotment: Allotment,
         keys: AssistantKeys,
         sealer: AssistantSealer,
+        choices: ChoiceCheck,
     ) -> None:
         super().__init__(chats, bus, throttle, unit_of_work)
+        self._choices = choices
         self._operators = operators
         self._activity = activity
         self._allotment = allotment
@@ -111,7 +114,7 @@ class OpenChat(_Chats):
         assert_can(actor, workspace_id, Permission.VIEW)
         cleaned = clean_text(text)
         checked = validated_context(context)
-        chosen = checked_choice(choice.mode, choice.targets)
+        chosen = await self._choices.checked(workspace_id, choice)
         await self._throttle.check(actor.user_id.value)
         operator_id = await self._assistant(actor, workspace_id)
         created = NewChat(
@@ -164,6 +167,17 @@ class OpenChat(_Chats):
 
 
 class PostMessage(_Chats):
+    def __init__(
+        self,
+        chats: ChatRepository,
+        bus: EventBus,
+        throttle: AssistantThrottle,
+        unit_of_work: UnitOfWork,
+        choices: ChoiceCheck,
+    ) -> None:
+        super().__init__(chats, bus, throttle, unit_of_work)
+        self._choices = choices
+
     async def execute(
         self,
         actor: Principal,
@@ -174,11 +188,11 @@ class PostMessage(_Chats):
     ) -> int:
         cleaned = clean_text(text)
         checked = validated_context(context)
-        chosen = checked_choice(choice.mode, choice.targets)
         await self._throttle.check(actor.user_id.value)
         chat = await self._own(actor, session_id, lock=True)
         if chat.state == "ended":
             raise SessionEndedError
+        chosen = await self._choices.checked(chat.workspace_id, choice)
         seq = await self._chats.append_person(chat, cleaned, checked, chosen)
         if chat.state == "paused":
             await self._chats.continue_paused(chat.id)

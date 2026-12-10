@@ -118,6 +118,7 @@ class ProviderTestResponse(BaseModel):
         "model_rejected",
         "no_structured_output",
         "no_tool_calls",
+        "effort_rejected",
     ]
     latency_ms: int
     reply: str | None
@@ -266,6 +267,7 @@ class ChatModelRequest(BaseModel):
     output_usd_per_mtok: Decimal | None = None
     tool_calling: bool | None = None
     context_window: int | None = Field(default=None, ge=1)
+    effort: bool | None = None
 
 
 class ChatModelChangeRequest(BaseModel):
@@ -308,7 +310,9 @@ async def add_chat_model(
     """Admin or owner. Without `provider_id`, the script.sh platform model. A provider's model
     must be in its catalogue (an OpenAI-compatible id may be typed while its catalogue is
     incomplete), call tools and have a known price; support the catalogue does not state is
-    tested with one paid call (`422 ai_test_failed`). The first entry becomes the default."""
+    tested with one paid call (`422 ai_test_failed`). `effort: true` asks for reasoning effort,
+    refused when the catalogue denies it (`422 ai_effort_unsupported`) and tested when it does not
+    state it. The first entry becomes the default."""
     found = await add.execute(
         actor,
         WorkspaceId(workspace_id),
@@ -321,6 +325,7 @@ async def add_chat_model(
             output_usd_per_mtok=payload.output_usd_per_mtok,
             tool_calling=payload.tool_calling,
             context_window=payload.context_window,
+            effort=payload.effort,
         ),
     )
     return _chat_model(found)

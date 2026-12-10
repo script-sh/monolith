@@ -2447,6 +2447,17 @@
             ],
             "title": "Context Window"
           },
+          "effort": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effort"
+          },
           "input_usd_per_mtok": {
             "anyOf": [
               {
@@ -3744,6 +3755,15 @@
         ],
         "title": "DownloadPayload",
         "type": "object"
+      },
+      "Effort": {
+        "enum": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "title": "Effort",
+        "type": "string"
       },
       "EmailCheckResponse": {
         "properties": {
@@ -5988,9 +6008,33 @@
               }
             ]
           },
+          "effort": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Effort"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "mode": {
             "$ref": "#/components/schemas/ChatMode",
             "default": "normal"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProviderModelChoice"
+              },
+              {
+                "$ref": "#/components/schemas/PlatformModelChoice"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
           },
           "targets": {
             "anyOf": [
@@ -7370,6 +7414,21 @@
         "title": "PersonUsageResponse",
         "type": "object"
       },
+      "PlatformModelChoice": {
+        "additionalProperties": false,
+        "properties": {
+          "platform": {
+            "const": true,
+            "title": "Platform",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "platform"
+        ],
+        "title": "PlatformModelChoice",
+        "type": "object"
+      },
       "PlaybookAccessRequest": {
         "description": "Both optional, and omitting one leaves it alone rather than resetting it: these are two\nindependent access decisions and a client that only wants to change one must not have to\nrestate the other.",
         "properties": {
@@ -7860,6 +7919,28 @@
         "title": "ProviderListResponse",
         "type": "object"
       },
+      "ProviderModelChoice": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "provider_id": {
+            "format": "uuid",
+            "title": "Provider Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider_id",
+          "id"
+        ],
+        "title": "ProviderModelChoice",
+        "type": "object"
+      },
       "ProviderRequest": {
         "properties": {
           "api_key": {
@@ -8101,7 +8182,8 @@
               "provider_down",
               "model_rejected",
               "no_structured_output",
-              "no_tool_calls"
+              "no_tool_calls",
+              "effort_rejected"
             ],
             "title": "Outcome",
             "type": "string"
@@ -22356,7 +22438,7 @@
         ]
       },
       "post": {
-        "description": "Admin or owner. Without `provider_id`, the script.sh platform model. A provider's model\nmust be in its catalogue (an OpenAI-compatible id may be typed while its catalogue is\nincomplete), call tools and have a known price; support the catalogue does not state is\ntested with one paid call (`422 ai_test_failed`). The first entry becomes the default.",
+        "description": "Admin or owner. Without `provider_id`, the script.sh platform model. A provider's model\nmust be in its catalogue (an OpenAI-compatible id may be typed while its catalogue is\nincomplete), call tools and have a known price; support the catalogue does not state is\ntested with one paid call (`422 ai_test_failed`). `effort: true` asks for reasoning effort,\nrefused when the catalogue denies it (`422 ai_effort_unsupported`) and tested when it does not\nstate it. The first entry becomes the default.",
         "operationId": "add_chat_model_api_v1_workspaces__workspace_id__ai_chat_models_post",
         "parameters": [
           {

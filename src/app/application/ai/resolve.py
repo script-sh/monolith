@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Final
 
 from src.app.application.ai.errors import (
@@ -15,14 +15,19 @@ from src.app.application.ai.providers import AiProvidersDisabledError
 from src.app.application.common.ports.ai_models import Route, RouteSource
 from src.app.core.errors.base import PaymentRequiredError
 from src.app.domain.ai.assignments import DEFAULT_OUTPUT_TOKENS, Purpose
+from src.app.domain.ai.catalog import EffortStyle
 from src.app.domain.ai.chat_models import unusable
 from src.app.domain.ai.providers import ProviderKind, ProviderStatus
 
 if TYPE_CHECKING:
     from decimal import Decimal
 
-    from src.app.application.common.ports.ai_models import AiRouting, AssignedModel
-    from src.app.domain.ai.chat_models import ModelRef
+    from src.app.application.common.ports.ai_models import (
+        AiRouting,
+        AssignedChatModel,
+        AssignedModel,
+    )
+    from src.app.domain.ai.chat_models import Effort, ModelRef
     from src.app.domain.workspaces.value_objects import WorkspaceId
 
 REFUSALS: Final = (
@@ -44,6 +49,7 @@ class PlatformModel:
     model: str
     input_usd_per_mtok: Decimal | None = None
     output_usd_per_mtok: Decimal | None = None
+    effort: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,7 +111,12 @@ class ResolveModel:
         return self._platform_route(workspace_id, purpose)
 
     async def resolve_chat(
-        self, workspace_id: WorkspaceId, ref: ModelRef | None, *, platform_allowed: bool
+        self,
+        workspace_id: WorkspaceId,
+        ref: ModelRef | None,
+        effort: Effort | None = None,
+        *,
+        platform_allowed: bool,
     ) -> Route | None:
         found = await self._routing.chat_model(workspace_id, ref)
         if found is None:
@@ -115,18 +126,44 @@ class ResolveModel:
         if found.provider is None:
             if not (platform_allowed and self._agent_fallback):
                 return None
-            return self._platform_route(workspace_id, Purpose.AGENT)
+            route = self._platform_route(workspace_id, Purpose.AGENT)
+            if route is None or effort is None or not self.supports_effort(found):
+                return route
+            return replace(route, effort=effort, effort_style=EffortStyle.REASONING)
         route = self._workspace_route(workspace_id, Purpose.AGENT, found.provider)
-        reason = unusable(found.listing.effective())
+        model = found.listing.effective()
+        reason = unusable(model)
         if reason is not None:
             raise ModelUnavailableError(reason.value)
-        return route
+        chosen = effort if model.supports_effort else None
+        return replace(
+            route,
+            effort=chosen,
+            effort_style=None if chosen is None else model.effort_style,
+            forced_tools=model.forced_tools,
+        )
+
+    @property
+    def platform_effort(self) -> bool:
+        return self._platform is not None and self._platform.effort
+
+    def supports_effort(self, found: AssignedChatModel) -> bool:
+        if found.provider is None:
+            return self.platform_effort
+        return found.listing.effective().supports_effort
 
     async def usable_chat(
-        self, workspace_id: WorkspaceId, ref: ModelRef | None, *, platform_allowed: bool
+        self,
+        workspace_id: WorkspaceId,
+        ref: ModelRef | None,
+        effort: Effort | None = None,
+        *,
+        platform_allowed: bool,
     ) -> Route | None:
         try:
-            return await self.resolve_chat(workspace_id, ref, platform_allowed=platform_allowed)
+            return await self.resolve_chat(
+                workspace_id, ref, effort, platform_allowed=platform_allowed
+            )
         except REFUSALS:
             return None
 
@@ -164,6 +201,7 @@ class ResolveModel:
             person_daily_usd=assigned.person_daily_usd
             if purpose in PERSON_CAPPED and assigned.person_daily_usd
             else None,
+            forced_tools=assigned.forced_tools,
         )
 
     def _transcription_route(self, workspace_id: WorkspaceId) -> Route | None:

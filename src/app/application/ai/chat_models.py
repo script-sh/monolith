@@ -13,7 +13,7 @@ from src.app.application.ai.assignments import (
     check_prices,
 )
 from src.app.application.ai.budget import BudgetNeedsCostError, record_test_usage
-from src.app.application.ai.errors import ModelUnavailableError
+from src.app.application.ai.errors import EffortUnsupportedError, ModelUnavailableError
 from src.app.application.ai.providers import (
     InvalidModelError,
     ProviderNotFoundError,
@@ -64,7 +64,7 @@ if TYPE_CHECKING:
     from src.app.application.common.ports.secret_box import SecretBox
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.domain.ai.budget import BudgetRepository
-    from src.app.domain.ai.catalog import ModelCatalogRepository
+    from src.app.domain.ai.catalog import CatalogEntry, ModelCatalogRepository
     from src.app.domain.ai.chat_models import ChatModelListing, ChatModelRepository
     from src.app.domain.ai.providers import Provider, ProviderRepository
     from src.app.domain.workspaces.activity import ActivityLog
@@ -168,7 +168,13 @@ class ChatModelDTO:
     created_at: datetime
 
 
-def describe(found: ChatModelListing, *, has_budget: bool, platform_usable: bool) -> ChatModelDTO:
+def describe(
+    found: ChatModelListing,
+    *,
+    has_budget: bool,
+    platform_usable: bool,
+    platform_effort: bool = False,
+) -> ChatModelDTO:
     entry = found.entry
     model = found.effective()
     reason: Unusable | None
@@ -209,7 +215,9 @@ def describe(found: ChatModelListing, *, has_budget: bool, platform_usable: bool
         context_window=model.context_window,
         tool_calling=True if entry.ref.platform else model.tool_calling,
         forced_tools=model.forced_tools,
-        efforts=list(EFFORTS) if model.supports_effort else [],
+        efforts=list(EFFORTS)
+        if (platform_effort if entry.ref.platform else model.supports_effort)
+        else [],
         missing=False if entry.ref.platform else model.missing,
         usable=reason is None,
         unavailable_reason=None if reason is None else reason.value,
@@ -226,7 +234,12 @@ async def described(
     has_budget = await budgets.get(workspace_id) is not None
     platform = await resolve.usable_chat(workspace_id, PLATFORM, platform_allowed=True)
     return [
-        describe(found, has_budget=has_budget, platform_usable=platform is not None)
+        describe(
+            found,
+            has_budget=has_budget,
+            platform_usable=platform is not None,
+            platform_effort=resolve.platform_effort,
+        )
         for found in await models.listing(workspace_id)
     ]
 
@@ -253,6 +266,12 @@ def _prices(
     if input_price is None or output_price is None:
         return None
     return input_price, output_price
+
+
+def _effort_unlisted(listed: CatalogEntry | None) -> bool:
+    if listed is None or listed.listed.effort_style is None or listed.listed.effort is False:
+        raise EffortUnsupportedError
+    return listed.listed.effort is not True
 
 
 def _refusal(reason: NotSelectable) -> Exception:
@@ -310,6 +329,7 @@ class NewChatModel:
     output_usd_per_mtok: Decimal | None = None
     tool_calling: bool | None = None
     context_window: int | None = None
+    effort: bool | None = None
 
 
 class AddChatModel:
@@ -393,9 +413,20 @@ class AddChatModel:
             raise _refusal(reason)
         listed_tools = None if listed is None else listed.listed.tool_calling
         confirmed = listed_tools is not True
-        if confirmed:
+        effort_tested = new.effort is True and _effort_unlisted(listed)
+        if confirmed or effort_tested:
             forced = listed is None or listed.listed.forced_tools is not False
-            await self._test(actor, workspace_id, provider, chosen, tokens, prices, forced=forced)
+            await self._test(
+                actor,
+                workspace_id,
+                provider,
+                chosen,
+                tokens,
+                prices,
+                forced=forced,
+                tools=confirmed,
+                effort=effort_tested,
+            )
         entry = ChatModel(
             id=uuid.uuid7(),
             workspace_id=workspace_id,
@@ -406,9 +437,9 @@ class AddChatModel:
             input_usd_per_mtok=None if prices is None else prices[0],
             output_usd_per_mtok=None if prices is None else prices[1],
             tool_calling_confirmed=confirmed,
-            effort_confirmed=False,
+            effort_confirmed=effort_tested,
             context_window=context_window,
-            verified_at=now if confirmed else None,
+            verified_at=now if confirmed or effort_tested else None,
             created_by=actor.user_id,
             created_at=now,
         )
@@ -426,6 +457,8 @@ class AddChatModel:
         prices: tuple[Decimal, Decimal] | None,
         *,
         forced: bool,
+        tools: bool,
+        effort: bool,
     ) -> None:
         await spend_test(self._limiter, workspace_id)
         key = open_key(self._box, provider)
@@ -437,7 +470,9 @@ class AddChatModel:
             model=model,
             max_output_tokens=tokens,
         )
-        result = await self._probe.probe_agent(target, key, forced_tools=forced)
+        result = await self._probe.probe_agent(
+            target, key, forced_tools=forced, tools=tools, effort=effort
+        )
         await record_test_usage(
             self._ledger,
             provider,
