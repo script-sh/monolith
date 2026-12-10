@@ -12,7 +12,7 @@ from src.app.application.ai.errors import (
     ModelUnavailableError,
 )
 from src.app.application.ai.providers import AiProvidersDisabledError
-from src.app.application.common.ports.ai_models import Route, RouteSource
+from src.app.application.common.ports.ai_models import Route, RouteSource, UnreachableAssignment
 from src.app.core.errors.base import PaymentRequiredError
 from src.app.domain.ai.assignments import DEFAULT_OUTPUT_TOKENS, Purpose
 from src.app.domain.ai.catalog import EffortStyle
@@ -100,6 +100,8 @@ class ResolveModel:
         if purpose is Purpose.AGENT:
             return await self.resolve_chat(workspace_id, None, platform_allowed=platform_allowed)
         assigned = await self._routing.assignment(workspace_id, purpose)
+        if isinstance(assigned, UnreachableAssignment):
+            raise AiProviderDisabledError
         if assigned is not None:
             return self._workspace_route(workspace_id, purpose, assigned)
         if not platform_allowed:

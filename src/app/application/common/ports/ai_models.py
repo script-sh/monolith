@@ -130,6 +130,12 @@ class AssignedModel:
 
 
 @dataclass(frozen=True, slots=True)
+class UnreachableAssignment:
+    provider_id: uuid.UUID
+    model: str
+
+
+@dataclass(frozen=True, slots=True)
 class AssignedChatModel:
     listing: ChatModelListing
     provider: AssignedModel | None
@@ -140,7 +146,7 @@ class AiRouting(ABC):
     @abstractmethod
     async def assignment(
         self, workspace_id: WorkspaceId, purpose: Purpose
-    ) -> AssignedModel | None: ...
+    ) -> AssignedModel | UnreachableAssignment | None: ...
 
     @abstractmethod
     async def chat_model(
