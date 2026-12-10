@@ -16,7 +16,7 @@ from src.app.application.common.ports.ai_models import Route, RouteSource
 from src.app.core.errors.base import PaymentRequiredError
 from src.app.domain.ai.assignments import DEFAULT_OUTPUT_TOKENS, Purpose
 from src.app.domain.ai.catalog import EffortStyle
-from src.app.domain.ai.chat_models import unusable
+from src.app.domain.ai.chat_models import Unusable, unusable
 from src.app.domain.ai.providers import ProviderKind, ProviderStatus
 
 if TYPE_CHECKING:
@@ -124,6 +124,8 @@ class ResolveModel:
                 raise ModelNotAllowedError
             return None
         if found.provider is None:
+            if not found.listing.entry.ref.platform:
+                raise ModelUnavailableError(Unusable.PROVIDER.value)
             if not (platform_allowed and self._agent_fallback):
                 return None
             route = self._platform_route(workspace_id, Purpose.AGENT)
