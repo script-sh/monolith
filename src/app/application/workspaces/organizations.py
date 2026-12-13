@@ -22,11 +22,14 @@ from src.app.application.common.policies.access_policy import (
     org_allows,
 )
 from src.app.application.workspaces.dto import (
+    DetachedDTO,
     MemberDTO,
     OrganizationDTO,
+    OrganizationRefDTO,
     OrgMemberDTO,
     TeamOwnerDTO,
     TeamSummaryDTO,
+    WorkspaceDTO,
 )
 from src.app.core.errors.base import ForbiddenError
 from src.app.domain.workspaces.activity import Action
@@ -49,10 +52,13 @@ from src.app.domain.workspaces.errors import (
     OrganizationRequiredError,
     OrganizationTeamLimitError,
     PersonalWorkspaceError,
+    TeamInOrganizationError,
+    TeamWithoutOwnerError,
     WorkspaceNotFoundError,
 )
 from src.app.domain.workspaces.organizations import (
     GRANT_CAP,
+    MAX_ORGANIZATION_MEMBERS,
     MAX_OWNED_ORGANIZATIONS,
     MAX_TEAMS_PER_ORGANIZATION,
     OrgAction,
@@ -65,6 +71,7 @@ from src.app.domain.workspaces.value_objects import Role, WorkspaceName
 
 if TYPE_CHECKING:
     from src.app.application.common.ports.unit_of_work import UnitOfWork
+    from src.app.domain.ai.providers import ProviderRepository
     from src.app.domain.users.value_objects.user_id import UserId
     from src.app.domain.workspaces.activity import ActivityLog
     from src.app.domain.workspaces.organizations import (
@@ -72,7 +79,7 @@ if TYPE_CHECKING:
         OrganizationRepository,
         TeamSummary,
     )
-    from src.app.domain.workspaces.repositories import WorkspaceRepository
+    from src.app.domain.workspaces.repositories import InvitationRepository, WorkspaceRepository
     from src.app.domain.workspaces.value_objects import WorkspaceId
 
 _RESTARTS: Final = 3
@@ -875,3 +882,196 @@ class RemoveOrganizationMember:
                 via="organization",
             )
         await self._unit_of_work.commit()
+
+
+class MoveTeamIn:
+    """A standalone team enters an organisation with its wallet (D16): its providers become the
+    organisation's under the same ids, so the allow-list and assignment rows keep resolving; its
+    people become organisation members; its pending email invitations, which a team inside an
+    organisation cannot have (D7), are revoked. Needs the organisation and the team both owned.
+
+    Lock order: the organisation row, then the team. A team-path provider write or test that
+    reaches the team row first re-reads the scope under that lock, so the two serialise (9g, 9j).
+    """
+
+    def __init__(
+        self,
+        organizations: OrganizationRepository,
+        workspaces: WorkspaceRepository,
+        invitations: InvitationRepository,
+        providers: ProviderRepository,
+        unit_of_work: UnitOfWork,
+        activity: OrganizationActivityLog,
+        team_activity: ActivityLog,
+    ) -> None:
+        self._organizations = organizations
+        self._workspaces = workspaces
+        self._invitations = invitations
+        self._providers = providers
+        self._unit_of_work = unit_of_work
+        self._activity = activity
+        self._team_activity = team_activity
+
+    async def execute(
+        self, actor: Principal, organization_id: OrganizationId, workspace_id: WorkspaceId
+    ) -> WorkspaceDTO:
+        assert_can_in_organization(actor, organization_id, OrgPermission.OWN)
+        assert_can(actor, workspace_id, Permission.OWN)
+        organization, _ = await lock_organization(
+            self._organizations, actor, organization_id, OrgPermission.OWN
+        )
+        team = await self._workspaces.lock(workspace_id)
+        if team is None:
+            raise WorkspaceNotFoundError
+        if team.is_personal:
+            raise PersonalWorkspaceError
+        if team.organization_id is not None:
+            raise TeamInOrganizationError
+        if await self._workspaces.role_of(workspace_id, actor.user_id) is not Role.OWNER:
+            raise ForbiddenError("You do not have access to this resource.")
+        if await self._organizations.count_teams(organization_id) >= MAX_TEAMS_PER_ORGANIZATION:
+            raise OrganizationTeamLimitError(MAX_TEAMS_PER_ORGANIZATION)
+        members = await self._workspaces.members(workspace_id)
+        newcomers = [
+            member.user_id
+            for member in members
+            if await self._organizations.role_of(organization_id, member.user_id) is None
+        ]
+        if (
+            await self._organizations.count_members(organization_id) + len(newcomers)
+            > MAX_ORGANIZATION_MEMBERS
+        ):
+            raise InvitationLimitError(f"{MAX_ORGANIZATION_MEMBERS} members")
+
+        now = datetime.now(UTC)
+        rehomed = await self._providers.rehome(workspace_id, organization_id)
+        for user in newcomers:
+            await self._organizations.add_member_if_absent(
+                OrgMembership(organization_id, user, OrgRole.MEMBER, now)
+            )
+        revoked = await self._invitations.pending(workspace_id, now)
+        for invitation in revoked:
+            assert invitation.id is not None
+            await self._invitations.revoke(workspace_id, invitation.id, now)
+            await _team_log(
+                self._team_activity,
+                workspace_id,
+                actor,
+                Action.INVITATION_REVOKED,
+                invitation_id=invitation.id,
+                reason="moved",
+            )
+        await self._workspaces.set_organization(workspace_id, organization_id)
+        for user in newcomers:
+            await _log(
+                self._activity,
+                organization_id,
+                actor,
+                OrgAction.MEMBER_JOINED,
+                user_id=user.value,
+                role=OrgRole.MEMBER.value,
+                via="move",
+                workspace_id=str(workspace_id),
+            )
+        await _log(
+            self._activity,
+            organization_id,
+            actor,
+            OrgAction.TEAM_MOVED_IN,
+            workspace_id=str(workspace_id),
+            provider_ids=[str(provider) for provider in rehomed.provider_ids],
+            renamed=[
+                {"provider_id": str(found.provider_id), "old": found.old, "new": found.new}
+                for found in rehomed.renamed
+            ],
+            member_ids=[member.user_id.value for member in members],
+            revoked_invitations=len(revoked),
+        )
+        await _team_log(
+            self._team_activity,
+            workspace_id,
+            actor,
+            Action.TEAM_MOVED_IN,
+            organization_id=str(organization_id),
+            provider_ids=[str(provider) for provider in rehomed.provider_ids],
+        )
+        await self._unit_of_work.commit()
+        return WorkspaceDTO(
+            id=str(team.id),
+            kind=team.kind.value,
+            name=team.name.value,
+            role=Role.OWNER.value,
+            member_count=len(members),
+            created_at=team.created_at,
+            organization=OrganizationRefDTO(
+                id=str(organization.id),
+                name=organization.name.value,
+                role=OrgRole.OWNER.value,
+            ),
+        )
+
+
+class DetachTeam:
+    """The team leaves with no provider: copying would carry the company's keys away (D17). Its
+    allow-list and assignment rows on the organisation's providers are deleted and the platform
+    row is the default again. A team with no owner is refused - it would be a standalone team
+    nobody can administer."""
+
+    def __init__(
+        self,
+        organizations: OrganizationRepository,
+        workspaces: WorkspaceRepository,
+        providers: ProviderRepository,
+        unit_of_work: UnitOfWork,
+        activity: OrganizationActivityLog,
+        team_activity: ActivityLog,
+    ) -> None:
+        self._organizations = organizations
+        self._workspaces = workspaces
+        self._providers = providers
+        self._unit_of_work = unit_of_work
+        self._activity = activity
+        self._team_activity = team_activity
+
+    async def execute(
+        self, actor: Principal, organization_id: OrganizationId, workspace_id: WorkspaceId
+    ) -> DetachedDTO:
+        assert_can_in_organization(actor, organization_id, OrgPermission.OWN)
+        await lock_team(
+            self._workspaces,
+            self._organizations,
+            self._unit_of_work,
+            workspace_id,
+            restoring=False,
+            within=organization_id,
+        )
+        role = await self._organizations.role_of(organization_id, actor.user_id)
+        if not org_allows(role, OrgPermission.OWN):
+            raise ForbiddenError("You do not have access to this resource.")
+        if await self._workspaces.count_owners(workspace_id) == 0:
+            raise TeamWithoutOwnerError
+        now = datetime.now(UTC)
+        chat_models, assignments = await self._providers.drop_references(
+            workspace_id, organization_id, now
+        )
+        await self._workspaces.set_organization(workspace_id, None)
+        await _log(
+            self._activity,
+            organization_id,
+            actor,
+            OrgAction.TEAM_DETACHED,
+            workspace_id=str(workspace_id),
+            removed_chat_models=chat_models,
+            removed_assignments=assignments,
+        )
+        await _team_log(
+            self._team_activity,
+            workspace_id,
+            actor,
+            Action.TEAM_DETACHED,
+            organization_id=str(organization_id),
+            removed_chat_models=chat_models,
+            removed_assignments=assignments,
+        )
+        await self._unit_of_work.commit()
+        return DetachedDTO(chat_models, assignments)

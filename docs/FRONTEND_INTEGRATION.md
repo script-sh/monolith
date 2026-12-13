@@ -828,8 +828,8 @@ organisation is a team). Every playbook shape carries `workspace_id`.
 
 ### Organisations `A`
 
-Specified in `ORGANIZATIONS_SPEC` r5 (the core and invitations; the shared provider wallet, move and
-detach, and the console handoff come in later changes). An organisation holds teams, and an org role
+Specified in `ORGANIZATIONS_SPEC` r5 (the core, invitations, the shared provider wallet and move/detach;
+the console handoff comes in a later change). An organisation holds teams, and an org role
 **grants nothing inside a team**: an org owner who has not joined a team gets `403` on its workspace
 routes, `404` on a token pull and a chat, and sees only its aggregates. Use the team's own `role` and
 the organisation's `role` separately. `OrganizationResponse = {id, name, role, member_count, team_count,
@@ -870,6 +870,27 @@ organisation, ask an admin to add you to the team". `team_id` is the team the in
 
 Ranks follow K12 for organisation roles. Deactivating an account is `409 sole_owner` while the caller is
 the only owner of an organisation that has other members.
+
+**One wallet, move and detach.** A team inside an organisation has no providers of its own: its provider
+routes (`GET …/workspaces/{id}/ai/providers`, the catalogue, assignments, chat models) read the
+**organisation's** providers, which carry `organization_id`, and every provider **write or test on the team
+path answers `409 organization_managed`** - show "managed by <organisation>" and link to the organisation's
+page. A team admin's *save* of an assignment or chat model on an organisation key still runs its paid probe,
+recorded to the team and counted against the organisation key's ten tests a minute.
+
+| Method | Path | Needs | Answers |
+|---|---|---|---|
+| `GET` | `/api/v1/organizations/{oid}/ai/providers` | admin | `{items: [Provider]}` |
+| `POST` | `/api/v1/organizations/{oid}/ai/providers` `{kind, name, api_key, base_url?}` | **owner** | `201 Provider`; as the workspace route; the limit of ten and name uniqueness are per organisation |
+| `PATCH` / `DELETE` | `/api/v1/organizations/{oid}/ai/providers/{pid}` | **owner** | `Provider` / `204`; `409 ai_provider_in_use` while any team of the organisation (an archived one too) references it |
+| `POST` | `/api/v1/organizations/{oid}/ai/providers/{pid}/test` `{model}` | **owner** | as the workspace route; the usage row belongs to the organisation and to no team's budget; `429 ai_test_rate_limited` |
+| `GET` | `/api/v1/organizations/{oid}/ai/providers/{pid}/catalog` | admin | as `GET …/ai/catalog` |
+| `POST` | `/api/v1/organizations/{oid}/ai/providers/{pid}/catalog/refresh` | admin | `202`; `429 ai_catalog_rate_limited` |
+| `POST` | `/api/v1/organizations/{oid}/teams/{wid}/move` | org owner **and** team owner | `WorkspaceResponse`; the team's providers become the organisation's (same ids; a clashing name becomes `name (8-char id)`), its members become organisation `member`s, its pending email invitations are revoked; `404 workspace_not_found`, `409 personal_workspace`, `409 team_in_organization`, `409 organization_team_limit`, `409 invitation_limit` (over 500 members) |
+| `POST` | `/api/v1/organizations/{oid}/teams/{wid}/detach` | org owner | `{removed_chat_models, removed_assignments}`; the team leaves with no provider, its references to the organisation's providers are deleted and the platform model is its default; `409 team_without_owner` while the team has no owner (grant one with the join route first) |
+
+A moved-in team's assignments and chat models keep working unchanged; after a detach they are gone and the
+team falls back to the platform default, so warn before offering it.
 
 ### Workspace policies, link limits and the activity log `A`
 
@@ -1369,7 +1390,7 @@ provider of another workspace is `404`.
 
 - `GET /api/v1/workspaces/{id}/ai/providers` → `{items: [Provider]}`. `Provider = {id, kind, funding:
   "byok", name, base_url, key_hint, status, last_error, last_error_at, last_used_at, last_tested_at,
-  disabled, created_by, created_at, organization_id}`; `organization_id` is null until organisations ship;
+  disabled, created_by, created_at, organization_id}`; `organization_id` is the owning organisation, or null for a provider of the workspace itself (a team inside an organisation lists the organisation's, and answers `409 organization_managed` to a write);
   `kind` is `openrouter`, `openai`, `anthropic` or
   `openai_compatible`; `status` is `ok`, `unfunded`, `invalid` or `down`. **The key is never returned**:
   `key_hint` is its last four characters, or `""` for a key under 16 characters.

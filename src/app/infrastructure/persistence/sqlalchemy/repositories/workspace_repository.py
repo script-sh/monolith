@@ -241,6 +241,15 @@ class SqlAlchemyWorkspaceRepository(WorkspaceRepository):
             .values(deleted_at=at)
         )
 
+    async def set_organization(
+        self, workspace_id: WorkspaceId, organization_id: OrganizationId | None
+    ) -> None:
+        await self._session.execute(
+            update(WorkspaceModel)
+            .where(WorkspaceModel.id == workspace_id.value)
+            .values(organization_id=None if organization_id is None else organization_id.value)
+        )
+
     async def roles_of(self, user_id: UserId) -> PrincipalRoles:
         """One statement for both kinds of role, so loading a principal stays at two."""
         teams = (

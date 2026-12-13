@@ -33,7 +33,7 @@ if TYPE_CHECKING:
     from src.app.application.common.ports.secret_box import SecretBox
     from src.app.application.common.ports.task_queue import TaskQueue
     from src.app.application.common.ports.unit_of_work import UnitOfWork
-    from src.app.domain.ai.catalog import CatalogEntry, ModelCatalogRepository
+    from src.app.domain.ai.catalog import CatalogEntry, CatalogState, ModelCatalogRepository
     from src.app.domain.ai.providers import Provider, ProviderRepository
     from src.app.domain.workspaces.activity import ActivityLog
 
@@ -213,6 +213,18 @@ def _model(entry: CatalogEntry) -> CatalogModelDTO:
     )
 
 
+def catalog_dto(
+    provider_id: uuid.UUID, state: CatalogState, entries: list[CatalogEntry]
+) -> CatalogDTO:
+    return CatalogDTO(
+        provider_id=provider_id,
+        refreshed_at=state.refreshed_at,
+        outcome=None if state.outcome is None else state.outcome.value,
+        complete=state.complete,
+        models=[_model(entry) for entry in entries],
+    )
+
+
 class BrowseCatalog:
     def __init__(self, providers: ProviderRepository, catalog: ModelCatalogRepository) -> None:
         self._providers = providers
@@ -226,14 +238,7 @@ class BrowseCatalog:
         state = None if provider is None else await self._catalog.state(provider_id)
         if provider is None or state is None:
             raise ProviderNotFoundError
-        entries = await self._catalog.for_provider(provider_id)
-        return CatalogDTO(
-            provider_id=provider_id,
-            refreshed_at=state.refreshed_at,
-            outcome=None if state.outcome is None else state.outcome.value,
-            complete=state.complete,
-            models=[_model(entry) for entry in entries],
-        )
+        return catalog_dto(provider_id, state, await self._catalog.for_provider(provider_id))
 
 
 @dataclass(frozen=True, slots=True)

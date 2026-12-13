@@ -34,13 +34,13 @@ in that workspace, decided in one place.
 | **K19** | Moving a playbook (`POST /playbooks/{id}/move {workspace_id}`) needs **manage** in the source and **edit** in the target. Version ids, links, IP rules, tags, pulls and runs move with it | W9. The module-policy check of W9 arrives with the policy in PR 3 |
 | **K20** | The purge: the departing user's playbooks in **teams** keep their workspace and get the ghost as author. In the personal workspace the old rule holds - non-private ones move to the **ghost's personal workspace**, private ones are destroyed. The personal workspace then cascades with the user | The ghost rule keeps its meaning; team content was never the person's to take |
 
-## Teams and organisations (`ORGANIZATIONS_SPEC` r5, PR 1-3)
+## Teams and organisations (`ORGANIZATIONS_SPEC` r5, PR 1-4)
 
 An account is a person and a shared workspace is a **team**: `kind` is `personal` or `team`, and what
 this spec calls an organisation in its older rows is a team. A team stands alone or belongs to an
 **organisation** (`workspaces.organization_id`), which has org roles (`owner` > `admin` > `member`),
-members, invitations, an audit log (`organization_events`, a year, `prune-activity`) and, in a later
-change, the providers its teams share. `GET /users/me` carries `onboarding_intent` (`solo`, `team`, `company`,
+members, invitations, an audit log (`organization_events`, a year, `prune-activity`) and the providers its
+teams share (one wallet). `GET /users/me` carries `onboarding_intent` (`solo`, `team`, `company`,
 null), overwritten by `PUT /users/me/onboarding-intent` at any time.
 
 - **An org role grants nothing inside a team (D3).** `can()` reads team roles only; `Principal.organizations`
@@ -76,6 +76,17 @@ null), overwritten by `PUT /users/me/onboarding-intent` at any time.
   `member.role_changed` (`via: organization_invitation`) plus `team.member_granted` for the team grant.
 - **Delete and restore.** Deleting an organisation soft-deletes it and its live teams with one timestamp;
   restoring it returns exactly those, so a team archived on its own earlier stays archived.
+- **One wallet, move in, detach (D11-D17).** An organisation's providers are written by its **owner** only
+  (`/organizations/{oid}/ai/providers`, `AI_PROVIDERS_SPEC` AP7); a team inside it reads them and its own
+  provider routes answer `409 organization_managed`. `POST /organizations/{oid}/teams/{wid}/move` (org owner
+  and team owner; one transaction, organisation row then team row) re-homes the team's providers to the
+  organisation under the same ids (a name an organisation provider already holds becomes `name (8-char id)`,
+  logged in `organization_events` `team.moved_in`), makes the team's members organisation `member`s, revokes
+  its pending email invitations and refuses `409 invitation_limit` past 500 members; the organisation may
+  then exceed ten providers and only its next add is refused. `POST .../detach` (org owner) refuses
+  `409 team_without_owner`, otherwise deletes the team's chat-model and assignment rows that point at the
+  organisation's providers, makes the platform chat model the default (inserting the row when the team had
+  removed it) and leaves; both sides log `team.detached`.
 - **Lock order.** Organisation row, then the team, then (team paths) the provider row; the caller's org role
   and a team's `organization_id` are read again under the locks (a detach may commit between the read and
   the lock: add-member answers `409 organization_required`, archive and restore start over).

@@ -176,3 +176,17 @@ class NotOrganizationMemberError(ConflictError):
 
     def __init__(self) -> None:
         super().__init__("Add this person to the organisation first.")
+
+
+class TeamInOrganizationError(ConflictError):
+    code = "team_in_organization"
+
+    def __init__(self) -> None:
+        super().__init__("This team already belongs to an organisation.")
+
+
+class TeamWithoutOwnerError(ConflictError):
+    code = "team_without_owner"
+
+    def __init__(self) -> None:
+        super().__init__("Grant this team an owner before detaching it.")

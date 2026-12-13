@@ -87,6 +87,12 @@ class WorkspaceRepository(ABC):
     async def set_deleted(self, workspace_id: WorkspaceId, at: datetime | None) -> None: ...
 
     @abstractmethod
+    async def set_organization(
+        self, workspace_id: WorkspaceId, organization_id: OrganizationId | None
+    ) -> None:
+        """Move in or detach. The caller holds the team's row lock."""
+
+    @abstractmethod
     async def roles_of(self, user_id: UserId) -> PrincipalRoles:
         """Every live workspace and every live organisation the user belongs to."""
 
