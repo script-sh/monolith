@@ -18,7 +18,7 @@ from src.app.domain.users.errors.user_errors import (
 from src.app.domain.users.value_objects.email import Email
 from src.app.domain.users.value_objects.password import PasswordHash
 from src.app.domain.users.value_objects.username import Username
-from tests.unit.application.workspace_fakes import FakeWorkspaceRepository
+from tests.unit.application.workspace_fakes import FakeWorkspaceRepository, NoOrganizations
 
 if TYPE_CHECKING:
     from src.app.application.users.services.access_revoker import AccessRevoker
@@ -45,7 +45,13 @@ def deactivate(
     unit_of_work: FakeUnitOfWork,
 ) -> DeactivateAccount:
     return DeactivateAccount(
-        users, refresh_tokens, hasher, access_revoker, FakeWorkspaceRepository(), unit_of_work
+        users,
+        refresh_tokens,
+        hasher,
+        access_revoker,
+        FakeWorkspaceRepository(),
+        NoOrganizations(),
+        unit_of_work,
     )
 
 

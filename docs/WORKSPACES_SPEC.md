@@ -25,29 +25,52 @@ in that workspace, decided in one place.
 | **K10** | `POST /playbooks` takes an optional `workspace_id` (default: personal) and needs **edit** there. Generation and explain quotas stay **per user** | The cost is the person's, wherever they work |
 | **K11** | A personal workspace has one member forever: no invitations, no role changes, cannot be deleted or renamed | W8 |
 | **K12** | An organisation may have several owners. A member acts only on members ranked strictly below them and grants only roles strictly below their own; an owner may do anything. Anyone may lower their own role or leave; nobody raises their own role. The **last** owner cannot be demoted, removed or leave (`409 last_owner`). Ownership transfer is "make them owner, then step down" | W10 without a separate transfer endpoint |
-| **K13** | Deactivating an account is refused (`409 sole_owner`) while the user is the only owner of a live team that has other members. A team where they are the only member is soft-deleted with the account | A one-person team is just a folder; blocking on it would trap people |
-| **K14** | Deleting an team is soft (`deleted_at`): its playbooks stop resolving at once, so `/pull` answers **410** for their versions. `POST /workspaces/{id}/restore` within 30 days. The purge job hard-deletes after 30 days, cascading its playbooks | W10 |
+| **K13** | Deactivating an account is refused (`409 sole_owner`) while the user is the only owner of a live **organisation** or standalone team that has other members. One where they are the only member is soft-deleted with the account (an organisation takes its live teams along). Organisations are walked first, in id order, then standalone teams; each is locked and recounted before the decision. A team inside an organisation never blocks (D9) | A one-person team is just a folder; blocking on it would trap people |
+| **K14** | Deleting a team is soft (`deleted_at`): its playbooks stop resolving at once, so `/pull` answers **410** for their versions. `POST /workspaces/{id}/restore` within 30 days; a team of a deleted organisation answers `409 organization_deleted` until the organisation is restored. The purge job hard-deletes after 30 days, cascading its playbooks, then deletes organisations past 30 days that have no team row left | W10 |
 | **K15** | Invitations live in Postgres: `workspace_invitations(id, workspace_id, email, role, token_hash, invited_by, created_at, expires_at, accepted_at, revoked_at)`. The token is 32 random bytes, stored as sha256 (as for PATs: 256 bits cannot be reversed), valid **7 days**, mailed as `<frontend>/invite?token=…` | W3. Postgres, not Redis: admins list and revoke pending invitations |
 | **K16** | An invitation names a role among admin/editor/viewer - never owner. Inviting needs **manage** and follows K12: an admin invites editors and viewers, an owner may also invite admins | Nobody can hand out more than they hold, except owners |
 | **K17** | Accepting needs a signed-in user whose **verified** email equals the invited address. Otherwise `403 invitation_mismatch`; an unknown, expired, used or revoked token is `404 invitation_not_found` | A forwarded or leaked link must not let a different account in |
-| **K18** | Re-inviting a pending address revokes the old invitation. At most 50 pending invitations and 100 members per team; at most 20 invitations per inviter per hour; at most 10 teams owned per user | Email is sent on our domain: bounded spam, bounded rows |
+| **K18** | Re-inviting a pending address revokes the old invitation. At most 50 pending invitations and 100 members per team; at most 20 invitations per inviter per hour; at most 10 standalone teams owned per user (teams inside organisations do not count). A team inside an organisation takes no email invitations (`409 organization_managed`) | Email is sent on our domain: bounded spam, bounded rows |
 | **K19** | Moving a playbook (`POST /playbooks/{id}/move {workspace_id}`) needs **manage** in the source and **edit** in the target. Version ids, links, IP rules, tags, pulls and runs move with it | W9. The module-policy check of W9 arrives with the policy in PR 3 |
 | **K20** | The purge: the departing user's playbooks in **teams** keep their workspace and get the ghost as author. In the personal workspace the old rule holds - non-private ones move to the **ghost's personal workspace**, private ones are destroyed. The personal workspace then cascades with the user | The ghost rule keeps its meaning; team content was never the person's to take |
 
-## Teams (`ORGANIZATIONS_SPEC` r5, PR 1)
+## Teams and organisations (`ORGANIZATIONS_SPEC` r5, PR 1-2)
 
 An account is a person and a shared workspace is a **team**: `kind` is `personal` or `team`, and what
-this spec calls an organisation in its older rows is a team. A team stands alone or, from PR 2 on,
-belongs to an organisation (`workspaces.organization_id`); until then every team is standalone. K13's
-deactivation walks the user's owned standalone teams in id order, locking each and recounting before it
-refuses (`409 sole_owner`) or soft-deletes it. `GET /users/me` carries `onboarding_intent`
-(`solo`, `team`, `company`, null), overwritten by `PUT /users/me/onboarding-intent` at any time.
+this spec calls an organisation in its older rows is a team. A team stands alone or belongs to an
+**organisation** (`workspaces.organization_id`), which has org roles (`owner` > `admin` > `member`),
+members, an audit log (`organization_events`, a year, `prune-activity`) and, in a later change, the
+providers its teams share. `GET /users/me` carries `onboarding_intent` (`solo`, `team`, `company`,
+null), overwritten by `PUT /users/me/onboarding-intent` at any time.
+
+- **An org role grants nothing inside a team (D3).** `can()` reads team roles only; `Principal.organizations`
+  feeds a sibling policy (`OrgPermission` VIEW / MANAGE / OWN, `can_in_organization`). The five reads that
+  bypass `Principal` (pull identity, chat visibility, `approvers_in`, notification email channels) read
+  `workspace_members`, so an org owner who has not joined a team is a stranger there. They enter a team by
+  an explicit, logged join: `POST /organizations/{oid}/teams/{wid}/members {user_id, role?}` (org admin+),
+  capped by the caller's org role (owner: team `owner`; admin: team `admin`), defaulting to the cap for
+  oneself and `editor` for others; it inserts or raises a role, never lowers one.
+- **Team members are a subset of org members.** `POST /workspaces/{wid}/members {user_id, role}` (team
+  admin+, role strictly below their own) adds only org members; there is no email path into a team of an
+  organisation. Removing someone from the organisation (or leaving) deletes their membership in **every**
+  team of it, archived ones included, in one transaction (D9), so a removed owner cannot restore an
+  archived team. Only the organisation's last owner blocks it (`409 last_owner`).
+- **Routes.** `GET|POST /organizations`, `GET|PATCH|DELETE /organizations/{oid}`, `POST
+  .../restore`, `GET|POST .../teams` (aggregates: members, machines, month spend, owners; creating takes
+  `{name, user_id?}` and gives that person `GRANT_CAP[caller]`), `DELETE|POST .../teams/{wid}[/restore]`
+  (org admin+, no join), `GET .../members`, `PATCH|DELETE .../members/{user_id}`.
+- **Delete and restore.** Deleting an organisation soft-deletes it and its live teams with one timestamp;
+  restoring it returns exactly those, so a team archived on its own earlier stays archived.
+- **Lock order.** Organisation row, then the team, then (team paths) the provider row; the caller's org role
+  and a team's `organization_id` are read again under the locks (a detach may commit between the read and
+  the lock: add-member answers `409 organization_required`, archive and restore start over).
 
 ## Endpoints `A` (all authenticated)
 
 | Method | Path | Needs | Answers |
 |---|---|---|---|
-| `GET` | `/api/v1/workspaces` | - | `{items: [{id, kind, name, role, member_count, created_at, organization}]}`; personal first, then by name; `kind` is `personal` or `team`, `organization` is null until organisations ship (`ORGANIZATIONS_SPEC` r5) |
+| `GET` | `/api/v1/workspaces` | - | `{items: [{id, kind, name, role, member_count, created_at, organization}]}`; personal first, then standalone teams by name, then the teams of each organisation by the organisation's name; `kind` is `personal` or `team`, `organization` is `{id, name, role} \| null` (`ORGANIZATIONS_SPEC` r5) |
+| `POST` | `/api/v1/workspaces/{id}/members` `{user_id, role}` | manage | `201` the member; adds an organisation member to a team of that organisation, at a role strictly below the caller's; `409 organization_required`, `409 not_organization_member`, `409 already_member`, `409 invitation_limit` |
 | `POST` | `/api/v1/workspaces` `{name}` | - | `201` a standalone team, caller is owner; `409 workspace_limit` past ten owned |
 | `GET` | `/api/v1/workspaces/{id}` | view | the workspace |
 | `PATCH` | `/api/v1/workspaces/{id}` `{name}` | manage | the workspace; `409 personal_workspace` |
@@ -57,7 +80,7 @@ refuses (`409 sole_owner`) or soft-deletes it. `GET /users/me` carries `onboardi
 | `PATCH` | `/api/v1/workspaces/{id}/members/{user_id}` `{role}` | manage (own for owner changes) | the member; `409 last_owner` |
 | `DELETE` | `/api/v1/workspaces/{id}/members/{user_id}` | manage, or yourself | `204`; `409 last_owner` |
 | `GET` | `/api/v1/workspaces/{id}/invitations` | manage | pending ones |
-| `POST` | `/api/v1/workspaces/{id}/invitations` `{email, role}` | manage | `201`; `409 already_member`, `409 invitation_limit`, `429` |
+| `POST` | `/api/v1/workspaces/{id}/invitations` `{email, role}` | manage | `201`; `409 already_member`, `409 invitation_limit`, `409 organization_managed` (a team inside an organisation), `429` |
 | `DELETE` | `/api/v1/workspaces/{id}/invitations/{invitation_id}` | manage | `204` |
 | `POST` | `/api/v1/invitations/inspect` `{token}` | signed in | `{workspace_name, role, invited_by, expires_at, email}` |
 | `POST` | `/api/v1/invitations/accept` `{token}` | signed in | the workspace with the new role |

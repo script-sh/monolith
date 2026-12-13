@@ -797,8 +797,8 @@ organisation is a team). Every playbook shape carries `workspace_id`.
   from the workspace list.
 - **`GET /api/v1/workspaces`** → `{items: [{id, kind, name, role, member_count, created_at,
   organization}]}`, personal first. `kind` is `"personal"` or `"team"` (it was `"organization"`);
-  `organization` is `{id, name, role} | null`, always null until organisations ship, and a team's own
-  `role` stays non-null. **`POST /api/v1/workspaces {name}`** creates a standalone team (`409
+  `organization` is `{id, name, role} | null` (`role` is the caller's *organisation* role), null for a
+  personal workspace and a standalone team, and a team's own `role` stays non-null. **`POST /api/v1/workspaces {name}`** creates a standalone team (`409
   workspace_limit` past ten owned). `GET/PATCH/DELETE /api/v1/workspaces/{id}`, `POST
   /api/v1/workspaces/{id}/restore` (30 days). A personal workspace refuses rename, delete and
   invitations with `409 personal_workspace`.
@@ -806,7 +806,9 @@ organisation is a team). Every playbook shape carries `workspace_id`.
   /workspaces/{id}/members/{user_id} {role}`, `DELETE /workspaces/{id}/members/{user_id}` (your
   own id leaves). A member acts only on members below their own role and grants only roles below
   it; owners may do anything. `409 last_owner` when the team would have none.
-- **Invitations.** `GET|POST /workspaces/{id}/invitations {email, role}` (role `admin` only by an
+- **Invitations.** (A team inside an organisation answers `409 organization_managed` to `POST`: people
+  reach it through `POST /workspaces/{id}/members` or the organisation's join route.)
+  `GET|POST /workspaces/{id}/invitations {email, role}` (role `admin` only by an
   owner; `409 already_member`, `409 invitation_limit`, `429` past 20 per hour; **`403
   email_unverified`** when the inviter's own address is not verified - send them to verify it, S11), `DELETE
   /workspaces/{id}/invitations/{invitation_id}`. The email links to `<frontend>/invite?token=…`:
@@ -823,6 +825,36 @@ organisation is a team). Every playbook shape carries `workspace_id`.
   Removing the member closes them on the next pull. A deleted organisation's links answer 410.
 - **Leaving the service.** Deactivating is `409 sole_owner` while the caller is the only owner of
   an organisation with other members.
+
+### Organisations `A`
+
+Specified in `ORGANIZATIONS_SPEC` r5 (the core; invitations, the shared provider wallet, move and
+detach, and the console handoff come in later changes). An organisation holds teams, and an org role
+**grants nothing inside a team**: an org owner who has not joined a team gets `403` on its workspace
+routes, `404` on a token pull and a chat, and sees only its aggregates. Use the team's own `role` and
+the organisation's `role` separately. `OrganizationResponse = {id, name, role, member_count, team_count,
+created_at}`; `TeamSummaryResponse = {id, name, member_count, machine_count, spend_month_usd (decimal
+string), my_role | null, owners: [{user_id, username}], created_at}`.
+
+| Method | Path | Needs (org role) | Answers |
+|---|---|---|---|
+| `GET` | `/api/v1/organizations` | - | `{items: [OrganizationResponse]}` |
+| `POST` | `/api/v1/organizations` `{name}` | - | `201`; caller is owner, no team yet; `409 organization_limit` past ten owned |
+| `GET` | `/api/v1/organizations/{oid}` | member | one; `404 organization_not_found` |
+| `PATCH` | `/api/v1/organizations/{oid}` `{name}` | admin | renamed |
+| `DELETE` | `/api/v1/organizations/{oid}` | owner | `204`; its live teams are archived with it (pulls answer 410) |
+| `POST` | `/api/v1/organizations/{oid}/restore` | owner | `200` within 30 days; brings back exactly the teams archived with it |
+| `GET` | `/api/v1/organizations/{oid}/teams` | admin | `{items: [TeamSummaryResponse]}` |
+| `POST` | `/api/v1/organizations/{oid}/teams` `{name, user_id?}` | admin | `201` TeamSummaryResponse; `user_id` (an org member, the caller by default) becomes team `owner` when the caller is an org owner and team `admin` when an org admin - **an admin's new team has no owner** until an org owner grants one; `409 organization_team_limit` (50), `409 not_organization_member` |
+| `DELETE` | `/api/v1/organizations/{oid}/teams/{wid}` | admin | `204`, without joining; `404 workspace_not_found` |
+| `POST` | `/api/v1/organizations/{oid}/teams/{wid}/restore` | admin | TeamSummaryResponse; `409 organization_deleted` while the organisation is deleted |
+| `POST` | `/api/v1/organizations/{oid}/teams/{wid}/members` `{user_id, role?}` | admin | the team member: "join" (yourself) and "assign" (somebody else); role capped at owner->`owner`, admin->`admin`, default the cap for oneself and `editor` for others; raises, never lowers; `403` above the cap, `409 not_organization_member`, `409 invitation_limit` |
+| `GET` | `/api/v1/organizations/{oid}/members` | member | `{items: [{user_id, username, email, role, team_ids, joined_at}]}`; `email` only for admin+ |
+| `PATCH` | `/api/v1/organizations/{oid}/members/{user_id}` `{role}` | admin (owner to touch an owner) | the member; `409 last_owner`, `422 invalid_role`, `404 member_not_found` |
+| `DELETE` | `/api/v1/organizations/{oid}/members/{user_id}` | admin and outranking, or yourself | `204`; also removes the person from **every** team of the organisation, archived ones included; `409 last_owner` |
+
+Ranks follow K12 for organisation roles. Deactivating an account is `409 sole_owner` while the caller is
+the only owner of an organisation that has other members.
 
 ### Workspace policies, link limits and the activity log `A`
 

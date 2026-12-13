@@ -10,6 +10,7 @@ if TYPE_CHECKING:
 
     from src.app.domain.users.value_objects.user_id import UserId
     from src.app.domain.workspaces.entities import Invitation, Membership, Workspace
+    from src.app.domain.workspaces.organizations import OrganizationId, OrgRole
     from src.app.domain.workspaces.value_objects import Role, WorkspaceId
 
 
@@ -18,6 +19,17 @@ class WorkspaceListing:
     workspace: Workspace
     role: Role
     member_count: int
+    organization_name: str | None = None
+    organization_role: OrgRole | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PrincipalRoles:
+    """Team and personal roles, and organisation roles, in one read. They are kept apart: an
+    organisation role is never a team role (D3)."""
+
+    workspaces: Mapping[WorkspaceId, Role]
+    organizations: Mapping[OrganizationId, OrgRole]
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,16 +63,19 @@ class WorkspaceRepository(ABC):
     async def get_deleted(self, workspace_id: WorkspaceId) -> Workspace | None: ...
 
     @abstractmethod
-    async def lock(self, workspace_id: WorkspaceId) -> Workspace | None:
-        """Live only, `FOR UPDATE`: membership changes serialise on it, so two owners stepping
-        down at once cannot both pass the last-owner check."""
+    async def lock(
+        self, workspace_id: WorkspaceId, *, include_deleted: bool = False
+    ) -> Workspace | None:
+        """Live only unless asked, `FOR UPDATE`: membership changes serialise on it, so two
+        owners stepping down at once cannot both pass the last-owner check."""
 
     @abstractmethod
     async def personal_of(self, user_id: UserId) -> Workspace | None: ...
 
     @abstractmethod
     async def list_for(self, user_id: UserId) -> list[WorkspaceListing]:
-        """Personal first, then teams by name."""
+        """Personal first; then standalone teams by name; then teams of organisations by the
+        organisation's name, then their own."""
 
     @abstractmethod
     async def count_owned_standalone_teams(self, user_id: UserId) -> int: ...
@@ -72,8 +87,8 @@ class WorkspaceRepository(ABC):
     async def set_deleted(self, workspace_id: WorkspaceId, at: datetime | None) -> None: ...
 
     @abstractmethod
-    async def roles_of(self, user_id: UserId) -> Mapping[WorkspaceId, Role]:
-        """Every live workspace the user belongs to."""
+    async def roles_of(self, user_id: UserId) -> PrincipalRoles:
+        """Every live workspace and every live organisation the user belongs to."""
 
     @abstractmethod
     async def role_of(

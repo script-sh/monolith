@@ -36,7 +36,9 @@ async def session(migrated_url: str, engine: Engine) -> AsyncIterator[AsyncSessi
         # reaches it and rows would leak from one test into the next. `modules` is
         # deliberately NOT listed: it is seeded by the migration, and truncating it makes
         # every subsequent mint fail on the module lookup.
-        connection.execute(text("TRUNCATE refresh_tokens, users, steps RESTART IDENTITY CASCADE"))
+        connection.execute(
+            text("TRUNCATE refresh_tokens, users, steps, organizations RESTART IDENTITY CASCADE")
+        )
         seed_system_rows(connection)
 
     async_engine = create_async_engine(migrated_url)

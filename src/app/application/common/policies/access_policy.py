@@ -7,7 +7,7 @@ functions (`WORKSPACES_SPEC.md` K5) rather than as checks scattered across route
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Final, Protocol, runtime_checkable
 
@@ -15,6 +15,7 @@ from src.app.core.errors.base import ForbiddenError, NotFoundError
 from src.app.domain.assistant.mode import ChatMode
 from src.app.domain.operators.errors import OperatorRefusedError
 from src.app.domain.playbooks.value_objects.ip_rule import ip_denied, ip_rules_allow
+from src.app.domain.workspaces.organizations import OrgRole
 from src.app.domain.workspaces.value_objects import Role
 
 if TYPE_CHECKING:
@@ -25,6 +26,7 @@ if TYPE_CHECKING:
     from src.app.domain.operators.operator import RiskClass
     from src.app.domain.playbooks.value_objects.ip_rule import NetworkRule
     from src.app.domain.users.value_objects.user_id import UserId
+    from src.app.domain.workspaces.organizations import OrganizationId
     from src.app.domain.workspaces.value_objects import WorkspaceId
 
 
@@ -51,10 +53,15 @@ class Principal:
 
     user_id: UserId
     personal_workspace_id: WorkspaceId
+    # Team and personal roles only. An organisation role is never in here (D3).
     roles: Mapping[WorkspaceId, Role]
+    organizations: Mapping[OrganizationId, OrgRole] = field(default_factory=dict)
 
     def role_in(self, workspace_id: WorkspaceId) -> Role | None:
         return self.roles.get(workspace_id)
+
+    def org_role_in(self, organization_id: OrganizationId) -> OrgRole | None:
+        return self.organizations.get(organization_id)
 
 
 def allows(role: Role | None, permission: Permission) -> bool:
@@ -69,6 +76,39 @@ def can(actor: Principal, workspace_id: WorkspaceId, permission: Permission) -> 
 
 def assert_can(actor: Principal, workspace_id: WorkspaceId, permission: Permission) -> None:
     if not can(actor, workspace_id, permission):
+        raise ForbiddenError("You do not have access to this resource.")
+
+
+class OrgPermission(StrEnum):
+    VIEW = "view"
+    MANAGE = "manage"
+    OWN = "own"
+
+
+_LEAST_ORG_ROLE: Final = {
+    OrgPermission.VIEW: OrgRole.MEMBER,
+    OrgPermission.MANAGE: OrgRole.ADMIN,
+    OrgPermission.OWN: OrgRole.OWNER,
+}
+
+
+def org_allows(role: OrgRole | None, permission: OrgPermission) -> bool:
+    return role is not None and role.at_least(_LEAST_ORG_ROLE[permission])
+
+
+def can_in_organization(
+    actor: Principal, organization_id: OrganizationId, permission: OrgPermission
+) -> bool:
+    """Runs the organisation itself and nothing inside its teams: `can()` never reads this."""
+    if not isinstance(actor, Principal):
+        return False
+    return org_allows(actor.org_role_in(organization_id), permission)
+
+
+def assert_can_in_organization(
+    actor: Principal, organization_id: OrganizationId, permission: OrgPermission
+) -> None:
+    if not can_in_organization(actor, organization_id, permission):
         raise ForbiddenError("You do not have access to this resource.")
 
 

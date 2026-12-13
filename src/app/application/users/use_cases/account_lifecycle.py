@@ -14,6 +14,7 @@ from src.app.domain.users.value_objects.password import RawPassword
 from src.app.domain.users.value_objects.revocation_reason import RevocationReason
 from src.app.domain.users.value_objects.user_id import UserId
 from src.app.domain.workspaces.errors import SoleOwnerError
+from src.app.domain.workspaces.organizations import OrgRole
 from src.app.domain.workspaces.value_objects import Role
 
 if TYPE_CHECKING:
@@ -25,6 +26,7 @@ if TYPE_CHECKING:
         RefreshTokenRepository,
     )
     from src.app.domain.users.repositories.user_repository import UserRepository
+    from src.app.domain.workspaces.organizations import OrganizationRepository
     from src.app.domain.workspaces.repositories import WorkspaceRepository
 
 
@@ -42,10 +44,12 @@ class DeactivateAccount:
         hasher: PasswordHasher,
         access_revoker: AccessRevoker,
         workspaces: WorkspaceRepository,
+        organizations: OrganizationRepository,
         unit_of_work: UnitOfWork,
     ) -> None:
         self._users = users
         self._workspaces = workspaces
+        self._organizations = organizations
         self._refresh_tokens = refresh_tokens
         self._hasher = hasher
         self._access_revoker = access_revoker
@@ -73,9 +77,22 @@ class DeactivateAccount:
         await self._unit_of_work.commit()
 
     async def _settle_teams(self, user_id: UserId) -> None:
-        """Refused while the user is the only owner of a team others still belong to; a team
-        with nobody else in it goes with the account (WORKSPACES_SPEC K13)."""
+        """Refused while the user is the only owner of an organisation or a standalone team
+        others still belong to; one with nobody else in it goes with the account
+        (WORKSPACES_SPEC K13). Organisations first and in id order, each locked and recounted,
+        then standalone teams; a team inside an organisation never blocks (D9)."""
         now = datetime.now(UTC)
+        for organization_id in await self._organizations.owned_by(user_id):
+            if await self._organizations.lock(organization_id) is None:
+                continue
+            if await self._organizations.role_of(organization_id, user_id) is not OrgRole.OWNER:
+                continue
+            owners = await self._organizations.count_owners(organization_id)
+            members = await self._organizations.count_members(organization_id)
+            if owners <= 1 and members > 1:
+                raise SoleOwnerError
+            if members <= 1:
+                await self._organizations.set_deleted(organization_id, now)
         for workspace_id, _, _ in await self._workspaces.standalone_teams_of_owner(user_id):
             if await self._workspaces.lock(workspace_id) is None:
                 continue

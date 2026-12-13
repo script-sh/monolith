@@ -263,8 +263,20 @@ emailed invitation (7 days, verified matching address only; the inviter's own ad
 assignment or chat-model reference joins through the workspace's scope (`provider_scope.resolved_by`), so a
 miss is never the platform. Provider tests and save probes take the **workspace row lock first** in their second
 transaction, and `spend_test` is keyed by scope (`ai:test:{workspace}`, `ai:test:org:{id}`). A provider row is
-locked or updated only after the workspace row on team paths (the lock order below gains the organisation row
-first once organisations ship).
+locked or updated only after the workspace row on team paths and after the organisation row on organisation paths.
+
+Organisations (`docs/ORGANIZATIONS_SPEC` r5, `docs/WORKSPACES_SPEC.md`): a team stands alone or belongs to an
+organisation (`workspaces.organization_id`) with org roles `owner` > `admin` > `member`, members and
+`organization_events` (a year, `prune_organization_events()` in `prune-activity`). **An org role grants nothing
+inside a team**: `can()` reads team roles only, `Principal.organizations` feeds the sibling `OrgPermission` policy
+(`can_in_organization`), and the five reads that bypass `Principal` (`pull_identity`, `assistant_sessions`,
+`assistant_chats`, `approvers_in`, the notification email check) read `workspace_members`, so an org owner who has not
+joined a team is a stranger there; entry is the explicit join `POST /organizations/{oid}/teams/{wid}/members`, capped
+by `GRANT_CAP`. Team members of an organisation's team are organisation members (application-enforced; no email
+invitations into such a team, `409 organization_managed`), and leaving or being removed from the organisation deletes
+the person's membership in **every** team of it, archived ones included, so they cannot restore one. Deleting an
+organisation soft-deletes it and its live teams with one timestamp; restore returns exactly those; the purge takes
+teams first and an organisation only when no team row is left. K13 walks owned organisations, then standalone teams.
 
 Machines (`docs/MACHINES_SPEC.md`): a workspace mints **machine tokens** (`ssmt_…`, admin+), all
 playbooks or a chosen list, optional expiry; they open `/pull` and run reports only. Every counted
@@ -464,8 +476,10 @@ with its `confirm_phrase` typed (`409 confirmation_required`, B5). An admin appr
 the task `change_requests.rollout`, whose handler (`RunRollout`) decides every outcome on the state at
 that moment and dispatches through `DispatchJobs.dispatch` (no commit, its race retried in a
 savepoint) as the operator, within its current selector; `DecideApproval` and turning four-eyes off
-wake it, and the reaper loop sweeps one lost for a minute. **Lock order: playbook → workspace row →
-operator row → change requests (id order) → jobs.** A freeze locks the workspace row and cancels
+wake it, and the reaper loop sweeps one lost for a minute. **Lock order: organisation row → playbook →
+workspace row → operator row → change requests (id order) → jobs** (several organisations in id order, a team after
+its organisation; a path that takes an organisation lock takes no playbook lock; the organisation a team belongs to
+and the caller's org role are read again under the locks, because a detach or a removal may commit in between). A freeze locks the workspace row and cancels
 operator jobs and waiting rollouts; revoking an operator or deleting or moving a playbook withdraws
 pending requests.
 

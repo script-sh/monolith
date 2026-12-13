@@ -54,8 +54,8 @@ class PersonalWorkspaceError(ConflictError):
 class LastOwnerError(ConflictError):
     code = "last_owner"
 
-    def __init__(self) -> None:
-        super().__init__("A team must keep at least one owner.")
+    def __init__(self, subject: str = "team") -> None:
+        super().__init__(f"A {subject} must keep at least one owner.")
 
 
 class SoleOwnerError(ConflictError):
@@ -125,3 +125,54 @@ class FourEyesQuorumError(ConflictError):
 
     def __init__(self) -> None:
         super().__init__("Four-eyes approval needs at least two admins or owners.")
+
+
+class OrganizationNotFoundError(NotFoundError):
+    code = "organization_not_found"
+
+    def __init__(self) -> None:
+        super().__init__("No such organisation.")
+
+
+class OrganizationDeletedError(ConflictError):
+    code = "organization_deleted"
+
+    def __init__(self) -> None:
+        super().__init__("Restore the organisation first.")
+
+
+class OrganizationLimitError(ConflictError):
+    code = "organization_limit"
+
+    def __init__(self, limit: int) -> None:
+        super().__init__(f"You may own at most {limit} organisations.")
+
+
+class OrganizationTeamLimitError(ConflictError):
+    code = "organization_team_limit"
+
+    def __init__(self, limit: int) -> None:
+        super().__init__(f"An organisation may have at most {limit} teams.")
+
+
+class OrganizationManagedError(ConflictError):
+    """A team inside an organisation takes its people from the organisation, not by email."""
+
+    code = "organization_managed"
+
+    def __init__(self) -> None:
+        super().__init__("This team belongs to an organisation, which manages how people join it.")
+
+
+class OrganizationRequiredError(ConflictError):
+    code = "organization_required"
+
+    def __init__(self) -> None:
+        super().__init__("Only a team inside an organisation can add members this way.")
+
+
+class NotOrganizationMemberError(ConflictError):
+    code = "not_organization_member"
+
+    def __init__(self) -> None:
+        super().__init__("Add this person to the organisation first.")

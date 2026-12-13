@@ -26,6 +26,23 @@ from src.app.application.workspaces.notifications import (
     RemoveChannel,
     TestChannel,
 )
+from src.app.application.workspaces.organizations import (
+    AddTeamMember,
+    ArchiveOrganizationTeam,
+    AssignTeamMember,
+    ChangeOrganizationRole,
+    CreateOrganization,
+    CreateOrganizationTeam,
+    DeleteOrganization,
+    GetOrganization,
+    ListOrganizationMembers,
+    ListOrganizations,
+    ListOrganizationTeams,
+    RemoveOrganizationMember,
+    RenameOrganization,
+    RestoreOrganization,
+    RestoreOrganizationTeam,
+)
 from src.app.application.workspaces.policies import (
     AddWorkspaceIpRule,
     GetPolicy,
@@ -68,6 +85,10 @@ from src.app.domain.users.repositories.user_repository import UserRepository
 from src.app.domain.workspaces.activity import ActivityLog
 from src.app.domain.workspaces.machine_tokens import MachineTokenRepository
 from src.app.domain.workspaces.notifications import NotificationRepository
+from src.app.domain.workspaces.organizations import (
+    OrganizationActivityLog,
+    OrganizationRepository,
+)
 from src.app.domain.workspaces.policy import WorkspacePolicyRepository
 from src.app.domain.workspaces.repositories import InvitationRepository, WorkspaceRepository
 from src.app.infrastructure.persistence.sqlalchemy.repositories.machine_repository import (
@@ -75,6 +96,10 @@ from src.app.infrastructure.persistence.sqlalchemy.repositories.machine_reposito
 )
 from src.app.infrastructure.persistence.sqlalchemy.repositories.machine_token_repository import (
     SqlAlchemyMachineTokenRepository,
+)
+from src.app.infrastructure.persistence.sqlalchemy.repositories.organization_repository import (
+    SqlAlchemyOrganizationActivityLog,
+    SqlAlchemyOrganizationRepository,
 )
 from src.app.infrastructure.persistence.sqlalchemy.repositories.workspace_repository import (
     SqlAlchemyInvitationRepository,
@@ -88,6 +113,14 @@ class WorkspaceProvider(Provider):
     @provide
     def workspaces(self, session: AsyncSession) -> WorkspaceRepository:
         return SqlAlchemyWorkspaceRepository(session)
+
+    @provide
+    def organizations(self, session: AsyncSession) -> OrganizationRepository:
+        return SqlAlchemyOrganizationRepository(session)
+
+    @provide
+    def organization_activity(self, session: AsyncSession) -> OrganizationActivityLog:
+        return SqlAlchemyOrganizationActivityLog(session)
 
     @provide
     def invitations(self, session: AsyncSession) -> InvitationRepository:
@@ -154,8 +187,10 @@ class WorkspaceProvider(Provider):
         return ListWorkspaces(workspaces)
 
     @provide
-    def get_workspace(self, workspaces: WorkspaceRepository) -> GetWorkspace:
-        return GetWorkspace(workspaces)
+    def get_workspace(
+        self, workspaces: WorkspaceRepository, organizations: OrganizationRepository
+    ) -> GetWorkspace:
+        return GetWorkspace(workspaces, organizations)
 
     @provide
     def create_team(self, workspaces: WorkspaceRepository, unit_of_work: UnitOfWork) -> CreateTeam:
@@ -163,21 +198,176 @@ class WorkspaceProvider(Provider):
 
     @provide
     def rename_workspace(
-        self, workspaces: WorkspaceRepository, unit_of_work: UnitOfWork, activity: ActivityLog
+        self,
+        workspaces: WorkspaceRepository,
+        unit_of_work: UnitOfWork,
+        activity: ActivityLog,
+        organizations: OrganizationRepository,
     ) -> RenameWorkspace:
-        return RenameWorkspace(workspaces, unit_of_work, activity)
+        return RenameWorkspace(workspaces, unit_of_work, activity, organizations)
 
     @provide
     def delete_workspace(
-        self, workspaces: WorkspaceRepository, unit_of_work: UnitOfWork, activity: ActivityLog
+        self,
+        workspaces: WorkspaceRepository,
+        unit_of_work: UnitOfWork,
+        activity: ActivityLog,
+        organizations: OrganizationRepository,
+        organization_activity: OrganizationActivityLog,
     ) -> DeleteWorkspace:
-        return DeleteWorkspace(workspaces, unit_of_work, activity)
+        return DeleteWorkspace(
+            workspaces, unit_of_work, activity, organizations, organization_activity
+        )
 
     @provide
     def restore_workspace(
-        self, workspaces: WorkspaceRepository, unit_of_work: UnitOfWork, activity: ActivityLog
+        self,
+        workspaces: WorkspaceRepository,
+        unit_of_work: UnitOfWork,
+        activity: ActivityLog,
+        organizations: OrganizationRepository,
+        organization_activity: OrganizationActivityLog,
     ) -> RestoreWorkspace:
-        return RestoreWorkspace(workspaces, unit_of_work, activity)
+        return RestoreWorkspace(
+            workspaces, unit_of_work, activity, organizations, organization_activity
+        )
+
+    @provide
+    def add_team_member(
+        self,
+        organizations: OrganizationRepository,
+        workspaces: WorkspaceRepository,
+        unit_of_work: UnitOfWork,
+        activity: ActivityLog,
+    ) -> AddTeamMember:
+        return AddTeamMember(organizations, workspaces, unit_of_work, activity)
+
+    @provide
+    def create_organization(
+        self,
+        organizations: OrganizationRepository,
+        unit_of_work: UnitOfWork,
+        activity: OrganizationActivityLog,
+    ) -> CreateOrganization:
+        return CreateOrganization(organizations, unit_of_work, activity)
+
+    @provide
+    def list_organizations(self, organizations: OrganizationRepository) -> ListOrganizations:
+        return ListOrganizations(organizations)
+
+    @provide
+    def get_organization(self, organizations: OrganizationRepository) -> GetOrganization:
+        return GetOrganization(organizations)
+
+    @provide
+    def rename_organization(
+        self,
+        organizations: OrganizationRepository,
+        unit_of_work: UnitOfWork,
+        activity: OrganizationActivityLog,
+    ) -> RenameOrganization:
+        return RenameOrganization(organizations, unit_of_work, activity)
+
+    @provide
+    def delete_organization(
+        self,
+        organizations: OrganizationRepository,
+        unit_of_work: UnitOfWork,
+        activity: OrganizationActivityLog,
+        team_activity: ActivityLog,
+    ) -> DeleteOrganization:
+        return DeleteOrganization(organizations, unit_of_work, activity, team_activity)
+
+    @provide
+    def restore_organization(
+        self,
+        organizations: OrganizationRepository,
+        unit_of_work: UnitOfWork,
+        activity: OrganizationActivityLog,
+        team_activity: ActivityLog,
+    ) -> RestoreOrganization:
+        return RestoreOrganization(organizations, unit_of_work, activity, team_activity)
+
+    @provide
+    def list_organization_teams(
+        self, organizations: OrganizationRepository
+    ) -> ListOrganizationTeams:
+        return ListOrganizationTeams(organizations)
+
+    @provide
+    def create_organization_team(
+        self,
+        organizations: OrganizationRepository,
+        workspaces: WorkspaceRepository,
+        unit_of_work: UnitOfWork,
+        activity: OrganizationActivityLog,
+        team_activity: ActivityLog,
+    ) -> CreateOrganizationTeam:
+        return CreateOrganizationTeam(
+            organizations, workspaces, unit_of_work, activity, team_activity
+        )
+
+    @provide
+    def archive_organization_team(
+        self,
+        organizations: OrganizationRepository,
+        workspaces: WorkspaceRepository,
+        unit_of_work: UnitOfWork,
+        activity: OrganizationActivityLog,
+        team_activity: ActivityLog,
+    ) -> ArchiveOrganizationTeam:
+        return ArchiveOrganizationTeam(
+            organizations, workspaces, unit_of_work, activity, team_activity
+        )
+
+    @provide
+    def restore_organization_team(
+        self,
+        organizations: OrganizationRepository,
+        workspaces: WorkspaceRepository,
+        unit_of_work: UnitOfWork,
+        activity: OrganizationActivityLog,
+        team_activity: ActivityLog,
+    ) -> RestoreOrganizationTeam:
+        return RestoreOrganizationTeam(
+            organizations, workspaces, unit_of_work, activity, team_activity
+        )
+
+    @provide
+    def assign_team_member(
+        self,
+        organizations: OrganizationRepository,
+        workspaces: WorkspaceRepository,
+        unit_of_work: UnitOfWork,
+        activity: OrganizationActivityLog,
+        team_activity: ActivityLog,
+    ) -> AssignTeamMember:
+        return AssignTeamMember(organizations, workspaces, unit_of_work, activity, team_activity)
+
+    @provide
+    def list_organization_members(
+        self, organizations: OrganizationRepository
+    ) -> ListOrganizationMembers:
+        return ListOrganizationMembers(organizations)
+
+    @provide
+    def change_organization_role(
+        self,
+        organizations: OrganizationRepository,
+        unit_of_work: UnitOfWork,
+        activity: OrganizationActivityLog,
+    ) -> ChangeOrganizationRole:
+        return ChangeOrganizationRole(organizations, unit_of_work, activity)
+
+    @provide
+    def remove_organization_member(
+        self,
+        organizations: OrganizationRepository,
+        unit_of_work: UnitOfWork,
+        activity: OrganizationActivityLog,
+        team_activity: ActivityLog,
+    ) -> RemoveOrganizationMember:
+        return RemoveOrganizationMember(organizations, unit_of_work, activity, team_activity)
 
     @provide
     def list_members(self, workspaces: WorkspaceRepository) -> ListMembers:

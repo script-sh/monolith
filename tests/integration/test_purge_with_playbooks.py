@@ -77,6 +77,9 @@ async def _deactivate(session: AsyncSession, owner: UserId, *, days_ago: int) ->
 
 def _purge(session: AsyncSession) -> PurgeAccounts:
     from src.app.infrastructure.persistence.sqlalchemy.advisory_lock import PostgresAdvisoryLock
+    from src.app.infrastructure.persistence.sqlalchemy.repositories.organization_repository import (
+        SqlAlchemyOrganizationRepository,
+    )
     from src.app.infrastructure.persistence.sqlalchemy.repositories.user_repository import (
         SqlAlchemyUserRepository,
     )
@@ -88,6 +91,7 @@ def _purge(session: AsyncSession) -> PurgeAccounts:
         SqlAlchemyUserRepository(session),
         SqlAlchemyPlaybookRepository(session),
         SqlAlchemyWorkspaceRepository(session),
+        SqlAlchemyOrganizationRepository(session),
         PostgresAdvisoryLock(session),
         SqlAlchemyUnitOfWork(session),
         grace_period_days=30,

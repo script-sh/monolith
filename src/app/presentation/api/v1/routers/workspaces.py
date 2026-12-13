@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Literal
+from typing import Literal, cast
 from uuid import UUID
 
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
@@ -12,6 +12,7 @@ from src.app.application.workspaces.dto import (
     MemberDTO,
     WorkspaceDTO,
 )
+from src.app.application.workspaces.organizations import AddTeamMember
 from src.app.application.workspaces.use_cases import (
     AcceptInvitation,
     ChangeRole,
@@ -57,10 +58,13 @@ class WorkspaceRequest(BaseModel):
     name: str = Field(min_length=1, max_length=MAX_NAME_LENGTH)
 
 
+OrgRoleName = Literal["owner", "admin", "member"]
+
+
 class WorkspaceOrganizationResponse(BaseModel):
     id: UUID
     name: str
-    role: Literal["owner", "admin", "member"] | None
+    role: OrgRoleName | None
 
 
 class WorkspaceResponse(BaseModel):
@@ -93,6 +97,11 @@ class MemberListResponse(BaseModel):
 
 
 class RoleRequest(BaseModel):
+    role: str
+
+
+class TeamMemberRequest(BaseModel):
+    user_id: int
     role: str
 
 
@@ -134,7 +143,15 @@ def _workspace(found: WorkspaceDTO) -> WorkspaceResponse:
         role=found.role,
         member_count=found.member_count,
         created_at=found.created_at,
-        organization=None,
+        organization=(
+            None
+            if found.organization is None
+            else WorkspaceOrganizationResponse(
+                id=UUID(found.organization.id),
+                name=found.organization.name,
+                role=cast("OrgRoleName | None", found.organization.role),
+            )
+        ),
     )
 
 
@@ -172,7 +189,8 @@ def _preview(found: InvitationPreviewDTO) -> InvitationPreviewResponse:
 async def list_workspaces(
     actor: CurrentPrincipal, workspaces: FromDishka[ListWorkspaces]
 ) -> WorkspaceListResponse:
-    """The personal workspace first, then teams by name."""
+    """The personal workspace first, then standalone teams by name, then the teams of each
+    organisation by the organisation's name."""
     return WorkspaceListResponse(
         items=[_workspace(found) for found in await workspaces.execute(actor)]
     )
@@ -275,6 +293,27 @@ async def remove_member(
     await remove.execute(actor, WorkspaceId(workspace_id), UserId(user_id))
 
 
+@router.post(
+    "/{workspace_id}/members",
+    responses=SCOPED | CONFLICTS,
+    status_code=status.HTTP_201_CREATED,
+    summary="Add an organisation member to a team",
+)
+async def add_team_member(
+    workspace_id: UUID,
+    actor: CurrentPrincipal,
+    payload: TeamMemberRequest,
+    add: FromDishka[AddTeamMember],
+) -> MemberResponse:
+    """Admin or owner of a team inside an organisation, granting a role strictly below their
+    own, to a person who already belongs to the organisation. `409 organization_required` for
+    a standalone team, `409 not_organization_member`, `409 already_member`,
+    `409 invitation_limit` past 100 members."""
+    return _member(
+        await add.execute(actor, WorkspaceId(workspace_id), UserId(payload.user_id), payload.role)
+    )
+
+
 @router.get("/{workspace_id}/invitations", responses=SCOPED, summary="Pending invitations")
 async def list_invitations(
     workspace_id: UUID, actor: CurrentPrincipal, invitations: FromDishka[ListInvitations]
@@ -301,7 +340,8 @@ async def invite_member(
 ) -> InvitationResponse:
     """Mails a link valid for seven days. Re-inviting an address replaces its pending
     invitation. Twenty invitations per hour per inviter. The inviter's own address must be
-    verified (`403 email_unverified`)."""
+    verified (`403 email_unverified`). A team inside an organisation takes its people from the
+    organisation: `409 organization_managed`."""
     return _invitation(
         await invite.execute(actor, WorkspaceId(workspace_id), payload.email, payload.role)
     )
