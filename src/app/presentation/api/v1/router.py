@@ -17,6 +17,9 @@ from src.app.presentation.api.v1.routers.machines import router as machines_rout
 from src.app.presentation.api.v1.routers.mfa import router as mfa_router
 from src.app.presentation.api.v1.routers.modules import router as modules_router
 from src.app.presentation.api.v1.routers.operators import router as operators_router
+from src.app.presentation.api.v1.routers.organizations import (
+    invitations_router as organization_invitations_router,
+)
 from src.app.presentation.api.v1.routers.organizations import router as organizations_router
 from src.app.presentation.api.v1.routers.overview import router as overview_router
 from src.app.presentation.api.v1.routers.playbooks import router as playbooks_router
@@ -55,6 +58,7 @@ v1_router.include_router(overview_router)
 v1_router.include_router(workspaces_router)
 v1_router.include_router(invitations_router)
 v1_router.include_router(organizations_router)
+v1_router.include_router(organization_invitations_router)
 v1_router.include_router(machines_router)
 v1_router.include_router(fleet_router)
 v1_router.include_router(jobs_router)

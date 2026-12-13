@@ -34,13 +34,13 @@ in that workspace, decided in one place.
 | **K19** | Moving a playbook (`POST /playbooks/{id}/move {workspace_id}`) needs **manage** in the source and **edit** in the target. Version ids, links, IP rules, tags, pulls and runs move with it | W9. The module-policy check of W9 arrives with the policy in PR 3 |
 | **K20** | The purge: the departing user's playbooks in **teams** keep their workspace and get the ghost as author. In the personal workspace the old rule holds - non-private ones move to the **ghost's personal workspace**, private ones are destroyed. The personal workspace then cascades with the user | The ghost rule keeps its meaning; team content was never the person's to take |
 
-## Teams and organisations (`ORGANIZATIONS_SPEC` r5, PR 1-2)
+## Teams and organisations (`ORGANIZATIONS_SPEC` r5, PR 1-3)
 
 An account is a person and a shared workspace is a **team**: `kind` is `personal` or `team`, and what
 this spec calls an organisation in its older rows is a team. A team stands alone or belongs to an
 **organisation** (`workspaces.organization_id`), which has org roles (`owner` > `admin` > `member`),
-members, an audit log (`organization_events`, a year, `prune-activity`) and, in a later change, the
-providers its teams share. `GET /users/me` carries `onboarding_intent` (`solo`, `team`, `company`,
+members, invitations, an audit log (`organization_events`, a year, `prune-activity`) and, in a later
+change, the providers its teams share. `GET /users/me` carries `onboarding_intent` (`solo`, `team`, `company`,
 null), overwritten by `PUT /users/me/onboarding-intent` at any time.
 
 - **An org role grants nothing inside a team (D3).** `can()` reads team roles only; `Principal.organizations`
@@ -59,6 +59,21 @@ null), overwritten by `PUT /users/me/onboarding-intent` at any time.
   .../restore`, `GET|POST .../teams` (aggregates: members, machines, month spend, owners; creating takes
   `{name, user_id?}` and gives that person `GRANT_CAP[caller]`), `DELETE|POST .../teams/{wid}[/restore]`
   (org admin+, no join), `GET .../members`, `PATCH|DELETE .../members/{user_id}`.
+- **Organisation invitations (D8, mirroring K15-K18).** `POST /organizations/{oid}/invitations {email,
+  role: admin|member, team?: {workspace_id, role: admin|editor|viewer}}` (org admin+; only an owner invites
+  `admin`), `GET` pending, `DELETE .../{id}`; `POST /organization-invitations/inspect|accept {token}`. Same
+  token (sha256, 7 days), same verified-address match (`403 invitation_mismatch`) and verified inviter
+  (`403 email_unverified`), same limiter key `invite:user:{id}` (20 per hour, shared with team invitations,
+  fails closed), one pending per address (re-inviting replaces it), at most 50 pending and 500 members plus
+  pending (`409 invitation_limit`). The team must be a live team of the organisation when invited; a team
+  role is never `owner`. **Accept** takes the organisation row first: the organisation membership is always
+  applied (`409 invitation_limit` at 500 members, nothing written); then the team row, and the team grant
+  is applied only if the team is still a live team of this organisation and the person is already in it
+  (a role is raised, never lowered, with no new row) or it has fewer than 100 members. Otherwise it is
+  skipped and `team_granted` is false. An organisation deleted since the invite makes the token
+  `404 invitation_not_found`; a purged team nulls `team_id`, which reads as "no team". Logged as
+  `org_invitation.sent|revoked` and `org_member.joined` in `organization_events`, and `member.joined` /
+  `member.role_changed` (`via: organization_invitation`) plus `team.member_granted` for the team grant.
 - **Delete and restore.** Deleting an organisation soft-deletes it and its live teams with one timestamp;
   restoring it returns exactly those, so a team archived on its own earlier stays archived.
 - **Lock order.** Organisation row, then the team, then (team paths) the provider row; the caller's org role

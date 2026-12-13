@@ -26,6 +26,13 @@ from src.app.application.workspaces.notifications import (
     RemoveChannel,
     TestChannel,
 )
+from src.app.application.workspaces.org_invitations import (
+    AcceptOrganizationInvitation,
+    InspectOrganizationInvitation,
+    InviteToOrganization,
+    ListOrganizationInvitations,
+    RevokeOrganizationInvitation,
+)
 from src.app.application.workspaces.organizations import (
     AddTeamMember,
     ArchiveOrganizationTeam,
@@ -88,6 +95,7 @@ from src.app.domain.workspaces.notifications import NotificationRepository
 from src.app.domain.workspaces.organizations import (
     OrganizationActivityLog,
     OrganizationRepository,
+    OrgInvitationRepository,
 )
 from src.app.domain.workspaces.policy import WorkspacePolicyRepository
 from src.app.domain.workspaces.repositories import InvitationRepository, WorkspaceRepository
@@ -100,6 +108,7 @@ from src.app.infrastructure.persistence.sqlalchemy.repositories.machine_token_re
 from src.app.infrastructure.persistence.sqlalchemy.repositories.organization_repository import (
     SqlAlchemyOrganizationActivityLog,
     SqlAlchemyOrganizationRepository,
+    SqlAlchemyOrgInvitationRepository,
 )
 from src.app.infrastructure.persistence.sqlalchemy.repositories.workspace_repository import (
     SqlAlchemyInvitationRepository,
@@ -121,6 +130,10 @@ class WorkspaceProvider(Provider):
     @provide
     def organization_activity(self, session: AsyncSession) -> OrganizationActivityLog:
         return SqlAlchemyOrganizationActivityLog(session)
+
+    @provide
+    def organization_invitations(self, session: AsyncSession) -> OrgInvitationRepository:
+        return SqlAlchemyOrgInvitationRepository(session)
 
     @provide
     def invitations(self, session: AsyncSession) -> InvitationRepository:
@@ -430,6 +443,72 @@ class WorkspaceProvider(Provider):
         activity: ActivityLog,
     ) -> AcceptInvitation:
         return AcceptInvitation(workspaces, invitations, users, unit_of_work, activity)
+
+    @provide
+    def list_organization_invitations(
+        self, invitations: OrgInvitationRepository
+    ) -> ListOrganizationInvitations:
+        return ListOrganizationInvitations(invitations)
+
+    @provide
+    def invite_to_organization(
+        self,
+        organizations: OrganizationRepository,
+        workspaces: WorkspaceRepository,
+        invitations: OrgInvitationRepository,
+        users: UserRepository,
+        limiter: RateLimiter,
+        mailer: InvitationMailer,
+        unit_of_work: UnitOfWork,
+        activity: OrganizationActivityLog,
+    ) -> InviteToOrganization:
+        return InviteToOrganization(
+            organizations,
+            workspaces,
+            invitations,
+            users,
+            limiter,
+            mailer,
+            unit_of_work,
+            activity,
+        )
+
+    @provide
+    def revoke_organization_invitation(
+        self,
+        organizations: OrganizationRepository,
+        invitations: OrgInvitationRepository,
+        unit_of_work: UnitOfWork,
+        activity: OrganizationActivityLog,
+    ) -> RevokeOrganizationInvitation:
+        return RevokeOrganizationInvitation(organizations, invitations, unit_of_work, activity)
+
+    @provide
+    def inspect_organization_invitation(
+        self, invitations: OrgInvitationRepository
+    ) -> InspectOrganizationInvitation:
+        return InspectOrganizationInvitation(invitations)
+
+    @provide
+    def accept_organization_invitation(
+        self,
+        organizations: OrganizationRepository,
+        workspaces: WorkspaceRepository,
+        invitations: OrgInvitationRepository,
+        users: UserRepository,
+        unit_of_work: UnitOfWork,
+        activity: OrganizationActivityLog,
+        team_activity: ActivityLog,
+    ) -> AcceptOrganizationInvitation:
+        return AcceptOrganizationInvitation(
+            organizations,
+            workspaces,
+            invitations,
+            users,
+            unit_of_work,
+            activity,
+            team_activity,
+        )
 
     @provide
     def move_playbook(

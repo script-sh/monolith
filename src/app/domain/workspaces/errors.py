@@ -85,8 +85,8 @@ class WorkspaceLimitError(ConflictError):
 class InvitationLimitError(ConflictError):
     code = "invitation_limit"
 
-    def __init__(self, limit: str) -> None:
-        super().__init__(f"This team has reached its limit of {limit}.")
+    def __init__(self, limit: str, subject: str = "team") -> None:
+        super().__init__(f"This {subject} has reached its limit of {limit}.")
 
 
 class InvalidMachineTokenNameError(ValidationError):

@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Literal
+from typing import Literal, cast
 from uuid import UUID
 
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
@@ -9,8 +9,18 @@ from pydantic import BaseModel, Field
 from src.app.application.workspaces.dto import (
     MemberDTO,
     OrganizationDTO,
+    OrgInvitationAcceptedDTO,
+    OrgInvitationDTO,
+    OrgInvitationPreviewDTO,
     OrgMemberDTO,
     TeamSummaryDTO,
+)
+from src.app.application.workspaces.org_invitations import (
+    AcceptOrganizationInvitation,
+    InspectOrganizationInvitation,
+    InviteToOrganization,
+    ListOrganizationInvitations,
+    RevokeOrganizationInvitation,
 )
 from src.app.application.workspaces.organizations import (
     ArchiveOrganizationTeam,
@@ -28,6 +38,7 @@ from src.app.application.workspaces.organizations import (
     RestoreOrganization,
     RestoreOrganizationTeam,
 )
+from src.app.domain.users.value_objects.email import MAX_EMAIL_LENGTH
 from src.app.domain.users.value_objects.user_id import UserId
 from src.app.domain.workspaces.organizations import OrganizationId
 from src.app.domain.workspaces.value_objects import MAX_NAME_LENGTH, WorkspaceId
@@ -38,6 +49,7 @@ from src.app.presentation.api.v1.responses import (
     FORBIDDEN,
     MAY_BE_MISSING,
     REQUIRES_TOKEN,
+    THROTTLED,
 )
 
 router = APIRouter(
@@ -46,6 +58,16 @@ router = APIRouter(
     route_class=DishkaRoute,
     responses=COMMON_ERRORS,
 )
+
+invitations_router = APIRouter(
+    prefix="/organization-invitations",
+    tags=["organizations"],
+    route_class=DishkaRoute,
+    responses=COMMON_ERRORS,
+)
+
+# Longer than a token of ours can be.
+_TOKEN = Field(min_length=1, max_length=128)
 
 SCOPED = REQUIRES_TOKEN | FORBIDDEN | MAY_BE_MISSING
 
@@ -127,6 +149,58 @@ class OrganizationRoleRequest(BaseModel):
     role: str
 
 
+class InvitationTeamRequest(BaseModel):
+    workspace_id: UUID
+    role: str
+
+
+class OrganizationInvitationRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=MAX_EMAIL_LENGTH)
+    role: str
+    team: InvitationTeamRequest | None = None
+
+
+class InvitationTeamResponse(BaseModel):
+    workspace_id: UUID
+    role: str
+
+
+class OrganizationInvitationResponse(BaseModel):
+    id: int
+    email: str
+    role: Literal["admin", "member"]
+    # Null when the invitation names no team, or the team has since been purged.
+    team: InvitationTeamResponse | None
+    created_at: datetime
+    expires_at: datetime
+
+
+class OrganizationInvitationListResponse(BaseModel):
+    items: list[OrganizationInvitationResponse]
+
+
+class InvitationTokenRequest(BaseModel):
+    token: str = _TOKEN
+
+
+class OrganizationInvitationPreviewResponse(BaseModel):
+    organization_name: str
+    role: Literal["admin", "member"]
+    # Null when no team is named or it is no longer a live team of the organisation.
+    team_name: str | None
+    invited_by: str | None
+    # The address it was sent to, so the accept page can say which account to sign in with.
+    email: str
+    expires_at: datetime
+
+
+class OrganizationInvitationAcceptedResponse(BaseModel):
+    organization: OrganizationResponse
+    # The team the invitation named, if any; `team_granted` says whether the person is in it.
+    team_id: UUID | None
+    team_granted: bool
+
+
 def _organization(found: OrganizationDTO) -> OrganizationResponse:
     return OrganizationResponse(
         id=UUID(found.id),
@@ -172,6 +246,40 @@ def _member(found: OrgMemberDTO) -> OrganizationMemberResponse:
         role=found.role,
         team_ids=[UUID(team) for team in found.team_ids],
         joined_at=found.joined_at,
+    )
+
+
+def _invitation(found: OrgInvitationDTO) -> OrganizationInvitationResponse:
+    return OrganizationInvitationResponse(
+        id=found.id,
+        email=found.email,
+        role=cast("Literal['admin', 'member']", found.role),
+        team=(
+            None
+            if found.team_id is None or found.team_role is None
+            else InvitationTeamResponse(workspace_id=UUID(found.team_id), role=found.team_role)
+        ),
+        created_at=found.created_at,
+        expires_at=found.expires_at,
+    )
+
+
+def _preview(found: OrgInvitationPreviewDTO) -> OrganizationInvitationPreviewResponse:
+    return OrganizationInvitationPreviewResponse(
+        organization_name=found.organization_name,
+        role=cast("Literal['admin', 'member']", found.role),
+        team_name=found.team_name,
+        invited_by=found.invited_by,
+        email=found.email,
+        expires_at=found.expires_at,
+    )
+
+
+def _accepted(found: OrgInvitationAcceptedDTO) -> OrganizationInvitationAcceptedResponse:
+    return OrganizationInvitationAcceptedResponse(
+        organization=_organization(found.organization),
+        team_id=None if found.team_id is None else UUID(found.team_id),
+        team_granted=found.team_granted,
     )
 
 
@@ -387,3 +495,97 @@ async def remove_member(
     """Your own id leaves; anyone else needs a role above theirs. The person also leaves every
     team of the organisation, archived ones included."""
     await remove.execute(actor, OrganizationId(organization_id), UserId(user_id))
+
+
+@router.get(
+    "/{organization_id}/invitations", responses=SCOPED, summary="Pending organisation invitations"
+)
+async def list_invitations(
+    organization_id: UUID,
+    actor: CurrentPrincipal,
+    invitations: FromDishka[ListOrganizationInvitations],
+) -> OrganizationInvitationListResponse:
+    return OrganizationInvitationListResponse(
+        items=[
+            _invitation(found)
+            for found in await invitations.execute(actor, OrganizationId(organization_id))
+        ]
+    )
+
+
+@router.post(
+    "/{organization_id}/invitations",
+    responses=SCOPED | CONFLICTS | THROTTLED,
+    status_code=status.HTTP_201_CREATED,
+    summary="Invite somebody to an organisation by email",
+)
+async def invite_to_organization(
+    organization_id: UUID,
+    actor: CurrentPrincipal,
+    payload: OrganizationInvitationRequest,
+    invite: FromDishka[InviteToOrganization],
+) -> OrganizationInvitationResponse:
+    """Mails a link valid for seven days to `{PUBLIC_BASE_URL}/invite/organization?token=`.
+    An admin may invite `member`; an owner `admin` or `member`. `team` (a live team of this
+    organisation and an `admin`, `editor` or `viewer` role in it) is applied at accept only if
+    the team is still there and has room. Re-inviting an address replaces its pending
+    invitation; 50 pending per organisation, 500 members plus pending. The twenty per hour per
+    inviter are shared with team invitations. The inviter's own address must be verified
+    (`403 email_unverified`)."""
+    return _invitation(
+        await invite.execute(
+            actor,
+            OrganizationId(organization_id),
+            payload.email,
+            payload.role,
+            None if payload.team is None else WorkspaceId(payload.team.workspace_id),
+            None if payload.team is None else payload.team.role,
+        )
+    )
+
+
+@router.delete(
+    "/{organization_id}/invitations/{invitation_id}",
+    responses=SCOPED,
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Revoke a pending organisation invitation",
+)
+async def revoke_invitation(
+    organization_id: UUID,
+    invitation_id: int,
+    actor: CurrentPrincipal,
+    revoke: FromDishka[RevokeOrganizationInvitation],
+) -> None:
+    await revoke.execute(actor, OrganizationId(organization_id), invitation_id)
+
+
+@invitations_router.post(
+    "/inspect", responses=REQUIRES_TOKEN | MAY_BE_MISSING, summary="What an invitation is for"
+)
+async def inspect_invitation(
+    _actor: CurrentPrincipal,
+    payload: InvitationTokenRequest,
+    inspect: FromDishka[InspectOrganizationInvitation],
+) -> OrganizationInvitationPreviewResponse:
+    """Signed in, so a link alone does not tell a stranger which organisation it opens. The
+    token travels in the body, never in a URL that would end up in logs."""
+    return _preview(await inspect.execute(payload.token))
+
+
+@invitations_router.post(
+    "/accept",
+    responses=REQUIRES_TOKEN | FORBIDDEN | MAY_BE_MISSING | CONFLICTS,
+    summary="Join an organisation",
+)
+async def accept_invitation(
+    actor: CurrentPrincipal,
+    payload: InvitationTokenRequest,
+    accept: FromDishka[AcceptOrganizationInvitation],
+) -> OrganizationInvitationAcceptedResponse:
+    """Only for the account whose verified address the invitation was sent to
+    (`403 invitation_mismatch`); unknown, expired, revoked and used links are all
+    `404 invitation_not_found`. The organisation membership is always applied, up to 500
+    members (`409 invitation_limit`). The named team is joined only if it is still a live team of
+    the organisation and either the person is already in it or it has room; otherwise
+    `team_granted` is false and nothing else changes."""
+    return _accepted(await accept.execute(actor, payload.token))

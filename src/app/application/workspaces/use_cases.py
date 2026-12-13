@@ -539,6 +539,22 @@ class ListInvitations:
         ]
 
 
+async def spend_invitation(limiter: RateLimiter, actor: Principal) -> None:
+    """Fails closed: each invitation is an email sent on our domain to an address a stranger
+    chose, and losing the limiter must not turn that into an open relay (K18). Team and
+    organisation invitations share the one allowance per inviter (D8)."""
+    try:
+        decision = await limiter.consume(
+            f"invite:user:{actor.user_id}",
+            limit=INVITATIONS_PER_HOUR,
+            window_seconds=_INVITE_WINDOW_SECONDS,
+        )
+    except RateLimiterUnavailableError as exc:
+        raise TooManyRequestsError("Invitations are paused.", _INVITE_WINDOW_SECONDS) from exc
+    if not decision.allowed:
+        raise TooManyRequestsError("Too many invitations.", decision.retry_after_seconds)
+
+
 class InviteMember:
     def __init__(
         self,
@@ -618,18 +634,7 @@ class InviteMember:
         return _invitation_dto(stored)
 
     async def _throttle(self, actor: Principal) -> None:
-        """Fails closed: each invitation is an email sent on our domain to an address a stranger
-        chose, and losing the limiter must not turn that into an open relay (K18)."""
-        try:
-            decision = await self._limiter.consume(
-                f"invite:user:{actor.user_id}",
-                limit=INVITATIONS_PER_HOUR,
-                window_seconds=_INVITE_WINDOW_SECONDS,
-            )
-        except RateLimiterUnavailableError as exc:
-            raise TooManyRequestsError("Invitations are paused.", _INVITE_WINDOW_SECONDS) from exc
-        if not decision.allowed:
-            raise TooManyRequestsError("Too many invitations.", decision.retry_after_seconds)
+        await spend_invitation(self._limiter, actor)
 
 
 class RevokeInvitation:

@@ -14,6 +14,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Final, Self
 
 from src.app.domain.shared.value_object import ValueObject
+from src.app.domain.workspaces.entities import INVITATION_TTL
 from src.app.domain.workspaces.value_objects import Role
 
 if TYPE_CHECKING:
@@ -27,6 +28,7 @@ if TYPE_CHECKING:
 MAX_TEAMS_PER_ORGANIZATION: Final = 50
 MAX_OWNED_ORGANIZATIONS: Final = 10
 MAX_ORGANIZATION_MEMBERS: Final = 500
+MAX_PENDING_ORGANIZATION_INVITATIONS: Final = 50
 ORGANIZATION_EVENT_RETENTION: Final = timedelta(days=365)
 
 
@@ -73,6 +75,8 @@ class OrgAction(StrEnum):
     MEMBER_ROLE_CHANGED = "org_member.role_changed"
     MEMBER_REMOVED = "org_member.removed"
     MEMBER_LEFT = "org_member.left"
+    INVITATION_SENT = "org_invitation.sent"
+    INVITATION_REVOKED = "org_invitation.revoked"
     TEAM_CREATED = "team.created"
     TEAM_ARCHIVED = "team.archived"
     TEAM_RESTORED = "team.restored"
@@ -121,6 +125,61 @@ class TeamSummary:
     spend_month_usd: Decimal
     my_role: Role | None
     owners: list[tuple[UserId, str | None]]
+
+
+@dataclass(frozen=True, slots=True)
+class OrgInvitation:
+    """`team_id` and `team_role` name the team the person is put into on top of the
+    organisation, if it still has room (D8). A purged team nulls `team_id` and leaves the role,
+    which means "no team"."""
+
+    organization_id: OrganizationId
+    email: str
+    role: OrgRole
+    token_hash: str
+    invited_by: UserId | None
+    created_at: datetime
+    expires_at: datetime
+    team_id: WorkspaceId | None = None
+    team_role: Role | None = None
+    id: int | None = None
+    accepted_at: datetime | None = None
+    revoked_at: datetime | None = None
+
+    @classmethod
+    def issue(
+        cls,
+        *,
+        organization_id: OrganizationId,
+        email: str,
+        role: OrgRole,
+        team_id: WorkspaceId | None,
+        team_role: Role | None,
+        token_hash: str,
+        invited_by: UserId,
+        at: datetime,
+    ) -> Self:
+        return cls(
+            organization_id=organization_id,
+            email=email,
+            role=role,
+            team_id=team_id,
+            team_role=team_role,
+            token_hash=token_hash,
+            invited_by=invited_by,
+            created_at=at,
+            expires_at=at + INVITATION_TTL,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class OpenOrgInvitation:
+    invitation: OrgInvitation
+    organization_name: str
+    # None when the invitation names no team or the team is no longer a live team of the
+    # organisation.
+    team_name: str | None
+    invited_by: str | None
 
 
 class OrganizationRepository(ABC):
@@ -232,3 +291,37 @@ class OrganizationActivityLog(ABC):
 
     @abstractmethod
     async def delete_before(self, cutoff: datetime, limit: int) -> int: ...
+
+
+class OrgInvitationRepository(ABC):
+    """Mirrors `InvitationRepository`; every method runs in the caller's transaction."""
+
+    @abstractmethod
+    async def add(self, invitation: OrgInvitation) -> OrgInvitation: ...
+
+    @abstractmethod
+    async def pending(
+        self, organization_id: OrganizationId, now: datetime
+    ) -> list[OrgInvitation]: ...
+
+    @abstractmethod
+    async def count_pending(self, organization_id: OrganizationId, now: datetime) -> int: ...
+
+    @abstractmethod
+    async def revoke(
+        self, organization_id: OrganizationId, invitation_id: int, at: datetime
+    ) -> bool:
+        """Conditional on still being pending; False when there was nothing to revoke."""
+
+    @abstractmethod
+    async def revoke_for_email(
+        self, organization_id: OrganizationId, email: str, at: datetime
+    ) -> None: ...
+
+    @abstractmethod
+    async def find_open(self, token_hash: str, now: datetime) -> OpenOrgInvitation | None:
+        """Open means not accepted, not revoked, not expired, and its organisation is live."""
+
+    @abstractmethod
+    async def mark_accepted(self, invitation_id: int, at: datetime) -> bool:
+        """Conditional, so two tabs accepting one link add the member once."""

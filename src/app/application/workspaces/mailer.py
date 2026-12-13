@@ -21,6 +21,17 @@ Accept with the account registered to this address:
 The link expires in 7 days. If you did not expect this, ignore this email.
 """
 
+_ORGANIZATION_SUBJECT: Final = "You are invited to {organization} on script.sh"
+_ORGANIZATION_BODY: Final = """{inviter} invited you to the organisation "{organization}" as {role}.
+{team}
+Accept with the account registered to this address:
+
+{link}
+
+The link expires in 7 days. If you did not expect this, ignore this email.
+"""
+_TEAM_LINE: Final = '\nYou will also join the team "{team}" as {team_role}, if it has room.\n'
+
 
 class InvitationMailer:
     """A send failure is logged, never raised: the invitation exists either way and an admin
@@ -44,3 +55,35 @@ class InvitationMailer:
             )
         except EmailDeliveryError:
             logger.warning("Could not deliver an invitation", exc_info=True)
+
+    async def send_organization(
+        self,
+        *,
+        to: str,
+        token: str,
+        organization: str,
+        role: str,
+        team: str | None,
+        team_role: str | None,
+        inviter: str | None,
+    ) -> None:
+        link = f"{self._settings.public_base_url}/invite/organization?token={token}"
+        team_line = (
+            ""
+            if team is None or team_role is None
+            else _TEAM_LINE.format(team=team, team_role=team_role)
+        )
+        try:
+            await self._sender.send(
+                to=to,
+                subject=_ORGANIZATION_SUBJECT.format(organization=organization),
+                body=_ORGANIZATION_BODY.format(
+                    inviter=inviter or "Somebody",
+                    organization=organization,
+                    role=role,
+                    team=team_line,
+                    link=link,
+                ),
+            )
+        except EmailDeliveryError:
+            logger.warning("Could not deliver an organisation invitation", exc_info=True)

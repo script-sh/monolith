@@ -828,7 +828,7 @@ organisation is a team). Every playbook shape carries `workspace_id`.
 
 ### Organisations `A`
 
-Specified in `ORGANIZATIONS_SPEC` r5 (the core; invitations, the shared provider wallet, move and
+Specified in `ORGANIZATIONS_SPEC` r5 (the core and invitations; the shared provider wallet, move and
 detach, and the console handoff come in later changes). An organisation holds teams, and an org role
 **grants nothing inside a team**: an org owner who has not joined a team gets `403` on its workspace
 routes, `404` on a token pull and a chat, and sees only its aggregates. Use the team's own `role` and
@@ -852,6 +852,21 @@ string), my_role | null, owners: [{user_id, username}], created_at}`.
 | `GET` | `/api/v1/organizations/{oid}/members` | member | `{items: [{user_id, username, email, role, team_ids, joined_at}]}`; `email` only for admin+ |
 | `PATCH` | `/api/v1/organizations/{oid}/members/{user_id}` `{role}` | admin (owner to touch an owner) | the member; `409 last_owner`, `422 invalid_role`, `404 member_not_found` |
 | `DELETE` | `/api/v1/organizations/{oid}/members/{user_id}` | admin and outranking, or yourself | `204`; also removes the person from **every** team of the organisation, archived ones included; `409 last_owner` |
+| `GET` | `/api/v1/organizations/{oid}/invitations` | admin | `{items: [{id, email, role, team: {workspace_id, role} \| null, created_at, expires_at}]}`, pending only |
+| `POST` | `/api/v1/organizations/{oid}/invitations` `{email, role, team?: {workspace_id, role}}` | admin (owner to invite `admin`) | `201` the invitation. `role` is `admin` or `member`, `team.role` is `admin`, `editor` or `viewer` (never `owner`: an org owner grants that after accept with the join route). `403` above one's rank, **`403 email_unverified`** (the inviter's own address), `404 workspace_not_found` (the team is not a live team of this organisation), `409 already_member`, `409 invitation_limit` (50 pending, or 500 members plus pending), `429` (the 20 per hour are shared with team invitations) |
+| `DELETE` | `/api/v1/organizations/{oid}/invitations/{invitation_id}` | admin | `204`; `404 invitation_not_found` |
+| `POST` | `/api/v1/organization-invitations/inspect` `{token}` | signed in | `{organization_name, role, team_name \| null, invited_by, email, expires_at}`; `404 invitation_not_found` |
+| `POST` | `/api/v1/organization-invitations/accept` `{token}` | signed in | `{organization: OrganizationResponse, team_id \| null, team_granted}`; `403 invitation_mismatch`, `404 invitation_not_found` (unknown, expired, revoked, used, or its organisation deleted), `409 invitation_limit` (organisation at 500 members) |
+
+**Organisation invitations.** The email links to `<frontend>/invite/organization?token=…` (the team
+invitation's page is `/invite`; the frontend needs this second route). That page, signed in, calls
+`inspect` and then `accept`, with the same rule as team invitations: only the account whose **verified**
+address was invited may accept. Accepting always makes the person an organisation member at the invited
+role. A named team is joined at its invited role only if it is still a live team of the organisation and
+the person is already in it (a lower role is raised, never lowered) or it has fewer than 100 members;
+otherwise `team_granted` is `false` and the organisation membership stands - show "you are in the
+organisation, ask an admin to add you to the team". `team_id` is the team the invitation named, whatever
+`team_granted` says. A person who is already an organisation member keeps their role.
 
 Ranks follow K12 for organisation roles. Deactivating an account is `409 sole_owner` while the caller is
 the only owner of an organisation that has other members.
