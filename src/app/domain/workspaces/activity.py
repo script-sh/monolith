@@ -29,6 +29,8 @@ class Action(StrEnum):
     WORKSPACE_DELETED = "workspace.deleted"
     WORKSPACE_RESTORED = "workspace.restored"
     TEAM_ARCHIVED_BY_ORGANIZATION = "team.archived_by_organization"
+    TEAM_MOVED_IN = "team.moved_in"
+    TEAM_DETACHED = "team.detached"
     MACHINE_TOKEN_CREATED = "machine_token.created"
     MACHINE_TOKEN_REVOKED = "machine_token.revoked"
     MACHINE_TOKEN_ENROLMENT_CLOSED = "machine_token.enrolment_closed"

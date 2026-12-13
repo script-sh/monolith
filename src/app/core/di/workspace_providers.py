@@ -41,10 +41,12 @@ from src.app.application.workspaces.organizations import (
     CreateOrganization,
     CreateOrganizationTeam,
     DeleteOrganization,
+    DetachTeam,
     GetOrganization,
     ListOrganizationMembers,
     ListOrganizations,
     ListOrganizationTeams,
+    MoveTeamIn,
     RemoveOrganizationMember,
     RenameOrganization,
     RestoreOrganization,
@@ -76,6 +78,7 @@ from src.app.application.workspaces.use_cases import (
     RevokeInvitation,
 )
 from src.app.core.config.settings import Settings
+from src.app.domain.ai.providers import ProviderRepository
 from src.app.domain.catalog.listing import ListingRepository
 from src.app.domain.change_requests.request import ChangeRequestRepository
 from src.app.domain.fleet.machine import MachineRepository
@@ -331,6 +334,41 @@ class WorkspaceProvider(Provider):
     ) -> ArchiveOrganizationTeam:
         return ArchiveOrganizationTeam(
             organizations, workspaces, unit_of_work, activity, team_activity
+        )
+
+    @provide
+    def move_team_in(
+        self,
+        organizations: OrganizationRepository,
+        workspaces: WorkspaceRepository,
+        invitations: InvitationRepository,
+        providers: ProviderRepository,
+        unit_of_work: UnitOfWork,
+        activity: OrganizationActivityLog,
+        team_activity: ActivityLog,
+    ) -> MoveTeamIn:
+        return MoveTeamIn(
+            organizations,
+            workspaces,
+            invitations,
+            providers,
+            unit_of_work,
+            activity,
+            team_activity,
+        )
+
+    @provide
+    def detach_team(
+        self,
+        organizations: OrganizationRepository,
+        workspaces: WorkspaceRepository,
+        providers: ProviderRepository,
+        unit_of_work: UnitOfWork,
+        activity: OrganizationActivityLog,
+        team_activity: ActivityLog,
+    ) -> DetachTeam:
+        return DetachTeam(
+            organizations, workspaces, providers, unit_of_work, activity, team_activity
         )
 
     @provide

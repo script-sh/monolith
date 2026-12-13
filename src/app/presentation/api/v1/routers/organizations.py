@@ -6,7 +6,17 @@ from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, status
 from pydantic import BaseModel, Field
 
+from src.app.application.ai.org_providers import (
+    AddOrganizationProvider,
+    BrowseOrganizationCatalog,
+    ChangeOrganizationProvider,
+    ListOrganizationProviders,
+    RemoveOrganizationProvider,
+    RequestOrganizationCatalogRefresh,
+    TestOrganizationProvider,
+)
 from src.app.application.workspaces.dto import (
+    DetachedDTO,
     MemberDTO,
     OrganizationDTO,
     OrgInvitationAcceptedDTO,
@@ -29,10 +39,12 @@ from src.app.application.workspaces.organizations import (
     CreateOrganization,
     CreateOrganizationTeam,
     DeleteOrganization,
+    DetachTeam,
     GetOrganization,
     ListOrganizationMembers,
     ListOrganizations,
     ListOrganizationTeams,
+    MoveTeamIn,
     RemoveOrganizationMember,
     RenameOrganization,
     RestoreOrganization,
@@ -51,6 +63,17 @@ from src.app.presentation.api.v1.responses import (
     REQUIRES_TOKEN,
     THROTTLED,
 )
+from src.app.presentation.api.v1.routers.ai import (
+    CatalogResponse,
+    ProviderChangeRequest,
+    ProviderListResponse,
+    ProviderRequest,
+    ProviderResponse,
+    ProviderTestRequest,
+    ProviderTestResponse,
+    _provider,
+)
+from src.app.presentation.api.v1.routers.workspaces import WorkspaceResponse, _workspace
 
 router = APIRouter(
     prefix="/organizations",
@@ -589,3 +612,183 @@ async def accept_invitation(
     the organisation and either the person is already in it or it has room; otherwise
     `team_granted` is false and nothing else changes."""
     return _accepted(await accept.execute(actor, payload.token))
+
+
+class DetachedResponse(BaseModel):
+    removed_chat_models: int
+    removed_assignments: int
+
+
+def _detached(found: DetachedDTO) -> DetachedResponse:
+    return DetachedResponse(
+        removed_chat_models=found.removed_chat_models,
+        removed_assignments=found.removed_assignments,
+    )
+
+
+@router.post(
+    "/{organization_id}/teams/{workspace_id}/move",
+    responses=SCOPED | CONFLICTS,
+    summary="Move a standalone team into the organisation",
+)
+async def move_team_in(
+    organization_id: UUID,
+    workspace_id: UUID,
+    actor: CurrentPrincipal,
+    move: FromDishka[MoveTeamIn],
+) -> WorkspaceResponse:
+    """Owner of the organisation **and** of the team. The team's providers become the
+    organisation's (a clashing name becomes `name (8-char id)`; allow-list and assignment rows
+    keep resolving), its members become organisation members, and its pending email invitations
+    are revoked. `409 team_in_organization` / `personal_workspace` / `organization_team_limit` /
+    `invitation_limit` (more than 500 organisation members)."""
+    moved = await move.execute(actor, OrganizationId(organization_id), WorkspaceId(workspace_id))
+    return _workspace(moved)
+
+
+@router.post(
+    "/{organization_id}/teams/{workspace_id}/detach",
+    responses=SCOPED | CONFLICTS,
+    summary="Detach a team from the organisation",
+)
+async def detach_team(
+    organization_id: UUID,
+    workspace_id: UUID,
+    actor: CurrentPrincipal,
+    detach: FromDishka[DetachTeam],
+) -> DetachedResponse:
+    """Owner of the organisation. The team leaves with no provider: its allow-listed chat models
+    and assignments on the organisation's providers are deleted and the platform model is its
+    default again. `409 team_without_owner` while the team has no owner."""
+    return _detached(
+        await detach.execute(actor, OrganizationId(organization_id), WorkspaceId(workspace_id))
+    )
+
+
+PROVIDERS = "/{organization_id}/ai/providers"
+
+
+@router.get(PROVIDERS, responses=SCOPED, summary="The organisation's model providers")
+async def list_providers(
+    organization_id: UUID, actor: CurrentPrincipal, providers: FromDishka[ListOrganizationProviders]
+) -> ProviderListResponse:
+    """Admin or owner. The one wallet every team of the organisation reads."""
+    found = await providers.execute(actor, OrganizationId(organization_id))
+    return ProviderListResponse(items=[_provider(item) for item in found])
+
+
+@router.post(
+    PROVIDERS,
+    responses=SCOPED | CONFLICTS,
+    status_code=status.HTTP_201_CREATED,
+    summary="Add a model provider to the organisation",
+)
+async def add_provider(
+    organization_id: UUID,
+    actor: CurrentPrincipal,
+    payload: ProviderRequest,
+    add: FromDishka[AddOrganizationProvider],
+) -> ProviderResponse:
+    """Owner only. As the workspace route; names are unique and the limit of ten is counted per
+    organisation."""
+    added = await add.execute(
+        actor,
+        OrganizationId(organization_id),
+        kind=payload.kind,
+        name=payload.name,
+        api_key=payload.api_key,
+        base_url=payload.base_url,
+    )
+    return _provider(added)
+
+
+@router.patch(
+    PROVIDERS + "/{provider_id}",
+    responses=SCOPED | CONFLICTS,
+    summary="Change an organisation model provider",
+)
+async def change_provider(
+    organization_id: UUID,
+    provider_id: UUID,
+    actor: CurrentPrincipal,
+    payload: ProviderChangeRequest,
+    change: FromDishka[ChangeOrganizationProvider],
+) -> ProviderResponse:
+    """Owner only."""
+    changed = await change.execute(
+        actor,
+        OrganizationId(organization_id),
+        provider_id,
+        name=payload.name,
+        api_key=payload.api_key,
+        base_url=payload.base_url,
+        disabled=payload.disabled,
+    )
+    return _provider(changed)
+
+
+@router.delete(
+    PROVIDERS + "/{provider_id}",
+    responses=SCOPED | CONFLICTS,
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Remove an organisation model provider",
+)
+async def remove_provider(
+    organization_id: UUID,
+    provider_id: UUID,
+    actor: CurrentPrincipal,
+    remove: FromDishka[RemoveOrganizationProvider],
+) -> None:
+    """Owner only. `409 ai_provider_in_use` while any team of the organisation, an archived one
+    included, still references it."""
+    await remove.execute(actor, OrganizationId(organization_id), provider_id)
+
+
+@router.post(
+    PROVIDERS + "/{provider_id}/test",
+    responses=SCOPED | THROTTLED,
+    summary="Test an organisation model provider",
+)
+async def test_provider(
+    organization_id: UUID,
+    provider_id: UUID,
+    actor: CurrentPrincipal,
+    payload: ProviderTestRequest,
+    test: FromDishka[TestOrganizationProvider],
+) -> ProviderTestResponse:
+    """Owner only. Ten per minute per organisation key, shared with every team's save probes.
+    The usage row belongs to the organisation and counts toward no team's budget."""
+    result = await test.execute(actor, OrganizationId(organization_id), provider_id, payload.model)
+    return ProviderTestResponse.model_validate(result, from_attributes=True)
+
+
+@router.get(
+    PROVIDERS + "/{provider_id}/catalog",
+    responses=SCOPED,
+    summary="The models an organisation provider lists",
+)
+async def browse_catalog(
+    organization_id: UUID,
+    provider_id: UUID,
+    actor: CurrentPrincipal,
+    browse: FromDishka[BrowseOrganizationCatalog],
+) -> CatalogResponse:
+    """Admin or owner."""
+    found = await browse.execute(actor, OrganizationId(organization_id), provider_id)
+    return CatalogResponse.model_validate(found, from_attributes=True)
+
+
+@router.post(
+    PROVIDERS + "/{provider_id}/catalog/refresh",
+    responses=SCOPED | THROTTLED,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Ask for an organisation provider's model list to be read again",
+)
+async def refresh_catalog(
+    organization_id: UUID,
+    provider_id: UUID,
+    actor: CurrentPrincipal,
+    refresh: FromDishka[RequestOrganizationCatalogRefresh],
+) -> None:
+    """Admin or owner. Once a minute per provider (`429 ai_catalog_rate_limited`)."""
+    await refresh.execute(actor, OrganizationId(organization_id), provider_id)

@@ -35,6 +35,15 @@ from src.app.application.ai.chat_models import (
     RemoveChatModel,
     SetDefaultChatModel,
 )
+from src.app.application.ai.org_providers import (
+    AddOrganizationProvider,
+    BrowseOrganizationCatalog,
+    ChangeOrganizationProvider,
+    ListOrganizationProviders,
+    RemoveOrganizationProvider,
+    RequestOrganizationCatalogRefresh,
+    TestOrganizationProvider,
+)
 from src.app.application.ai.providers import (
     AddProvider,
     ChangeProvider,
@@ -74,6 +83,7 @@ from src.app.domain.ai.chat_models import ChatModelRepository
 from src.app.domain.ai.providers import ProviderKind, ProviderRepository
 from src.app.domain.operators.operator import OperatorRepository
 from src.app.domain.workspaces.activity import ActivityLog
+from src.app.domain.workspaces.organizations import OrganizationActivityLog, OrganizationRepository
 from src.app.domain.workspaces.repositories import WorkspaceRepository
 from src.app.infrastructure.ai.adapters import ModelAdapters
 from src.app.infrastructure.ai.addresses import ResolvingAddresses
@@ -530,9 +540,107 @@ class AiProviderModule(Provider):
 
     @provide
     def remove_provider(
-        self, providers: ProviderRepository, unit_of_work: UnitOfWork, activity: ActivityLog
+        self,
+        providers: ProviderRepository,
+        workspaces: WorkspaceRepository,
+        unit_of_work: UnitOfWork,
+        activity: ActivityLog,
     ) -> RemoveProvider:
-        return RemoveProvider(providers, unit_of_work, activity)
+        return RemoveProvider(providers, workspaces, unit_of_work, activity)
+
+    @provide
+    def list_organization_providers(
+        self, providers: ProviderRepository
+    ) -> ListOrganizationProviders:
+        return ListOrganizationProviders(providers)
+
+    @provide
+    def add_organization_provider(
+        self,
+        providers: ProviderRepository,
+        organizations: OrganizationRepository,
+        unit_of_work: UnitOfWork,
+        activity: OrganizationActivityLog,
+        box: ProviderKeyBox,
+        addresses: OutboundAddresses,
+        queue: TaskQueue,
+        settings: Settings,
+    ) -> AddOrganizationProvider:
+        return AddOrganizationProvider(
+            providers,
+            organizations,
+            unit_of_work,
+            activity,
+            box,
+            addresses,
+            queue,
+            allow_private=settings.platform.webhook_allow_private,
+        )
+
+    @provide
+    def change_organization_provider(
+        self,
+        providers: ProviderRepository,
+        organizations: OrganizationRepository,
+        unit_of_work: UnitOfWork,
+        activity: OrganizationActivityLog,
+        box: ProviderKeyBox,
+        addresses: OutboundAddresses,
+        queue: TaskQueue,
+        settings: Settings,
+    ) -> ChangeOrganizationProvider:
+        return ChangeOrganizationProvider(
+            providers,
+            organizations,
+            unit_of_work,
+            activity,
+            box,
+            addresses,
+            queue,
+            allow_private=settings.platform.webhook_allow_private,
+        )
+
+    @provide
+    def remove_organization_provider(
+        self,
+        providers: ProviderRepository,
+        organizations: OrganizationRepository,
+        unit_of_work: UnitOfWork,
+        activity: OrganizationActivityLog,
+    ) -> RemoveOrganizationProvider:
+        return RemoveOrganizationProvider(providers, organizations, unit_of_work, activity)
+
+    @provide
+    def test_organization_provider(
+        self,
+        providers: ProviderRepository,
+        organizations: OrganizationRepository,
+        unit_of_work: UnitOfWork,
+        activity: OrganizationActivityLog,
+        box: ProviderKeyBox,
+        probe: ProviderProbe,
+        limiter: RateLimiter,
+        ledger: AiLedger,
+    ) -> TestOrganizationProvider:
+        return TestOrganizationProvider(
+            providers, organizations, unit_of_work, activity, box, probe, limiter, ledger
+        )
+
+    @provide
+    def request_organization_catalog_refresh(
+        self,
+        providers: ProviderRepository,
+        queue: TaskQueue,
+        limiter: RateLimiter,
+        unit_of_work: UnitOfWork,
+    ) -> RequestOrganizationCatalogRefresh:
+        return RequestOrganizationCatalogRefresh(providers, queue, limiter, unit_of_work)
+
+    @provide
+    def browse_organization_catalog(
+        self, providers: ProviderRepository, catalog: ModelCatalogRepository
+    ) -> BrowseOrganizationCatalog:
+        return BrowseOrganizationCatalog(providers, catalog)
 
     @provide
     def test_provider(

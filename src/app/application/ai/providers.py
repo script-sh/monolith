@@ -40,6 +40,7 @@ from src.app.domain.ai.providers import (
     sealing_context,
 )
 from src.app.domain.workspaces.activity import Action
+from src.app.domain.workspaces.errors import OrganizationManagedError, WorkspaceNotFoundError
 from src.app.domain.workspaces.notifications import is_public_address
 
 if TYPE_CHECKING:
@@ -54,6 +55,7 @@ if TYPE_CHECKING:
     from src.app.application.common.ports.task_queue import TaskQueue
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.domain.ai.providers import ProviderListing, ProviderRepository
+    from src.app.domain.users.value_objects.user_id import UserId
     from src.app.domain.workspaces.activity import ActivityLog
     from src.app.domain.workspaces.repositories import WorkspaceRepository
     from src.app.domain.workspaces.value_objects import WorkspaceId
@@ -166,7 +168,7 @@ class TestResultDTO:
     status: str
 
 
-def _dto(provider: Provider, created_by: str | None) -> ProviderDTO:
+def provider_dto(provider: Provider, created_by: str | None) -> ProviderDTO:
     return ProviderDTO(
         id=provider.id,
         kind=provider.kind.value,
@@ -230,7 +232,7 @@ _ADDRESS_MESSAGES: Final = {
 }
 
 
-class _BaseUrls:
+class BaseUrls:
     def __init__(self, addresses: OutboundAddresses, *, allow_private: bool) -> None:
         self._addresses = addresses
         self._allow_private = allow_private
@@ -243,6 +245,102 @@ class _BaseUrls:
         return url
 
 
+async def validated_new(
+    base_urls: BaseUrls, kind: str, name: str, api_key: str, base_url: str | None
+) -> tuple[ProviderKind, str, str, str | None]:
+    try:
+        provider_kind = ProviderKind(kind)
+    except ValueError as exc:
+        raise InvalidProviderKindError("Unknown provider kind.") from exc
+    checked_name = _name(name)
+    key = _key(api_key)
+    if provider_kind is ProviderKind.OPENAI_COMPATIBLE:
+        if base_url is None:
+            raise InvalidBaseUrlError("An OpenAI-compatible provider needs a base URL.")
+        url: str | None = await base_urls.checked(base_url)
+    elif base_url is not None:
+        raise InvalidBaseUrlError("Only an OpenAI-compatible provider takes a base URL.")
+    else:
+        url = None
+    return provider_kind, checked_name, key, url
+
+
+def new_provider(
+    *,
+    provider_id: uuid.UUID,
+    scope: ProviderScope,
+    kind: ProviderKind,
+    name: str,
+    url: str | None,
+    sealed: bytes,
+    key: str,
+    created_by: UserId,
+    now: datetime,
+) -> Provider:
+    return Provider(
+        id=provider_id,
+        scope=scope,
+        kind=kind,
+        name=name,
+        base_url=url,
+        key_sealed=sealed,
+        key_hint=key_hint(key),
+        status=ProviderStatus.OK,
+        last_error=None,
+        last_error_at=None,
+        last_used_at=None,
+        last_tested_at=None,
+        disabled_at=None,
+        created_by=created_by,
+        created_at=now,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedChange:
+    name: str | None
+    url: str | None
+    sealed: bytes | None
+    hint: str | None
+
+
+async def prepared_change(
+    base_urls: BaseUrls,
+    box: SecretBox,
+    current: Provider,
+    *,
+    name: str | None,
+    api_key: str | None,
+    base_url: str | None,
+) -> PreparedChange:
+    checked_name = None if name is None else _name(name)
+    url = None
+    if base_url is not None:
+        if current.kind is not ProviderKind.OPENAI_COMPATIBLE:
+            raise InvalidBaseUrlError("Only an OpenAI-compatible provider takes a base URL.")
+        url = await base_urls.checked(base_url)
+    if url is not None and url != current.base_url and api_key is None:
+        raise ProviderKeyRequiredError
+    sealed = hint = None
+    if api_key is not None:
+        key = _key(api_key)
+        sealed = seal_key(box, key, current.id, current.kind, url or current.base_url)
+        hint = key_hint(key)
+    return PreparedChange(checked_name, url, sealed, hint)
+
+
+def changed_fields(current: Provider, prepared: PreparedChange) -> list[str]:
+    return [
+        field
+        for field, value in (
+            ("name", prepared.name is not None and prepared.name != current.name),
+            ("base_url", prepared.url is not None and prepared.url != current.base_url),
+            ("api_key", prepared.sealed is not None),
+        )
+        if value
+    ]
+
+
 class ListProviders:
     def __init__(self, providers: ProviderRepository) -> None:
         self._providers = providers
@@ -250,7 +348,7 @@ class ListProviders:
     async def execute(self, actor: Principal, workspace_id: WorkspaceId) -> list[ProviderDTO]:
         assert_can(actor, workspace_id, Permission.MANAGE)
         listing: list[ProviderListing] = await self._providers.listing(workspace_id)
-        return [_dto(found.provider, found.created_by) for found in listing]
+        return [provider_dto(found.provider, found.created_by) for found in listing]
 
 
 class AddProvider:
@@ -272,7 +370,7 @@ class AddProvider:
         self._unit_of_work = unit_of_work
         self._activity = activity
         self._box = box
-        self._base_urls = _BaseUrls(addresses, allow_private=allow_private)
+        self._base_urls = BaseUrls(addresses, allow_private=allow_private)
 
     async def execute(
         self,
@@ -285,46 +383,28 @@ class AddProvider:
         base_url: str | None,
     ) -> ProviderDTO:
         assert_can(actor, workspace_id, Permission.MANAGE)
-        try:
-            provider_kind = ProviderKind(kind)
-        except ValueError as exc:
-            raise InvalidProviderKindError("Unknown provider kind.") from exc
-        checked_name = _name(name)
-        key = _key(api_key)
-        if provider_kind is ProviderKind.OPENAI_COMPATIBLE:
-            if base_url is None:
-                raise InvalidBaseUrlError("An OpenAI-compatible provider needs a base URL.")
-            url: str | None = await self._base_urls.checked(base_url)
-        elif base_url is not None:
-            raise InvalidBaseUrlError("Only an OpenAI-compatible provider takes a base URL.")
-        else:
-            url = None
-
+        provider_kind, checked_name, key, url = await validated_new(
+            self._base_urls, kind, name, api_key, base_url
+        )
         provider_id = uuid.uuid7()
-        sealed = _seal(self._box, key, provider_id, provider_kind, url)
-        await self._workspaces.lock(workspace_id)
+        sealed = seal_key(self._box, key, provider_id, provider_kind, url)
+        await lock_standalone(self._workspaces, workspace_id)
         scope = ProviderScope.of_workspace(workspace_id)
         if await self._providers.count(scope) >= MAX_PROVIDERS:
             raise ProviderLimitError
         if await self._providers.name_taken(scope, checked_name):
             raise ProviderNameTakenError
         now = datetime.now(UTC)
-        provider = Provider(
-            id=provider_id,
+        provider = new_provider(
+            provider_id=provider_id,
             scope=scope,
             kind=provider_kind,
             name=checked_name,
-            base_url=url,
-            key_sealed=sealed,
-            key_hint=key_hint(key),
-            status=ProviderStatus.OK,
-            last_error=None,
-            last_error_at=None,
-            last_used_at=None,
-            last_tested_at=None,
-            disabled_at=None,
+            url=url,
+            sealed=sealed,
+            key=key,
             created_by=actor.user_id,
-            created_at=now,
+            now=now,
         )
         await self._providers.add(provider)
         await self._activity.record(
@@ -336,10 +416,20 @@ class AddProvider:
         )
         await enqueue_refresh(self._queue, provider_id, workspace_id=workspace_id.value)
         await self._unit_of_work.commit()
-        return _dto(provider, None)
+        return provider_dto(provider, None)
 
 
-def _seal(
+async def lock_standalone(workspaces: WorkspaceRepository, workspace_id: WorkspaceId) -> None:
+    """The workspace row first, then its scope read again: a move into an organisation may have
+    committed since the caller's checks, and from then on the organisation owns the providers."""
+    team = await workspaces.lock(workspace_id)
+    if team is None:
+        raise WorkspaceNotFoundError
+    if team.organization_id is not None:
+        raise OrganizationManagedError
+
+
+def seal_key(
     box: SecretBox, key: str, provider_id: uuid.UUID, kind: ProviderKind, base_url: str | None
 ) -> bytes:
     try:
@@ -383,7 +473,7 @@ class ChangeProvider:
         self._unit_of_work = unit_of_work
         self._activity = activity
         self._box = box
-        self._base_urls = _BaseUrls(addresses, allow_private=allow_private)
+        self._base_urls = BaseUrls(addresses, allow_private=allow_private)
 
     async def execute(
         self,
@@ -400,21 +490,17 @@ class ChangeProvider:
         current = await self._providers.get(workspace_id, provider_id)
         if current is None:
             raise ProviderNotFoundError
-        checked_name = None if name is None else _name(name)
-        url = None
-        if base_url is not None:
-            if current.kind is not ProviderKind.OPENAI_COMPATIBLE:
-                raise InvalidBaseUrlError("Only an OpenAI-compatible provider takes a base URL.")
-            url = await self._base_urls.checked(base_url)
-        if url is not None and url != current.base_url and api_key is None:
-            raise ProviderKeyRequiredError
-        sealed = hint = None
-        if api_key is not None:
-            key = _key(api_key)
-            sealed = _seal(self._box, key, provider_id, current.kind, url or current.base_url)
-            hint = key_hint(key)
+        prepared = await prepared_change(
+            self._base_urls, self._box, current, name=name, api_key=api_key, base_url=base_url
+        )
+        checked_name, url, sealed, hint = (
+            prepared.name,
+            prepared.url,
+            prepared.sealed,
+            prepared.hint,
+        )
 
-        await self._workspaces.lock(workspace_id)
+        await lock_standalone(self._workspaces, workspace_id)
         scope = ProviderScope.of_workspace(workspace_id)
         if checked_name is not None and await self._providers.name_taken(
             scope, checked_name, other_than=provider_id
@@ -435,15 +521,7 @@ class ChangeProvider:
         )
         if changed is None:
             raise ProviderNotFoundError
-        fields = [
-            field
-            for field, value in (
-                ("name", checked_name != current.name if checked_name is not None else False),
-                ("base_url", url != current.base_url if url is not None else False),
-                ("api_key", sealed is not None),
-            )
-            if value
-        ]
+        fields = changed_fields(current, prepared)
         if fields:
             details: dict[str, object] = {"provider_id": str(provider_id), "fields": fields}
             if hint is not None:
@@ -463,14 +541,19 @@ class ChangeProvider:
         if changed.disabled_at is None and (sealed is not None or was_disabled):
             await enqueue_refresh(self._queue, provider_id, workspace_id=workspace_id.value)
         await self._unit_of_work.commit()
-        return _dto(changed, None)
+        return provider_dto(changed, None)
 
 
 class RemoveProvider:
     def __init__(
-        self, providers: ProviderRepository, unit_of_work: UnitOfWork, activity: ActivityLog
+        self,
+        providers: ProviderRepository,
+        workspaces: WorkspaceRepository,
+        unit_of_work: UnitOfWork,
+        activity: ActivityLog,
     ) -> None:
         self._providers = providers
+        self._workspaces = workspaces
         self._unit_of_work = unit_of_work
         self._activity = activity
 
@@ -478,6 +561,7 @@ class RemoveProvider:
         self, actor: Principal, workspace_id: WorkspaceId, provider_id: uuid.UUID
     ) -> None:
         assert_can(actor, workspace_id, Permission.MANAGE)
+        await lock_standalone(self._workspaces, workspace_id)
         removed = await self._providers.remove(
             ProviderScope.of_workspace(workspace_id), provider_id
         )
@@ -542,6 +626,8 @@ class TestProvider:
         provider = await self._providers.get(workspace_id, provider_id)
         if provider is None:
             raise ProviderNotFoundError
+        if provider.scope.organization_id is not None:
+            raise OrganizationManagedError
         await spend_test(self._limiter, provider.scope)
         key = open_key(self._box, provider)
         await self._unit_of_work.rollback()

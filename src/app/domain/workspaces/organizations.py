@@ -81,6 +81,12 @@ class OrgAction(StrEnum):
     TEAM_ARCHIVED = "team.archived"
     TEAM_RESTORED = "team.restored"
     TEAM_MEMBER_GRANTED = "team.member_granted"
+    TEAM_MOVED_IN = "team.moved_in"
+    TEAM_DETACHED = "team.detached"
+    AI_PROVIDER_ADDED = "ai_provider.added"
+    AI_PROVIDER_CHANGED = "ai_provider.changed"
+    AI_PROVIDER_REMOVED = "ai_provider.removed"
+    AI_PROVIDER_TESTED = "ai_provider.tested"
 
 
 @dataclass(frozen=True, slots=True)

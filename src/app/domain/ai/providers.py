@@ -133,6 +133,19 @@ class Provider:
 
 
 @dataclass(frozen=True, slots=True)
+class Renamed:
+    provider_id: uuid.UUID
+    old: str
+    new: str
+
+
+@dataclass(frozen=True, slots=True)
+class Rehomed:
+    provider_ids: list[uuid.UUID]
+    renamed: list[Renamed]
+
+
+@dataclass(frozen=True, slots=True)
 class ProviderListing:
     provider: Provider
     created_by: str | None
@@ -184,6 +197,20 @@ class ProviderRepository(ABC):
 
     @abstractmethod
     async def remove(self, scope: ProviderScope, provider_id: uuid.UUID) -> Provider | None: ...
+
+    @abstractmethod
+    async def rehome(self, team: WorkspaceId, organization: OrganizationId) -> Rehomed:
+        """Move in: the team's own providers become the organisation's, ids unchanged, so every
+        allow-list and assignment row keeps resolving. A name an organisation provider or an
+        older candidate already holds becomes `name (8-char id)`."""
+
+    @abstractmethod
+    async def drop_references(
+        self, team: WorkspaceId, organization: OrganizationId, at: datetime
+    ) -> tuple[int, int]:
+        """Detach: deletes the team's chat-model and assignment rows that point at the
+        organisation's providers - `(chat models, assignments)` - and leaves the team with a
+        default chat model: the platform row, inserted when the team had removed it."""
 
     @abstractmethod
     async def record_test(

@@ -276,7 +276,7 @@ by `GRANT_CAP`. Team members of an organisation's team are organisation members 
 invitations into such a team, `409 organization_managed`), and leaving or being removed from the organisation deletes
 the person's membership in **every** team of it, archived ones included, so they cannot restore one. Deleting an
 organisation soft-deletes it and its live teams with one timestamp; restore returns exactly those; the purge takes
-teams first and an organisation only when no team row is left. K13 walks owned organisations, then standalone teams.
+teams first and an organisation only when no team row is left. K13 walks owned organisations, then standalone teams. One wallet (PR 4): an organisation's providers are written by its owner on `/organizations/{oid}/ai/providers`, a team inside it reads them and answers `409 organization_managed` to a provider write or test on its own path (the scope re-read under the workspace lock, `lock_standalone`); move-in re-homes the team's providers under the same ids (a clash becomes `name (8-char id)`), detach deletes the team's references to the organisation's providers and restores the platform chat default (inserting the row if missing) and refuses `409 team_without_owner`.
 
 Machines (`docs/MACHINES_SPEC.md`): a workspace mints **machine tokens** (`ssmt_…`, admin+), all
 playbooks or a chosen list, optional expiry; they open `/pull` and run reports only. Every counted

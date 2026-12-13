@@ -118,3 +118,9 @@ class OrgInvitationAcceptedDTO:
     organization: OrganizationDTO
     team_id: str | None
     team_granted: bool
+
+
+@dataclass(frozen=True, slots=True)
+class DetachedDTO:
+    removed_chat_models: int
+    removed_assignments: int

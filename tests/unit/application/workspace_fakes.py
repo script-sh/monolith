@@ -47,6 +47,7 @@ if TYPE_CHECKING:
     from src.app.domain.playbooks.value_objects.identifiers import PlaybookId, VersionId
     from src.app.domain.users.value_objects.user_id import UserId
     from src.app.domain.workspaces.entities import Invitation, Membership, Workspace
+    from src.app.domain.workspaces.organizations import OrganizationId
     from src.app.domain.workspaces.value_objects import WorkspaceId
 
 
@@ -121,6 +122,13 @@ class FakeWorkspaceRepository(WorkspaceRepository):
 
     async def set_deleted(self, workspace_id: WorkspaceId, at: datetime | None) -> None:
         self.workspaces[workspace_id] = replace(self.workspaces[workspace_id], deleted_at=at)
+
+    async def set_organization(
+        self, workspace_id: WorkspaceId, organization_id: OrganizationId | None
+    ) -> None:
+        self.workspaces[workspace_id] = replace(
+            self.workspaces[workspace_id], organization_id=organization_id
+        )
 
     async def roles_of(self, user_id: UserId) -> PrincipalRoles:
         return PrincipalRoles(

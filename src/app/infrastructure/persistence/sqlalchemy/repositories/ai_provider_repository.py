@@ -7,7 +7,9 @@ from sqlalchemy.exc import IntegrityError
 
 from src.app.application.ai.providers import ProviderInUseError
 from src.app.domain.ai.assignments import Purpose
+from src.app.domain.ai.chat_models import platform_entry
 from src.app.domain.ai.providers import (
+    MAX_NAME,
     STATUS_AFTER,
     Provider,
     ProviderKind,
@@ -15,16 +17,22 @@ from src.app.domain.ai.providers import (
     ProviderRepository,
     ProviderScope,
     ProviderStatus,
+    Rehomed,
+    Renamed,
 )
 from src.app.domain.users.value_objects.user_id import UserId
 from src.app.domain.workspaces.organizations import OrganizationId
 from src.app.domain.workspaces.value_objects import WorkspaceId
 from src.app.infrastructure.persistence.sqlalchemy.models.ai_model import (
     AiAssignmentModel,
+    AiChatModelModel,
     AiProviderModel,
 )
 from src.app.infrastructure.persistence.sqlalchemy.models.user_model import UserModel
 from src.app.infrastructure.persistence.sqlalchemy.models.workspace_model import WorkspaceModel
+from src.app.infrastructure.persistence.sqlalchemy.repositories.ai_chat_model_repository import (
+    SqlAlchemyChatModelRepository,
+)
 from src.app.infrastructure.persistence.sqlalchemy.repositories.provider_scope import (
     owned_by,
     resolved_by,
@@ -207,6 +215,83 @@ class SqlAlchemyProviderRepository(ProviderRepository):
         except IntegrityError as exc:
             raise ProviderInUseError from exc
         return None if model is None else _provider(model)
+
+    async def rehome(self, team: WorkspaceId, organization: OrganizationId) -> Rehomed:
+        candidates = (
+            (
+                await self._session.execute(
+                    select(AiProviderModel.id, AiProviderModel.name)
+                    .where(AiProviderModel.workspace_id == team.value)
+                    .order_by(AiProviderModel.created_at, AiProviderModel.id)
+                )
+            )
+            .tuples()
+            .all()
+        )
+        taken = set(
+            await self._session.scalars(
+                select(AiProviderModel.name).where(
+                    AiProviderModel.organization_id == organization.value
+                )
+            )
+        )
+        renamed: list[Renamed] = []
+        for provider_id, name in candidates:
+            final = name
+            if name in taken:
+                final = f"{name[: MAX_NAME - 11]} ({str(provider_id)[:8]})"
+                renamed.append(Renamed(provider_id, name, final))
+            taken.add(final)
+            await self._session.execute(
+                update(AiProviderModel)
+                .where(AiProviderModel.id == provider_id)
+                .values(workspace_id=None, organization_id=organization.value, name=final)
+                .execution_options(synchronize_session=False)
+            )
+        return Rehomed([provider_id for provider_id, _ in candidates], renamed)
+
+    async def drop_references(
+        self, team: WorkspaceId, organization: OrganizationId, at: datetime
+    ) -> tuple[int, int]:
+        of_organization = select(AiProviderModel.id).where(
+            AiProviderModel.organization_id == organization.value
+        )
+        chat_models = await self._session.execute(
+            delete(AiChatModelModel)
+            .where(
+                AiChatModelModel.workspace_id == team.value,
+                AiChatModelModel.provider_id.in_(of_organization),
+            )
+            .returning(AiChatModelModel.id)
+        )
+        assignments = await self._session.execute(
+            delete(AiAssignmentModel)
+            .where(
+                AiAssignmentModel.workspace_id == team.value,
+                AiAssignmentModel.provider_id.in_(of_organization),
+            )
+            .returning(AiAssignmentModel.workspace_id)
+        )
+        has_default = await self._session.scalar(
+            select(AiChatModelModel.id)
+            .where(AiChatModelModel.workspace_id == team.value, AiChatModelModel.is_default)
+            .limit(1)
+        )
+        if has_default is None:
+            promoted = await self._session.execute(
+                update(AiChatModelModel)
+                .where(
+                    AiChatModelModel.workspace_id == team.value,
+                    AiChatModelModel.provider_id.is_(None),
+                )
+                .values(is_default=True)
+                .returning(AiChatModelModel.id)
+            )
+            if promoted.first() is None:
+                await SqlAlchemyChatModelRepository(self._session).add(
+                    platform_entry(team, at, is_default=True)
+                )
+        return len(chat_models.all()), len(assignments.all())
 
     async def record_test(
         self, provider_id: uuid.UUID, status: ProviderStatus | None, error: str | None, at: datetime
