@@ -4,7 +4,6 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
-from src.app.domain.assistant.access_mode import AccessMode
 from src.app.domain.assistant.errors import InvalidMessageError, InvalidTitleError
 
 if TYPE_CHECKING:
@@ -12,6 +11,7 @@ if TYPE_CHECKING:
     from datetime import datetime
     from decimal import Decimal
 
+    from src.app.domain.assistant.mode import ChatChoice
     from src.app.domain.workspaces.value_objects import WorkspaceId
 
 TITLE_WORDS_LIMIT: Final = 80
@@ -87,14 +87,11 @@ def title_from(text: str) -> str:
     return cut.rstrip() + ELLIPSIS
 
 
-def person_body(
-    text: str, context: dict[str, Any] | None, access_mode: AccessMode = AccessMode.NORMAL
-) -> dict[str, Any]:
+def person_body(text: str, context: dict[str, Any] | None, choice: ChatChoice) -> dict[str, Any]:
     body: dict[str, Any] = {"schema": MESSAGE_SCHEMA, "text": text}
     if context is not None:
         body["context"] = context
-    if access_mode is not AccessMode.NORMAL:
-        body["access_mode"] = access_mode.value
+    body.update(choice.to_body())
     return body
 
 
@@ -130,13 +127,11 @@ class ChatRepository(ABC):
         chat: Chat,
         message: str,
         context: dict[str, Any] | None,
-        access_mode: AccessMode = AccessMode.NORMAL,
+        choice: ChatChoice,
     ) -> int: ...
 
     @abstractmethod
-    async def enqueue_wakeup(
-        self, chat: Chat, message_seq: int, access_mode: AccessMode = AccessMode.NORMAL
-    ) -> None: ...
+    async def enqueue_wakeup(self, chat: Chat, message_seq: int, choice: ChatChoice) -> None: ...
 
     @abstractmethod
     async def continue_paused(self, session_id: uuid.UUID) -> bool: ...

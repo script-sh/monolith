@@ -4,7 +4,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from src.app.domain.assistant.access_mode import AccessMode
+from src.app.domain.assistant.mode import ChatMode
 
 if TYPE_CHECKING:
     import uuid
@@ -25,9 +25,9 @@ class LiveSession:
     over_allotment: bool
     lease_token: uuid.UUID | None = None
     turn_started_at: datetime | None = None
-    access_mode: AccessMode = AccessMode.NORMAL
+    mode: ChatMode = ChatMode.NORMAL
     message_seq: int | None = None
-    person_text: str | None = None
+    choice_lost: bool = False
 
 
 class AssistantSessions(ABC):

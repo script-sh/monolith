@@ -1,15 +1,6 @@
 {
   "components": {
     "schemas": {
-      "AccessMode": {
-        "enum": [
-          "normal",
-          "read",
-          "auto"
-        ],
-        "title": "AccessMode",
-        "type": "string"
-      },
       "AccessTokenResponse": {
         "properties": {
           "access_token": {
@@ -729,13 +720,6 @@
       },
       "AssistantResponse": {
         "properties": {
-          "access_modes": {
-            "items": {
-              "$ref": "#/components/schemas/AccessMode"
-            },
-            "title": "Access Modes",
-            "type": "array"
-          },
           "allowance": {
             "anyOf": [
               {
@@ -763,6 +747,13 @@
               }
             ],
             "title": "Model"
+          },
+          "modes": {
+            "items": {
+              "$ref": "#/components/schemas/ChatMode"
+            },
+            "title": "Modes",
+            "type": "array"
           },
           "operator_id": {
             "anyOf": [
@@ -798,7 +789,7 @@
           "model",
           "dictation",
           "allowance",
-          "access_modes"
+          "modes"
         ],
         "title": "AssistantResponse",
         "type": "object"
@@ -1941,6 +1932,16 @@
         ],
         "title": "ChannelResponse",
         "type": "object"
+      },
+      "ChatMode": {
+        "enum": [
+          "ask",
+          "playbook",
+          "normal",
+          "auto"
+        ],
+        "title": "ChatMode",
+        "type": "string"
       },
       "ChatRefusalsResponse": {
         "properties": {
@@ -5123,10 +5124,6 @@
       },
       "MessageRequest": {
         "properties": {
-          "access_mode": {
-            "$ref": "#/components/schemas/AccessMode",
-            "default": "normal"
-          },
           "context": {
             "anyOf": [
               {
@@ -5136,6 +5133,31 @@
                 "type": "null"
               }
             ]
+          },
+          "mode": {
+            "$ref": "#/components/schemas/ChatMode",
+            "default": "normal"
+          },
+          "targets": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "ubuntu",
+                    "debian",
+                    "alpine"
+                  ],
+                  "type": "string"
+                },
+                "maxItems": 3,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Targets"
           },
           "text": {
             "maxLength": 4000,

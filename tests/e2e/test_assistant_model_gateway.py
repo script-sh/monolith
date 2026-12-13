@@ -563,3 +563,24 @@ async def test_one_answer_asks_for_one_tool_call_and_a_deep_body_is_refused_not_
     assert (crashed.status_code, error_code(crashed)) == (400, "invalid_body")
     assert (too_deep.status_code, error_code(too_deep)) == (400, "invalid_body")
     assert provider.calls == 1
+
+
+async def test_a_turn_whose_message_is_gone_pauses_without_calling_a_model(
+    client: httpx.AsyncClient,
+    mailbox: Mailbox,
+    migrated_url: str,
+    gateway: Running,
+    provider: Provider,
+) -> None:
+    team = await crew(client, mailbox, migrated_url)
+    session = await chat(migrated_url, team.workspace, team.owner.id, team.operator)
+    await sql(
+        migrated_url,
+        f"UPDATE assistant.wakeups SET message_seq = 7 WHERE session_id = '{session}'",
+    )
+
+    answer = await ask(gateway, team.key, session)
+
+    assert (answer.status_code, error_code(answer)) == (409, "turn_message_missing")
+    assert provider.calls == 0
+    assert (await chat_row(migrated_url, session))[:2] == ("paused", "turn_message_missing")

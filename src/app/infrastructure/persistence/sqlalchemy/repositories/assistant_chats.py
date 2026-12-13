@@ -1,12 +1,12 @@
 from __future__ import annotations
 
+import json
 import uuid
 from typing import TYPE_CHECKING, Any, Final
 
 from sqlalchemy import bindparam, text
 from sqlalchemy.dialects.postgresql import JSONB
 
-from src.app.domain.assistant.access_mode import AccessMode
 from src.app.domain.assistant.chat import Chat, ChatRepository, NewChat, Part, person_body
 from src.app.domain.workspaces.value_objects import WorkspaceId
 
@@ -15,6 +15,8 @@ if TYPE_CHECKING:
 
     from sqlalchemy import RowMapping
     from sqlalchemy.ext.asyncio import AsyncSession
+
+    from src.app.domain.assistant.mode import ChatChoice
 
 _COLUMNS: Final = (
     "s.id, s.workspace_id, s.user_id, s.operator_id, s.title, s.state, s.pause_reason, "
@@ -141,7 +143,7 @@ class SqlAlchemyChatRepository(ChatRepository):
         chat: Chat,
         message: str,
         context: dict[str, Any] | None,
-        access_mode: AccessMode = AccessMode.NORMAL,
+        choice: ChatChoice,
     ) -> int:
         seq = (
             await self._session.execute(
@@ -152,25 +154,25 @@ class SqlAlchemyChatRepository(ChatRepository):
                 {"id": chat.id},
             )
         ).scalar_one()
-        body = person_body(message, context, access_mode)
+        body = person_body(message, context, choice)
         await self._session.execute(
             _APPEND,
             {"session": chat.id, "seq": seq, "workspace": chat.workspace_id.value, "body": body},
         )
         return int(seq)
 
-    async def enqueue_wakeup(
-        self, chat: Chat, message_seq: int, access_mode: AccessMode = AccessMode.NORMAL
-    ) -> None:
+    async def enqueue_wakeup(self, chat: Chat, message_seq: int, choice: ChatChoice) -> None:
         await self._session.execute(
             text(
                 "WITH merged AS (UPDATE assistant.wakeups w SET message_seq = :seq "
                 "WHERE w.id = (SELECT id FROM assistant.wakeups "
                 "WHERE session_id = :session AND state = 'queued' "
                 "ORDER BY message_seq DESC NULLS LAST LIMIT 1) AND w.state = 'queued' "
-                "AND :mode <> 'auto' AND EXISTS (SELECT 1 FROM assistant.messages p "
+                "AND EXISTS (SELECT 1 FROM assistant.messages p "
                 "WHERE p.session_id = w.session_id AND p.seq = w.message_seq "
-                "AND COALESCE(p.body ->> 'access_mode', 'normal') = :mode) RETURNING w.id) "
+                "AND COALESCE(p.body ->> 'mode', 'normal') = :mode "
+                "AND (p.body -> 'targets') IS NOT DISTINCT FROM CAST(:targets AS jsonb)) "
+                "RETURNING w.id) "
                 "INSERT INTO assistant.wakeups (id, session_id, workspace_id, user_id, state, "
                 "first_message_seq, message_seq) "
                 "SELECT :id, :session, :workspace, :user, 'queued', :seq, :seq "
@@ -182,7 +184,8 @@ class SqlAlchemyChatRepository(ChatRepository):
                 "workspace": chat.workspace_id.value,
                 "user": chat.user_id,
                 "seq": message_seq,
-                "mode": access_mode.value,
+                "mode": choice.mode.value,
+                "targets": None if choice.targets is None else json.dumps(list(choice.targets)),
             },
         )
 

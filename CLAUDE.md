@@ -609,6 +609,15 @@ through `POST /assistant/model`. The supervisor's `reply` may carry `suggestions
 turn had read when it wrote it, so a client knows which message a part answers; the reaper that kills a wake-up and pauses the chat as
 `failed` writes the `paused {failed}` part in the same transaction.
 
+Chat modes (`CHAT_MODES_MODELS_SPEC` phase 1, stage 1): every person message carries `mode` (`ask`, `playbook`,
+`normal`; `auto` is reserved and refused) and, in Playbook only, `targets`, stored in the part's body. The gateway
+and the capability pipeline read the mode **only from the person row at the leased wake-up's `message_seq`**
+(`AssistantSessions.live` with a lease), never from the process: Ask caps the turn at `read`; Playbook keeps the
+role cap but refuses `machine_action` capabilities and any proposal whose `rollout_field` carries a `machine_ids` or
+`selector` key (`mode_restricted`); a leased row that is gone is `ask` and the gateway pauses `turn_message_missing`.
+Queued messages merge into one wake-up only with an equal mode and targets. The process's `turn.PAUSING` must
+contain every code of the gateway's `PAUSING` (a test compares them).
+
 Short ids (`docs/FRONTEND_INTEGRATION.md`, batch 2026-11-27): every playbook and version has `short_id`, 8 base62
 characters from `secrets`, one namespace across both tables (`issue_short_id` checks both and redraws; the unique
 index per table is the backstop; the column default `scriptsh_short_id()` exists for the backfill and the previous

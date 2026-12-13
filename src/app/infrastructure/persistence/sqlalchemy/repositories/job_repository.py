@@ -156,22 +156,20 @@ class SqlAlchemyJobRepository(JobRepository):
         if not jobs:
             return []
         first = jobs[0]
-        cancelled: list[uuid.UUID] = []
-        if first.required_labels is None:
-            replaced = await self._session.execute(
-                text(
-                    "UPDATE jobs SET state = 'cancelled', error = :error, finished_at = now() "
-                    "WHERE state = 'queued' AND playbook_id = :playbook AND kind = :kind "
-                    "AND machine_id = ANY(:ids) RETURNING id"
-                ).bindparams(_IDS),
-                {
-                    "error": SUPERSEDED,
-                    "playbook": first.playbook_id,
-                    "kind": first.kind.value,
-                    "ids": [job.machine_id for job in jobs],
-                },
-            )
-            cancelled = [row[0] for row in replaced]
+        replaced = await self._session.execute(
+            text(
+                "UPDATE jobs SET state = 'cancelled', error = :error, finished_at = now() "
+                "WHERE state = 'queued' AND playbook_id = :playbook AND kind = :kind "
+                "AND machine_id = ANY(:ids) RETURNING id"
+            ).bindparams(_IDS),
+            {
+                "error": SUPERSEDED,
+                "playbook": first.playbook_id,
+                "kind": first.kind.value,
+                "ids": [job.machine_id for job in jobs],
+            },
+        )
+        cancelled = [row[0] for row in replaced]
         try:
             async with self._session.begin_nested():
                 await self._insert(jobs)
@@ -184,11 +182,9 @@ class SqlAlchemyJobRepository(JobRepository):
             text(
                 "INSERT INTO jobs (id, workspace_id, machine_id, playbook_id, version_id, "
                 "dispatch_id, requested_by_user_id, requested_by_operator_id, "
-                "change_request_id, kind, state, created_at, expires_at, signature, "
-                "required_labels) "
+                "change_request_id, kind, state, created_at, expires_at, signature) "
                 "VALUES (:id, :workspace, :machine, :playbook, :version, :dispatch, :user, "
-                ":operator, :change_request, :kind, 'queued', now(), :expires_at, :signature, "
-                "CAST(:required_labels AS jsonb))"
+                ":operator, :change_request, :kind, 'queued', now(), :expires_at, :signature)"
             ),
             [
                 {
@@ -204,9 +200,6 @@ class SqlAlchemyJobRepository(JobRepository):
                     "kind": job.kind.value,
                     "expires_at": job.expires_at,
                     "signature": job.signature,
-                    "required_labels": None
-                    if job.required_labels is None
-                    else json.dumps(dict(job.required_labels)),
                 }
                 for job in jobs
             ],
@@ -265,13 +258,6 @@ class SqlAlchemyJobRepository(JobRepository):
                             "WHERE id = (SELECT id FROM jobs WHERE machine_id = :machine "
                             "AND state = 'queued' AND expires_at > now() "
                             "AND signature IS NOT NULL "
-                            "AND (required_labels IS NULL OR ("
-                            "EXISTS (SELECT 1 FROM machines m WHERE m.id = :machine "
-                            "AND m.revoked_at IS NULL AND m.labels @> jobs.required_labels "
-                            "FOR SHARE) "
-                            "AND EXISTS (SELECT 1 FROM playbook_versions v "
-                            "WHERE v.id = jobs.version_id "
-                            "AND v.revoked_at IS NULL FOR SHARE))) "
                             "AND NOT EXISTS (SELECT 1 FROM jobs r WHERE r.machine_id = :machine "
                             "AND r.state = 'running') "
                             "ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED) "

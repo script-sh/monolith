@@ -12,7 +12,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Final, Protocol, runtime_checkable
 
 from src.app.core.errors.base import ForbiddenError, NotFoundError
-from src.app.domain.assistant.access_mode import AccessMode
+from src.app.domain.assistant.mode import ChatMode
 from src.app.domain.operators.errors import OperatorRefusedError
 from src.app.domain.playbooks.value_objects.ip_rule import ip_denied, ip_rules_allow
 from src.app.domain.workspaces.value_objects import Role
@@ -78,9 +78,7 @@ class SessionGrant:
     user_id: int
     lease_token: UUID | None = None
     turn_started_at: datetime | None = None
-    access_mode: AccessMode = AccessMode.NORMAL
-    message_seq: int | None = None
-    person_text: str | None = None
+    mode: ChatMode = ChatMode.NORMAL
 
 
 @dataclass(frozen=True, slots=True)

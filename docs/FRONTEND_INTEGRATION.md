@@ -1077,7 +1077,7 @@ owner is the admin.
   (a different `operator_id`) at once. `GET /api/v1/workspaces/{id}/assistant` (viewer+) → `{enabled,
   operator_id | null, usable, source: workspace|platform|none, model | null, dictation: {usable,
   source: workspace|platform|none, max_seconds, max_bytes}, allowance: {limit_usd, spent_usd} | null,
-  access_modes: [normal|read|auto]}`
+  modes: [ask|playbook|normal]}`
   (`PUT` answers the same; `dictation` is in "Dictation" below); `usable` means a model would answer: the workspace's own `agent` assignment, or
   else the platform's key while `PLATFORM_AI_FALLBACK_AGENT` is on and the free allowance is above 0.
   `allowance` is the **caller's** free daily allowance in dollars (limit 0.50 by default, counted per UTC
@@ -1125,7 +1125,7 @@ here is the person's JWT, and **a chat is reachable only by its own person**: an
 admin's view of a member's chat, a deleted one, and a chat of a workspace the caller has left are all
 `404 chat_not_found`. Nothing lists chats across people.
 
-- `POST /api/v1/workspaces/{id}/assistant/sessions {text (1-4000), context?, access_mode?}` (viewer+) → `201 Session`.
+- `POST /api/v1/workspaces/{id}/assistant/sessions {text (1-4000), context?, mode?, targets?}` (viewer+) → `201 Session`.
   The first message is appended and a wake-up queued in one transaction. `409 assistant_disabled` when an
   admin switched the assistant off; `403` for a non-member; `429 assistant_rate_limited` (`Retry-After`).
 - `GET /api/v1/workspaces/{id}/assistant/sessions?limit=&before=` → `{items: [Session]}`, the caller's own
@@ -1138,25 +1138,25 @@ admin's view of a member's chat, a deleted one, and a chat of a workspace the ca
 - `Session = {id, workspace_id, title, state: active|paused|ended, pause_reason | null, spent_usd,
   created_at, last_activity_at}`. A chat is `paused` when its allotment ran out or a model route needs
   attention; `pause_reason` is the code (`session_cap`, `ai_budget_exceeded`, `workspace_frozen`, ...).
-- `POST /api/v1/assistant/sessions/{id}/messages {text (1-4000), context?, access_mode?}` → `202 {seq}`. **A message to a
+- `POST /api/v1/assistant/sessions/{id}/messages {text (1-4000), context?, mode?, targets?}` → `202 {seq}`. **A message to a
   paused chat continues it** with a fresh per-chat allotment ($1 and 500 000 tokens beyond what it spent):
   there is no Resume button. It also releases a Stop. `409 session_ended`, `404`, `429
   assistant_rate_limited` (20 a minute per person). While a turn is running, further messages are
   queued behind it; the answer comes over the stream.
-- `access_mode` applies to the submitted message and defaults to `normal`. It is independent of page
-  context. The API stores `read` and `auto` in the person message's body for history. A turn in Read
-  can only invoke read capabilities. Normal retains the workspace role and existing proposal workflow.
-  Auto keeps those capabilities and adds the option of applying a configured rule with the exact message
-  `/apply <rule-id>`. Free-form requests take the normal path. Offer only the modes in `access_modes`
-  from the workspace Assistant status. Auto is advertised to admins and owners when rules exist.
-- Set `ASSISTANT_AUTO_RULES` to a JSON array in the API, MCP and worker environment. Each rule has
-  `id`, `workspace_id`, `version_id`, and `machine_ids` (one to five exact UUIDs). The default array is
-  empty. The version must be explicitly approved, signed, and runnable under workspace policy. Every
-  target must have `env=staging` and be within the operator's scope. Eligible steps are assertions,
-  package installation, and starting or enabling a service, with default execution context. The worker
-  rechecks the rule, the role, the operator, and the targets before dispatch, and records the rule,
-  version, targets, and dispatch or refusal in workspace Activity. Jobs show execution outcomes.
-  Apply the database migration and update the API, MCP, Assistant process and worker together.
+- **Modes** (`CHAT_MODES_MODELS_SPEC` phase 1, stage 1). `mode` applies to the submitted message only
+  and defaults to `normal`; it is stored in the person part's `body.mode` and is independent of page
+  context. **Ask**: the turn may call read capabilities only, whatever the role. **Playbook**: the
+  person's role cap, minus `request_drift_check`, and a proposal (`propose_playbook`,
+  `open_change_request`, `propose_rollback`) is refused when its `rollout` has a `machine_ids` or
+  `selector` key at all (`mode_restricted` in the tool part, shown as *Not in Playbook mode*); a
+  proposal with no rollout is allowed. **Normal**: today's behaviour. `auto` is reserved and refused
+  (`422 assistant_mode_unavailable`). `targets` (`ubuntu|debian|alpine`, 1-3, unique) is accepted only
+  with `mode: playbook` (`422 assistant_targets_need_playbook`); it is stored in canonical order as
+  `body.targets` and the assistant is told to use those OS targets. Offer only the modes in `modes`
+  from the assistant status: a viewer gets `[ask, normal]` (a viewer's Playbook would only read).
+  Messages queued while a turn runs are answered together only when their mode and targets match;
+  otherwise each group is its own turn, in order. If the message a turn answers was deleted, the chat
+  pauses with `turn_message_missing`.
 - `context` is where the person is: `{destination, params}` with `destination` one of `playbooks`,
   `playbook`, `version`, `compare`, `new_playbook`, `fleet`, `machine`, `requests`, `request`,
   `workspace_settings`, `operator`, `account_settings`, and string `params` of the allow-list (ids are UUIDs,

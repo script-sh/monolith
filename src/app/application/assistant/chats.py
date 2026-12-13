@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING, Any, Final
 
 from src.app.application.common.policies.access_policy import Permission, assert_can, can
 from src.app.application.common.ports.event_bus import Signal
-from src.app.domain.assistant.access_mode import AccessMode
 from src.app.domain.assistant.chat import (
     PAGE_DEFAULT,
     PAGE_MAX,
@@ -25,6 +24,7 @@ from src.app.domain.assistant.errors import (
     ChatNotFoundError,
     SessionEndedError,
 )
+from src.app.domain.assistant.mode import NORMAL, ChatChoice, checked_choice
 from src.app.domain.operators.operator import KEY_DISPLAY, new_assistant, new_key
 from src.app.domain.users.entities.api_token import hash_secret
 from src.app.domain.workspaces.activity import Action
@@ -106,12 +106,12 @@ class OpenChat(_Chats):
         workspace_id: WorkspaceId,
         text: str,
         context: dict[str, Any] | None,
-        access_mode: AccessMode = AccessMode.NORMAL,
+        choice: ChatChoice = NORMAL,
     ) -> Chat:
-        permission = Permission.MANAGE if access_mode is AccessMode.AUTO else Permission.VIEW
-        assert_can(actor, workspace_id, permission)
+        assert_can(actor, workspace_id, Permission.VIEW)
         cleaned = clean_text(text)
         checked = validated_context(context)
+        chosen = checked_choice(choice.mode, choice.targets)
         await self._throttle.check(actor.user_id.value)
         operator_id = await self._assistant(actor, workspace_id)
         created = NewChat(
@@ -125,8 +125,8 @@ class OpenChat(_Chats):
         )
         await self._chats.add(created)
         chat = await self._own(actor, created.id)
-        seq = await self._chats.append_person(chat, cleaned, checked, access_mode)
-        await self._chats.enqueue_wakeup(chat, seq, access_mode)
+        seq = await self._chats.append_person(chat, cleaned, checked, chosen)
+        await self._chats.enqueue_wakeup(chat, seq, chosen)
         self._announce(chat.id)
         await self._unit_of_work.commit()
         return chat
@@ -170,21 +170,20 @@ class PostMessage(_Chats):
         session_id: uuid.UUID,
         text: str,
         context: dict[str, Any] | None,
-        access_mode: AccessMode = AccessMode.NORMAL,
+        choice: ChatChoice = NORMAL,
     ) -> int:
         cleaned = clean_text(text)
         checked = validated_context(context)
+        chosen = checked_choice(choice.mode, choice.targets)
         await self._throttle.check(actor.user_id.value)
         chat = await self._own(actor, session_id, lock=True)
         if chat.state == "ended":
             raise SessionEndedError
-        if access_mode is AccessMode.AUTO:
-            assert_can(actor, chat.workspace_id, Permission.MANAGE)
-        seq = await self._chats.append_person(chat, cleaned, checked, access_mode)
+        seq = await self._chats.append_person(chat, cleaned, checked, chosen)
         if chat.state == "paused":
             await self._chats.continue_paused(chat.id)
         await self._chats.clear_stop(chat.id)
-        await self._chats.enqueue_wakeup(chat, seq, access_mode)
+        await self._chats.enqueue_wakeup(chat, seq, chosen)
         self._announce(chat.id)
         await self._unit_of_work.commit()
         return seq

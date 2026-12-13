@@ -4,12 +4,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.app.application.ai.agent_route import AgentRoute, DictationRoute
 from src.app.application.ai.resolve import ResolveModel
 from src.app.application.capabilities.ai import ExplainVersionCapability, GenerateStepsCapability
-from src.app.application.capabilities.auto_apply import (
-    ApplyApprovedVersion,
-    AutoApplyRules,
-    ListAutoRules,
-    RunAutoApply,
-)
 from src.app.application.capabilities.gate import CapabilityGate
 from src.app.application.capabilities.insights import (
     GetAnalysis,
@@ -166,60 +160,8 @@ class OperatorProvider(Provider):
         agent: AgentRoute,
         allowance: AiAllowance,
         dictation: DictationRoute,
-        settings: Settings,
     ) -> ManageAssistant:
-        return ManageAssistant(
-            operators, manage, agent, allowance, dictation, settings.assistant.auto_rules
-        )
-
-    @provide
-    def auto_rules(
-        self,
-        settings: Settings,
-        versions: VersionRepository,
-        approvals: ApprovalRepository,
-        signatures: VersionSignatureRepository,
-        holds: VersionHolds,
-        steps: StepRepository,
-        jobs: JobRepository,
-        dispatch: DispatchJobs,
-    ) -> AutoApplyRules:
-        return AutoApplyRules(
-            settings.assistant.auto_rules,
-            versions,
-            approvals,
-            signatures,
-            holds,
-            steps,
-            jobs,
-            dispatch,
-        )
-
-    @provide
-    def list_auto_rules(self, rules: AutoApplyRules) -> ListAutoRules:
-        return ListAutoRules(rules)
-
-    @provide
-    def apply_approved_version(
-        self, rules: AutoApplyRules, tasks: TaskQueue
-    ) -> ApplyApprovedVersion:
-        return ApplyApprovedVersion(rules, tasks)
-
-    @provide
-    def run_auto_apply(
-        self,
-        rules: AutoApplyRules,
-        workspaces: WorkspaceRepository,
-        operators: OperatorRepository,
-        sessions: AssistantSessions,
-        jobs: JobRepository,
-        dispatch: DispatchJobs,
-        activity: ActivityLog,
-        unit_of_work: UnitOfWork,
-    ) -> RunAutoApply:
-        return RunAutoApply(
-            rules, workspaces, operators, sessions, jobs, dispatch, activity, unit_of_work
-        )
+        return ManageAssistant(operators, manage, agent, allowance, dictation)
 
     @provide
     def invoke(

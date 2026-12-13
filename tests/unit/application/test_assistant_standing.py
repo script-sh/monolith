@@ -1,15 +1,20 @@
 from __future__ import annotations
 
 import uuid
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from src.app.application.capabilities.auto_apply import ApplyApprovedVersion
 from src.app.application.capabilities.gate import CapabilityGate
-from src.app.application.capabilities.pipeline import InvokeCapability, refusal
+from src.app.application.capabilities.pipeline import InvokeCapability, refusal, rolls_out
+from src.app.application.capabilities.proposals import (
+    ProposePlaybook,
+    RequestDriftCheck,
+    Rollout,
+)
 from src.app.application.common.ports.assistant_sessions import LiveSession
-from src.app.domain.assistant.access_mode import AccessMode
+from src.app.domain.assistant.mode import ChatMode
 from src.app.domain.operators.operator import (
     KeyHolder,
     OperatorKind,
@@ -63,7 +68,7 @@ def build(
     role: Role,
     ceiling: RiskClass,
     session_state: str = "active",
-    access_mode: AccessMode = AccessMode.NORMAL,
+    mode: ChatMode = ChatMode.NORMAL,
 ) -> tuple[CapabilityGate, InvokeCapability, uuid.UUID]:
     operator = an_operator(ceiling, None)
     operator.kind = OperatorKind.ASSISTANT
@@ -80,7 +85,7 @@ def build(
         state=session_state,
         stop_requested=False,
         over_allotment=False,
-        access_mode=access_mode,
+        mode=mode,
     )
     operators: Any = Operators(holder, frozen)
     sessions: Any = Sessions(session)
@@ -160,13 +165,13 @@ async def test_a_chat_lists_exactly_what_it_may_call_whatever_its_role_ceiling_a
         assert "acts" not in listed
 
 
-async def test_read_turn_refuses_proposals_even_for_an_owner() -> None:
+async def test_ask_turn_refuses_proposals_even_for_an_owner() -> None:
     gate, pipeline, session_id = build(
         frozen=False,
         paused=False,
         role=Role.OWNER,
         ceiling=RiskClass.PROPOSE,
-        access_mode=AccessMode.READ,
+        mode=ChatMode.ASK,
     )
     admission = await gate.admit(KEY)
     assert admission is not None
@@ -178,28 +183,53 @@ async def test_read_turn_refuses_proposals_even_for_an_owner() -> None:
     assert result.error is not None and result.error["code"] == "risk_exceeded"
 
 
-@pytest.mark.parametrize(
-    ("mode", "role", "allowed"),
-    [
-        (AccessMode.NORMAL, Role.OWNER, False),
-        (AccessMode.READ, Role.OWNER, False),
-        (AccessMode.AUTO, Role.EDITOR, False),
-        (AccessMode.AUTO, Role.ADMIN, True),
-    ],
-)
-def test_auto_tools_require_an_admin_in_auto(mode: AccessMode, role: Role, allowed: bool) -> None:
+def _session(mode: ChatMode, role: Role = Role.OWNER) -> tuple[Any, LiveSession]:
     operator = an_operator(RiskClass.PROPOSE, None)
     operator.kind = OperatorKind.ASSISTANT
-    session = LiveSession(
-        uuid.uuid4(),
-        operator.workspace_id,
-        operator.id,
-        7,
-        role,
-        "active",
-        False,
-        False,
-        access_mode=mode,
+    return operator, LiveSession(
+        uuid.uuid4(), operator.workspace_id, operator.id, 7, role, "active", False, False, mode=mode
     )
-    result = refusal(operator, False, session, ApplyApprovedVersion.name, ApplyApprovedVersion)
-    assert (result is None) is allowed
+
+
+@pytest.mark.parametrize(
+    ("mode", "refused"),
+    [
+        (ChatMode.NORMAL, None),
+        (ChatMode.PLAYBOOK, "mode_restricted"),
+        (ChatMode.ASK, "risk_exceeded"),
+    ],
+)
+def test_a_drift_check_is_refused_outside_normal(mode: ChatMode, refused: str | None) -> None:
+    operator, session = _session(mode)
+    result = refusal(operator, False, session, RequestDriftCheck.name, RequestDriftCheck)
+    assert (None if result is None else result.code) == refused
+
+
+def test_playbook_mode_still_lists_proposals() -> None:
+    operator, session = _session(ChatMode.PLAYBOOK)
+    assert refusal(operator, False, session, ProposePlaybook.name, ProposePlaybook) is None
+
+
+@pytest.mark.parametrize(
+    ("rollout", "targets_machines"),
+    [
+        (None, False),
+        ({}, False),
+        ({"selector": ""}, True),
+        ({"selector": "  "}, True),
+        ({"machine_ids": []}, True),
+        ({"selector": "env=prod"}, True),
+    ],
+)
+def test_any_present_rollout_key_counts_as_targeting_machines(
+    rollout: dict[str, Any] | None, targets_machines: bool
+) -> None:
+    request = SimpleNamespace(rollout=None if rollout is None else Rollout.model_validate(rollout))
+    assert rolls_out(request, ProposePlaybook.rollout_field) is targets_machines
+
+
+def test_the_process_pauses_on_every_code_the_gateway_pauses_on() -> None:
+    from src.app.application.capabilities.assistant import PAUSING as GATEWAY
+    from src.app.assistant.turn import PAUSING as PROCESS
+
+    assert GATEWAY <= PROCESS

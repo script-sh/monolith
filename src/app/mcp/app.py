@@ -191,6 +191,7 @@ GATEWAY_STATUS: Final = {
     "workspace_frozen": 409,
     "operator_paused": 409,
     "session_cap": 409,
+    "turn_message_missing": 409,
     "ai_budget_exceeded": 402,
     "ai_insufficient_funds": 402,
     "ai_cost_unknown": 402,

@@ -100,4 +100,3 @@ class JobModel(Base):
     steps_rejected: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="0")
     log_hash: Mapped[str | None] = mapped_column(String(64))
     signature: Mapped[str | None] = mapped_column(Text)
-    required_labels: Mapped[dict[str, str] | None] = mapped_column(JSONB)

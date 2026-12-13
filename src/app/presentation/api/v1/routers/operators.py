@@ -13,7 +13,7 @@ from src.app.application.operators.use_cases import (
     ManageOperators,
     OperatorSettings,
 )
-from src.app.domain.assistant.access_mode import AccessMode
+from src.app.domain.assistant.mode import ChatMode
 from src.app.domain.operators.operator import (
     EVENTS_PAGE,
     MAX_CAPABILITIES,
@@ -153,7 +153,7 @@ class AssistantResponse(BaseModel):
     model: str | None
     dictation: DictationResponse
     allowance: AllowanceResponse | None
-    access_modes: tuple[AccessMode, ...]
+    modes: tuple[ChatMode, ...]
 
 
 class AssistantRequest(BaseModel):
@@ -362,7 +362,7 @@ def _assistant(status_: AssistantStatus) -> AssistantResponse:
         usable=status_.usable,
         source=status_.source,
         model=status_.model,
-        access_modes=status_.access_modes,
+        modes=status_.modes,
         dictation=DictationResponse(
             usable=status_.dictation.usable,
             source=status_.dictation.source,
@@ -413,5 +413,4 @@ async def list_capabilities(actor: CurrentPrincipal) -> list[CapabilityResponse]
     return [
         CapabilityResponse(name=cls.name, summary=cls.summary, risk=cls.risk.value)
         for cls in CAPABILITIES.values()
-        if not cls.auto_only
     ]

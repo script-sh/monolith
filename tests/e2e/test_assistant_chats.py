@@ -465,3 +465,47 @@ async def test_the_twenty_first_message_in_a_minute_is_throttled(
     assert last.status_code == 429
     assert last.json()["error"]["code"] == "assistant_rate_limited"
     assert int(last.headers["Retry-After"]) > 0
+
+
+async def test_a_turn_merges_only_messages_with_the_same_mode_and_targets(
+    client: httpx.AsyncClient, mailbox: Mailbox, migrated_url: str
+) -> None:
+    crew = await crew_of(client, mailbox, migrated_url)
+    owner = crew.owner.headers
+    chat = await start(client, owner, crew.workspace)
+    messages = f"{SESSIONS}/{chat}/messages"
+
+    refused = [
+        await client.post(messages, headers=owner, json=body)
+        for body in (
+            {"text": "go", "mode": "auto"},
+            {"text": "go", "targets": ["alpine"]},
+            {"text": "go", "mode": "playbook", "targets": ["alpine", "alpine"]},
+        )
+    ]
+    for body in (
+        {"text": "two"},
+        {"text": "three", "mode": "playbook", "targets": ["alpine", "ubuntu"]},
+        {"text": "four", "mode": "playbook", "targets": ["ubuntu", "alpine"]},
+        {"text": "five", "mode": "playbook"},
+        {"text": "six", "mode": "ask"},
+    ):
+        posted = await client.post(messages, headers=owner, json=body)
+        assert posted.status_code == 202, posted.text
+    wakeups = await sql(
+        migrated_url,
+        "SELECT first_message_seq, message_seq FROM assistant.wakeups "
+        f"WHERE session_id = '{chat}' ORDER BY message_seq",
+    )
+    stored = await sql(
+        migrated_url,
+        f"SELECT body -> 'targets' FROM assistant.messages WHERE session_id = '{chat}' AND seq = 3",
+    )
+
+    assert [(r.status_code, r.json()["error"]["code"]) for r in refused] == [
+        (422, "assistant_mode_unavailable"),
+        (422, "assistant_targets_need_playbook"),
+        (422, "validation_error"),
+    ]
+    assert wakeups == [(1, 2), (3, 4), (5, 5), (6, 6)]
+    assert stored == [(["ubuntu", "alpine"],)]

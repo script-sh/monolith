@@ -38,6 +38,7 @@ PAUSING: Final = frozenset(
         "ai_providers_disabled",
         "workspace_frozen",
         "operator_paused",
+        "turn_message_missing",
     }
 )
 RETRIED: Final = frozenset(
