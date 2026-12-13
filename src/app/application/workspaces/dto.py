@@ -90,3 +90,31 @@ class OrgMemberDTO:
     role: str
     team_ids: list[str]
     joined_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class OrgInvitationDTO:
+    id: int
+    email: str
+    role: str
+    team_id: str | None
+    team_role: str | None
+    created_at: datetime
+    expires_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class OrgInvitationPreviewDTO:
+    organization_name: str
+    role: str
+    team_name: str | None
+    invited_by: str | None
+    email: str
+    expires_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class OrgInvitationAcceptedDTO:
+    organization: OrganizationDTO
+    team_id: str | None
+    team_granted: bool

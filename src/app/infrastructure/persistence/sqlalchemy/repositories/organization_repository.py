@@ -7,12 +7,15 @@ from sqlalchemy import case, delete, exists, func, select, text, update
 
 from src.app.domain.users.value_objects.user_id import UserId
 from src.app.domain.workspaces.organizations import (
+    OpenOrgInvitation,
     OrgAction,
     Organization,
     OrganizationActivityLog,
     OrganizationId,
     OrganizationListing,
     OrganizationRepository,
+    OrgInvitation,
+    OrgInvitationRepository,
     OrgMemberListing,
     OrgMembership,
     OrgRole,
@@ -28,6 +31,7 @@ from src.app.infrastructure.persistence.sqlalchemy.models.ai_model import AiUsag
 from src.app.infrastructure.persistence.sqlalchemy.models.fleet_model import MachineModel
 from src.app.infrastructure.persistence.sqlalchemy.models.organization_model import (
     OrganizationEventModel,
+    OrganizationInvitationModel,
     OrganizationMemberModel,
     OrganizationModel,
 )
@@ -51,6 +55,23 @@ _ROLE_ORDER = case(
     (OrganizationMemberModel.role == OrgRole.ADMIN.value, 1),
     else_=2,
 )
+
+
+def _invitation_to_domain(model: OrganizationInvitationModel) -> OrgInvitation:
+    return OrgInvitation(
+        id=model.id,
+        organization_id=OrganizationId(model.organization_id),
+        email=model.email,
+        role=OrgRole(model.role),
+        team_id=None if model.team_id is None else WorkspaceId(model.team_id),
+        team_role=None if model.team_role is None else Role(model.team_role),
+        token_hash=model.token_hash,
+        invited_by=None if model.invited_by is None else UserId(model.invited_by),
+        created_at=model.created_at,
+        expires_at=model.expires_at,
+        accepted_at=model.accepted_at,
+        revoked_at=model.revoked_at,
+    )
 
 
 def _to_domain(model: OrganizationModel) -> Organization:
@@ -506,3 +527,137 @@ class SqlAlchemyOrganizationActivityLog(OrganizationActivityLog):
             {"cutoff": cutoff, "limit": limit},
         )
         return int(deleted or 0)
+
+
+class SqlAlchemyOrgInvitationRepository(OrgInvitationRepository):
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def add(self, invitation: OrgInvitation) -> OrgInvitation:
+        model = OrganizationInvitationModel(
+            organization_id=invitation.organization_id.value,
+            email=invitation.email,
+            role=invitation.role.value,
+            team_id=None if invitation.team_id is None else invitation.team_id.value,
+            team_role=None if invitation.team_role is None else invitation.team_role.value,
+            token_hash=invitation.token_hash,
+            invited_by=None if invitation.invited_by is None else invitation.invited_by.value,
+            created_at=invitation.created_at,
+            expires_at=invitation.expires_at,
+        )
+        self._session.add(model)
+        await self._session.flush()
+        return _invitation_to_domain(model)
+
+    async def pending(self, organization_id: OrganizationId, now: datetime) -> list[OrgInvitation]:
+        rows = await self._session.scalars(
+            select(OrganizationInvitationModel)
+            .where(
+                OrganizationInvitationModel.organization_id == organization_id.value,
+                OrganizationInvitationModel.accepted_at.is_(None),
+                OrganizationInvitationModel.revoked_at.is_(None),
+                OrganizationInvitationModel.expires_at > now,
+            )
+            .order_by(OrganizationInvitationModel.created_at.desc(), OrganizationInvitationModel.id)
+        )
+        return [_invitation_to_domain(model) for model in rows.all()]
+
+    async def count_pending(self, organization_id: OrganizationId, now: datetime) -> int:
+        counted = await self._session.scalar(
+            select(func.count())
+            .select_from(OrganizationInvitationModel)
+            .where(
+                OrganizationInvitationModel.organization_id == organization_id.value,
+                OrganizationInvitationModel.accepted_at.is_(None),
+                OrganizationInvitationModel.revoked_at.is_(None),
+                OrganizationInvitationModel.expires_at > now,
+            )
+        )
+        return counted or 0
+
+    async def revoke(
+        self, organization_id: OrganizationId, invitation_id: int, at: datetime
+    ) -> bool:
+        revoked = await self._session.execute(
+            update(OrganizationInvitationModel)
+            .where(
+                OrganizationInvitationModel.id == invitation_id,
+                OrganizationInvitationModel.organization_id == organization_id.value,
+                OrganizationInvitationModel.accepted_at.is_(None),
+                OrganizationInvitationModel.revoked_at.is_(None),
+            )
+            .values(revoked_at=at)
+            .returning(OrganizationInvitationModel.id)
+        )
+        return revoked.scalar_one_or_none() is not None
+
+    async def revoke_for_email(
+        self, organization_id: OrganizationId, email: str, at: datetime
+    ) -> None:
+        """Expired ones too: the partial unique index counts every row not accepted or revoked,
+        whatever its expiry."""
+        await self._session.execute(
+            update(OrganizationInvitationModel)
+            .where(
+                OrganizationInvitationModel.organization_id == organization_id.value,
+                OrganizationInvitationModel.email == email,
+                OrganizationInvitationModel.accepted_at.is_(None),
+                OrganizationInvitationModel.revoked_at.is_(None),
+            )
+            .values(revoked_at=at)
+        )
+
+    async def find_open(self, token_hash: str, now: datetime) -> OpenOrgInvitation | None:
+        row = (
+            await self._session.execute(
+                select(
+                    OrganizationInvitationModel,
+                    OrganizationModel.name,
+                    WorkspaceModel.name,
+                    UserModel.username,
+                )
+                .join(
+                    OrganizationModel,
+                    OrganizationModel.id == OrganizationInvitationModel.organization_id,
+                )
+                .outerjoin(
+                    WorkspaceModel,
+                    (WorkspaceModel.id == OrganizationInvitationModel.team_id)
+                    & (
+                        WorkspaceModel.organization_id
+                        == OrganizationInvitationModel.organization_id
+                    )
+                    & WorkspaceModel.deleted_at.is_(None),
+                )
+                .outerjoin(UserModel, UserModel.id == OrganizationInvitationModel.invited_by)
+                .where(
+                    OrganizationInvitationModel.token_hash == token_hash,
+                    OrganizationInvitationModel.accepted_at.is_(None),
+                    OrganizationInvitationModel.revoked_at.is_(None),
+                    OrganizationInvitationModel.expires_at > now,
+                    OrganizationModel.deleted_at.is_(None),
+                )
+            )
+        ).one_or_none()
+        if row is None:
+            return None
+        model, organization_name, team_name, inviter = row
+        return OpenOrgInvitation(
+            invitation=_invitation_to_domain(model),
+            organization_name=organization_name,
+            team_name=team_name,
+            invited_by=inviter,
+        )
+
+    async def mark_accepted(self, invitation_id: int, at: datetime) -> bool:
+        accepted = await self._session.execute(
+            update(OrganizationInvitationModel)
+            .where(
+                OrganizationInvitationModel.id == invitation_id,
+                OrganizationInvitationModel.accepted_at.is_(None),
+                OrganizationInvitationModel.revoked_at.is_(None),
+            )
+            .values(accepted_at=at)
+            .returning(OrganizationInvitationModel.id)
+        )
+        return accepted.scalar_one_or_none() is not None
