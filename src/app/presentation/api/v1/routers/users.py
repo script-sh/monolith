@@ -5,6 +5,7 @@ from src.app.application.users.use_cases.account_lifecycle import DeactivateAcco
 from src.app.application.users.use_cases.claim_username import ClaimUsername
 from src.app.application.users.use_cases.get_public_profile import GetPublicProfile
 from src.app.application.users.use_cases.oauth import ListIdentities, UnlinkIdentity
+from src.app.application.users.use_cases.set_onboarding_intent import SetOnboardingIntent
 from src.app.core.config.settings import Settings
 from src.app.domain.users.value_objects.user_id import UserId
 from src.app.presentation.api.client_ip import resolve_client_ip
@@ -23,6 +24,7 @@ from src.app.presentation.api.v1.schemas.user_schemas import (
     DeactivateRequest,
     IdentityListResponse,
     IdentityResponse,
+    OnboardingIntentRequest,
     PublicProfileResponse,
     UsernameClaimRequest,
     UserResponse,
@@ -72,6 +74,21 @@ async def claim_username(
     """`AUTH_HARDENING.md` D21: only while the handle is the generated one (`username_claimed`
     false); afterwards `409 username_already_claimed`."""
     return UserResponse.of(await claim.execute(UserId(current_user.id), payload.username))
+
+
+@router.put(
+    "/me/onboarding-intent",
+    responses=REQUIRES_TOKEN,
+    summary="How the person means to use the product",
+)
+async def set_onboarding_intent(
+    current_user: CurrentUser,
+    payload: OnboardingIntentRequest,
+    set_intent: FromDishka[SetOnboardingIntent],
+) -> UserResponse:
+    """`solo`, `team` or `company`; overwrites the earlier answer, which may change at any time.
+    `422 invalid_onboarding_intent` for anything else."""
+    return UserResponse.of(await set_intent.execute(UserId(current_user.id), payload.intent))
 
 
 @router.get(

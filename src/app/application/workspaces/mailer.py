@@ -12,7 +12,7 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 _SUBJECT: Final = "You are invited to {workspace} on script.sh"
-_BODY: Final = """{inviter} invited you to the organisation "{workspace}" as {role}.
+_BODY: Final = """{inviter} invited you to the team "{workspace}" as {role}.
 
 Accept with the account registered to this address:
 

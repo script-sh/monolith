@@ -246,7 +246,7 @@ async def test_an_organisation_keeps_what_a_departing_member_wrote_for_it(
     team = await session.scalar(
         text(
             "INSERT INTO workspaces (id, kind, name) VALUES (gen_random_uuid(), "
-            "'organization', 'Acme') RETURNING id"
+            "'team', 'Acme') RETURNING id"
         )
     )
     await session.execute(
@@ -279,7 +279,7 @@ async def test_an_organisation_keeps_what_a_departing_member_wrote_for_it(
         )
     ).all()
     assert {tuple(row) for row in rows} == {
-        (team_playbook, "ghost", "organization"),
+        (team_playbook, "ghost", "team"),
         (personal_playbook, "ghost", "personal"),
     }
     assert (

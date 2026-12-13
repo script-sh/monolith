@@ -55,7 +55,7 @@ class LastOwnerError(ConflictError):
     code = "last_owner"
 
     def __init__(self) -> None:
-        super().__init__("An organisation must keep at least one owner.")
+        super().__init__("A team must keep at least one owner.")
 
 
 class SoleOwnerError(ConflictError):
@@ -63,8 +63,8 @@ class SoleOwnerError(ConflictError):
 
     def __init__(self) -> None:
         super().__init__(
-            "You are the only owner of an organisation with other members. Make someone else "
-            "an owner or delete the organisation first."
+            "You are the only owner of a team with other members. Make someone else "
+            "an owner or delete the team first."
         )
 
 
@@ -79,14 +79,14 @@ class WorkspaceLimitError(ConflictError):
     code = "workspace_limit"
 
     def __init__(self, limit: int) -> None:
-        super().__init__(f"You may own at most {limit} organisations.")
+        super().__init__(f"You may own at most {limit} teams.")
 
 
 class InvitationLimitError(ConflictError):
     code = "invitation_limit"
 
     def __init__(self, limit: str) -> None:
-        super().__init__(f"This organisation has reached its limit of {limit}.")
+        super().__init__(f"This team has reached its limit of {limit}.")
 
 
 class InvalidMachineTokenNameError(ValidationError):

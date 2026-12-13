@@ -11,7 +11,8 @@ BEGIN
 
     FOREACH guarded IN ARRAY ARRAY[
         'compiled_scripts', 'steps', 'playbook_version_steps',
-        'workspace_events', 'pull_events', 'version_runs', 'operator_events', 'version_signatures'
+        'workspace_events', 'organization_events', 'pull_events', 'version_runs', 'operator_events',
+        'version_signatures'
     ] LOOP
         IF to_regclass('public.' || quote_ident(guarded)) IS NOT NULL THEN
             EXECUTE 'REVOKE UPDATE, DELETE, TRUNCATE ON public.' || quote_ident(guarded)
@@ -42,6 +43,7 @@ BEGIN
     FOREACH signature IN ARRAY ARRAY[
         'public.prune_blobs(integer, integer)',
         'public.prune_workspace_events(timestamptz, integer)',
+        'public.prune_organization_events(timestamptz, integer)',
         'public.prune_pull_events(timestamptz, integer)',
         'public.trim_version_runs(uuid, integer)'
     ] LOOP

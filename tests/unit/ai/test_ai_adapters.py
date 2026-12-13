@@ -20,6 +20,7 @@ from src.app.domain.ai.providers import (
     Provider,
     ProviderFailure,
     ProviderKind,
+    ProviderScope,
     ProviderStatus,
     sealing_context,
 )
@@ -63,7 +64,7 @@ def provider(kind: ProviderKind, box: AesSecretBox = BOX, base_url: str | None =
     identity = uuid.uuid4()
     return Provider(
         id=identity,
-        workspace_id=WORKSPACE,
+        scope=ProviderScope.of_workspace(WORKSPACE),
         kind=kind,
         name="Mine",
         base_url=base_url,

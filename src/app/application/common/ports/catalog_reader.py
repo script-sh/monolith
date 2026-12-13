@@ -29,7 +29,7 @@ class CatalogQuery:
 @dataclass(frozen=True, slots=True)
 class CatalogItem:
     """`CATALOG_SPEC.md` L5. `author_kind` is the workspace kind; `author_name` a username or an
-    organisation's name."""
+    team's name."""
 
     playbook_id: UUID
     title: str

@@ -24,6 +24,14 @@ class WeakPasswordError(ValidationError):
     field = "password"
 
 
+class InvalidOnboardingIntentError(ValidationError):
+    code = "invalid_onboarding_intent"
+    field = "intent"
+
+    def __init__(self) -> None:
+        super().__init__("The intent is one of solo, team or company.")
+
+
 class InvalidUserIdError(ValidationError):
     code = "invalid_user_id"
 

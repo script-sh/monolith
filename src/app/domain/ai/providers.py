@@ -10,6 +10,7 @@ if TYPE_CHECKING:
     from datetime import datetime
 
     from src.app.domain.users.value_objects.user_id import UserId
+    from src.app.domain.workspaces.organizations import OrganizationId
     from src.app.domain.workspaces.value_objects import WorkspaceId
 
 MAX_PROVIDERS: Final = 10
@@ -88,9 +89,29 @@ def base_url_of(kind: ProviderKind, stored: str | None) -> str:
 
 
 @dataclass(frozen=True, slots=True)
+class ProviderScope:
+    """Whose provider set a provider belongs to: one workspace's own, or an organisation's."""
+
+    workspace_id: WorkspaceId | None = None
+    organization_id: OrganizationId | None = None
+
+    def __post_init__(self) -> None:
+        if (self.workspace_id is None) == (self.organization_id is None):
+            raise ValueError("A provider scope names a workspace or an organisation, not both.")
+
+    @classmethod
+    def of_workspace(cls, workspace_id: WorkspaceId) -> ProviderScope:
+        return cls(workspace_id=workspace_id)
+
+    @classmethod
+    def of_organization(cls, organization_id: OrganizationId) -> ProviderScope:
+        return cls(organization_id=organization_id)
+
+
+@dataclass(frozen=True, slots=True)
 class Provider:
     id: uuid.UUID
-    workspace_id: WorkspaceId
+    scope: ProviderScope
     kind: ProviderKind
     name: str
     base_url: str | None
@@ -128,17 +149,25 @@ class ProviderChange:
 
 class ProviderRepository(ABC):
     @abstractmethod
-    async def listing(self, workspace_id: WorkspaceId) -> list[ProviderListing]: ...
+    async def listing(self, workspace_id: WorkspaceId) -> list[ProviderListing]:
+        """What the workspace resolves: its organisation's providers, else its own."""
 
     @abstractmethod
-    async def get(self, workspace_id: WorkspaceId, provider_id: uuid.UUID) -> Provider | None: ...
+    async def listing_of(self, scope: ProviderScope) -> list[ProviderListing]: ...
 
     @abstractmethod
-    async def count(self, workspace_id: WorkspaceId) -> int: ...
+    async def get(self, workspace_id: WorkspaceId, provider_id: uuid.UUID) -> Provider | None:
+        """Only a provider the workspace resolves: a miss is never the platform's."""
+
+    @abstractmethod
+    async def get_in(self, scope: ProviderScope, provider_id: uuid.UUID) -> Provider | None: ...
+
+    @abstractmethod
+    async def count(self, scope: ProviderScope) -> int: ...
 
     @abstractmethod
     async def name_taken(
-        self, workspace_id: WorkspaceId, name: str, *, other_than: uuid.UUID | None = None
+        self, scope: ProviderScope, name: str, *, other_than: uuid.UUID | None = None
     ) -> bool: ...
 
     @abstractmethod
@@ -147,16 +176,14 @@ class ProviderRepository(ABC):
     @abstractmethod
     async def change(
         self,
-        workspace_id: WorkspaceId,
+        scope: ProviderScope,
         provider_id: uuid.UUID,
         change: ProviderChange,
         at: datetime,
     ) -> Provider | None: ...
 
     @abstractmethod
-    async def remove(
-        self, workspace_id: WorkspaceId, provider_id: uuid.UUID
-    ) -> Provider | None: ...
+    async def remove(self, scope: ProviderScope, provider_id: uuid.UUID) -> Provider | None: ...
 
     @abstractmethod
     async def record_test(

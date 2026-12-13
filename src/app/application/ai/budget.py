@@ -33,7 +33,7 @@ if TYPE_CHECKING:
         UsageLine,
         UsageRepository,
     )
-    from src.app.domain.ai.providers import Provider
+    from src.app.domain.ai.providers import Provider, ProviderScope
     from src.app.domain.workspaces.activity import ActivityLog
     from src.app.domain.workspaces.repositories import WorkspaceRepository
     from src.app.domain.workspaces.value_objects import WorkspaceId
@@ -320,6 +320,7 @@ class MaintainAiUsage:
 
 async def record_test_usage(
     ledger: AiLedger,
+    owner: ProviderScope,
     provider: Provider,
     model: str,
     result: ProbeResult,
@@ -330,7 +331,8 @@ async def record_test_usage(
     if cost is None:
         cost = cost_of_tokens(result.input_tokens, result.output_tokens, *prices)
     entry = UsageEntry(
-        workspace_id=provider.workspace_id,
+        workspace_id=owner.workspace_id,
+        organization_id=owner.organization_id,
         purpose=TEST_PURPOSE,
         source="workspace",
         provider_id=provider.id,

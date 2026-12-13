@@ -32,9 +32,13 @@ from src.app.infrastructure.persistence.sqlalchemy.models.ai_model import (
 from src.app.infrastructure.persistence.sqlalchemy.models.policy_model import (
     WorkspacePolicyModel,
 )
+from src.app.infrastructure.persistence.sqlalchemy.models.workspace_model import WorkspaceModel
 from src.app.infrastructure.persistence.sqlalchemy.repositories.ai_chat_model_repository import (
     listing_of,
     ref_matches,
+)
+from src.app.infrastructure.persistence.sqlalchemy.repositories.provider_scope import (
+    resolved_by,
 )
 
 if TYPE_CHECKING:
@@ -65,10 +69,10 @@ class SqlAlchemyAssignmentRepository(AssignmentRepository):
     async def listing(self, workspace_id: WorkspaceId) -> list[AssignmentListing]:
         rows = await self._session.execute(
             select(AiAssignmentModel, AiProviderModel.name, AiProviderModel.kind)
+            .join(WorkspaceModel, WorkspaceModel.id == AiAssignmentModel.workspace_id)
             .join(
                 AiProviderModel,
-                (AiProviderModel.id == AiAssignmentModel.provider_id)
-                & (AiProviderModel.workspace_id == AiAssignmentModel.workspace_id),
+                (AiProviderModel.id == AiAssignmentModel.provider_id) & resolved_by(WorkspaceModel),
             )
             .where(AiAssignmentModel.workspace_id == workspace_id.value)
             .order_by(AiAssignmentModel.purpose)
@@ -130,10 +134,11 @@ class SqlAlchemyAiRouting(AiRouting):
                     WorkspacePolicyModel.assistant_person_daily_usd,
                     AiModelCatalogModel.forced_tools,
                 )
+                .join(WorkspaceModel, WorkspaceModel.id == AiAssignmentModel.workspace_id)
                 .outerjoin(
                     AiProviderModel,
                     (AiProviderModel.id == AiAssignmentModel.provider_id)
-                    & (AiProviderModel.workspace_id == AiAssignmentModel.workspace_id),
+                    & resolved_by(WorkspaceModel),
                 )
                 .outerjoin(
                     WorkspacePolicyModel,
@@ -184,10 +189,11 @@ class SqlAlchemyAiRouting(AiRouting):
                     WorkspacePolicyModel.assistant_person_daily_usd,
                     exists().where(AiBudgetModel.workspace_id == workspace_id.value),
                 )
+                .join(WorkspaceModel, WorkspaceModel.id == AiChatModelModel.workspace_id)
                 .outerjoin(
                     AiProviderModel,
                     (AiProviderModel.id == AiChatModelModel.provider_id)
-                    & (AiProviderModel.workspace_id == AiChatModelModel.workspace_id),
+                    & resolved_by(WorkspaceModel),
                 )
                 .outerjoin(
                     AiModelCatalogModel,

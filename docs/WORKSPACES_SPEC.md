@@ -13,7 +13,7 @@ in that workspace, decided in one place.
 
 | # | Decision | Reason |
 |---|---|---|
-| **K1** | `workspaces(id uuid, kind, name, personal_owner_id, created_at, deleted_at)`. `kind` is `personal` or `organization`; `personal_owner_id` is set exactly when the kind is personal (CHECK) and is **unique**, so a user has at most one personal workspace by construction | W1, W8. The uniqueness is the database's, not a hope of the registration code |
+| **K1** | `workspaces(id uuid, kind, name, personal_owner_id, organization_id, created_at, deleted_at)`. `kind` is `personal` or `team` (`organization` until `ORGANIZATIONS_SPEC` r5 renamed it; `organization_id` is NULL for a standalone team, and only a team may have one); `personal_owner_id` is set exactly when the kind is personal (CHECK) and is **unique**, so a user has at most one personal workspace by construction | W1, W8. The uniqueness is the database's, not a hope of the registration code |
 | **K2** | `workspace_members(workspace_id, user_id, role, created_at)`, PK `(workspace_id, user_id)`, both foreign keys cascade. Roles: `owner`, `admin`, `editor`, `viewer` (CHECK) | W2 |
 | **K3** | `playbooks.workspace_id` NOT NULL. `playbooks.user_id` stays and now means **author**: who created it. It decides nothing about access | The author is still shown and is still what the purge settles; access moved to the workspace |
 | **K4** | The migration creates a personal workspace for **every** existing user (active, deactivated, the ghost), makes them its owner and moves their playbooks into it. Registration creates the workspace in the same transaction as the user | Every playbook has a workspace from the first second; there is no "legacy owner" branch anywhere |
@@ -25,21 +25,30 @@ in that workspace, decided in one place.
 | **K10** | `POST /playbooks` takes an optional `workspace_id` (default: personal) and needs **edit** there. Generation and explain quotas stay **per user** | The cost is the person's, wherever they work |
 | **K11** | A personal workspace has one member forever: no invitations, no role changes, cannot be deleted or renamed | W8 |
 | **K12** | An organisation may have several owners. A member acts only on members ranked strictly below them and grants only roles strictly below their own; an owner may do anything. Anyone may lower their own role or leave; nobody raises their own role. The **last** owner cannot be demoted, removed or leave (`409 last_owner`). Ownership transfer is "make them owner, then step down" | W10 without a separate transfer endpoint |
-| **K13** | Deactivating an account is refused (`409 sole_owner`) while the user is the only owner of a live organisation that has other members. An organisation where they are the only member is soft-deleted with the account | A one-person organisation is just a folder; blocking on it would trap people |
-| **K14** | Deleting an organisation is soft (`deleted_at`): its playbooks stop resolving at once, so `/pull` answers **410** for their versions. `POST /workspaces/{id}/restore` within 30 days. The purge job hard-deletes after 30 days, cascading its playbooks | W10 |
+| **K13** | Deactivating an account is refused (`409 sole_owner`) while the user is the only owner of a live team that has other members. A team where they are the only member is soft-deleted with the account | A one-person team is just a folder; blocking on it would trap people |
+| **K14** | Deleting an team is soft (`deleted_at`): its playbooks stop resolving at once, so `/pull` answers **410** for their versions. `POST /workspaces/{id}/restore` within 30 days. The purge job hard-deletes after 30 days, cascading its playbooks | W10 |
 | **K15** | Invitations live in Postgres: `workspace_invitations(id, workspace_id, email, role, token_hash, invited_by, created_at, expires_at, accepted_at, revoked_at)`. The token is 32 random bytes, stored as sha256 (as for PATs: 256 bits cannot be reversed), valid **7 days**, mailed as `<frontend>/invite?token=…` | W3. Postgres, not Redis: admins list and revoke pending invitations |
 | **K16** | An invitation names a role among admin/editor/viewer - never owner. Inviting needs **manage** and follows K12: an admin invites editors and viewers, an owner may also invite admins | Nobody can hand out more than they hold, except owners |
 | **K17** | Accepting needs a signed-in user whose **verified** email equals the invited address. Otherwise `403 invitation_mismatch`; an unknown, expired, used or revoked token is `404 invitation_not_found` | A forwarded or leaked link must not let a different account in |
-| **K18** | Re-inviting a pending address revokes the old invitation. At most 50 pending invitations and 100 members per organisation; at most 20 invitations per inviter per hour; at most 10 organisations owned per user | Email is sent on our domain: bounded spam, bounded rows |
+| **K18** | Re-inviting a pending address revokes the old invitation. At most 50 pending invitations and 100 members per team; at most 20 invitations per inviter per hour; at most 10 teams owned per user | Email is sent on our domain: bounded spam, bounded rows |
 | **K19** | Moving a playbook (`POST /playbooks/{id}/move {workspace_id}`) needs **manage** in the source and **edit** in the target. Version ids, links, IP rules, tags, pulls and runs move with it | W9. The module-policy check of W9 arrives with the policy in PR 3 |
-| **K20** | The purge: the departing user's playbooks in **organisations** keep their workspace and get the ghost as author. In the personal workspace the old rule holds - non-private ones move to the **ghost's personal workspace**, private ones are destroyed. The personal workspace then cascades with the user | The ghost rule keeps its meaning; organisation content was never the person's to take |
+| **K20** | The purge: the departing user's playbooks in **teams** keep their workspace and get the ghost as author. In the personal workspace the old rule holds - non-private ones move to the **ghost's personal workspace**, private ones are destroyed. The personal workspace then cascades with the user | The ghost rule keeps its meaning; team content was never the person's to take |
+
+## Teams (`ORGANIZATIONS_SPEC` r5, PR 1)
+
+An account is a person and a shared workspace is a **team**: `kind` is `personal` or `team`, and what
+this spec calls an organisation in its older rows is a team. A team stands alone or, from PR 2 on,
+belongs to an organisation (`workspaces.organization_id`); until then every team is standalone. K13's
+deactivation walks the user's owned standalone teams in id order, locking each and recounting before it
+refuses (`409 sole_owner`) or soft-deletes it. `GET /users/me` carries `onboarding_intent`
+(`solo`, `team`, `company`, null), overwritten by `PUT /users/me/onboarding-intent` at any time.
 
 ## Endpoints `A` (all authenticated)
 
 | Method | Path | Needs | Answers |
 |---|---|---|---|
-| `GET` | `/api/v1/workspaces` | - | `{items: [{id, kind, name, role, member_count, created_at}]}`; personal first, then by name |
-| `POST` | `/api/v1/workspaces` `{name}` | - | `201` the organisation, caller is owner; `409 workspace_limit` |
+| `GET` | `/api/v1/workspaces` | - | `{items: [{id, kind, name, role, member_count, created_at, organization}]}`; personal first, then by name; `kind` is `personal` or `team`, `organization` is null until organisations ship (`ORGANIZATIONS_SPEC` r5) |
+| `POST` | `/api/v1/workspaces` `{name}` | - | `201` a standalone team, caller is owner; `409 workspace_limit` past ten owned |
 | `GET` | `/api/v1/workspaces/{id}` | view | the workspace |
 | `PATCH` | `/api/v1/workspaces/{id}` `{name}` | manage | the workspace; `409 personal_workspace` |
 | `DELETE` | `/api/v1/workspaces/{id}` | own | `204`; `409 personal_workspace` |

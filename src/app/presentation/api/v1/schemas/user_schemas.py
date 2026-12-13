@@ -7,6 +7,7 @@ if TYPE_CHECKING:
     from src.app.application.users.dto.user_dto import UserDTO
     from src.app.domain.users.identities.identity import LinkedIdentity
 from src.app.domain.users.value_objects.email import MAX_EMAIL_LENGTH
+from src.app.domain.users.value_objects.onboarding_intent import OnboardingIntent
 from src.app.domain.users.value_objects.password import MAX_PASSWORD_BYTES, MIN_PASSWORD_BYTES
 from src.app.domain.users.value_objects.username import (
     MAX_USERNAME_LENGTH,
@@ -46,6 +47,7 @@ class UserResponse(BaseModel):
     # `OAUTH_SPEC.md` O9, O11: an account opened through a provider has neither yet.
     has_password: bool
     username_claimed: bool
+    onboarding_intent: OnboardingIntent | None
 
     @classmethod
     def of(cls, user: UserDTO) -> UserResponse:
@@ -57,7 +59,13 @@ class UserResponse(BaseModel):
             created_at=user.created_at,
             has_password=user.has_password,
             username_claimed=user.username_claimed,
+            onboarding_intent=user.onboarding_intent,
         )
+
+
+class OnboardingIntentRequest(BaseModel):
+    # Not a Literal: a value outside the three is `422 invalid_onboarding_intent`, one code.
+    intent: str = Field(max_length=32)
 
 
 class UsernameClaimRequest(BaseModel):

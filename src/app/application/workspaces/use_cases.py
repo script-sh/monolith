@@ -2,7 +2,7 @@
 
 Who may change whom follows one rule: a member acts only on members ranked strictly below
 them, and grants only roles strictly below their own - except an owner, who may do anything
-short of leaving the organisation without one (K12, K16).
+short of leaving the team without one (K12, K16).
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ from src.app.domain.workspaces.activity import Action
 from src.app.domain.workspaces.entities import (
     INVITATIONS_PER_HOUR,
     MAX_MEMBERS,
-    MAX_OWNED_ORGANIZATIONS,
+    MAX_OWNED_TEAMS,
     MAX_PENDING_INVITATIONS,
     Invitation,
     Membership,
@@ -107,7 +107,7 @@ def _invitation_dto(invitation: Invitation) -> InvitationDTO:
     )
 
 
-async def _organization(
+async def _shared(
     workspaces: WorkspaceRepository, workspace_id: WorkspaceId, *, lock: bool
 ) -> Workspace:
     found = await (workspaces.lock if lock else workspaces.get)(workspace_id)
@@ -182,18 +182,16 @@ class GetWorkspace:
         return _dto(workspace, role, await self._workspaces.count_members(workspace_id))
 
 
-class CreateOrganization:
+class CreateTeam:
     def __init__(self, workspaces: WorkspaceRepository, unit_of_work: UnitOfWork) -> None:
         self._workspaces = workspaces
         self._unit_of_work = unit_of_work
 
     async def execute(self, actor: Principal, name: str) -> WorkspaceDTO:
         parsed = WorkspaceName.parse(name)
-        if await self._workspaces.count_owned_organizations(actor.user_id) >= (
-            MAX_OWNED_ORGANIZATIONS
-        ):
-            raise WorkspaceLimitError(MAX_OWNED_ORGANIZATIONS)
-        workspace = Workspace.organization(parsed)
+        if await self._workspaces.count_owned_standalone_teams(actor.user_id) >= MAX_OWNED_TEAMS:
+            raise WorkspaceLimitError(MAX_OWNED_TEAMS)
+        workspace = Workspace.team(parsed)
         await self._workspaces.add(
             workspace,
             Membership(workspace.id, actor.user_id, Role.OWNER, workspace.created_at),
@@ -215,7 +213,7 @@ class RenameWorkspace:
 
     async def execute(self, actor: Principal, workspace_id: WorkspaceId, name: str) -> WorkspaceDTO:
         assert_can(actor, workspace_id, Permission.MANAGE)
-        workspace = await _organization(self._workspaces, workspace_id, lock=False)
+        workspace = await _shared(self._workspaces, workspace_id, lock=False)
         parsed = WorkspaceName.parse(name)
         await self._workspaces.set_name(workspace_id, parsed.value)
         await _log(self._activity, workspace_id, actor, Action.WORKSPACE_RENAMED, name=parsed.value)
@@ -229,6 +227,7 @@ class RenameWorkspace:
                 name=parsed,
                 personal_owner_id=None,
                 created_at=workspace.created_at,
+                organization_id=workspace.organization_id,
             ),
             role,
             await self._workspaces.count_members(workspace_id),
@@ -251,7 +250,7 @@ class DeleteWorkspace:
 
     async def execute(self, actor: Principal, workspace_id: WorkspaceId) -> None:
         assert_can(actor, workspace_id, Permission.OWN)
-        await _organization(self._workspaces, workspace_id, lock=True)
+        await _shared(self._workspaces, workspace_id, lock=True)
         await self._workspaces.set_deleted(workspace_id, datetime.now(UTC))
         await _log(self._activity, workspace_id, actor, Action.WORKSPACE_DELETED)
         await self._unit_of_work.commit()
@@ -322,7 +321,7 @@ class ChangeRole:
         assert_can(actor, workspace_id, Permission.MANAGE)
         # The lock is what makes the owner count below true at the moment of the write: two
         # owners demoting each other at once would otherwise both see a second owner.
-        await _organization(self._workspaces, workspace_id, lock=True)
+        await _shared(self._workspaces, workspace_id, lock=True)
         current = await self._workspaces.role_of(workspace_id, member)
         if current is None:
             raise MemberNotFoundError
@@ -381,7 +380,7 @@ class RemoveMember:
 
     async def execute(self, actor: Principal, workspace_id: WorkspaceId, member: UserId) -> None:
         assert_can(actor, workspace_id, Permission.VIEW)
-        await _organization(self._workspaces, workspace_id, lock=True)
+        await _shared(self._workspaces, workspace_id, lock=True)
         current = await self._workspaces.role_of(workspace_id, member)
         if current is None:
             raise MemberNotFoundError
@@ -450,7 +449,7 @@ class InviteMember:
             # W14: each invitation is mail on our domain carrying a workspace name the sender
             # chose; an account that never proved its own address may not send any.
             raise EmailNotVerifiedError
-        workspace = await _organization(self._workspaces, workspace_id, lock=True)
+        workspace = await _shared(self._workspaces, workspace_id, lock=True)
 
         now = datetime.now(UTC)
         if await self._workspaces.has_member_with_email(workspace_id, email):

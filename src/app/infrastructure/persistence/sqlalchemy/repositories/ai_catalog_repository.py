@@ -19,6 +19,9 @@ from src.app.infrastructure.persistence.sqlalchemy.models.ai_model import (
     AiModelCatalogModel,
     AiProviderModel,
 )
+from src.app.infrastructure.persistence.sqlalchemy.models.organization_model import (
+    OrganizationModel,
+)
 
 if TYPE_CHECKING:
     import uuid
@@ -185,12 +188,20 @@ class SqlAlchemyModelCatalogRepository(ModelCatalogRepository):
 
     async def stale(self, before: datetime) -> list[StaleProvider]:
         rows = await self._session.execute(
-            select(AiProviderModel.id, AiProviderModel.workspace_id).where(
+            select(
+                AiProviderModel.id, AiProviderModel.workspace_id, AiProviderModel.organization_id
+            )
+            .outerjoin(OrganizationModel, OrganizationModel.id == AiProviderModel.organization_id)
+            .where(
                 AiProviderModel.disabled_at.is_(None),
+                or_(
+                    AiProviderModel.organization_id.is_(None),
+                    OrganizationModel.deleted_at.is_(None),
+                ),
                 or_(
                     AiProviderModel.catalog_refreshed_at.is_(None),
                     AiProviderModel.catalog_refreshed_at < before,
                 ),
             )
         )
-        return [StaleProvider(row.id, row.workspace_id) for row in rows]
+        return [StaleProvider(row.id, row.workspace_id, row.organization_id) for row in rows]

@@ -309,6 +309,41 @@ CREATE INDEX ix_steps_module          ON steps(module_id);
 CREATE INDEX ix_identities_user       ON user_identities(user_id);
 ```
 
+Teams and organisations (`ORGANIZATIONS_SPEC.md` r5, migration `b3e9a5c1d7f4`; the workspace tables
+themselves are in `WORKSPACES_SPEC.md`):
+
+```sql
+ALTER TABLE users ADD COLUMN onboarding_intent varchar(10)
+    CHECK (onboarding_intent IN ('solo', 'team', 'company'));
+
+-- kind 'organization' became 'team'; a team may sit in an organisation (NO ACTION, like personal_owner_id).
+ALTER TABLE workspaces
+    ADD CHECK (kind IN ('personal', 'team')),
+    ADD COLUMN organization_id uuid REFERENCES organizations(id),
+    ADD CHECK (organization_id IS NULL OR kind = 'team');
+
+CREATE TABLE organizations (id uuid PRIMARY KEY, name varchar(64) NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(), deleted_at timestamptz);
+CREATE TABLE organization_members (organization_id uuid REFERENCES organizations ON DELETE CASCADE,
+    user_id bigint REFERENCES users ON DELETE CASCADE, role varchar(10) NOT NULL
+    CHECK (role IN ('owner', 'admin', 'member')), created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (organization_id, user_id));
+-- organization_invitations mirrors workspace_invitations, plus team_id (ON DELETE SET NULL) and team_role,
+-- CHECK (team_id IS NULL OR team_role IS NOT NULL) so a purged team does not block its purge.
+-- organization_events mirrors workspace_events: insert-only, pruned after a year by
+-- prune_organization_events() (SECURITY DEFINER).
+
+-- ai_providers belongs to a workspace or to an organisation (one wallet), never both:
+ALTER TABLE ai_providers
+    ADD COLUMN organization_id uuid REFERENCES organizations ON DELETE CASCADE,
+    ALTER COLUMN workspace_id DROP NOT NULL,
+    ADD CHECK (num_nonnulls(workspace_id, organization_id) = 1);
+-- ai_assignments.provider_id and ai_chat_models.provider_id reference ai_providers(id) alone
+-- (ON DELETE NO ACTION); what a workspace may reference is the scope join of ORGANIZATIONS_SPEC §8.2.
+ALTER TABLE ai_usage ADD COLUMN organization_id uuid, ALTER COLUMN workspace_id DROP NOT NULL,
+    ADD CHECK (num_nonnulls(workspace_id, organization_id) >= 1);
+```
+
 ### Why these shapes (decisions, not defaults)
 
 - **`users.email_verified_at`** — §7 permits OAuth auto-linking *only* on a

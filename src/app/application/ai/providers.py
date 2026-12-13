@@ -33,6 +33,7 @@ from src.app.domain.ai.providers import (
     ProviderChange,
     ProviderFailure,
     ProviderKind,
+    ProviderScope,
     ProviderStatus,
     bound_sealing_context,
     key_hint,
@@ -151,6 +152,7 @@ class ProviderDTO:
     disabled: bool
     created_by: str | None
     created_at: datetime
+    organization_id: uuid.UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -180,6 +182,9 @@ def _dto(provider: Provider, created_by: str | None) -> ProviderDTO:
         disabled=provider.disabled_at is not None,
         created_by=created_by,
         created_at=provider.created_at,
+        organization_id=(
+            None if provider.scope.organization_id is None else provider.scope.organization_id.value
+        ),
     )
 
 
@@ -298,14 +303,15 @@ class AddProvider:
         provider_id = uuid.uuid7()
         sealed = _seal(self._box, key, provider_id, provider_kind, url)
         await self._workspaces.lock(workspace_id)
-        if await self._providers.count(workspace_id) >= MAX_PROVIDERS:
+        scope = ProviderScope.of_workspace(workspace_id)
+        if await self._providers.count(scope) >= MAX_PROVIDERS:
             raise ProviderLimitError
-        if await self._providers.name_taken(workspace_id, checked_name):
+        if await self._providers.name_taken(scope, checked_name):
             raise ProviderNameTakenError
         now = datetime.now(UTC)
         provider = Provider(
             id=provider_id,
-            workspace_id=workspace_id,
+            scope=scope,
             kind=provider_kind,
             name=checked_name,
             base_url=url,
@@ -328,7 +334,7 @@ class AddProvider:
             {"provider_id": str(provider_id), "kind": provider_kind.value, "name": checked_name},
             now,
         )
-        await enqueue_refresh(self._queue, provider_id, workspace_id.value)
+        await enqueue_refresh(self._queue, provider_id, workspace_id=workspace_id.value)
         await self._unit_of_work.commit()
         return _dto(provider, None)
 
@@ -409,13 +415,14 @@ class ChangeProvider:
             hint = key_hint(key)
 
         await self._workspaces.lock(workspace_id)
+        scope = ProviderScope.of_workspace(workspace_id)
         if checked_name is not None and await self._providers.name_taken(
-            workspace_id, checked_name, other_than=provider_id
+            scope, checked_name, other_than=provider_id
         ):
             raise ProviderNameTakenError
         now = datetime.now(UTC)
         changed = await self._providers.change(
-            workspace_id,
+            scope,
             provider_id,
             ProviderChange(
                 name=checked_name,
@@ -454,7 +461,7 @@ class ChangeProvider:
                 now,
             )
         if changed.disabled_at is None and (sealed is not None or was_disabled):
-            await enqueue_refresh(self._queue, provider_id, workspace_id.value)
+            await enqueue_refresh(self._queue, provider_id, workspace_id=workspace_id.value)
         await self._unit_of_work.commit()
         return _dto(changed, None)
 
@@ -471,7 +478,9 @@ class RemoveProvider:
         self, actor: Principal, workspace_id: WorkspaceId, provider_id: uuid.UUID
     ) -> None:
         assert_can(actor, workspace_id, Permission.MANAGE)
-        removed = await self._providers.remove(workspace_id, provider_id)
+        removed = await self._providers.remove(
+            ProviderScope.of_workspace(workspace_id), provider_id
+        )
         if removed is None:
             raise ProviderNotFoundError
         await self._activity.record(
@@ -502,6 +511,7 @@ class TestProvider:
     def __init__(
         self,
         providers: ProviderRepository,
+        workspaces: WorkspaceRepository,
         unit_of_work: UnitOfWork,
         activity: ActivityLog,
         box: SecretBox,
@@ -510,6 +520,7 @@ class TestProvider:
         ledger: AiLedger,
     ) -> None:
         self._providers = providers
+        self._workspaces = workspaces
         self._unit_of_work = unit_of_work
         self._activity = activity
         self._box = box
@@ -531,7 +542,7 @@ class TestProvider:
         provider = await self._providers.get(workspace_id, provider_id)
         if provider is None:
             raise ProviderNotFoundError
-        await spend_test(self._limiter, workspace_id)
+        await spend_test(self._limiter, provider.scope)
         key = open_key(self._box, provider)
         await self._unit_of_work.rollback()
 
@@ -545,7 +556,15 @@ class TestProvider:
             ),
             key,
         )
-        await record_test_usage(self._ledger, provider, chosen, result, actor.user_id.value)
+        await self._workspaces.lock(workspace_id)
+        await record_test_usage(
+            self._ledger,
+            ProviderScope.of_workspace(workspace_id),
+            provider,
+            chosen,
+            result,
+            actor.user_id.value,
+        )
 
         status = status_after_test(result.outcome)
         now = datetime.now(UTC)
@@ -574,11 +593,14 @@ class TestProvider:
         )
 
 
-async def spend_test(limiter: RateLimiter, workspace_id: WorkspaceId) -> None:
+async def spend_test(limiter: RateLimiter, scope: ProviderScope) -> None:
+    if scope.organization_id is not None:
+        key = f"ai:test:org:{scope.organization_id.value}"
+    else:
+        assert scope.workspace_id is not None
+        key = f"ai:test:{scope.workspace_id.value}"
     try:
-        decision = await limiter.consume(
-            f"ai:test:{workspace_id.value}", limit=TESTS_PER_MINUTE, window_seconds=60
-        )
+        decision = await limiter.consume(key, limit=TESTS_PER_MINUTE, window_seconds=60)
     except RateLimiterUnavailableError:
         raise ProviderTestLimitError(60) from None
     if not decision.allowed:

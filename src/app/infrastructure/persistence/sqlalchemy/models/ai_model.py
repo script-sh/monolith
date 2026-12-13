@@ -36,14 +36,19 @@ class AiProviderModel(Base):
         CheckConstraint(
             "(kind = 'openai_compatible') = (base_url IS NOT NULL)", name="base_url_for_compatible"
         ),
+        CheckConstraint("num_nonnulls(workspace_id, organization_id) = 1", name="one_owner"),
         UniqueConstraint("workspace_id", "name", name="uq_ai_providers_workspace_name"),
-        UniqueConstraint("id", "workspace_id", name="uq_ai_providers_id_workspace"),
+        UniqueConstraint("organization_id", "name", name="uq_ai_providers_organization_name"),
         Index("ix_ai_providers_workspace_id", "workspace_id"),
+        Index("ix_ai_providers_organization_id", "organization_id"),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
-    workspace_id: Mapped[UUID] = mapped_column(
-        Uuid(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    workspace_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE")
+    )
+    organization_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE")
     )
     kind: Mapped[str] = mapped_column(String(20), nullable=False)
     funding: Mapped[str] = mapped_column(String(10), nullable=False, server_default=text("'byok'"))
@@ -94,8 +99,8 @@ class AiAssignmentModel(Base):
             name="prices_paired",
         ),
         ForeignKeyConstraint(
-            ["provider_id", "workspace_id"],
-            ["ai_providers.id", "ai_providers.workspace_id"],
+            ["provider_id"],
+            ["ai_providers.id"],
             name="fk_ai_assignments_provider_id_ai_providers",
             ondelete="NO ACTION",
         ),
@@ -166,6 +171,7 @@ class AiUsageModel(Base):
         ),
         CheckConstraint("audio_ms >= 0", name="audio_ms_nonnegative"),
         CheckConstraint("source IN ('workspace', 'platform')", name="source_known"),
+        CheckConstraint("num_nonnulls(workspace_id, organization_id) >= 1", name="owner"),
         Index("ix_ai_usage_workspace_at", "workspace_id", "at"),
         {"postgresql_partition_by": "RANGE (at)"},
     )
@@ -174,7 +180,8 @@ class AiUsageModel(Base):
     at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), primary_key=True, server_default=func.now()
     )
-    workspace_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    workspace_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    organization_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
     purpose: Mapped[str] = mapped_column(String(10), nullable=False)
     source: Mapped[str] = mapped_column(String(10), nullable=False)
     provider_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
@@ -233,7 +240,7 @@ class AiChatModelModel(Base):
     __tablename__ = "ai_chat_models"
     __table_args__ = (
         ForeignKeyConstraint(
-            ["provider_id", "workspace_id"], ["ai_providers.id", "ai_providers.workspace_id"]
+            ["provider_id"], ["ai_providers.id"], name="fk_ai_chat_models_provider_id_ai_providers"
         ),
         CheckConstraint("(provider_id IS NULL) = (model IS NULL)", name="platform_has_no_model"),
         CheckConstraint(

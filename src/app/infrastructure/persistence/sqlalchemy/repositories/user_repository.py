@@ -108,6 +108,9 @@ class SqlAlchemyUserRepository(UserRepository):
                 confusable_skeleton=user.username.skeleton if user.username else None,
                 updated_at=user.updated_at,
                 deleted_at=user.deleted_at,
+                onboarding_intent=(
+                    None if user.onboarding_intent is None else user.onboarding_intent.value
+                ),
             )
         )
         try:

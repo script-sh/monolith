@@ -32,7 +32,7 @@ from src.app.domain.ai.assignments import (
     Purpose,
 )
 from src.app.domain.ai.budget import has_cost_source
-from src.app.domain.ai.providers import MAX_MODEL, TRANSCRIBING_KINDS
+from src.app.domain.ai.providers import MAX_MODEL, TRANSCRIBING_KINDS, ProviderScope
 from src.app.domain.workspaces.activity import Action
 
 if TYPE_CHECKING:
@@ -279,7 +279,7 @@ class SetAssignment:
             raise ProviderIsDisabledError
         if transcribing and provider.kind not in TRANSCRIBING_KINDS:
             raise PurposeUnsupportedError
-        await spend_test(self._limiter, workspace_id)
+        await spend_test(self._limiter, provider.scope)
         key = open_key(self._box, provider)
         await self._unit_of_work.rollback()
 
@@ -295,8 +295,10 @@ class SetAssignment:
             if transcribing
             else await self._probe.probe(target, key)
         )
+        await self._workspaces.lock(workspace_id)
         await record_test_usage(
             self._ledger,
+            ProviderScope.of_workspace(workspace_id),
             provider,
             chosen,
             result,

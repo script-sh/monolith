@@ -19,8 +19,12 @@ from src.app.infrastructure.persistence.sqlalchemy.models.ai_model import (
     AiModelCatalogModel,
     AiProviderModel,
 )
+from src.app.infrastructure.persistence.sqlalchemy.models.workspace_model import WorkspaceModel
 from src.app.infrastructure.persistence.sqlalchemy.repositories.ai_catalog_repository import (
     listed_of,
+)
+from src.app.infrastructure.persistence.sqlalchemy.repositories.provider_scope import (
+    resolved_by,
 )
 
 if TYPE_CHECKING:
@@ -94,10 +98,10 @@ class SqlAlchemyChatModelRepository(ChatModelRepository):
     async def listing(self, workspace_id: WorkspaceId) -> list[ChatModelListing]:
         rows = await self._session.execute(
             select(AiChatModelModel, AiProviderModel, AiModelCatalogModel)
+            .join(WorkspaceModel, WorkspaceModel.id == AiChatModelModel.workspace_id)
             .outerjoin(
                 AiProviderModel,
-                (AiProviderModel.id == AiChatModelModel.provider_id)
-                & (AiProviderModel.workspace_id == AiChatModelModel.workspace_id),
+                (AiProviderModel.id == AiChatModelModel.provider_id) & resolved_by(WorkspaceModel),
             )
             .outerjoin(
                 AiModelCatalogModel,

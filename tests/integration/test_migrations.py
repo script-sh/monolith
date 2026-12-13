@@ -30,6 +30,7 @@ EXPECTED_USER_COLUMNS = {
     "created_at": False,
     "updated_at": False,
     "deleted_at": True,
+    "onboarding_intent": True,
 }
 
 

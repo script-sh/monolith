@@ -14,7 +14,7 @@ from src.app.application.workspaces.mailer import InvitationMailer
 from src.app.application.workspaces.use_cases import (
     AcceptInvitation,
     ChangeRole,
-    CreateOrganization,
+    CreateTeam,
     InviteMember,
     LoadPrincipal,
     RemoveMember,
@@ -80,8 +80,8 @@ class _World:
     async def actor(self, user: UserId) -> Principal:
         return await LoadPrincipal(self.workspaces).execute(user)
 
-    async def organization(self, owner: UserId) -> WorkspaceId:
-        created = await CreateOrganization(self.workspaces, self.unit_of_work).execute(
+    async def team(self, owner: UserId) -> WorkspaceId:
+        created = await CreateTeam(self.workspaces, self.unit_of_work).execute(
             await self.actor(owner), "Acme"
         )
         return WorkspaceId(uuid.UUID(created.id))
@@ -118,7 +118,7 @@ def world() -> _World:
 
 async def test_the_last_owner_can_neither_step_down_nor_leave(world: _World) -> None:
     owner = await world.user("owner")
-    team = await world.organization(owner)
+    team = await world.team(owner)
     actor = await world.actor(owner)
 
     with pytest.raises(LastOwnerError):
@@ -135,7 +135,7 @@ async def test_the_last_owner_can_neither_step_down_nor_leave(world: _World) -> 
 
 async def test_with_a_second_owner_the_first_may_step_down(world: _World) -> None:
     owner, heir = await world.user("owner"), await world.user("heir")
-    team = await world.organization(owner)
+    team = await world.team(owner)
     await world.join(team, heir, Role.ADMIN)
     change = ChangeRole(world.workspaces, world.unit_of_work, world.activity, NoPolicy())
 
@@ -162,7 +162,7 @@ async def test_an_admin_acts_only_below_their_own_rank(
         await world.user("admin"),
         await world.user("other"),
     )
-    team = await world.organization(owner)
+    team = await world.team(owner)
     await world.join(team, admin, Role.ADMIN)
     if target_role is not Role.OWNER:
         await world.join(team, other, target_role)
@@ -181,7 +181,7 @@ async def test_an_admin_manages_editors_and_viewers(world: _World) -> None:
         await world.user("admin"),
         await world.user("editor"),
     )
-    team = await world.organization(owner)
+    team = await world.team(owner)
     await world.join(team, admin, Role.ADMIN)
     await world.join(team, editor, Role.EDITOR)
 
@@ -197,7 +197,7 @@ async def test_an_admin_manages_editors_and_viewers(world: _World) -> None:
 
 async def test_nobody_raises_their_own_role(world: _World) -> None:
     owner, admin = await world.user("owner"), await world.user("admin")
-    team = await world.organization(owner)
+    team = await world.team(owner)
     await world.join(team, admin, Role.ADMIN)
 
     with pytest.raises(ForbiddenError):
@@ -208,7 +208,7 @@ async def test_nobody_raises_their_own_role(world: _World) -> None:
 
 async def test_an_admin_cannot_invite_an_admin_but_an_owner_can(world: _World) -> None:
     owner, admin = await world.user("owner"), await world.user("admin")
-    team = await world.organization(owner)
+    team = await world.team(owner)
     await world.join(team, admin, Role.ADMIN)
 
     with pytest.raises(ForbiddenError):
@@ -220,7 +220,7 @@ async def test_an_admin_cannot_invite_an_admin_but_an_owner_can(world: _World) -
 
 async def test_owner_is_never_an_invitable_role(world: _World) -> None:
     owner = await world.user("owner")
-    team = await world.organization(owner)
+    team = await world.team(owner)
 
     with pytest.raises(ForbiddenError):
         await world.invite().execute(await world.actor(owner), team, "new@example.com", "owner")
@@ -228,7 +228,7 @@ async def test_owner_is_never_an_invitable_role(world: _World) -> None:
 
 async def test_the_invited_account_joins_with_the_invited_role(world: _World) -> None:
     owner, guest = await world.user("owner"), await world.user("guest")
-    team = await world.organization(owner)
+    team = await world.team(owner)
     await world.invite().execute(await world.actor(owner), team, "guest@example.com", "editor")
 
     joined = await world.accept().execute(await world.actor(guest), world.last_token())
@@ -246,7 +246,7 @@ async def test_a_link_opens_only_for_its_own_verified_address(
     owner = await world.user("owner")
     stranger = await world.user("stranger")
     unverified = await world.user("guest", verified=False)
-    team = await world.organization(owner)
+    team = await world.team(owner)
     await world.invite().execute(await world.actor(owner), team, "guest@example.com", "viewer")
 
     with pytest.raises(InvitationMismatchError):
@@ -259,7 +259,7 @@ async def test_a_link_opens_only_for_its_own_verified_address(
 
 async def test_a_link_works_once(world: _World) -> None:
     owner, guest = await world.user("owner"), await world.user("guest")
-    team = await world.organization(owner)
+    team = await world.team(owner)
     await world.invite().execute(await world.actor(owner), team, "guest@example.com", "viewer")
     token = world.last_token()
     await world.accept().execute(await world.actor(guest), token)
@@ -270,7 +270,7 @@ async def test_a_link_works_once(world: _World) -> None:
 
 async def test_a_revoked_link_is_dead(world: _World) -> None:
     owner, guest = await world.user("owner"), await world.user("guest")
-    team = await world.organization(owner)
+    team = await world.team(owner)
     sent = await world.invite().execute(
         await world.actor(owner), team, "guest@example.com", "viewer"
     )
@@ -284,7 +284,7 @@ async def test_a_revoked_link_is_dead(world: _World) -> None:
 
 async def test_an_expired_link_is_dead(world: _World) -> None:
     owner, guest = await world.user("owner"), await world.user("guest")
-    team = await world.organization(owner)
+    team = await world.team(owner)
     await world.invite().execute(await world.actor(owner), team, "guest@example.com", "viewer")
     world.invitations.rows[0] = replace(
         world.invitations.rows[0], expires_at=datetime.now(UTC) - timedelta(seconds=1)
@@ -296,7 +296,7 @@ async def test_an_expired_link_is_dead(world: _World) -> None:
 
 async def test_inviting_again_kills_the_first_link(world: _World) -> None:
     owner, guest = await world.user("owner"), await world.user("guest")
-    team = await world.organization(owner)
+    team = await world.team(owner)
     invite = world.invite()
     await invite.execute(await world.actor(owner), team, "guest@example.com", "viewer")
     first = world.last_token()
@@ -312,7 +312,7 @@ async def test_inviting_again_kills_the_first_link(world: _World) -> None:
 async def test_without_the_limiter_nothing_is_sent(world: _World) -> None:
     """Fails closed: every invitation is an email to an address a stranger chose."""
     owner = await world.user("owner")
-    team = await world.organization(owner)
+    team = await world.team(owner)
     world.limiter.unavailable = True
 
     with pytest.raises(TooManyRequestsError):

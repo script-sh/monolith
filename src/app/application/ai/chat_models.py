@@ -51,6 +51,7 @@ from src.app.domain.ai.chat_models import (
     selectable,
     unusable,
 )
+from src.app.domain.ai.providers import ProviderScope
 from src.app.domain.workspaces.activity import Action
 
 if TYPE_CHECKING:
@@ -460,7 +461,7 @@ class AddChatModel:
         tools: bool,
         effort: bool,
     ) -> None:
-        await spend_test(self._limiter, workspace_id)
+        await spend_test(self._limiter, provider.scope)
         key = open_key(self._box, provider)
         await self._unit_of_work.rollback()
         target = ProbeTarget(
@@ -473,8 +474,10 @@ class AddChatModel:
         result = await self._probe.probe_agent(
             target, key, forced_tools=forced, tools=tools, effort=effort
         )
+        await self._workspaces.lock(workspace_id)
         await record_test_usage(
             self._ledger,
+            ProviderScope.of_workspace(workspace_id),
             provider,
             model,
             result,

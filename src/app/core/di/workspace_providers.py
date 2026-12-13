@@ -37,7 +37,7 @@ from src.app.application.workspaces.policies import (
 from src.app.application.workspaces.use_cases import (
     AcceptInvitation,
     ChangeRole,
-    CreateOrganization,
+    CreateTeam,
     DeleteWorkspace,
     GetWorkspace,
     InspectInvitation,
@@ -158,10 +158,8 @@ class WorkspaceProvider(Provider):
         return GetWorkspace(workspaces)
 
     @provide
-    def create_organization(
-        self, workspaces: WorkspaceRepository, unit_of_work: UnitOfWork
-    ) -> CreateOrganization:
-        return CreateOrganization(workspaces, unit_of_work)
+    def create_team(self, workspaces: WorkspaceRepository, unit_of_work: UnitOfWork) -> CreateTeam:
+        return CreateTeam(workspaces, unit_of_work)
 
     @provide
     def rename_workspace(

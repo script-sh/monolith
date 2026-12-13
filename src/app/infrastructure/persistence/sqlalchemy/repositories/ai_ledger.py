@@ -149,7 +149,10 @@ class SqlAlchemyAiLedger(AiLedger):
                 AiUsageModel(
                     id=uuid.uuid7(),
                     at=datetime.now(UTC),
-                    workspace_id=entry.workspace_id.value,
+                    workspace_id=None if entry.workspace_id is None else entry.workspace_id.value,
+                    organization_id=(
+                        None if entry.organization_id is None else entry.organization_id.value
+                    ),
                     purpose=entry.purpose,
                     source=entry.source,
                     provider_id=entry.provider_id,

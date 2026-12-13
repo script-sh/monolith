@@ -538,6 +538,7 @@ class AiProviderModule(Provider):
     def test_provider(
         self,
         providers: ProviderRepository,
+        workspaces: WorkspaceRepository,
         unit_of_work: UnitOfWork,
         activity: ActivityLog,
         box: ProviderKeyBox,
@@ -545,7 +546,9 @@ class AiProviderModule(Provider):
         limiter: RateLimiter,
         ledger: AiLedger,
     ) -> TestProvider:
-        return TestProvider(providers, unit_of_work, activity, box, probe, limiter, ledger)
+        return TestProvider(
+            providers, workspaces, unit_of_work, activity, box, probe, limiter, ledger
+        )
 
     @provide
     def budgets(self, session: AsyncSession) -> BudgetRepository:

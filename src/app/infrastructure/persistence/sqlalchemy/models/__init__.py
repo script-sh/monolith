@@ -50,6 +50,12 @@ from src.app.infrastructure.persistence.sqlalchemy.models.operator_model import 
     OperatorKeyModel,
     OperatorModel,
 )
+from src.app.infrastructure.persistence.sqlalchemy.models.organization_model import (
+    OrganizationEventModel,
+    OrganizationInvitationModel,
+    OrganizationMemberModel,
+    OrganizationModel,
+)
 from src.app.infrastructure.persistence.sqlalchemy.models.package_model import (
     OsvAdvisoryModel,
     PackageScanModel,
@@ -108,6 +114,10 @@ __all__ = [
     "OperatorEventModel",
     "OperatorKeyModel",
     "OperatorModel",
+    "OrganizationEventModel",
+    "OrganizationInvitationModel",
+    "OrganizationMemberModel",
+    "OrganizationModel",
     "OsvAdvisoryModel",
     "PackageScanModel",
     "PlaybookModel",
