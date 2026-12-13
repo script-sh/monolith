@@ -40,6 +40,9 @@ FORCED_TOOLS_ACCEPTED_EXACT: Final = frozenset(
 )
 
 
+OPENROUTER_ANTHROPIC: Final = "anthropic/"
+
+
 class ListingTooLargeError(Exception):
     pass
 
@@ -89,6 +92,7 @@ def _openrouter_model(raw: dict[str, Any]) -> ListedModel | None:
     top = _object(raw.get("top_provider"))
     modalities = _object(raw.get("architecture")).get("input_modalities")
     reasons = None if supported is None else "reasoning" in supported
+    claude = model.startswith(OPENROUTER_ANTHROPIC)
     return ListedModel(
         model=model,
         name=_text(raw.get("name")),
@@ -98,8 +102,13 @@ def _openrouter_model(raw: dict[str, Any]) -> ListedModel | None:
         output_usd_per_mtok=output if priced else None,
         price_source=PriceSource.PROVIDER if priced else None,
         tool_calling=None if supported is None else "tools" in supported,
-        effort=reasons,
+        effort=None if reasons and claude else reasons,
         effort_style=EffortStyle.REASONING if reasons else None,
+        forced_tools=_accepts_forced_tools(
+            model.removeprefix(OPENROUTER_ANTHROPIC).replace(".", "-")
+        )
+        if claude
+        else None,
         image_input="image" in modalities if isinstance(modalities, list) else None,
     )
 

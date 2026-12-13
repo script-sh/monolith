@@ -327,9 +327,12 @@ class AiProviderModule(Provider):
                 generation.model,
                 settings.ai.platform_input_usd_per_mtok,
                 settings.ai.platform_output_usd_per_mtok,
+                effort=settings.ai.platform_agent_effort,
             )
         elif generation.provider == "fake":
-            platform = PlatformModel(None, generation.model)
+            platform = PlatformModel(
+                None, generation.model, effort=settings.ai.platform_agent_effort
+            )
         return ResolveModel(
             routing,
             platform=platform,

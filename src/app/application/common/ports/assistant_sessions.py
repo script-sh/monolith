@@ -10,6 +10,7 @@ if TYPE_CHECKING:
     import uuid
     from datetime import datetime
 
+    from src.app.domain.ai.chat_models import Effort, ModelRef
     from src.app.domain.workspaces.value_objects import Role, WorkspaceId
 
 
@@ -28,6 +29,8 @@ class LiveSession:
     mode: ChatMode = ChatMode.NORMAL
     message_seq: int | None = None
     choice_lost: bool = False
+    model: ModelRef | None = None
+    effort: Effort | None = None
 
 
 class AssistantSessions(ABC):

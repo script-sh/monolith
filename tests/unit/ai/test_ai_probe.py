@@ -178,3 +178,68 @@ async def test_an_empty_openrouter_balance_fails_a_passing_test(
     result = await probe().probe(target(), KEY)
 
     assert result.outcome is ProbeOutcome.INSUFFICIENT_FUNDS
+
+
+def tool_call(cost: float) -> dict[str, Any]:
+    answer = completion("", cost=cost)
+    answer["choices"][0]["message"] = {
+        "role": "assistant",
+        "content": None,
+        "tool_calls": [
+            {
+                "id": "call_1",
+                "type": "function",
+                "function": {"name": "Echo", "arguments": '{"text": "pong"}'},
+            }
+        ],
+    }
+    answer["choices"][0]["finish_reason"] = "tool_calls"
+    return answer
+
+
+@respx.mock(assert_all_mocked=True)
+async def test_effort_is_proven_across_a_replayed_tool_turn_and_both_calls_are_paid_for(
+    respx_mock: respx.MockRouter,
+) -> None:
+    chat = respx_mock.post(f"https://{PUBLIC}/api/v1/chat/completions").mock(
+        side_effect=[
+            httpx.Response(200, json=tool_call(0.001)),
+            httpx.Response(200, json=completion("done", cost=0.002)),
+        ]
+    )
+
+    result = await probe().probe_agent(target(), KEY, forced_tools=True, tools=False, effort=True)
+
+    first, second = (json.loads(call.request.content) for call in chat.calls)
+    assert result.outcome is ProbeOutcome.OK
+    assert (result.cost_usd, result.input_tokens, result.output_tokens) == (
+        Decimal("0.003"),
+        10,
+        6,
+    )
+    assert first["reasoning"] == second["reasoning"] == {"effort": "low"}
+    assert (first["tool_choice"], "temperature" in first) == ("auto", False)
+    assert [message["role"] for message in second["messages"]] == ["user", "assistant", "tool"]
+    assert second["messages"][2]["tool_call_id"] == "call_1"
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        [httpx.Response(400, json={"error": {"message": "reasoning is not supported"}})],
+        [httpx.Response(200, json=completion("pong"))],
+        [
+            httpx.Response(200, json=tool_call(0.001)),
+            httpx.Response(400, json={"error": {"message": "thinking block required"}}),
+        ],
+    ],
+)
+@respx.mock(assert_all_mocked=True)
+async def test_effort_that_is_refused_or_drops_the_tool_is_rejected(
+    respx_mock: respx.MockRouter, answers: list[httpx.Response]
+) -> None:
+    respx_mock.post(f"https://{PUBLIC}/api/v1/chat/completions").mock(side_effect=answers)
+
+    result = await probe().probe_agent(target(), KEY, forced_tools=True, tools=False, effort=True)
+
+    assert result.outcome is ProbeOutcome.EFFORT_REJECTED

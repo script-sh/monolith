@@ -10,6 +10,7 @@ from src.app.application.assistant.chats import (
     ReadChat,
     StreamChat,
 )
+from src.app.application.assistant.choice import ChoiceCheck
 from src.app.application.assistant.throttle import (
     DICTATION_LOCK_SECONDS,
     STREAM_SLOT_SLACK_SECONDS,
@@ -20,6 +21,7 @@ from src.app.application.assistant.throttle import (
 )
 from src.app.application.assistant.transcribe import TranscribeAudio
 from src.app.application.common.ports.ai_allowance import AiAllowance
+from src.app.application.common.ports.ai_models import AiRouting
 from src.app.application.common.ports.assistant_keys import AssistantKeys, AssistantSealer
 from src.app.application.common.ports.cache import Cache
 from src.app.application.common.ports.event_bus import EventBus
@@ -110,6 +112,7 @@ class AssistantProvider(Provider):
         settings: Settings,
         keys: AssistantKeys,
         sealer: AssistantSealer,
+        choices: ChoiceCheck,
     ) -> OpenChat:
         return OpenChat(
             chats,
@@ -121,7 +124,12 @@ class AssistantProvider(Provider):
             Allotment(settings.assistant.session_usd, settings.assistant.session_tokens),
             keys,
             sealer,
+            choices,
         )
+
+    @provide
+    def choice_check(self, routing: AiRouting, resolve: ResolveModel) -> ChoiceCheck:
+        return ChoiceCheck(routing, resolve)
 
     @provide
     def post_message(
@@ -130,8 +138,9 @@ class AssistantProvider(Provider):
         bus: EventBus,
         throttle: AssistantThrottle,
         unit_of_work: UnitOfWork,
+        choices: ChoiceCheck,
     ) -> PostMessage:
-        return PostMessage(chats, bus, throttle, unit_of_work)
+        return PostMessage(chats, bus, throttle, unit_of_work, choices)
 
     @provide
     def manage_chats(

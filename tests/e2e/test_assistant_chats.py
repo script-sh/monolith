@@ -467,7 +467,7 @@ async def test_the_twenty_first_message_in_a_minute_is_throttled(
     assert int(last.headers["Retry-After"]) > 0
 
 
-async def test_a_turn_merges_only_messages_with_the_same_mode_and_targets(
+async def test_a_turn_merges_only_messages_with_the_same_mode_targets_and_model(
     client: httpx.AsyncClient, mailbox: Mailbox, migrated_url: str
 ) -> None:
     crew = await crew_of(client, mailbox, migrated_url)
@@ -489,6 +489,8 @@ async def test_a_turn_merges_only_messages_with_the_same_mode_and_targets(
         {"text": "four", "mode": "playbook", "targets": ["ubuntu", "alpine"]},
         {"text": "five", "mode": "playbook"},
         {"text": "six", "mode": "ask"},
+        {"text": "seven", "mode": "ask", "model": {"platform": True}},
+        {"text": "eight", "mode": "ask", "model": {"platform": True}},
     ):
         posted = await client.post(messages, headers=owner, json=body)
         assert posted.status_code == 202, posted.text
@@ -507,5 +509,5 @@ async def test_a_turn_merges_only_messages_with_the_same_mode_and_targets(
         (422, "assistant_targets_need_playbook"),
         (422, "validation_error"),
     ]
-    assert wakeups == [(1, 2), (3, 4), (5, 5), (6, 6)]
+    assert wakeups == [(1, 2), (3, 4), (5, 5), (6, 6), (7, 8)]
     assert stored == [(["ubuntu", "alpine"],)]

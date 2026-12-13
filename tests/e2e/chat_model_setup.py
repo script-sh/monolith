@@ -21,15 +21,19 @@ async def listed(
     tool_calling: str = "true",
     prices: tuple[str, str] | None = None,
     complete: bool = False,
+    effort: str = "NULL",
+    forced_tools: str = "NULL",
 ) -> None:
     input_price, output_price = ("NULL", "NULL") if prices is None else prices
+    style = "NULL" if effort == "NULL" else "'reasoning'"
     await sql(
         migrated_url,
         "INSERT INTO ai_model_catalog (provider_id, model, tool_calling, input_usd_per_mtok, "
-        "output_usd_per_mtok, price_source, first_seen_at, last_seen_at) VALUES "
+        "output_usd_per_mtok, price_source, effort, effort_style, forced_tools, first_seen_at, "
+        "last_seen_at) VALUES "
         f"('{provider}', '{model}', {tool_calling}, {input_price}, {output_price}, "
-        f"{'NULL' if prices is None else repr('provider')}, now(), now()) "
-        "ON CONFLICT DO NOTHING",
+        f"{'NULL' if prices is None else repr('provider')}, {effort}, {style}, {forced_tools}, "
+        "now(), now()) ON CONFLICT DO NOTHING",
     )
     await sql(
         migrated_url,

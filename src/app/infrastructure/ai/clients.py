@@ -33,6 +33,7 @@ class ModelSpec:
     pinned: bool
     max_retries: int = 1
     temperature: float | None = DEFAULT_TEMPERATURE
+    effort: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,7 +80,9 @@ async def chat_model(
             "timeout": spec.timeout_seconds,
             "max_retries": spec.max_retries,
         }
-        if spec.temperature is not None:
+        if spec.effort is not None:
+            options["output_config"] = {"effort": spec.effort}
+        elif spec.temperature is not None:
             options["temperature"] = spec.temperature
         if callbacks is not None:
             options["callbacks"] = callbacks
@@ -96,10 +99,16 @@ async def chat_model(
             "http_async_client": client,
             "openai_proxy": None,
         }
-        if spec.temperature is not None:
+        if spec.effort is not None:
+            openai_options["reasoning_effort"] = spec.effort
+        elif spec.temperature is not None and not _reasons(extra_body):
             openai_options["temperature"] = spec.temperature
         if extra_body is not None:
             openai_options["extra_body"] = extra_body
         if callbacks is not None:
             openai_options["callbacks"] = callbacks
         yield ChatOpenAI(**openai_options)
+
+
+def _reasons(extra_body: dict[str, Any] | None) -> bool:
+    return extra_body is not None and "reasoning" in extra_body

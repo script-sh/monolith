@@ -106,6 +106,14 @@ class ModelNotAllowedError(ValidationError):
         super().__init__("This model is not on the workspace's list of chat models.")
 
 
+class EffortUnsupportedError(ValidationError):
+    code = "ai_effort_unsupported"
+    field = "effort"
+
+    def __init__(self) -> None:
+        super().__init__("This model does not take a reasoning effort.")
+
+
 class ModelUnavailableError(ValidationError):
     code = "ai_model_unavailable"
     field = "model"

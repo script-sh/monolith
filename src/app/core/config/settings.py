@@ -608,6 +608,7 @@ class AiSettings(BaseSettings):
     provider_key: SecretStr | None = Field(default=None, alias="PROVIDER_KEY")
     platform_fallback: bool = Field(default=True, alias="PLATFORM_AI_FALLBACK")
     platform_fallback_agent: bool = Field(default=True, alias="PLATFORM_AI_FALLBACK_AGENT")
+    platform_agent_effort: bool = Field(default=False, alias="PLATFORM_AGENT_EFFORT")
     platform_transcribe_provider: Literal["disabled", "fake", "openrouter"] = Field(
         default="disabled", alias="PLATFORM_TRANSCRIBE_PROVIDER"
     )

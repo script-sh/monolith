@@ -53,6 +53,7 @@ if TYPE_CHECKING:
 
 RESPONSE_FORMAT: Final = "json_schema"
 FORCED_TOOL: Final = "function_calling"
+NATIVE_FORMAT: Final = "native_format"
 MAX_ADJUSTMENTS: Final = 2
 
 
@@ -85,7 +86,7 @@ class StructuredAsker:
         self.route = route
         self.caller = caller
         self._temperature: float | None = DEFAULT_TEMPERATURE
-        self._method = FORCED_TOOL if route.kind is ProviderKind.ANTHROPIC else RESPONSE_FORMAT
+        self._method = _method_for(route)
 
     async def ask(
         self,
@@ -113,8 +114,13 @@ class StructuredAsker:
         if self._temperature is not None and mentions_temperature(failure):
             self._temperature = None
             return True
-        if self._method == RESPONSE_FORMAT and rejects_the_request(failure):
+        if not rejects_the_request(failure):
+            return False
+        if self._method == RESPONSE_FORMAT:
             self._method = FORCED_TOOL
+            return True
+        if self._method == FORCED_TOOL and self.route.kind is ProviderKind.ANTHROPIC:
+            self._method = NATIVE_FORMAT
             return True
         return False
 
@@ -126,7 +132,15 @@ class StructuredAsker:
         return _completion(answer)
 
 
+def _method_for(route: Route) -> str:
+    if route.kind is not ProviderKind.ANTHROPIC:
+        return RESPONSE_FORMAT
+    return FORCED_TOOL if route.forced_tools else NATIVE_FORMAT
+
+
 def _structured(model: BaseChatModel, method: str, schema: dict[str, Any]) -> Any:
+    if method == NATIVE_FORMAT:
+        return model.with_structured_output(schema, method="json_schema", include_raw=True)
     if method == FORCED_TOOL:
         return model.with_structured_output(schema, method=FORCED_TOOL, include_raw=True)
     return model.with_structured_output(

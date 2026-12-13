@@ -55,7 +55,11 @@ class Fresh(RecordingLedger):
         return made
 
 
-def route_of(found: Provider, **prices: Decimal) -> Route:
+def route_of(
+    found: Provider,
+    input_usd_per_mtok: Decimal | None = None,
+    output_usd_per_mtok: Decimal | None = None,
+) -> Route:
     return Route(
         source=RouteSource.WORKSPACE,
         workspace_id=WORKSPACE,
@@ -65,7 +69,8 @@ def route_of(found: Provider, **prices: Decimal) -> Route:
         max_output_tokens=512,
         identity="x",
         provider_id=found.id,
-        **prices,
+        input_usd_per_mtok=input_usd_per_mtok,
+        output_usd_per_mtok=output_usd_per_mtok,
     )
 
 

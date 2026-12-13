@@ -26,7 +26,13 @@ __all__ = ["app"]
 
 def agent_probe(outcome: ProbeOutcome, seen: list[bool]) -> Any:
     async def probe_agent(
-        self: LangChainProviderProbe, target: ProbeTarget, key: str, *, forced_tools: bool
+        self: LangChainProviderProbe,
+        target: ProbeTarget,
+        key: str,
+        *,
+        forced_tools: bool,
+        tools: bool = True,
+        effort: bool = False,
     ) -> ProbeResult:
         seen.append(forced_tools)
         return ProbeResult(outcome, 5, "pong", None, None)
@@ -168,3 +174,47 @@ async def test_a_provider_on_the_list_stays_while_a_legacy_agent_row_goes_with_i
     assert code(kept) == (409, "ai_provider_in_use")
     assert gone.status_code == 204
     assert await sql(migrated_url, "SELECT count(*) FROM ai_assignments") == [(0,)]
+
+
+async def test_stated_effort_is_tested_only_when_the_catalogue_does_not_say(
+    client: httpx.AsyncClient,
+    mailbox: Mailbox,
+    migrated_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner, workspace = await team(client, mailbox)
+    provider = await provider_in(client, owner, workspace)
+    await listed(migrated_url, provider, "vendor/denied", effort="false")
+    await listed(migrated_url, provider, "vendor/unproven", effort="NULL")
+    await sql(
+        migrated_url,
+        "UPDATE ai_model_catalog SET effort_style = 'reasoning' "
+        f"WHERE provider_id = '{provider}' AND model = 'vendor/unproven'",
+    )
+    asked: list[tuple[bool, bool]] = []
+
+    async def probe_agent(
+        self: LangChainProviderProbe,
+        target: ProbeTarget,
+        key: str,
+        *,
+        forced_tools: bool,
+        tools: bool = True,
+        effort: bool = False,
+    ) -> ProbeResult:
+        asked.append((tools, effort))
+        return ProbeResult(ProbeOutcome.OK, 5, "pong", None, None)
+
+    monkeypatch.setattr(LangChainProviderProbe, "probe_agent", probe_agent)
+
+    denied = await post(
+        client, owner, workspace, provider_id=provider, model="vendor/denied", effort=True
+    )
+    proven = await post(
+        client, owner, workspace, provider_id=provider, model="vendor/unproven", effort=True
+    )
+
+    assert code(denied) == (422, "ai_effort_unsupported")
+    assert proven.status_code == 201, proven.text
+    assert proven.json()["efforts"] == ["low", "medium", "high"]
+    assert asked == [(False, True)]

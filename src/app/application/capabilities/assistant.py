@@ -19,7 +19,6 @@ from src.app.application.common.ports.ai_models import Caller, ProviderError
 from src.app.application.common.ports.rate_limiter import RateLimiterUnavailableError
 from src.app.core.errors.base import AppError
 from src.app.core.logging.logger import get_logger
-from src.app.domain.ai.assignments import Purpose
 from src.app.domain.ai.providers import ProviderFailure
 from src.app.domain.operators.operator import OperatorKind
 from src.app.domain.playbooks.errors.generation_errors import GenerationUnavailableError
@@ -35,6 +34,7 @@ if TYPE_CHECKING:
     from src.app.application.common.ports.assistant_sessions import AssistantSessions
     from src.app.application.common.ports.rate_limiter import RateLimiter
     from src.app.application.common.ports.unit_of_work import UnitOfWork
+    from src.app.domain.ai.chat_models import Effort, ModelRef
     from src.app.domain.operators.operator import OperatorRepository
     from src.app.domain.workspaces.repositories import WorkspaceRepository
     from src.app.domain.workspaces.value_objects import WorkspaceId
@@ -93,6 +93,8 @@ class ModelAdmission:
     workspace_id: WorkspaceId
     session_id: uuid.UUID
     user_id: int
+    model: ModelRef | None = None
+    effort: Effort | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,7 +176,12 @@ class AssistantModelGate:
         if session is None:
             raise ModelRefusedError("session_required", "The assistant acts only inside a chat.")
         admission = ModelAdmission(
-            operator.id, operator.workspace_id, session.session_id, session.user_id
+            operator.id,
+            operator.workspace_id,
+            session.session_id,
+            session.user_id,
+            session.model,
+            session.effort,
         )
         if session.choice_lost:
             await self._refuse(
@@ -203,8 +210,8 @@ class AssistantModelGate:
         if body.tool_choice not in ("auto", "required") and body.tool_choice not in names:
             raise ModelRefusedError("invalid_request", "tool_choice names no tool of the request.")
         try:
-            route = await self._resolve.resolve(
-                admission.workspace_id, Purpose.AGENT, platform_allowed=True
+            route = await self._resolve.resolve_chat(
+                admission.workspace_id, admission.model, admission.effort, platform_allowed=True
             )
         except AppError as error:
             await self._unit_of_work.rollback()
@@ -224,7 +231,12 @@ class AssistantModelGate:
             answer = await self._models.complete(
                 route,
                 caller,
-                AgentRequest(body.agent, body.messages, body.tools, body.tool_choice),
+                AgentRequest(
+                    body.agent,
+                    body.messages,
+                    body.tools,
+                    body.tool_choice if route.forced_tools else "auto",
+                ),
             )
         except ProviderError as failure:
             translated = _translated(failure, route)

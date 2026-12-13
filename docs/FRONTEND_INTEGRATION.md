@@ -1157,6 +1157,15 @@ admin's view of a member's chat, a deleted one, and a chat of a workspace the ca
   Messages queued while a turn runs are answered together only when their mode and targets match;
   otherwise each group is its own turn, in order. If the message a turn answers was deleted, the chat
   pauses with `turn_message_missing`.
+- **Model and effort** (stage 2b.2). `model` is `{provider_id, id}` or `{platform: true}` and must be an
+  entry of the workspace's chat models (`422 ai_model_not_allowed`); without it the turn uses the default
+  **when it runs**. `effort` (`low|medium|high`) needs a model whose `efforts` is not empty, the given one
+  or else the default (`422 ai_effort_unsupported`); without it no effort is sent. Both are stored in the
+  person part's body and apply to the turn that answers it; queued messages merge only when their model and
+  effort match too. A model taken off the list before its turn runs pauses the chat with
+  `ai_model_not_allowed`, one that became unusable with `ai_model_unavailable`; an effort the model stopped
+  supporting is dropped. Claude models that refuse a forced tool choice are called with `auto`, and a
+  supervisor that answers in prose is taken as its reply.
 - `context` is where the person is: `{destination, params}` with `destination` one of `playbooks`,
   `playbook`, `version`, `compare`, `new_playbook`, `fleet`, `machine`, `requests`, `request`,
   `workspace_settings`, `operator`, `account_settings`, and string `params` of the allow-list (ids are UUIDs,
@@ -1349,13 +1358,14 @@ platform entry to keep members on your own model. Removing the last entry leaves
   label, is_default, efforts: [low|medium|high], context_window, input_usd_per_mtok, output_usd_per_mtok,
   price_known, usable, unavailable_reason: null|missing|no_tools|provider|price}`. It is the picker's view,
   in the assistant status for viewers and up. `price` means the workspace has a budget and the model's price
-  is unknown, so a call would pause with `ai_cost_unknown`; hide such entries. `efforts` is empty until
-  per-message effort ships.
+  is unknown, so a call would pause with `ai_cost_unknown`; hide such entries. `efforts` lists the levels a
+  message may send with this model; it is empty when the model takes no effort (the platform entry offers
+  them only while the deployment sets `PLATFORM_AGENT_EFFORT`).
 - `GET /api/v1/workspaces/{id}/ai/chat-models` (admin+) → `{items: [ChatModel]}`, the default first.
   `ChatModel` = `ChatModelChoice` plus `{max_output_tokens, price_source: override|provider|table|null,
   override, tool_calling, forced_tools, missing, created_at}`.
 - `POST …/ai/chat-models {provider_id?, model?, label?, max_output_tokens?, input_usd_per_mtok?,
-  output_usd_per_mtok?, tool_calling?, context_window?}` → `201 ChatModel`. Without `provider_id` it adds the
+  output_usd_per_mtok?, tool_calling?, context_window?, effort?}` → `201 ChatModel`. Without `provider_id` it adds the
   platform entry. A provider's model must:
   - be in its catalogue (`422 ai_model_not_in_catalog`); an OpenAI-compatible id may be typed while the
     catalogue is incomplete;
@@ -1365,6 +1375,11 @@ platform entry to keep members on your own model. Removing the last entry leaves
     (`422 ai_test_failed`, field code `no_tool_calls`);
   - have a known price: OpenRouter, a listed price, or the two prices sent together
     (`422 ai_model_needs_details`, field `input_usd_per_mtok`).
+
+  `effort: true` asks for reasoning effort: refused when the catalogue denies it
+  (`422 ai_effort_unsupported`), tested with a paid two-call probe when the catalogue does not say
+  (OpenRouter's Claude models; `422 ai_test_failed`, field code `effort_rejected`). A model the catalogue
+  lists with effort offers it without asking.
 
   Other refusals: `409 ai_chat_model_exists`, `409 ai_chat_model_limit` (30), `409 ai_provider_is_disabled`,
   `422 ai_budget_needs_cost`. The first entry becomes the default.
