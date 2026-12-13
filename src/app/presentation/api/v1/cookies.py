@@ -63,3 +63,34 @@ def clear_oauth_state_cookie(response: Response, settings: CookieSettings) -> No
         path=settings.path,
         domain=settings.domain,
     )
+
+
+HANDOFF_BINDING_COOKIE = "handoff_binding"
+HANDOFF_BINDING_PATH = "/api/v1/auth/handoff"
+HANDOFF_BINDING_MAX_AGE_SECONDS = 60
+
+
+def set_handoff_binding_cookie(response: Response, settings: CookieSettings, binding: str) -> None:
+    """`AUTH_HARDENING.md` D27: Strict whatever the refresh cookie is configured with, and
+    scoped to the two handoff routes, so nothing else ever receives it."""
+    response.set_cookie(
+        key=HANDOFF_BINDING_COOKIE,
+        value=binding,
+        max_age=HANDOFF_BINDING_MAX_AGE_SECONDS,
+        httponly=True,
+        secure=settings.secure,
+        samesite="strict",
+        path=HANDOFF_BINDING_PATH,
+        domain=settings.domain,
+    )
+
+
+def clear_handoff_binding_cookie(response: Response, settings: CookieSettings) -> None:
+    response.delete_cookie(
+        key=HANDOFF_BINDING_COOKIE,
+        httponly=True,
+        secure=settings.secure,
+        samesite="strict",
+        path=HANDOFF_BINDING_PATH,
+        domain=settings.domain,
+    )

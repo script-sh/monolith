@@ -25,6 +25,7 @@ PUBLIC = frozenset(
         f"POST {V1}/auth/otp/verify",
         f"POST {V1}/auth/mfa/verify",
         f"POST {V1}/auth/refresh",
+        f"POST {V1}/auth/handoff/exchange",
         f"POST {V1}/auth/logout",
         f"POST {V1}/auth/verify-email/confirm",
         f"POST {V1}/auth/password/forgot",

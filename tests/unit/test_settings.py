@@ -294,6 +294,32 @@ class TestCorsOrigins:
         assert PlatformSettings(_env_file=None).allowed_origins == (origin,)
 
 
+class TestConsoleBaseUrl:
+    def test_it_must_also_be_a_cors_origin(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Console calls with the refresh cookie; an origin the API does not allow gets a
+        response the browser discards, and the handoff would fail with no error anywhere."""
+        monkeypatch.setenv("CONSOLE_BASE_URL", "https://console.script.sh")
+        monkeypatch.setenv("CORS_ALLOWED_ORIGINS", "https://app.script.sh")
+
+        with pytest.raises(ValidationError, match="CORS_ALLOWED_ORIGINS"):
+            PlatformSettings(_env_file=None)
+
+    @pytest.mark.parametrize("origin", ["https://console.script.sh/", "console.script.sh"])
+    def test_anything_that_is_not_a_bare_origin_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch, origin: str
+    ) -> None:
+        monkeypatch.setenv("CONSOLE_BASE_URL", origin)
+        monkeypatch.setenv("CORS_ALLOWED_ORIGINS", origin)
+
+        with pytest.raises(ValidationError, match="bare origin"):
+            PlatformSettings(_env_file=None)
+
+    def test_unset_or_blank_means_no_console(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("CONSOLE_BASE_URL", " ")
+
+        assert PlatformSettings(_env_file=None).console_base_url is None
+
+
 def test_generation_is_off_unless_a_provider_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("GENERATION_PROVIDER", raising=False)
 

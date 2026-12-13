@@ -62,6 +62,22 @@ in only with a **verified primary** email (`OAUTH_SPEC.md` O5): one without gets
 7. `GOOGLE_CLIENT_ID=<client id>` in `.env`; the secret into the file:
    `printf '%s' '<client secret>' > secrets/google_client_secret`.
 
+## Console and the CORS list
+
+Console is a second browser client on a sibling host (`console.<domain>`; locally its own port). It
+calls the API with the refresh cookie, so its origin must be allowed, and `POST /auth/handoff` needs
+to know where to send the browser:
+
+| Variable | Value |
+|---|---|
+| `CONSOLE_BASE_URL` | Console's bare origin: `http://localhost:3001` locally, `https://console.<domain>` in production. No path, no trailing slash. Unset keeps the handoff off (`503 console_unavailable`) |
+| `CORS_ALLOWED_ORIGINS` | must list the same origin next to the app's, comma-separated; otherwise the API refuses to start |
+
+The provider's redirect URI is unchanged: signing in with GitHub or Google still returns to the app
+(`{PUBLIC_BASE_URL}/oauth/{provider}`), never to Console, so nothing is registered at GitHub or
+Google for it. Console signs in on its own or arrives through the handoff
+(`AUTH_HARDENING.md` D27).
+
 ## Turning it on
 
 Locally, from the repository root: `docker compose up -d api` (or `make up`). Then

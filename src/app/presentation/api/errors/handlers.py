@@ -79,15 +79,20 @@ def _envelope(
     return {"error": body}
 
 
-async def _handle_app_error(request: Request, exc: Exception) -> JSONResponse:
-    if not isinstance(exc, AppError):
-        return await _handle_unexpected(request, exc)
+def app_error_response(exc: AppError) -> JSONResponse:
+    """For a route that must put a header on its own failure, which an exception cannot."""
     status_code = _status_for(exc)
     return JSONResponse(
         status_code=status_code,
         content=_envelope(exc.code, exc.message, exc.fields, exc.details),
         headers=_headers_for(exc, status_code),
     )
+
+
+async def _handle_app_error(request: Request, exc: Exception) -> JSONResponse:
+    if not isinstance(exc, AppError):
+        return await _handle_unexpected(request, exc)
+    return app_error_response(exc)
 
 
 async def _handle_request_validation(request: Request, exc: Exception) -> JSONResponse:

@@ -518,6 +518,34 @@ Specified in [`OAUTH_SPEC.md`](./OAUTH_SPEC.md).
   password (`has_password` becomes `false`) and every session (the call that verified returns a
   fresh one). Say so on the verification page.
 
+### Opening Console from the app (handoff) `A`
+
+`AUTH_HARDENING.md` D27. For a person already signed in to the app who clicks through to Console
+(`console.<domain>`, which shares the browser's cookie jar). Off unless `CONSOLE_BASE_URL` is set.
+
+- `POST /auth/handoff {organization_id?}` with the access token **and** `credentials: 'include'`
+  (the refresh cookie must go; `fetch` omits it by default cross-origin) → `{code, expires_in: 60,
+  url}`. It also sets the HttpOnly `handoff_binding` cookie, which the page cannot read and does not
+  need to: navigate to `url` (`{console}/handoff#code=…&org=…`) **in the same browser**, within a
+  minute. `organization_id` is a hint about what Console opens first and must be an organisation
+  the caller is in (`404 organization_not_found`).
+  - `401 invalid_refresh_token`: no live refresh cookie of this user (refresh or sign in again).
+  - `503 console_unavailable`: Console is not configured - hide the link. `503 handoff_unavailable`:
+    Redis is down. `429`: ten a minute.
+- Console's `/handoff` page reads the fragment, **removes it with `history.replaceState` before doing
+  anything else**, and posts `POST /auth/handoff/exchange {code}` with credentials (no
+  `Authorization` header) → `200 {access_token, token_type, expires_in, organization_id}` and a
+  rotated refresh cookie, exactly as `POST /auth/refresh` answers. The code works once. Whatever
+  the answer, the binding cookie is cleared.
+  - `401 invalid_handoff_code`: unknown, used, expired, minted in another browser (or two mints in a
+    row - the second replaces the first), the person was deactivated, or the app's session it came
+    from ended or rotated in between. Go back and mint again; do not retry the same code.
+  - `409 handoff_account_mismatch`: this browser holds another account's session. Say so and offer
+    to sign out of it first; nothing was changed.
+  - No second-factor prompt follows: the app session already passed it.
+- A new browser, another machine or an incognito window cannot use a code minted elsewhere; for
+  those, Console signs in on its own.
+
 ### Public catalog
 
 Specified in [`CATALOG_SPEC.md`](./CATALOG_SPEC.md).
@@ -1645,7 +1673,8 @@ On `429`, honour `Retry-After`. Do not retry blind — a retry loop makes the ba
 **When Redis is down the backend deliberately refuses some requests.** `login`, `register`,
 `check-email` and the two mail-sending endpoints answer **503**, because serving them unprotected would
 make knocking Redis over the way to brute-force the platform. `refresh` keeps working, so
-existing sessions survive a cache blip. Treat 503 as "try again shortly", never as bad
+existing sessions survive a cache blip. `POST /auth/handoff` also fails closed (10 a minute per
+person); the exchange is limited per address like a refresh. Treat 503 as "try again shortly", never as bad
 credentials.
 
 ## 6. Flows the UI has to implement
