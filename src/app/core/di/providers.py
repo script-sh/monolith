@@ -230,6 +230,10 @@ from src.app.domain.users.repositories.user_repository import UserRepository
 from src.app.domain.workspaces.activity import ActivityLog
 from src.app.domain.workspaces.machine_tokens import MachineTokenRepository
 from src.app.domain.workspaces.notifications import NotificationRepository
+from src.app.domain.workspaces.organizations import (
+    OrganizationActivityLog,
+    OrganizationRepository,
+)
 from src.app.domain.workspaces.policy import WorkspacePolicyRepository
 from src.app.domain.workspaces.repositories import WorkspaceRepository
 from src.app.infrastructure.ai.model_clients import ModelClients
@@ -1053,6 +1057,7 @@ class RequestProvider(Provider):
         users: UserRepository,
         playbooks: PlaybookRepository,
         workspaces: WorkspaceRepository,
+        organizations: OrganizationRepository,
         lock: AdvisoryLock,
         settings: Settings,
         unit_of_work: UnitOfWork,
@@ -1061,6 +1066,7 @@ class RequestProvider(Provider):
             users,
             playbooks,
             workspaces,
+            organizations,
             lock,
             unit_of_work,
             settings.token_ttls.grace_period_days,
@@ -1080,11 +1086,12 @@ class RequestProvider(Provider):
     def prune_activity(
         self,
         activity: ActivityLog,
+        organization_activity: OrganizationActivityLog,
         notifications: NotificationRepository,
         lock: AdvisoryLock,
         unit_of_work: UnitOfWork,
     ) -> PruneActivity:
-        return PruneActivity(activity, notifications, lock, unit_of_work)
+        return PruneActivity(activity, organization_activity, notifications, lock, unit_of_work)
 
     @provide
     def notifications(self, session: AsyncSession) -> NotificationRepository:
@@ -1386,10 +1393,11 @@ class RequestProvider(Provider):
         hasher: PasswordHasher,
         access_revoker: AccessRevoker,
         workspaces: WorkspaceRepository,
+        organizations: OrganizationRepository,
         unit_of_work: UnitOfWork,
     ) -> DeactivateAccount:
         return DeactivateAccount(
-            users, refresh_tokens, hasher, access_revoker, workspaces, unit_of_work
+            users, refresh_tokens, hasher, access_revoker, workspaces, organizations, unit_of_work
         )
 
     @provide

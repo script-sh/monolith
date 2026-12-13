@@ -30,7 +30,9 @@ def app(migrated_url: str, redis_endpoint: tuple[str, int]) -> FastAPI:
     engine = create_engine(migrated_url)
     try:
         with engine.begin() as connection:
-            connection.execute(text("TRUNCATE refresh_tokens, users RESTART IDENTITY CASCADE"))
+            connection.execute(
+                text("TRUNCATE refresh_tokens, users, organizations RESTART IDENTITY CASCADE")
+            )
             connection.execute(text("TRUNCATE tasks"))
             # CASCADE reaches playbooks, and the truncate takes the migration-seeded ghost
             # with it; without this the purge job aborts in any test that reaches it.

@@ -2,18 +2,19 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import case, delete, func, select, update
+from sqlalchemy import case, delete, func, literal, select, union_all, update
 
 from src.app.domain.ai.chat_models import platform_entry
 from src.app.domain.operators.operator import new_assistant
 from src.app.domain.users.value_objects.user_id import UserId
 from src.app.domain.workspaces.activity import Action
 from src.app.domain.workspaces.entities import Invitation, Workspace
-from src.app.domain.workspaces.organizations import OrganizationId
+from src.app.domain.workspaces.organizations import OrganizationId, OrgRole
 from src.app.domain.workspaces.repositories import (
     InvitationRepository,
     MemberListing,
     OpenInvitation,
+    PrincipalRoles,
     WorkspaceListing,
     WorkspaceRepository,
 )
@@ -22,6 +23,10 @@ from src.app.domain.workspaces.value_objects import (
     WorkspaceId,
     WorkspaceKind,
     WorkspaceName,
+)
+from src.app.infrastructure.persistence.sqlalchemy.models.organization_model import (
+    OrganizationMemberModel,
+    OrganizationModel,
 )
 from src.app.infrastructure.persistence.sqlalchemy.models.user_model import UserModel
 from src.app.infrastructure.persistence.sqlalchemy.models.workspace_model import (
@@ -139,12 +144,15 @@ class SqlAlchemyWorkspaceRepository(WorkspaceRepository):
         )
         return None if model is None else _to_domain(model)
 
-    async def lock(self, workspace_id: WorkspaceId) -> Workspace | None:
-        model = await self._session.scalar(
-            select(WorkspaceModel)
-            .where(WorkspaceModel.id == workspace_id.value, WorkspaceModel.deleted_at.is_(None))
-            .with_for_update()
+    async def lock(
+        self, workspace_id: WorkspaceId, *, include_deleted: bool = False
+    ) -> Workspace | None:
+        statement = (
+            select(WorkspaceModel).where(WorkspaceModel.id == workspace_id.value).with_for_update()
         )
+        if not include_deleted:
+            statement = statement.where(WorkspaceModel.deleted_at.is_(None))
+        model = await self._session.scalar(statement)
         return None if model is None else _to_domain(model)
 
     async def personal_of(self, user_id: UserId) -> Workspace | None:
@@ -162,23 +170,48 @@ class SqlAlchemyWorkspaceRepository(WorkspaceRepository):
             .group_by(WorkspaceMemberModel.workspace_id)
             .subquery()
         )
+        group = case(
+            (WorkspaceModel.kind == WorkspaceKind.PERSONAL.value, 0),
+            (WorkspaceModel.organization_id.is_(None), 1),
+            else_=2,
+        )
         rows = await self._session.execute(
-            select(WorkspaceModel, WorkspaceMemberModel.role, member_counts.c.members)
+            select(
+                WorkspaceModel,
+                WorkspaceMemberModel.role,
+                member_counts.c.members,
+                OrganizationModel.name,
+                OrganizationMemberModel.role,
+            )
             .join(WorkspaceMemberModel, WorkspaceMemberModel.workspace_id == WorkspaceModel.id)
             .join(member_counts, member_counts.c.workspace_id == WorkspaceModel.id)
+            .outerjoin(OrganizationModel, OrganizationModel.id == WorkspaceModel.organization_id)
+            .outerjoin(
+                OrganizationMemberModel,
+                (OrganizationMemberModel.organization_id == WorkspaceModel.organization_id)
+                & (OrganizationMemberModel.user_id == user_id.value),
+            )
             .where(
                 WorkspaceMemberModel.user_id == user_id.value,
                 WorkspaceModel.deleted_at.is_(None),
             )
             .order_by(
-                (WorkspaceModel.kind != WorkspaceKind.PERSONAL.value),
+                group,
+                func.lower(func.coalesce(OrganizationModel.name, "")),
+                WorkspaceModel.organization_id,
                 func.lower(WorkspaceModel.name),
                 WorkspaceModel.id,
             )
         )
         return [
-            WorkspaceListing(workspace=_to_domain(model), role=Role(role), member_count=members)
-            for model, role, members in rows.all()
+            WorkspaceListing(
+                workspace=_to_domain(model),
+                role=Role(role),
+                member_count=members,
+                organization_name=organization_name,
+                organization_role=None if org_role is None else OrgRole(org_role),
+            )
+            for model, role, members, organization_name, org_role in rows.all()
         ]
 
     async def count_owned_standalone_teams(self, user_id: UserId) -> int:
@@ -208,16 +241,43 @@ class SqlAlchemyWorkspaceRepository(WorkspaceRepository):
             .values(deleted_at=at)
         )
 
-    async def roles_of(self, user_id: UserId) -> dict[WorkspaceId, Role]:
-        rows = await self._session.execute(
-            select(WorkspaceMemberModel.workspace_id, WorkspaceMemberModel.role)
+    async def roles_of(self, user_id: UserId) -> PrincipalRoles:
+        """One statement for both kinds of role, so loading a principal stays at two."""
+        teams = (
+            select(
+                literal("w").label("scope"),
+                WorkspaceMemberModel.workspace_id.label("id"),
+                WorkspaceMemberModel.role.label("role"),
+            )
             .join(WorkspaceModel, WorkspaceModel.id == WorkspaceMemberModel.workspace_id)
             .where(
                 WorkspaceMemberModel.user_id == user_id.value,
                 WorkspaceModel.deleted_at.is_(None),
             )
         )
-        return {WorkspaceId(workspace_id): Role(role) for workspace_id, role in rows.all()}
+        organizations = (
+            select(
+                literal("o").label("scope"),
+                OrganizationMemberModel.organization_id.label("id"),
+                OrganizationMemberModel.role.label("role"),
+            )
+            .join(
+                OrganizationModel, OrganizationModel.id == OrganizationMemberModel.organization_id
+            )
+            .where(
+                OrganizationMemberModel.user_id == user_id.value,
+                OrganizationModel.deleted_at.is_(None),
+            )
+        )
+        rows = await self._session.execute(union_all(teams, organizations))
+        workspaces: dict[WorkspaceId, Role] = {}
+        orgs: dict[OrganizationId, OrgRole] = {}
+        for scope, identifier, role in rows.all():
+            if scope == "w":
+                workspaces[WorkspaceId(identifier)] = Role(role)
+            else:
+                orgs[OrganizationId(identifier)] = OrgRole(role)
+        return PrincipalRoles(workspaces=workspaces, organizations=orgs)
 
     async def role_of(
         self, workspace_id: WorkspaceId, user_id: UserId, *, include_deleted: bool = False

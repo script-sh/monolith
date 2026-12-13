@@ -18,7 +18,7 @@ from src.app.domain.workspaces.entities import Membership, Workspace
 from src.app.domain.workspaces.value_objects import Role, WorkspaceName
 from tests.unit.application.fakes import FakeAdvisoryLock
 from tests.unit.application.playbook_fakes import FakePlaybookRepository
-from tests.unit.application.workspace_fakes import FakeWorkspaceRepository
+from tests.unit.application.workspace_fakes import FakeWorkspaceRepository, NoOrganizations
 
 if TYPE_CHECKING:
     from src.app.domain.workspaces.value_objects import WorkspaceId
@@ -132,6 +132,7 @@ class TestPurgeAccounts:
             users,
             playbooks,
             playbooks.workspaces,
+            NoOrganizations(),
             lock,
             unit_of_work,
             GRACE_DAYS,

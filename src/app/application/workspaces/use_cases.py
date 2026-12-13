@@ -21,8 +21,10 @@ from src.app.application.workspaces.dto import (
     InvitationDTO,
     InvitationPreviewDTO,
     MemberDTO,
+    OrganizationRefDTO,
     WorkspaceDTO,
 )
+from src.app.application.workspaces.organizations import lock_team
 from src.app.application.workspaces.policies import approvers_in
 from src.app.core.errors.base import ForbiddenError, TooManyRequestsError
 from src.app.core.logging.logger import get_logger
@@ -49,10 +51,12 @@ from src.app.domain.workspaces.errors import (
     InvitationNotFoundError,
     LastOwnerError,
     MemberNotFoundError,
+    OrganizationManagedError,
     PersonalWorkspaceError,
     WorkspaceLimitError,
     WorkspaceNotFoundError,
 )
+from src.app.domain.workspaces.organizations import OrgAction
 from src.app.domain.workspaces.value_objects import INVITABLE_ROLES, Role, WorkspaceName
 
 if TYPE_CHECKING:
@@ -62,6 +66,10 @@ if TYPE_CHECKING:
     from src.app.domain.users.repositories.user_repository import UserRepository
     from src.app.domain.users.value_objects.user_id import UserId
     from src.app.domain.workspaces.activity import ActivityLog
+    from src.app.domain.workspaces.organizations import (
+        OrganizationActivityLog,
+        OrganizationRepository,
+    )
     from src.app.domain.workspaces.policy import WorkspacePolicyRepository
     from src.app.domain.workspaces.repositories import (
         InvitationRepository,
@@ -85,7 +93,12 @@ def _role(raw: str) -> Role:
         raise InvalidRoleError("Unknown role.") from exc
 
 
-def _dto(workspace: Workspace, role: Role, member_count: int) -> WorkspaceDTO:
+def _dto(
+    workspace: Workspace,
+    role: Role,
+    member_count: int,
+    organization: OrganizationRefDTO | None = None,
+) -> WorkspaceDTO:
     return WorkspaceDTO(
         id=str(workspace.id),
         kind=workspace.kind.value,
@@ -93,6 +106,23 @@ def _dto(workspace: Workspace, role: Role, member_count: int) -> WorkspaceDTO:
         role=role.value,
         member_count=member_count,
         created_at=workspace.created_at,
+        organization=organization,
+    )
+
+
+async def _organization_ref(
+    organizations: OrganizationRepository, workspace: Workspace, actor: Principal
+) -> OrganizationRefDTO | None:
+    if workspace.organization_id is None:
+        return None
+    organization = await organizations.get(workspace.organization_id)
+    if organization is None:
+        return None
+    role = actor.org_role_in(workspace.organization_id)
+    return OrganizationRefDTO(
+        id=str(organization.id),
+        name=organization.name.value,
+        role=None if role is None else role.value,
     )
 
 
@@ -151,10 +181,12 @@ class LoadPrincipal:
         if personal is None:
             # Every user is created with one and the migration gave one to everybody before.
             raise WorkspaceNotFoundError
+        roles = await self._workspaces.roles_of(user_id)
         return Principal(
             user_id=user_id,
             personal_workspace_id=personal.id,
-            roles=await self._workspaces.roles_of(user_id),
+            roles=roles.workspaces,
+            organizations=roles.organizations,
         )
 
 
@@ -164,14 +196,30 @@ class ListWorkspaces:
 
     async def execute(self, actor: Principal) -> list[WorkspaceDTO]:
         return [
-            _dto(listing.workspace, listing.role, listing.member_count)
+            _dto(
+                listing.workspace,
+                listing.role,
+                listing.member_count,
+                None
+                if listing.workspace.organization_id is None
+                else OrganizationRefDTO(
+                    id=str(listing.workspace.organization_id),
+                    name=listing.organization_name or "",
+                    role=None
+                    if listing.organization_role is None
+                    else listing.organization_role.value,
+                ),
+            )
             for listing in await self._workspaces.list_for(actor.user_id)
         ]
 
 
 class GetWorkspace:
-    def __init__(self, workspaces: WorkspaceRepository) -> None:
+    def __init__(
+        self, workspaces: WorkspaceRepository, organizations: OrganizationRepository
+    ) -> None:
         self._workspaces = workspaces
+        self._organizations = organizations
 
     async def execute(self, actor: Principal, workspace_id: WorkspaceId) -> WorkspaceDTO:
         assert_can(actor, workspace_id, Permission.VIEW)
@@ -179,7 +227,12 @@ class GetWorkspace:
         role = actor.role_in(workspace_id)
         if workspace is None or role is None:
             raise WorkspaceNotFoundError
-        return _dto(workspace, role, await self._workspaces.count_members(workspace_id))
+        return _dto(
+            workspace,
+            role,
+            await self._workspaces.count_members(workspace_id),
+            await _organization_ref(self._organizations, workspace, actor),
+        )
 
 
 class CreateTeam:
@@ -206,10 +259,12 @@ class RenameWorkspace:
         workspaces: WorkspaceRepository,
         unit_of_work: UnitOfWork,
         activity: ActivityLog,
+        organizations: OrganizationRepository,
     ) -> None:
         self._workspaces = workspaces
         self._unit_of_work = unit_of_work
         self._activity = activity
+        self._organizations = organizations
 
     async def execute(self, actor: Principal, workspace_id: WorkspaceId, name: str) -> WorkspaceDTO:
         assert_can(actor, workspace_id, Permission.MANAGE)
@@ -231,55 +286,123 @@ class RenameWorkspace:
             ),
             role,
             await self._workspaces.count_members(workspace_id),
+            await _organization_ref(self._organizations, workspace, actor),
         )
 
 
 class DeleteWorkspace:
     """Soft: every pull from it answers 410 at once, and an owner may restore it within the
-    window before the purge takes it for good (K14)."""
+    window before the purge takes it for good (K14). A team inside an organisation is locked
+    organisation first, and its scope is read again under the lock (A2)."""
 
     def __init__(
         self,
         workspaces: WorkspaceRepository,
         unit_of_work: UnitOfWork,
         activity: ActivityLog,
+        organizations: OrganizationRepository,
+        organization_activity: OrganizationActivityLog,
     ) -> None:
         self._workspaces = workspaces
         self._unit_of_work = unit_of_work
         self._activity = activity
+        self._organizations = organizations
+        self._organization_activity = organization_activity
 
     async def execute(self, actor: Principal, workspace_id: WorkspaceId) -> None:
         assert_can(actor, workspace_id, Permission.OWN)
-        await _shared(self._workspaces, workspace_id, lock=True)
-        await self._workspaces.set_deleted(workspace_id, datetime.now(UTC))
+        team = await lock_team(
+            self._workspaces,
+            self._organizations,
+            self._unit_of_work,
+            workspace_id,
+            restoring=False,
+        )
+        # The role was read before the locks; an organisation removal that committed in between
+        # deleted the membership, and the owner is no longer one.
+        if not allows(await self._workspaces.role_of(workspace_id, actor.user_id), Permission.OWN):
+            raise ForbiddenError("You do not have access to this resource.")
+        now = datetime.now(UTC)
+        await self._workspaces.set_deleted(workspace_id, now)
         await _log(self._activity, workspace_id, actor, Action.WORKSPACE_DELETED)
+        if team.organization_id is not None:
+            await self._organization_activity.record(
+                team.organization_id,
+                actor.user_id,
+                OrgAction.TEAM_ARCHIVED,
+                {"workspace_id": str(workspace_id)},
+                now,
+            )
         await self._unit_of_work.commit()
 
 
 class RestoreWorkspace:
-    """The principal knows live workspaces only, so ownership of a deleted one is read here."""
+    """The principal knows live workspaces only, so ownership of a deleted one is read here -
+    before the locks, so a stranger cannot make anybody wait, and again under them. A team of a
+    deleted organisation comes back only with the organisation (`409 organization_deleted`)."""
 
     def __init__(
         self,
         workspaces: WorkspaceRepository,
         unit_of_work: UnitOfWork,
         activity: ActivityLog,
+        organizations: OrganizationRepository,
+        organization_activity: OrganizationActivityLog,
     ) -> None:
         self._workspaces = workspaces
         self._unit_of_work = unit_of_work
         self._activity = activity
+        self._organizations = organizations
+        self._organization_activity = organization_activity
 
     async def execute(self, actor: Principal, workspace_id: WorkspaceId) -> WorkspaceDTO:
-        workspace = await self._workspaces.get_deleted(workspace_id)
-        if workspace is None or not workspace.restorable(datetime.now(UTC)):
+        now = datetime.now(UTC)
+        early = await self._workspaces.get_deleted(workspace_id)
+        if early is None or not early.restorable(now):
+            raise WorkspaceNotFoundError
+        if not allows(
+            await self._workspaces.role_of(workspace_id, actor.user_id, include_deleted=True),
+            Permission.OWN,
+        ):
+            raise ForbiddenError("You do not have access to this resource.")
+        workspace = await lock_team(
+            self._workspaces,
+            self._organizations,
+            self._unit_of_work,
+            workspace_id,
+            restoring=True,
+        )
+        if not workspace.restorable(now):
             raise WorkspaceNotFoundError
         role = await self._workspaces.role_of(workspace_id, actor.user_id, include_deleted=True)
         if not allows(role, Permission.OWN):
             raise ForbiddenError("You do not have access to this resource.")
         await self._workspaces.set_deleted(workspace_id, None)
         await _log(self._activity, workspace_id, actor, Action.WORKSPACE_RESTORED)
+        if workspace.organization_id is not None:
+            await self._organization_activity.record(
+                workspace.organization_id,
+                actor.user_id,
+                OrgAction.TEAM_RESTORED,
+                {"workspace_id": str(workspace_id)},
+                now,
+            )
         await self._unit_of_work.commit()
-        return _dto(workspace, Role.OWNER, await self._workspaces.count_members(workspace_id))
+        organization = None
+        if workspace.organization_id is not None:
+            # Live again, so it is the principal's to describe - unless it was loaded before.
+            found = await self._organizations.get(workspace.organization_id)
+            if found is not None:
+                held = actor.org_role_in(workspace.organization_id)
+                organization = OrganizationRefDTO(
+                    str(found.id), found.name.value, None if held is None else held.value
+                )
+        return _dto(
+            workspace,
+            Role.OWNER,
+            await self._workspaces.count_members(workspace_id),
+            organization,
+        )
 
 
 class ListMembers:
@@ -450,6 +573,8 @@ class InviteMember:
             # chose; an account that never proved its own address may not send any.
             raise EmailNotVerifiedError
         workspace = await _shared(self._workspaces, workspace_id, lock=True)
+        if workspace.organization_id is not None:
+            raise OrganizationManagedError
 
         now = datetime.now(UTC)
         if await self._workspaces.has_member_with_email(workspace_id, email):

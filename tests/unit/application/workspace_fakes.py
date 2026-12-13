@@ -19,10 +19,23 @@ from src.app.domain.workspaces.machine_tokens import (
     MachineTokenListing,
     MachineTokenRepository,
 )
+from src.app.domain.workspaces.organizations import (
+    OrgAction,
+    Organization,
+    OrganizationActivityLog,
+    OrganizationId,
+    OrganizationListing,
+    OrganizationRepository,
+    OrgMemberListing,
+    OrgMembership,
+    OrgRole,
+    TeamSummary,
+)
 from src.app.domain.workspaces.repositories import (
     InvitationRepository,
     MemberListing,
     OpenInvitation,
+    PrincipalRoles,
     WorkspaceListing,
     WorkspaceRepository,
 )
@@ -64,8 +77,10 @@ class FakeWorkspaceRepository(WorkspaceRepository):
         found = self.workspaces.get(workspace_id)
         return found if found is not None and found.deleted_at is not None else None
 
-    async def lock(self, workspace_id: WorkspaceId) -> Workspace | None:
-        return self._live(workspace_id)
+    async def lock(
+        self, workspace_id: WorkspaceId, *, include_deleted: bool = False
+    ) -> Workspace | None:
+        return self.workspaces.get(workspace_id) if include_deleted else self._live(workspace_id)
 
     async def personal_of(self, user_id: UserId) -> Workspace | None:
         return next((w for w in self.workspaces.values() if w.personal_owner_id == user_id), None)
@@ -107,12 +122,15 @@ class FakeWorkspaceRepository(WorkspaceRepository):
     async def set_deleted(self, workspace_id: WorkspaceId, at: datetime | None) -> None:
         self.workspaces[workspace_id] = replace(self.workspaces[workspace_id], deleted_at=at)
 
-    async def roles_of(self, user_id: UserId) -> dict[WorkspaceId, Role]:
-        return {
-            workspace_id: membership.role
-            for (workspace_id, member), membership in self.memberships.items()
-            if member == user_id and self._live(workspace_id) is not None
-        }
+    async def roles_of(self, user_id: UserId) -> PrincipalRoles:
+        return PrincipalRoles(
+            workspaces={
+                workspace_id: membership.role
+                for (workspace_id, member), membership in self.memberships.items()
+                if member == user_id and self._live(workspace_id) is not None
+            },
+            organizations={},
+        )
 
     async def role_of(
         self, workspace_id: WorkspaceId, user_id: UserId, *, include_deleted: bool = False
@@ -190,6 +208,102 @@ class FakeWorkspaceRepository(WorkspaceRepository):
         for key in [key for key in self.memberships if key[0] == workspace_id]:
             del self.memberships[key]
         self.hard_deleted.append(workspace_id)
+
+
+class NoOrganizations(OrganizationRepository):
+    """For the tests that are not about organisations: there are none, and none can be made."""
+
+    async def add(self, organization: Organization, owner: OrgMembership) -> None:
+        raise AssertionError("NoOrganizations is read-only")
+
+    async def get(self, organization_id: OrganizationId) -> Organization | None:
+        return None
+
+    async def get_deleted(self, organization_id: OrganizationId) -> Organization | None:
+        return None
+
+    async def lock(
+        self, organization_id: OrganizationId, *, include_deleted: bool = False
+    ) -> Organization | None:
+        return None
+
+    async def list_for(self, user_id: UserId) -> list[OrganizationListing]:
+        return []
+
+    async def role_of(
+        self, organization_id: OrganizationId, user_id: UserId, *, include_deleted: bool = False
+    ) -> OrgRole | None:
+        return None
+
+    async def members(self, organization_id: OrganizationId) -> list[OrgMemberListing]:
+        return []
+
+    async def add_member_if_absent(self, membership: OrgMembership) -> bool:
+        raise AssertionError("NoOrganizations is read-only")
+
+    async def set_role(
+        self, organization_id: OrganizationId, user_id: UserId, role: OrgRole
+    ) -> None:
+        raise AssertionError("NoOrganizations is read-only")
+
+    async def remove_member(
+        self, organization_id: OrganizationId, user_id: UserId
+    ) -> list[WorkspaceId]:
+        raise AssertionError("NoOrganizations is read-only")
+
+    async def count_owners(self, organization_id: OrganizationId) -> int:
+        return 0
+
+    async def count_members(self, organization_id: OrganizationId) -> int:
+        return 0
+
+    async def count_teams(self, organization_id: OrganizationId) -> int:
+        return 0
+
+    async def owned_by(self, user_id: UserId) -> list[OrganizationId]:
+        return []
+
+    async def set_name(self, organization_id: OrganizationId, name: str) -> None:
+        raise AssertionError("NoOrganizations is read-only")
+
+    async def set_deleted(self, organization_id: OrganizationId, at: datetime) -> list[WorkspaceId]:
+        raise AssertionError("NoOrganizations is read-only")
+
+    async def restore(self, organization_id: OrganizationId) -> list[WorkspaceId]:
+        raise AssertionError("NoOrganizations is read-only")
+
+    async def teams(
+        self,
+        organization_id: OrganizationId,
+        viewer: UserId,
+        *,
+        workspace_id: WorkspaceId | None = None,
+    ) -> list[TeamSummary]:
+        return []
+
+    async def purgeable(self, cutoff: datetime, limit: int) -> list[OrganizationId]:
+        return []
+
+    async def blocked_by_teams(self, cutoff: datetime) -> int:
+        return 0
+
+    async def hard_delete(self, organization_id: OrganizationId) -> None:
+        raise AssertionError("NoOrganizations is read-only")
+
+
+class NoOrganizationActivity(OrganizationActivityLog):
+    async def record(
+        self,
+        organization_id: OrganizationId,
+        actor: UserId | None,
+        action: OrgAction,
+        details: dict[str, Any],
+        at: datetime,
+    ) -> None:
+        raise AssertionError("no organisation exists in this test")
+
+    async def delete_before(self, cutoff: datetime, limit: int) -> int:
+        return 0
 
 
 class FakeInvitationRepository(InvitationRepository):

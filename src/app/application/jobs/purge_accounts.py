@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.domain.playbooks.repositories.playbook_repository import PlaybookRepository
     from src.app.domain.users.repositories.user_repository import UserRepository
+    from src.app.domain.workspaces.organizations import OrganizationRepository
     from src.app.domain.workspaces.repositories import WorkspaceRepository
 
 logger = get_logger(__name__)
@@ -46,7 +47,9 @@ class PurgeAccounts:
     because its title and context are the departing user's own words and nobody else can pull
     a private link. What they wrote in a team stays there, with the ghost as author.
 
-    Teams deleted longer ago than the restore window go in the same sweep.
+    Teams deleted longer ago than the restore window go in the same sweep, and then the
+    organisations that held them: teams first, because a team row keeps its organisation alive
+    (the foreign key is `NO ACTION`), so an organisation is purged only once none is left.
     """
 
     def __init__(
@@ -54,6 +57,7 @@ class PurgeAccounts:
         users: UserRepository,
         playbooks: PlaybookRepository,
         workspaces: WorkspaceRepository,
+        organizations: OrganizationRepository,
         lock: AdvisoryLock,
         unit_of_work: UnitOfWork,
         grace_period_days: int,
@@ -63,6 +67,7 @@ class PurgeAccounts:
         self._users = users
         self._playbooks = playbooks
         self._workspaces = workspaces
+        self._organizations = organizations
         self._lock = lock
         self._unit_of_work = unit_of_work
         self._grace_period_days = grace_period_days
@@ -120,6 +125,7 @@ class PurgeAccounts:
             await self._unit_of_work.commit()
 
         teams = await self._purge_teams(moment - RESTORE_WINDOW)
+        organizations = await self._purge_organizations(moment - RESTORE_WINDOW)
         if purged:
             logger.info(
                 "Purged %d account(s) past the grace period; "
@@ -134,6 +140,7 @@ class PurgeAccounts:
             reassigned=reassigned,
             destroyed=destroyed,
             teams=teams,
+            organizations=organizations,
         )
 
     async def _purge_teams(self, cutoff: datetime) -> int:
@@ -147,4 +154,21 @@ class PurgeAccounts:
             purged += len(batch)
         if purged:
             logger.info("Purged %d team(s) past the restore window", purged)
+        return purged
+
+    async def _purge_organizations(self, cutoff: datetime) -> int:
+        """Members, invitations, events and an organisation's own providers cascade. One that
+        still holds a team row is skipped - its team was archived later than it was, and
+        outlives it until its own window runs out."""
+        purged = 0
+        while batch := await self._organizations.purgeable(cutoff, self._batch_size):
+            for organization_id in batch:
+                await self._organizations.hard_delete(organization_id)
+            await self._unit_of_work.commit()
+            purged += len(batch)
+        if purged:
+            logger.info("Purged %d organisation(s) past the restore window", purged)
+        waiting = await self._organizations.blocked_by_teams(cutoff)
+        if waiting:
+            logger.info("%d organisation(s) wait for an archived team to be purged", waiting)
         return purged

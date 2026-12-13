@@ -40,6 +40,7 @@ from tests.unit.application.fakes import FakeRateLimiter, FakeUnitOfWork, FakeUs
 from tests.unit.application.workspace_fakes import (
     FakeInvitationRepository,
     FakeWorkspaceRepository,
+    NoOrganizations,
     RecordingActivityLog,
 )
 
@@ -331,6 +332,6 @@ async def test_a_personal_workspace_cannot_be_shared_or_renamed(world: _World) -
             actor, actor.personal_workspace_id, "guest@example.com", "viewer"
         )
     with pytest.raises(PersonalWorkspaceError):
-        await RenameWorkspace(world.workspaces, world.unit_of_work, world.activity).execute(
-            actor, actor.personal_workspace_id, "Mine"
-        )
+        await RenameWorkspace(
+            world.workspaces, world.unit_of_work, world.activity, NoOrganizations()
+        ).execute(actor, actor.personal_workspace_id, "Mine")
