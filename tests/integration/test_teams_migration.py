@@ -84,6 +84,8 @@ def test_the_migration_keeps_every_standalone_team_whole_and_the_downgrade_guard
     engine: Engine, migrated_url: str
 ) -> None:
     config = alembic_config(migrated_url)
+    with engine.begin() as connection:
+        connection.exec_driver_sql(REMOVE_ORGANIZATIONS)
     try:
         command.downgrade(config, BEFORE)
         with engine.begin() as connection:
