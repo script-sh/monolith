@@ -62,6 +62,11 @@ class AiProviderModel(Base):
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    catalog_refreshed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    catalog_outcome: Mapped[str | None] = mapped_column(String(24))
+    catalog_complete: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
 
 
 class AiAssignmentModel(Base):
@@ -187,3 +192,36 @@ class AiUsageModel(Base):
         Boolean, nullable=False, server_default=text("false")
     )
     outcome: Mapped[str] = mapped_column(String(24), nullable=False)
+
+
+class AiModelCatalogModel(Base):
+    __tablename__ = "ai_model_catalog"
+    __table_args__ = (
+        CheckConstraint("price_source IN ('provider', 'table')", name="price_source_known"),
+        CheckConstraint("effort_style IN ('reasoning', 'effort')", name="effort_style_known"),
+        CheckConstraint(
+            "(input_usd_per_mtok IS NULL) = (output_usd_per_mtok IS NULL)", name="prices_paired"
+        ),
+    )
+
+    provider_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("ai_providers.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    model: Mapped[str] = mapped_column(String(200), primary_key=True)
+    name: Mapped[str | None] = mapped_column(String(200))
+    context_window: Mapped[int | None] = mapped_column(Integer)
+    max_output_tokens: Mapped[int | None] = mapped_column(Integer)
+    input_usd_per_mtok: Mapped[Decimal | None] = mapped_column(Numeric(10, 4))
+    output_usd_per_mtok: Mapped[Decimal | None] = mapped_column(Numeric(10, 4))
+    price_source: Mapped[str | None] = mapped_column(String(8))
+    price_table_version: Mapped[str | None] = mapped_column(String(16))
+    tool_calling: Mapped[bool | None] = mapped_column(Boolean)
+    effort: Mapped[bool | None] = mapped_column(Boolean)
+    effort_style: Mapped[str | None] = mapped_column(String(10))
+    forced_tools: Mapped[bool | None] = mapped_column(Boolean)
+    image_input: Mapped[bool | None] = mapped_column(Boolean)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    missing_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

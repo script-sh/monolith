@@ -20,6 +20,13 @@ from src.app.application.ai.budget import (
     PersonLimit,
     SetBudget,
 )
+from src.app.application.ai.catalog import (
+    BrowseCatalog,
+    RefreshCatalog,
+    RefreshCatalogHandler,
+    RefreshStaleCatalogs,
+    RequestCatalogRefresh,
+)
 from src.app.application.ai.providers import (
     AddProvider,
     ChangeProvider,
@@ -32,12 +39,18 @@ from src.app.application.capabilities.assistant import AssistantModelGate
 from src.app.application.common.ports.agent_model import AgentModel
 from src.app.application.common.ports.ai_allowance import AiAllowance
 from src.app.application.common.ports.ai_ledger import AiLedger
-from src.app.application.common.ports.ai_models import AiAdapters, AiRouting, ProviderProbe
+from src.app.application.common.ports.ai_models import (
+    AiAdapters,
+    AiRouting,
+    ModelCatalogSource,
+    ProviderProbe,
+)
 from src.app.application.common.ports.assistant_sessions import AssistantSessions
 from src.app.application.common.ports.cache import Cache
 from src.app.application.common.ports.outbound_addresses import OutboundAddresses
 from src.app.application.common.ports.rate_limiter import RateLimiter
 from src.app.application.common.ports.secret_box import NoSecretBox, SecretBox
+from src.app.application.common.ports.task_queue import TaskQueue
 from src.app.application.common.ports.transcriber import TranscriptionProbe
 from src.app.application.common.ports.unit_of_work import UnitOfWork
 from src.app.core.config.settings import (
@@ -48,6 +61,7 @@ from src.app.core.config.settings import (
 )
 from src.app.domain.ai.assignments import AssignmentRepository
 from src.app.domain.ai.budget import BudgetRepository, UsageRepository
+from src.app.domain.ai.catalog import ModelCatalogRepository
 from src.app.domain.ai.providers import ProviderKind, ProviderRepository
 from src.app.domain.operators.operator import OperatorRepository
 from src.app.domain.workspaces.activity import ActivityLog
@@ -56,6 +70,7 @@ from src.app.infrastructure.ai.adapters import ModelAdapters
 from src.app.infrastructure.ai.addresses import ResolvingAddresses
 from src.app.infrastructure.ai.agent_model import LangChainAgentModel
 from src.app.infrastructure.ai.balance import OpenRouterBalance
+from src.app.infrastructure.ai.catalog_source import HttpModelCatalogSource
 from src.app.infrastructure.ai.clients import Transport
 from src.app.infrastructure.ai.model_clients import ModelClients, PlatformEndpoint
 from src.app.infrastructure.ai.probe import LangChainProviderProbe
@@ -68,6 +83,9 @@ from src.app.infrastructure.persistence.sqlalchemy.repositories.ai_assignment_re
 from src.app.infrastructure.persistence.sqlalchemy.repositories.ai_budget_repository import (
     SqlAlchemyBudgetRepository,
     SqlAlchemyUsageRepository,
+)
+from src.app.infrastructure.persistence.sqlalchemy.repositories.ai_catalog_repository import (
+    SqlAlchemyModelCatalogRepository,
 )
 from src.app.infrastructure.persistence.sqlalchemy.repositories.ai_ledger import (
     SqlAlchemyAiLedger,
@@ -148,6 +166,55 @@ class AiProviderModule(Provider):
         return OpenAiTranscriptionProbe(
             transport, timeout_seconds=settings.generation.timeout_seconds
         )
+
+    @provide(scope=Scope.APP)
+    def catalog_source(self, transport: Transport) -> ModelCatalogSource:
+        return HttpModelCatalogSource(transport)
+
+    @provide
+    def model_catalog(self, session: AsyncSession) -> ModelCatalogRepository:
+        return SqlAlchemyModelCatalogRepository(session)
+
+    @provide
+    def refresh_catalog(
+        self,
+        providers: ProviderRepository,
+        catalog: ModelCatalogRepository,
+        source: ModelCatalogSource,
+        box: ProviderKeyBox,
+        unit_of_work: UnitOfWork,
+    ) -> RefreshCatalog:
+        return RefreshCatalog(providers, catalog, source, box, unit_of_work)
+
+    @provide
+    def refresh_catalog_handler(self, refresh: RefreshCatalog) -> RefreshCatalogHandler:
+        return RefreshCatalogHandler(refresh)
+
+    @provide
+    def request_catalog_refresh(
+        self,
+        providers: ProviderRepository,
+        queue: TaskQueue,
+        limiter: RateLimiter,
+        activity: ActivityLog,
+        unit_of_work: UnitOfWork,
+    ) -> RequestCatalogRefresh:
+        return RequestCatalogRefresh(providers, queue, limiter, activity, unit_of_work)
+
+    @provide
+    def browse_catalog(
+        self, providers: ProviderRepository, catalog: ModelCatalogRepository
+    ) -> BrowseCatalog:
+        return BrowseCatalog(providers, catalog)
+
+    @provide
+    def refresh_stale_catalogs(
+        self,
+        catalog: ModelCatalogRepository,
+        queue: TaskQueue,
+        unit_of_work: UnitOfWork,
+    ) -> RefreshStaleCatalogs:
+        return RefreshStaleCatalogs(catalog, queue, unit_of_work)
 
     @provide
     def ai_routing(self, session: AsyncSession) -> AiRouting:
@@ -324,6 +391,7 @@ class AiProviderModule(Provider):
         activity: ActivityLog,
         box: ProviderKeyBox,
         addresses: OutboundAddresses,
+        queue: TaskQueue,
         settings: Settings,
     ) -> AddProvider:
         return AddProvider(
@@ -333,6 +401,7 @@ class AiProviderModule(Provider):
             activity,
             box,
             addresses,
+            queue,
             allow_private=settings.platform.webhook_allow_private,
         )
 
@@ -345,6 +414,7 @@ class AiProviderModule(Provider):
         activity: ActivityLog,
         box: ProviderKeyBox,
         addresses: OutboundAddresses,
+        queue: TaskQueue,
         settings: Settings,
     ) -> ChangeProvider:
         return ChangeProvider(
@@ -354,6 +424,7 @@ class AiProviderModule(Provider):
             activity,
             box,
             addresses,
+            queue,
             allow_private=settings.platform.webhook_allow_private,
         )
 

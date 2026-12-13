@@ -24,6 +24,7 @@ from src.app.application.ai.budget import (
     SetBudget,
     UsageDTO,
 )
+from src.app.application.ai.catalog import BrowseCatalog, RequestCatalogRefresh
 from src.app.application.ai.providers import (
     AddProvider,
     ChangeProvider,
@@ -206,6 +207,64 @@ async def test_provider(
     `outcome`, never an error status. Ten per minute per workspace."""
     result = await test.execute(actor, WorkspaceId(workspace_id), provider_id, payload.model)
     return ProviderTestResponse.model_validate(result, from_attributes=True)
+
+
+class CatalogModelResponse(BaseModel):
+    model: str
+    name: str | None
+    context_window: int | None
+    max_output_tokens: int | None
+    input_usd_per_mtok: Decimal | None
+    output_usd_per_mtok: Decimal | None
+    price_source: Literal["provider", "table"] | None
+    tool_calling: bool | None
+    effort: bool | None
+    forced_tools: bool | None
+    image_input: bool | None
+    missing: bool
+    last_seen_at: datetime
+
+
+class CatalogResponse(BaseModel):
+    provider_id: UUID
+    refreshed_at: datetime | None
+    outcome: Literal["ok", "invalid_key", "unsupported"] | None
+    complete: bool
+    models: list[CatalogModelResponse]
+
+
+@router.post(
+    PROVIDERS + "/{provider_id}/catalog/refresh",
+    responses=SCOPED | THROTTLED,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Ask for a provider's model list to be read again",
+)
+async def refresh_catalog(
+    workspace_id: UUID,
+    provider_id: UUID,
+    actor: CurrentPrincipal,
+    refresh: FromDishka[RequestCatalogRefresh],
+) -> None:
+    """Admin or owner. Queues one read of the provider's model list; once a minute per
+    provider (`429 ai_catalog_rate_limited`)."""
+    await refresh.execute(actor, WorkspaceId(workspace_id), provider_id)
+
+
+@router.get(
+    "/workspaces/{workspace_id}/ai/catalog",
+    responses=SCOPED,
+    summary="The models a provider lists",
+)
+async def browse_catalog(
+    workspace_id: UUID,
+    actor: CurrentPrincipal,
+    browse: FromDishka[BrowseCatalog],
+    provider_id: UUID = Query(),
+) -> CatalogResponse:
+    """Admin or owner. What the last refresh read: `missing` models were not in the latest
+    complete listing; `outcome` null means the list was never read yet."""
+    found = await browse.execute(actor, WorkspaceId(workspace_id), provider_id)
+    return CatalogResponse.model_validate(found, from_attributes=True)
 
 
 class AssignmentResponse(BaseModel):

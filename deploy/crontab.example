@@ -15,3 +15,4 @@ COMPOSE="docker compose -f docker-compose.yml -f deploy/compose.prod.yml --env-f
 47 4 * * *   cd "$REPO" && $COMPOSE run --rm jobs prune-jobs      >> /var/log/scriptsh-jobs.log 2>&1
 57 4 * * *   cd "$REPO" && $COMPOSE run --rm jobs operator-events >> /var/log/scriptsh-jobs.log 2>&1
 57 5 * * *   cd "$REPO" && $COMPOSE run --rm jobs ai-usage         >> /var/log/scriptsh-jobs.log 2>&1
+17 */6 * * *  cd "$REPO" && $COMPOSE run --rm jobs refresh-ai-catalogs >> /var/log/scriptsh-jobs.log 2>&1

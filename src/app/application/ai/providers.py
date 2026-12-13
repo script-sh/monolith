@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Final
 from urllib.parse import urlsplit
 
 from src.app.application.ai.budget import record_test_usage
+from src.app.application.ai.catalog_task import enqueue_refresh
 from src.app.application.common.policies.access_policy import Permission, assert_can
 from src.app.application.common.ports.ai_models import ProbeOutcome, ProbeTarget
 from src.app.application.common.ports.outbound_addresses import AddressCheck
@@ -49,6 +50,7 @@ if TYPE_CHECKING:
     from src.app.application.common.ports.outbound_addresses import OutboundAddresses
     from src.app.application.common.ports.rate_limiter import RateLimiter
     from src.app.application.common.ports.secret_box import SecretBox
+    from src.app.application.common.ports.task_queue import TaskQueue
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.domain.ai.providers import ProviderListing, ProviderRepository
     from src.app.domain.workspaces.activity import ActivityLog
@@ -255,9 +257,11 @@ class AddProvider:
         activity: ActivityLog,
         box: SecretBox,
         addresses: OutboundAddresses,
+        queue: TaskQueue,
         *,
         allow_private: bool,
     ) -> None:
+        self._queue = queue
         self._providers = providers
         self._workspaces = workspaces
         self._unit_of_work = unit_of_work
@@ -324,6 +328,7 @@ class AddProvider:
             {"provider_id": str(provider_id), "kind": provider_kind.value, "name": checked_name},
             now,
         )
+        await enqueue_refresh(self._queue, provider_id, workspace_id.value)
         await self._unit_of_work.commit()
         return _dto(provider, None)
 
@@ -362,9 +367,11 @@ class ChangeProvider:
         activity: ActivityLog,
         box: SecretBox,
         addresses: OutboundAddresses,
+        queue: TaskQueue,
         *,
         allow_private: bool,
     ) -> None:
+        self._queue = queue
         self._providers = providers
         self._workspaces = workspaces
         self._unit_of_work = unit_of_work
@@ -446,6 +453,8 @@ class ChangeProvider:
                 {"provider_id": str(provider_id)},
                 now,
             )
+        if changed.disabled_at is None and (sealed is not None or was_disabled):
+            await enqueue_refresh(self._queue, provider_id, workspace_id.value)
         await self._unit_of_work.commit()
         return _dto(changed, None)
 

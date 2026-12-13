@@ -15,6 +15,7 @@ entrypoint a systemd timer, a compose profile or a Kubernetes CronJob invokes.
     python -m src.app.jobs prune-jobs
     python -m src.app.jobs operator-events
     python -m src.app.jobs ai-usage
+    python -m src.app.jobs refresh-ai-catalogs
     python -m src.app.jobs sign-existing
     python -m src.app.jobs tasks-dead
     python -m src.app.jobs tasks-retry <id>
@@ -32,6 +33,7 @@ from uuid import UUID
 from dishka import Scope
 
 from src.app.application.ai.budget import MaintainAiUsage
+from src.app.application.ai.catalog import RefreshStaleCatalogs
 from src.app.application.common.ports.blob_store import BlobSweep
 from src.app.application.common.ports.task_queue import TaskStore
 from src.app.application.common.ports.unit_of_work import UnitOfWork
@@ -66,6 +68,7 @@ PRUNE_BLOBS: Final = "prune-blobs"
 PRUNE_JOBS: Final = "prune-jobs"
 OPERATOR_EVENTS: Final = "operator-events"
 AI_USAGE: Final = "ai-usage"
+AI_CATALOGS: Final = "refresh-ai-catalogs"
 SIGN_EXISTING: Final = "sign-existing"
 BLOB_GRACE: Final = timedelta(days=1)
 DONE_KEPT: Final = timedelta(days=7)
@@ -130,6 +133,13 @@ async def _run(command: str) -> int:
             elif command == AI_USAGE:
                 converted = await (await scope.get(MaintainAiUsage)).execute()
                 logger.info("ai usage maintained: %s unsettled reservation(s) counted", converted)
+            elif command == AI_CATALOGS:
+                sweep = await (await scope.get(RefreshStaleCatalogs)).execute()
+                logger.info(
+                    "ai catalogs: %s refresh(es) queued, %s row(s) pruned",
+                    sweep.enqueued,
+                    sweep.pruned,
+                )
             elif command == SIGN_EXISTING:
                 try:
                     signed = await (await scope.get(SignExisting)).execute()
@@ -170,6 +180,7 @@ def main(argv: list[str] | None = None) -> int:
             PRUNE_JOBS,
             OPERATOR_EVENTS,
             AI_USAGE,
+            AI_CATALOGS,
             SIGN_EXISTING,
         ],
     )
