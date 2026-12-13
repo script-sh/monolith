@@ -88,7 +88,7 @@ class FakeWorkspaceRepository(WorkspaceRepository):
             ),
         )
 
-    async def count_owned_organizations(self, user_id: UserId) -> int:
+    async def count_owned_standalone_teams(self, user_id: UserId) -> int:
         return sum(
             1
             for (workspace_id, member), membership in self.memberships.items()
@@ -96,6 +96,7 @@ class FakeWorkspaceRepository(WorkspaceRepository):
             and membership.role is Role.OWNER
             and (live := self._live(workspace_id)) is not None
             and not live.is_personal
+            and live.organization_id is None
         )
 
     async def set_name(self, workspace_id: WorkspaceId, name: str) -> None:
@@ -162,14 +163,19 @@ class FakeWorkspaceRepository(WorkspaceRepository):
     async def has_member_with_email(self, workspace_id: WorkspaceId, email: str) -> bool:
         return any(listing.email == email for listing in await self.members(workspace_id))
 
-    async def organizations_of_owner(self, user_id: UserId) -> list[tuple[WorkspaceId, int, int]]:
+    async def standalone_teams_of_owner(
+        self, user_id: UserId
+    ) -> list[tuple[WorkspaceId, int, int]]:
         return [
             (w, await self.count_owners(w), await self.count_members(w))
-            for (w, member), m in self.memberships.items()
+            for (w, member), m in sorted(
+                self.memberships.items(), key=lambda item: item[0][0].value
+            )
             if member == user_id
             and m.role is Role.OWNER
             and (live := self._live(w)) is not None
             and not live.is_personal
+            and live.organization_id is None
         ]
 
     async def purgeable(self, cutoff: datetime, limit: int) -> list[WorkspaceId]:

@@ -90,6 +90,7 @@ its other devices.
 | | `POST` | `/auth/logout` | — (cookie) | `204` |
 | A | `POST` | `/auth/logout-all` | — | `204` |
 | A | `GET` | `/users/me` | — | `200` + user |
+| A | `PUT` | `/users/me/onboarding-intent` | `{intent: "solo" \| "team" \| "company"}` | `200` + user; `422 invalid_onboarding_intent` |
 | | `GET` | `/users/{username}` | — | `200` + public profile |
 | A | `POST` | `/auth/verify-email/request` | — | `202` |
 | | `POST` | `/auth/verify-email/confirm` | `{token}` | `204` |
@@ -129,8 +130,12 @@ on `429` fall back to asking for a password and resolving after submit.
 
 ```json
 { "id": 1, "email": "a@b.co", "username": "marat",
-  "email_verified_at": null, "created_at": "2026-08-20T10:00:00Z" }
+  "email_verified_at": null, "created_at": "2026-08-20T10:00:00Z",
+  "onboarding_intent": null }
 ```
+
+`onboarding_intent` is `"solo"`, `"team"`, `"company"` or `null`. `PUT /users/me/onboarding-intent {intent}`
+overwrites it at any time and answers the user.
 
 **Session list** (`GET /auth/sessions`) — the account's live sessions, newest first:
 
@@ -522,7 +527,7 @@ Specified in [`CATALOG_SPEC.md`](./CATALOG_SPEC.md).
   making a playbook private unlists it, and making it public again does **not** relist it. Say it
   plainly in settings: public lets anybody with the link run it, listed lets anybody find it.
 - **Browsing** (no credentials): `GET /catalog?q=&tag=&os_target=&author=&sort=popular|recent&limit=&offset=`
-  → `{items, total}`; an item is `{playbook_id, title, author: {kind: "user"|"organization", name},
+  → `{items, total}`; an item is `{playbook_id, title, author: {kind: "user"|"team", name},
   tags, targets, os_target (deprecated), version_id, version_number, step_count, published_at, pulls_30d, forks}`.
   `GET /catalog/{playbook_id}` adds `steps: [{index, hash_id, payload, context}]`, `required_variables` and
   `review: {verdict, risk_score, summary} | null`; `404 catalog_entry_not_found` otherwise.
@@ -779,7 +784,8 @@ analyzer}`.
 ### Workspaces, roles and invitations `A`
 
 Specified in [`WORKSPACES_SPEC.md`](./WORKSPACES_SPEC.md). Every playbook lives in a **workspace**:
-the caller's personal one, or an organisation. Every playbook shape carries `workspace_id`.
+the caller's personal one, or a **team** (`ORGANIZATIONS_SPEC` r5: what this section's older text calls an
+organisation is a team). Every playbook shape carries `workspace_id`.
 
 - **Scoping.** `GET /playbooks`, `GET /tags` and `GET /overview` take `?workspace=<id>`; omitted
   means the personal workspace, so nothing changes for a client that ignores workspaces. A
@@ -787,17 +793,19 @@ the caller's personal one, or an organisation. Every playbook shape carries `wor
 - **Roles.** `owner` > `admin` > `editor` > `viewer`. Viewer reads everything (and may explain);
   editor creates, renames, tags, publishes and retries analysis; admin changes access and IP
   rules, deletes and moves playbooks, manages members and invitations; owner deletes or
-  restores the organisation. A refusal is `403` - hide what the role cannot do, using `role`
+  restores the team. A refusal is `403` - hide what the role cannot do, using `role`
   from the workspace list.
-- **`GET /api/v1/workspaces`** → `{items: [{id, kind, name, role, member_count, created_at}]}`,
-  personal first. **`POST /api/v1/workspaces {name}`** creates an organisation (`409
+- **`GET /api/v1/workspaces`** → `{items: [{id, kind, name, role, member_count, created_at,
+  organization}]}`, personal first. `kind` is `"personal"` or `"team"` (it was `"organization"`);
+  `organization` is `{id, name, role} | null`, always null until organisations ship, and a team's own
+  `role` stays non-null. **`POST /api/v1/workspaces {name}`** creates a standalone team (`409
   workspace_limit` past ten owned). `GET/PATCH/DELETE /api/v1/workspaces/{id}`, `POST
   /api/v1/workspaces/{id}/restore` (30 days). A personal workspace refuses rename, delete and
   invitations with `409 personal_workspace`.
 - **Members.** `GET /workspaces/{id}/members` (email only for admin+), `PATCH
   /workspaces/{id}/members/{user_id} {role}`, `DELETE /workspaces/{id}/members/{user_id}` (your
   own id leaves). A member acts only on members below their own role and grants only roles below
-  it; owners may do anything. `409 last_owner` when the organisation would have none.
+  it; owners may do anything. `409 last_owner` when the team would have none.
 - **Invitations.** `GET|POST /workspaces/{id}/invitations {email, role}` (role `admin` only by an
   owner; `409 already_member`, `409 invitation_limit`, `429` past 20 per hour; **`403
   email_unverified`** when the inviter's own address is not verified - send them to verify it, S11), `DELETE
@@ -1314,7 +1322,8 @@ provider of another workspace is `404`.
 
 - `GET /api/v1/workspaces/{id}/ai/providers` → `{items: [Provider]}`. `Provider = {id, kind, funding:
   "byok", name, base_url, key_hint, status, last_error, last_error_at, last_used_at, last_tested_at,
-  disabled, created_by, created_at}`; `kind` is `openrouter`, `openai`, `anthropic` or
+  disabled, created_by, created_at, organization_id}`; `organization_id` is null until organisations ship;
+  `kind` is `openrouter`, `openai`, `anthropic` or
   `openai_compatible`; `status` is `ok`, `unfunded`, `invalid` or `down`. **The key is never returned**:
   `key_hint` is its last four characters, or `""` for a key under 16 characters.
 - `POST …/ai/providers {kind, name, api_key, base_url?}` → `201 Provider`. `base_url` only for

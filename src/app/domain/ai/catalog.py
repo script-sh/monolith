@@ -85,7 +85,8 @@ class CatalogState:
 @dataclass(frozen=True, slots=True)
 class StaleProvider:
     provider_id: uuid.UUID
-    workspace_id: uuid.UUID
+    workspace_id: uuid.UUID | None = None
+    organization_id: uuid.UUID | None = None
 
 
 def per_mtok(raw: object) -> Decimal | None:

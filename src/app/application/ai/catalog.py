@@ -18,8 +18,9 @@ from src.app.application.common.tasks import Registration, TaskPolicy
 from src.app.core.errors.base import TooManyRequestsError
 from src.app.domain.ai.catalog import MISSING_KEPT_DAYS, CatalogOutcome, Listing
 from src.app.domain.ai.price_table import with_table_price
-from src.app.domain.ai.providers import ProviderFailure
+from src.app.domain.ai.providers import ProviderFailure, ProviderScope
 from src.app.domain.workspaces.activity import Action
+from src.app.domain.workspaces.organizations import OrganizationId
 from src.app.domain.workspaces.value_objects import WorkspaceId
 
 if TYPE_CHECKING:
@@ -66,7 +67,14 @@ class RefreshCatalog:
         self._unit_of_work = unit_of_work
 
     async def execute(self, task: RefreshCatalogTask) -> None:
-        provider = await self._providers.get(WorkspaceId(task.workspace_id), task.provider_id)
+        if task.organization_id is not None:
+            provider = await self._providers.get_in(
+                ProviderScope.of_organization(OrganizationId(task.organization_id)),
+                task.provider_id,
+            )
+        else:
+            assert task.workspace_id is not None
+            provider = await self._providers.get(WorkspaceId(task.workspace_id), task.provider_id)
         if provider is None or provider.disabled_at is not None:
             await self._unit_of_work.rollback()
             return
@@ -149,7 +157,7 @@ class RequestCatalogRefresh:
             raise CatalogRefreshLimitError(60) from None
         if not decision.allowed:
             raise CatalogRefreshLimitError(decision.retry_after_seconds)
-        await enqueue_refresh(self._queue, provider.id, workspace_id.value)
+        await enqueue_refresh(self._queue, provider.id, workspace_id=workspace_id.value)
         await self._activity.record(
             workspace_id,
             actor.user_id,
@@ -249,7 +257,12 @@ class RefreshStaleCatalogs:
         now = datetime.now(UTC)
         stale = await self._catalog.stale(now - STALE_AFTER)
         for found in stale:
-            await enqueue_refresh(self._queue, found.provider_id, found.workspace_id)
+            await enqueue_refresh(
+                self._queue,
+                found.provider_id,
+                workspace_id=found.workspace_id,
+                organization_id=found.organization_id,
+            )
         pruned = await self._catalog.prune(now - timedelta(days=MISSING_KEPT_DAYS))
         await self._unit_of_work.commit()
         return StaleSweep(enqueued=len(stale), pruned=pruned)

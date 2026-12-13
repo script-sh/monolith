@@ -183,6 +183,7 @@ from src.app.application.users.use_cases.reset_password import (
     RequestPasswordReset,
     ResetPassword,
 )
+from src.app.application.users.use_cases.set_onboarding_intent import SetOnboardingIntent
 from src.app.application.users.use_cases.verify_email import (
     ConfirmEmailVerification,
     RequestEmailVerification,
@@ -969,6 +970,12 @@ class RequestProvider(Provider):
         self, users: UserRepository, usernames: UsernamePolicy, unit_of_work: UnitOfWork
     ) -> ClaimUsername:
         return ClaimUsername(users, usernames, unit_of_work)
+
+    @provide
+    def set_onboarding_intent(
+        self, users: UserRepository, unit_of_work: UnitOfWork
+    ) -> SetOnboardingIntent:
+        return SetOnboardingIntent(users, unit_of_work)
 
     @provide
     def list_vulnerabilities(

@@ -102,6 +102,7 @@ class TestAuthenticatedAccess:
             "created_at",
             "has_password",
             "username_claimed",
+            "onboarding_intent",
         }
         assert body["has_password"] is True
 

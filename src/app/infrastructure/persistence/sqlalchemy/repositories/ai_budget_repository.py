@@ -32,7 +32,11 @@ from src.app.infrastructure.persistence.sqlalchemy.models.policy_model import (
     WorkspacePolicyModel,
 )
 from src.app.infrastructure.persistence.sqlalchemy.models.user_model import UserModel
+from src.app.infrastructure.persistence.sqlalchemy.models.workspace_model import WorkspaceModel
 from src.app.infrastructure.persistence.sqlalchemy.repositories.ai_spend import spend_of
+from src.app.infrastructure.persistence.sqlalchemy.repositories.provider_scope import (
+    resolved_by,
+)
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -112,8 +116,10 @@ class SqlAlchemyBudgetRepository(BudgetRepository):
                             ),
                             AiAssignmentModel.input_usd_per_mtok.is_(None),
                             AiAssignmentModel.provider_id.in_(
-                                select(AiProviderModel.id).where(
-                                    AiProviderModel.workspace_id == workspace_id.value,
+                                select(AiProviderModel.id)
+                                .join(WorkspaceModel, resolved_by(WorkspaceModel))
+                                .where(
+                                    WorkspaceModel.id == workspace_id.value,
                                     AiProviderModel.kind != "openrouter",
                                 )
                             ),
@@ -127,10 +133,10 @@ class SqlAlchemyBudgetRepository(BudgetRepository):
     async def _chat_model_without_cost_source(self, workspace_id: WorkspaceId) -> bool | None:
         unpriced = (
             select(AiChatModelModel.id)
+            .join(WorkspaceModel, WorkspaceModel.id == AiChatModelModel.workspace_id)
             .join(
                 AiProviderModel,
-                (AiProviderModel.id == AiChatModelModel.provider_id)
-                & (AiProviderModel.workspace_id == AiChatModelModel.workspace_id),
+                (AiProviderModel.id == AiChatModelModel.provider_id) & resolved_by(WorkspaceModel),
             )
             .where(
                 AiChatModelModel.workspace_id == workspace_id.value,

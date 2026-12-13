@@ -107,6 +107,11 @@ Each schema change must therefore be safe under the previous release's code
 reversed - stop `api`, `mcp` and `worker` (the newer image reads `kind`, which the downgrade drops), downgrade
 with the newer image's migrator (`alembic downgrade d4a8f2c6e1b7`, which deletes the creating requests),
 then start the previous image.
+**Exception, `b3e9a5c1d7f4` (teams and organisations, `ORGANIZATIONS_SPEC` r5):** the previous release cannot
+read `kind = 'team'`, so the order is reversed, as for `e8b1c4d7a2f6`. Stop `api`, `mcp`, `worker` and
+`assistant`. If any organisation exists, run the SQL of `ORGANIZATIONS_SPEC` r5 §7.3 first; it loses the
+organisations' providers and their teams' references to them. Then run `alembic downgrade d5a1f7c3e9b2` with the
+newer image's migrator, and start the previous image.
 
 ## Verified locally
 

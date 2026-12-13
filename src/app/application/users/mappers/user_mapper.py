@@ -19,4 +19,5 @@ def to_dto(user: User) -> UserDTO:
         created_at=user.created_at,
         has_password=user.has_password,
         username_claimed=user.has_claimed_username,
+        onboarding_intent=user.onboarding_intent,
     )

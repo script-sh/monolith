@@ -10,6 +10,7 @@ if TYPE_CHECKING:
 
     from src.app.application.common.ports.ai_models import Caller, Route
     from src.app.domain.ai.providers import ProviderFailure
+    from src.app.domain.workspaces.organizations import OrganizationId
     from src.app.domain.workspaces.value_objects import WorkspaceId
 
 
@@ -21,7 +22,7 @@ class Reservation:
 
 @dataclass(frozen=True, slots=True)
 class UsageEntry:
-    workspace_id: WorkspaceId
+    workspace_id: WorkspaceId | None
     purpose: str
     source: str
     provider_id: uuid.UUID | None
@@ -39,6 +40,7 @@ class UsageEntry:
     audio_ms: int | None = None
     input_usd_per_mtok: Decimal | None = None
     output_usd_per_mtok: Decimal | None = None
+    organization_id: OrganizationId | None = None
 
 
 class AiLedger(ABC):

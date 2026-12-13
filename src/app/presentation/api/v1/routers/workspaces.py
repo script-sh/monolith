@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
@@ -14,7 +15,7 @@ from src.app.application.workspaces.dto import (
 from src.app.application.workspaces.use_cases import (
     AcceptInvitation,
     ChangeRole,
-    CreateOrganization,
+    CreateTeam,
     DeleteWorkspace,
     GetWorkspace,
     InspectInvitation,
@@ -29,7 +30,7 @@ from src.app.application.workspaces.use_cases import (
 )
 from src.app.domain.users.value_objects.email import MAX_EMAIL_LENGTH
 from src.app.domain.users.value_objects.user_id import UserId
-from src.app.domain.workspaces.value_objects import MAX_NAME_LENGTH, WorkspaceId
+from src.app.domain.workspaces.value_objects import MAX_NAME_LENGTH, WorkspaceId, WorkspaceKind
 from src.app.presentation.api.v1.dependencies.auth import CurrentPrincipal
 from src.app.presentation.api.v1.responses import (
     COMMON_ERRORS,
@@ -56,14 +57,22 @@ class WorkspaceRequest(BaseModel):
     name: str = Field(min_length=1, max_length=MAX_NAME_LENGTH)
 
 
+class WorkspaceOrganizationResponse(BaseModel):
+    id: UUID
+    name: str
+    role: Literal["owner", "admin", "member"] | None
+
+
 class WorkspaceResponse(BaseModel):
     id: UUID
-    kind: str
+    kind: Literal["personal", "team"]
     name: str
     # The caller's role in it.
     role: str
     member_count: int
     created_at: datetime
+    # The organisation the team belongs to; null for a personal workspace and a standalone team.
+    organization: WorkspaceOrganizationResponse | None
 
 
 class WorkspaceListResponse(BaseModel):
@@ -120,11 +129,12 @@ class InvitationPreviewResponse(BaseModel):
 def _workspace(found: WorkspaceDTO) -> WorkspaceResponse:
     return WorkspaceResponse(
         id=UUID(found.id),
-        kind=found.kind,
+        kind="personal" if found.kind == WorkspaceKind.PERSONAL else "team",
         name=found.name,
         role=found.role,
         member_count=found.member_count,
         created_at=found.created_at,
+        organization=None,
     )
 
 
@@ -162,7 +172,7 @@ def _preview(found: InvitationPreviewDTO) -> InvitationPreviewResponse:
 async def list_workspaces(
     actor: CurrentPrincipal, workspaces: FromDishka[ListWorkspaces]
 ) -> WorkspaceListResponse:
-    """The personal workspace first, then organisations by name."""
+    """The personal workspace first, then teams by name."""
     return WorkspaceListResponse(
         items=[_workspace(found) for found in await workspaces.execute(actor)]
     )
@@ -172,12 +182,12 @@ async def list_workspaces(
     "",
     responses=REQUIRES_TOKEN | CONFLICTS,
     status_code=status.HTTP_201_CREATED,
-    summary="Create an organisation",
+    summary="Create a team",
 )
-async def create_organization(
-    actor: CurrentPrincipal, payload: WorkspaceRequest, create: FromDishka[CreateOrganization]
+async def create_team(
+    actor: CurrentPrincipal, payload: WorkspaceRequest, create: FromDishka[CreateTeam]
 ) -> WorkspaceResponse:
-    """The caller becomes its owner. `409 workspace_limit` past ten owned organisations."""
+    """A standalone team; the caller becomes its owner. `409 workspace_limit` past ten owned."""
     return _workspace(await create.execute(actor, payload.name))
 
 
@@ -188,7 +198,7 @@ async def read_workspace(
     return _workspace(await workspace.execute(actor, WorkspaceId(workspace_id)))
 
 
-@router.patch("/{workspace_id}", responses=SCOPED | CONFLICTS, summary="Rename an organisation")
+@router.patch("/{workspace_id}", responses=SCOPED | CONFLICTS, summary="Rename a team")
 async def rename_workspace(
     workspace_id: UUID,
     actor: CurrentPrincipal,
@@ -203,7 +213,7 @@ async def rename_workspace(
     "/{workspace_id}",
     responses=SCOPED | CONFLICTS,
     status_code=status.HTTP_204_NO_CONTENT,
-    summary="Delete an organisation",
+    summary="Delete a team",
 )
 async def delete_workspace(
     workspace_id: UUID, actor: CurrentPrincipal, delete: FromDishka[DeleteWorkspace]
@@ -213,7 +223,7 @@ async def delete_workspace(
     await delete.execute(actor, WorkspaceId(workspace_id))
 
 
-@router.post("/{workspace_id}/restore", responses=SCOPED, summary="Restore a deleted organisation")
+@router.post("/{workspace_id}/restore", responses=SCOPED, summary="Restore a deleted team")
 async def restore_workspace(
     workspace_id: UUID, actor: CurrentPrincipal, restore: FromDishka[RestoreWorkspace]
 ) -> WorkspaceResponse:
@@ -243,7 +253,7 @@ async def change_role(
     change: FromDishka[ChangeRole],
 ) -> MemberResponse:
     """Only on members below the caller's role, and only to a role below it - an owner may do
-    anything. `409 last_owner` when it would leave the organisation without one."""
+    anything. `409 last_owner` when it would leave the team without one."""
     return _member(
         await change.execute(actor, WorkspaceId(workspace_id), UserId(user_id), payload.role)
     )
@@ -320,7 +330,7 @@ async def inspect_invitation(
     payload: InvitationTokenRequest,
     inspect: FromDishka[InspectInvitation],
 ) -> InvitationPreviewResponse:
-    """Signed in, so a link alone does not tell a stranger which organisation it opens. The token
+    """Signed in, so a link alone does not tell a stranger which team it opens. The token
     travels in the body, never in a URL that would end up in logs."""
     return _preview(await inspect.execute(payload.token))
 

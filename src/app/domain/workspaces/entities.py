@@ -17,11 +17,12 @@ from src.app.domain.workspaces.value_objects import (
 
 if TYPE_CHECKING:
     from src.app.domain.users.value_objects.user_id import UserId
+    from src.app.domain.workspaces.organizations import OrganizationId
 
 PERSONAL_NAME: Final = "Personal"
 INVITATION_TTL: Final = timedelta(days=7)
 RESTORE_WINDOW: Final = timedelta(days=30)
-MAX_OWNED_ORGANIZATIONS: Final = 10
+MAX_OWNED_TEAMS: Final = 10
 MAX_MEMBERS: Final = 100
 MAX_PENDING_INVITATIONS: Final = 50
 INVITATIONS_PER_HOUR: Final = 20
@@ -35,6 +36,7 @@ class Workspace:
     personal_owner_id: UserId | None
     created_at: datetime
     deleted_at: datetime | None = None
+    organization_id: OrganizationId | None = None
 
     @classmethod
     def personal(cls, owner: UserId, at: datetime | None = None) -> Self:
@@ -47,13 +49,19 @@ class Workspace:
         )
 
     @classmethod
-    def organization(cls, name: WorkspaceName, at: datetime | None = None) -> Self:
+    def team(
+        cls,
+        name: WorkspaceName,
+        organization_id: OrganizationId | None = None,
+        at: datetime | None = None,
+    ) -> Self:
         return cls(
             id=WorkspaceId.generate(),
-            kind=WorkspaceKind.ORGANIZATION,
+            kind=WorkspaceKind.TEAM,
             name=name,
             personal_owner_id=None,
             created_at=at or datetime.now(UTC),
+            organization_id=organization_id,
         )
 
     @property

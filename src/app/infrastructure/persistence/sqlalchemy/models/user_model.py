@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import BigInteger, DateTime, Index, String, Text, func, text
+from sqlalchemy import BigInteger, CheckConstraint, DateTime, Index, String, Text, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.app.infrastructure.persistence.sqlalchemy.database import Base
@@ -9,6 +9,9 @@ from src.app.infrastructure.persistence.sqlalchemy.database import Base
 class UserModel(Base):
     __tablename__ = "users"
     __table_args__ = (
+        CheckConstraint(
+            "onboarding_intent IN ('solo', 'team', 'company')", name="onboarding_intent"
+        ),
         # Partial: the purge sweep only ever looks for deactivated rows.
         Index(
             "ix_users_deleted_at",
@@ -34,3 +37,4 @@ class UserModel(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    onboarding_intent: Mapped[str | None] = mapped_column(String(10))

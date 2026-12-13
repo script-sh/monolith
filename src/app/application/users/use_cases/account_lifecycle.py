@@ -14,6 +14,7 @@ from src.app.domain.users.value_objects.password import RawPassword
 from src.app.domain.users.value_objects.revocation_reason import RevocationReason
 from src.app.domain.users.value_objects.user_id import UserId
 from src.app.domain.workspaces.errors import SoleOwnerError
+from src.app.domain.workspaces.value_objects import Role
 
 if TYPE_CHECKING:
     from src.app.application.common.ports.one_time_token import OneTimeTokens
@@ -62,7 +63,7 @@ class DeactivateAccount:
             raise InvalidCredentialsError from exc
         if not await self._hasher.verify(presented, user.password_hash):
             raise InvalidCredentialsError
-        await self._settle_organizations(user_id)
+        await self._settle_teams(user_id)
 
         user.soft_delete()
         await self._users.update(user)
@@ -71,14 +72,19 @@ class DeactivateAccount:
         await self._access_revoker.revoke(access_token)
         await self._unit_of_work.commit()
 
-    async def _settle_organizations(self, user_id: UserId) -> None:
-        """Refused while the user is the only owner of an organisation others still belong to;
-        an organisation with nobody else in it goes with the account (WORKSPACES_SPEC K13)."""
-        owned = await self._workspaces.organizations_of_owner(user_id)
-        if any(owners <= 1 and members > 1 for _, owners, members in owned):
-            raise SoleOwnerError
+    async def _settle_teams(self, user_id: UserId) -> None:
+        """Refused while the user is the only owner of a team others still belong to; a team
+        with nobody else in it goes with the account (WORKSPACES_SPEC K13)."""
         now = datetime.now(UTC)
-        for workspace_id, _, members in owned:
+        for workspace_id, _, _ in await self._workspaces.standalone_teams_of_owner(user_id):
+            if await self._workspaces.lock(workspace_id) is None:
+                continue
+            if await self._workspaces.role_of(workspace_id, user_id) is not Role.OWNER:
+                continue
+            owners = await self._workspaces.count_owners(workspace_id)
+            members = await self._workspaces.count_members(workspace_id)
+            if owners <= 1 and members > 1:
+                raise SoleOwnerError
             if members <= 1:
                 await self._workspaces.set_deleted(workspace_id, now)
 

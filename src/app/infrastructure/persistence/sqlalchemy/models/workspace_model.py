@@ -20,8 +20,10 @@ from src.app.infrastructure.persistence.sqlalchemy.database import Base
 class WorkspaceModel(Base):
     __tablename__ = "workspaces"
     __table_args__ = (
-        CheckConstraint("kind IN ('personal', 'organization')", name="kind"),
-        # A personal workspace names its owner and an organisation names nobody: the column is
+        CheckConstraint("kind IN ('personal', 'team')", name="kind"),
+        CheckConstraint("organization_id IS NULL OR kind = 'team'", name="organization_team"),
+        Index("ix_workspaces_organization_id", "organization_id"),
+        # A personal workspace names its owner and a team names nobody: the column is
         # what makes "one personal workspace per user" a unique index rather than a hope (K1).
         CheckConstraint(
             "(kind = 'personal') = (personal_owner_id IS NOT NULL)", name="personal_owner"
@@ -36,6 +38,9 @@ class WorkspaceModel(Base):
     # cascade the content the ghost rule exists to keep (K20).
     personal_owner_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("users.id"), unique=True
+    )
+    organization_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("organizations.id", ondelete="NO ACTION")
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()

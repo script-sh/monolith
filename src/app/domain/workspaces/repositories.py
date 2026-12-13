@@ -38,7 +38,7 @@ class OpenInvitation:
 
 class WorkspaceRepository(ABC):
     """Workspaces and their members. Every read that answers "may this user act here" sees
-    live workspaces only, so a deleted organisation stops granting anything at once."""
+    live workspaces only, so a deleted team stops granting anything at once."""
 
     @abstractmethod
     async def add(self, workspace: Workspace, owner: Membership) -> None: ...
@@ -60,10 +60,10 @@ class WorkspaceRepository(ABC):
 
     @abstractmethod
     async def list_for(self, user_id: UserId) -> list[WorkspaceListing]:
-        """Personal first, then organisations by name."""
+        """Personal first, then teams by name."""
 
     @abstractmethod
-    async def count_owned_organizations(self, user_id: UserId) -> int: ...
+    async def count_owned_standalone_teams(self, user_id: UserId) -> int: ...
 
     @abstractmethod
     async def set_name(self, workspace_id: WorkspaceId, name: str) -> None: ...
@@ -104,12 +104,15 @@ class WorkspaceRepository(ABC):
     async def has_member_with_email(self, workspace_id: WorkspaceId, email: str) -> bool: ...
 
     @abstractmethod
-    async def organizations_of_owner(self, user_id: UserId) -> list[tuple[WorkspaceId, int, int]]:
-        """Live organisations the user owns, each with its owner count and member count."""
+    async def standalone_teams_of_owner(
+        self, user_id: UserId
+    ) -> list[tuple[WorkspaceId, int, int]]:
+        """Live teams outside any organisation the user owns, each with its owner count and
+        member count."""
 
     @abstractmethod
     async def purgeable(self, cutoff: datetime, limit: int) -> list[WorkspaceId]:
-        """Organisations deleted before the cutoff."""
+        """Teams deleted before the cutoff."""
 
     @abstractmethod
     async def hard_delete(self, workspace_id: WorkspaceId) -> None:

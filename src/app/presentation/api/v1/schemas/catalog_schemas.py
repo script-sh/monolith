@@ -19,7 +19,7 @@ class ListingResponse(BaseModel):
 
 
 class CatalogAuthorResponse(BaseModel):
-    kind: Literal["user", "organization"]
+    kind: Literal["user", "team"]
     name: str
 
 
@@ -43,7 +43,7 @@ class CatalogItemResponse(BaseModel):
             playbook_id=item.playbook_id,
             title=item.title,
             author=CatalogAuthorResponse(
-                kind="user" if item.author_kind == "personal" else "organization",
+                kind="user" if item.author_kind == "personal" else "team",
                 name=item.author_name,
             ),
             tags=list(item.tags),

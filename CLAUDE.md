@@ -255,10 +255,16 @@ workflow (GHCR, `sha-<7>` tags) and `deploy/deploy.sh` rolls one side at a time.
 ≥ 3.6 - 3.5 cannot talk to Docker Engine 29.
 
 Workspaces (`docs/WORKSPACES_SPEC.md`, wave plan `docs/ORGS_WAVE.md`): every user has a personal
-workspace, organisations are workspaces with owners, admins, editors and viewers, joined by
+workspace, **teams** (`kind = 'team'`, once 'organization'; `docs/ORGANIZATIONS_SPEC` r5) are workspaces with owners, admins, editors and viewers, joined by
 emailed invitation (7 days, verified matching address only; the inviter's own address must be verified too,
 `403 email_unverified`). Listings, tags and the overview take
-`?workspace=`; a deleted organisation answers 410 on every link and is purged after 30 days.
+`?workspace=`; a deleted team answers 410 on every link and is purged after 30 days. A provider has a
+**scope** (`ProviderScope`: a workspace's own, or from PR 2 an organisation's); every provider read and every
+assignment or chat-model reference joins through the workspace's scope (`provider_scope.resolved_by`), so a
+miss is never the platform. Provider tests and save probes take the **workspace row lock first** in their second
+transaction, and `spend_test` is keyed by scope (`ai:test:{workspace}`, `ai:test:org:{id}`). A provider row is
+locked or updated only after the workspace row on team paths (the lock order below gains the organisation row
+first once organisations ship).
 
 Machines (`docs/MACHINES_SPEC.md`): a workspace mints **machine tokens** (`ssmt_…`, admin+), all
 playbooks or a chosen list, optional expiry; they open `/pull` and run reports only. Every counted

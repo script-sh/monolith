@@ -83,6 +83,7 @@ class ProviderResponse(BaseModel):
     disabled: bool
     created_by: str | None
     created_at: datetime
+    organization_id: UUID | None
 
 
 class ProviderListResponse(BaseModel):

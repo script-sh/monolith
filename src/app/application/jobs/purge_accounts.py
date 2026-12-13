@@ -28,6 +28,7 @@ class PurgeReport:
     skipped_locked: bool = False
     reassigned: int = 0
     destroyed: int = 0
+    teams: int = 0
     organizations: int = 0
 
 
@@ -43,9 +44,9 @@ class PurgeAccounts:
     workspace, what is not private moves to the ghost's, so that a stranger's `curl ... | bash`
     in CI does not break because an author left; what is private is destroyed with the account,
     because its title and context are the departing user's own words and nobody else can pull
-    a private link. What they wrote in an organisation stays there, with the ghost as author.
+    a private link. What they wrote in a team stays there, with the ghost as author.
 
-    Organisations deleted longer ago than the restore window go in the same sweep.
+    Teams deleted longer ago than the restore window go in the same sweep.
     """
 
     def __init__(
@@ -118,7 +119,7 @@ class PurgeAccounts:
             # re-run simply carries on.
             await self._unit_of_work.commit()
 
-        organizations = await self._purge_organizations(moment - RESTORE_WINDOW)
+        teams = await self._purge_teams(moment - RESTORE_WINDOW)
         if purged:
             logger.info(
                 "Purged %d account(s) past the grace period; "
@@ -132,10 +133,10 @@ class PurgeAccounts:
             purged=purged,
             reassigned=reassigned,
             destroyed=destroyed,
-            organizations=organizations,
+            teams=teams,
         )
 
-    async def _purge_organizations(self, cutoff: datetime) -> int:
+    async def _purge_teams(self, cutoff: datetime) -> int:
         """Everything in them cascades: the owners chose to delete it and had the restore window
         to change their minds (K14)."""
         purged = 0
@@ -145,5 +146,5 @@ class PurgeAccounts:
             await self._unit_of_work.commit()
             purged += len(batch)
         if purged:
-            logger.info("Purged %d organisation(s) past the restore window", purged)
+            logger.info("Purged %d team(s) past the restore window", purged)
         return purged

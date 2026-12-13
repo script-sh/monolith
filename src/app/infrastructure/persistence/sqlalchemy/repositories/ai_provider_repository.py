@@ -13,29 +13,44 @@ from src.app.domain.ai.providers import (
     ProviderKind,
     ProviderListing,
     ProviderRepository,
+    ProviderScope,
     ProviderStatus,
 )
 from src.app.domain.users.value_objects.user_id import UserId
+from src.app.domain.workspaces.organizations import OrganizationId
 from src.app.domain.workspaces.value_objects import WorkspaceId
 from src.app.infrastructure.persistence.sqlalchemy.models.ai_model import (
     AiAssignmentModel,
     AiProviderModel,
 )
 from src.app.infrastructure.persistence.sqlalchemy.models.user_model import UserModel
+from src.app.infrastructure.persistence.sqlalchemy.models.workspace_model import WorkspaceModel
+from src.app.infrastructure.persistence.sqlalchemy.repositories.provider_scope import (
+    owned_by,
+    resolved_by,
+)
 
 if TYPE_CHECKING:
     import uuid
     from datetime import datetime
 
+    from sqlalchemy import Select
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from src.app.domain.ai.providers import ProviderChange, ProviderFailure
 
 
+def _scope(model: AiProviderModel) -> ProviderScope:
+    if model.organization_id is not None:
+        return ProviderScope.of_organization(OrganizationId(model.organization_id))
+    assert model.workspace_id is not None
+    return ProviderScope.of_workspace(WorkspaceId(model.workspace_id))
+
+
 def _provider(model: AiProviderModel) -> Provider:
     return Provider(
         id=model.id,
-        workspace_id=WorkspaceId(model.workspace_id),
+        scope=_scope(model),
         kind=ProviderKind(model.kind),
         name=model.name,
         base_url=model.base_url,
@@ -52,6 +67,15 @@ def _provider(model: AiProviderModel) -> Provider:
     )
 
 
+def _workspaces_of(scope: ProviderScope) -> Select[tuple[uuid.UUID]]:
+    if scope.organization_id is not None:
+        return select(WorkspaceModel.id).where(
+            WorkspaceModel.organization_id == scope.organization_id.value
+        )
+    assert scope.workspace_id is not None
+    return select(WorkspaceModel.id).where(WorkspaceModel.id == scope.workspace_id.value)
+
+
 class SqlAlchemyProviderRepository(ProviderRepository):
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
@@ -59,35 +83,46 @@ class SqlAlchemyProviderRepository(ProviderRepository):
     async def listing(self, workspace_id: WorkspaceId) -> list[ProviderListing]:
         rows = await self._session.execute(
             select(AiProviderModel, UserModel.username)
+            .join(WorkspaceModel, resolved_by(WorkspaceModel))
             .outerjoin(UserModel, UserModel.id == AiProviderModel.created_by)
-            .where(AiProviderModel.workspace_id == workspace_id.value)
+            .where(WorkspaceModel.id == workspace_id.value)
+            .order_by(AiProviderModel.created_at, AiProviderModel.id)
+        )
+        return [ProviderListing(_provider(model), username) for model, username in rows.tuples()]
+
+    async def listing_of(self, scope: ProviderScope) -> list[ProviderListing]:
+        rows = await self._session.execute(
+            select(AiProviderModel, UserModel.username)
+            .outerjoin(UserModel, UserModel.id == AiProviderModel.created_by)
+            .where(owned_by(scope))
             .order_by(AiProviderModel.created_at, AiProviderModel.id)
         )
         return [ProviderListing(_provider(model), username) for model, username in rows.tuples()]
 
     async def get(self, workspace_id: WorkspaceId, provider_id: uuid.UUID) -> Provider | None:
         model = await self._session.scalar(
-            select(AiProviderModel).where(
-                AiProviderModel.id == provider_id,
-                AiProviderModel.workspace_id == workspace_id.value,
-            )
+            select(AiProviderModel)
+            .join(WorkspaceModel, resolved_by(WorkspaceModel))
+            .where(AiProviderModel.id == provider_id, WorkspaceModel.id == workspace_id.value)
         )
         return None if model is None else _provider(model)
 
-    async def count(self, workspace_id: WorkspaceId) -> int:
+    async def get_in(self, scope: ProviderScope, provider_id: uuid.UUID) -> Provider | None:
+        model = await self._session.scalar(
+            select(AiProviderModel).where(AiProviderModel.id == provider_id, owned_by(scope))
+        )
+        return None if model is None else _provider(model)
+
+    async def count(self, scope: ProviderScope) -> int:
         counted = await self._session.scalar(
-            select(func.count())
-            .select_from(AiProviderModel)
-            .where(AiProviderModel.workspace_id == workspace_id.value)
+            select(func.count()).select_from(AiProviderModel).where(owned_by(scope))
         )
         return int(counted or 0)
 
     async def name_taken(
-        self, workspace_id: WorkspaceId, name: str, *, other_than: uuid.UUID | None = None
+        self, scope: ProviderScope, name: str, *, other_than: uuid.UUID | None = None
     ) -> bool:
-        query = select(AiProviderModel.id).where(
-            AiProviderModel.workspace_id == workspace_id.value, AiProviderModel.name == name
-        )
+        query = select(AiProviderModel.id).where(owned_by(scope), AiProviderModel.name == name)
         if other_than is not None:
             query = query.where(AiProviderModel.id != other_than)
         return await self._session.scalar(query.limit(1)) is not None
@@ -96,7 +131,16 @@ class SqlAlchemyProviderRepository(ProviderRepository):
         self._session.add(
             AiProviderModel(
                 id=provider.id,
-                workspace_id=provider.workspace_id.value,
+                workspace_id=(
+                    None
+                    if provider.scope.workspace_id is None
+                    else provider.scope.workspace_id.value
+                ),
+                organization_id=(
+                    None
+                    if provider.scope.organization_id is None
+                    else provider.scope.organization_id.value
+                ),
                 kind=provider.kind.value,
                 funding=provider.funding.value,
                 name=provider.name,
@@ -113,7 +157,7 @@ class SqlAlchemyProviderRepository(ProviderRepository):
 
     async def change(
         self,
-        workspace_id: WorkspaceId,
+        scope: ProviderScope,
         provider_id: uuid.UUID,
         change: ProviderChange,
         at: datetime,
@@ -138,32 +182,26 @@ class SqlAlchemyProviderRepository(ProviderRepository):
             values["disabled_at"] = None
         model = await self._session.scalar(
             update(AiProviderModel)
-            .where(
-                AiProviderModel.id == provider_id,
-                AiProviderModel.workspace_id == workspace_id.value,
-            )
+            .where(AiProviderModel.id == provider_id, owned_by(scope))
             .values(**values)
             .returning(AiProviderModel)
             .execution_options(synchronize_session=False)
         )
         return None if model is None else _provider(model)
 
-    async def remove(self, workspace_id: WorkspaceId, provider_id: uuid.UUID) -> Provider | None:
+    async def remove(self, scope: ProviderScope, provider_id: uuid.UUID) -> Provider | None:
         try:
             async with self._session.begin_nested():
                 await self._session.execute(
                     delete(AiAssignmentModel).where(
                         AiAssignmentModel.provider_id == provider_id,
-                        AiAssignmentModel.workspace_id == workspace_id.value,
+                        AiAssignmentModel.workspace_id.in_(_workspaces_of(scope)),
                         AiAssignmentModel.purpose == Purpose.AGENT.value,
                     )
                 )
                 model = await self._session.scalar(
                     delete(AiProviderModel)
-                    .where(
-                        AiProviderModel.id == provider_id,
-                        AiProviderModel.workspace_id == workspace_id.value,
-                    )
+                    .where(AiProviderModel.id == provider_id, owned_by(scope))
                     .returning(AiProviderModel)
                 )
         except IntegrityError as exc:

@@ -29,7 +29,7 @@ class WorkspaceId(ValueObject):
 
 class WorkspaceKind(StrEnum):
     PERSONAL = "personal"
-    ORGANIZATION = "organization"
+    TEAM = "team"
 
 
 class Role(StrEnum):

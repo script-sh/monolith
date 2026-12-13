@@ -16,7 +16,7 @@ from src.app.application.common.ports.ai_models import (
     ProviderError,
 )
 from src.app.domain.ai.catalog import CatalogOutcome, ListedModel, Listing, PriceSource
-from src.app.domain.ai.providers import ProviderFailure, ProviderKind
+from src.app.domain.ai.providers import ProviderFailure, ProviderKind, ProviderScope
 from src.app.infrastructure.persistence.sqlalchemy.repositories.ai_catalog_repository import (
     SqlAlchemyModelCatalogRepository,
 )
@@ -29,6 +29,8 @@ from tests.integration._playbook_factory import insert_user
 from tests.unit.ai.test_ai_adapters import BOX, KEY, provider
 
 if TYPE_CHECKING:
+    import uuid
+
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from src.app.domain.ai.providers import Provider
@@ -50,9 +52,16 @@ class ScriptedSource(ModelCatalogSource):
         return self.answer
 
 
+def workspace_of(found: Provider) -> uuid.UUID:
+    assert found.scope.workspace_id is not None
+    return found.scope.workspace_id.value
+
+
 async def stored(session: AsyncSession, kind: ProviderKind = ProviderKind.ANTHROPIC) -> Provider:
     user = await insert_user(session, "catalog@example.com", "catalog")
-    found = dataclasses.replace(provider(kind), workspace_id=personal_workspace(user))
+    found = dataclasses.replace(
+        provider(kind), scope=ProviderScope.of_workspace(personal_workspace(user))
+    )
     await SqlAlchemyProviderRepository(session).add(found)
     await session.commit()
     return found
@@ -128,7 +137,7 @@ async def test_a_refresh_prices_from_the_table_and_records_the_state(
     )
 
     await refresh.execute(
-        RefreshCatalogTask(provider_id=found.id, workspace_id=found.workspace_id.value)
+        RefreshCatalogTask(provider_id=found.id, workspace_id=workspace_of(found))
     )
     catalog = SqlAlchemyModelCatalogRepository(session)
     entries = {entry.model: entry.listed for entry in await catalog.for_provider(found.id)}
@@ -157,7 +166,7 @@ async def test_an_invalid_key_or_no_list_keeps_the_rows_and_records_the_outcome(
             ScriptedSource(answer),
             BOX,
             SqlAlchemyUnitOfWork(session),
-        ).execute(RefreshCatalogTask(provider_id=found.id, workspace_id=found.workspace_id.value))
+        ).execute(RefreshCatalogTask(provider_id=found.id, workspace_id=workspace_of(found)))
         state = await catalog.state(found.id)
         assert state is not None
         status = (await session.execute(text("SELECT status FROM ai_providers"))).scalar_one()
@@ -189,7 +198,7 @@ async def test_a_rate_limit_raises_for_a_retry_and_writes_nothing(session: Async
 
     with pytest.raises(ProviderError):
         await refresh.execute(
-            RefreshCatalogTask(provider_id=found.id, workspace_id=found.workspace_id.value)
+            RefreshCatalogTask(provider_id=found.id, workspace_id=workspace_of(found))
         )
     state = await SqlAlchemyModelCatalogRepository(session).state(found.id)
 
@@ -209,6 +218,6 @@ async def test_a_disabled_provider_is_not_asked(session: AsyncSession) -> None:
         source,
         BOX,
         SqlAlchemyUnitOfWork(session),
-    ).execute(RefreshCatalogTask(provider_id=found.id, workspace_id=found.workspace_id.value))
+    ).execute(RefreshCatalogTask(provider_id=found.id, workspace_id=workspace_of(found)))
 
     assert source.keys == []

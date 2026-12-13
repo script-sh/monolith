@@ -318,8 +318,8 @@ class TestPurgeAccounts:
     ) -> None:
         await seed_ghost(users)
         workspaces = FakeWorkspaceRepository()
-        expired = Workspace.organization(WorkspaceName("Old"), NOW - timedelta(days=60))
-        recent = Workspace.organization(WorkspaceName("Recent"), NOW - timedelta(days=60))
+        expired = Workspace.team(WorkspaceName("Old"), at=NOW - timedelta(days=60))
+        recent = Workspace.team(WorkspaceName("Recent"), at=NOW - timedelta(days=60))
         workspaces.workspaces[expired.id] = expired
         workspaces.workspaces[recent.id] = recent
         await workspaces.set_deleted(expired.id, NOW - timedelta(days=31))
@@ -329,7 +329,7 @@ class TestPurgeAccounts:
             users, unit_of_work, FakeAdvisoryLock(), workspaces=workspaces
         ).execute(NOW)
 
-        assert report.organizations == 1
+        assert report.teams == 1
         assert workspaces.hard_deleted == [expired.id]
 
 

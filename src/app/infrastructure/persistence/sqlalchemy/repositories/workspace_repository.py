@@ -9,6 +9,7 @@ from src.app.domain.operators.operator import new_assistant
 from src.app.domain.users.value_objects.user_id import UserId
 from src.app.domain.workspaces.activity import Action
 from src.app.domain.workspaces.entities import Invitation, Workspace
+from src.app.domain.workspaces.organizations import OrganizationId
 from src.app.domain.workspaces.repositories import (
     InvitationRepository,
     MemberListing,
@@ -56,6 +57,9 @@ def _to_domain(model: WorkspaceModel) -> Workspace:
         ),
         created_at=model.created_at,
         deleted_at=model.deleted_at,
+        organization_id=(
+            None if model.organization_id is None else OrganizationId(model.organization_id)
+        ),
     )
 
 
@@ -99,6 +103,9 @@ class SqlAlchemyWorkspaceRepository(WorkspaceRepository):
                 ),
                 created_at=workspace.created_at,
                 deleted_at=workspace.deleted_at,
+                organization_id=(
+                    None if workspace.organization_id is None else workspace.organization_id.value
+                ),
             )
         )
         await self._session.flush()
@@ -174,7 +181,7 @@ class SqlAlchemyWorkspaceRepository(WorkspaceRepository):
             for model, role, members in rows.all()
         ]
 
-    async def count_owned_organizations(self, user_id: UserId) -> int:
+    async def count_owned_standalone_teams(self, user_id: UserId) -> int:
         counted = await self._session.scalar(
             select(func.count())
             .select_from(WorkspaceMemberModel)
@@ -182,7 +189,8 @@ class SqlAlchemyWorkspaceRepository(WorkspaceRepository):
             .where(
                 WorkspaceMemberModel.user_id == user_id.value,
                 WorkspaceMemberModel.role == Role.OWNER.value,
-                WorkspaceModel.kind == WorkspaceKind.ORGANIZATION.value,
+                WorkspaceModel.kind == WorkspaceKind.TEAM.value,
+                WorkspaceModel.organization_id.is_(None),
                 WorkspaceModel.deleted_at.is_(None),
             )
         )
@@ -310,7 +318,9 @@ class SqlAlchemyWorkspaceRepository(WorkspaceRepository):
         )
         return found is not None
 
-    async def organizations_of_owner(self, user_id: UserId) -> list[tuple[WorkspaceId, int, int]]:
+    async def standalone_teams_of_owner(
+        self, user_id: UserId
+    ) -> list[tuple[WorkspaceId, int, int]]:
         owners = func.count().filter(WorkspaceMemberModel.role == Role.OWNER.value)
         mine = (
             select(WorkspaceMemberModel.workspace_id)
@@ -325,10 +335,12 @@ class SqlAlchemyWorkspaceRepository(WorkspaceRepository):
             .join(WorkspaceModel, WorkspaceModel.id == WorkspaceMemberModel.workspace_id)
             .where(
                 WorkspaceMemberModel.workspace_id.in_(mine),
-                WorkspaceModel.kind == WorkspaceKind.ORGANIZATION.value,
+                WorkspaceModel.kind == WorkspaceKind.TEAM.value,
+                WorkspaceModel.organization_id.is_(None),
                 WorkspaceModel.deleted_at.is_(None),
             )
             .group_by(WorkspaceMemberModel.workspace_id)
+            .order_by(WorkspaceMemberModel.workspace_id)
         )
         return [
             (WorkspaceId(workspace_id), owner_count, member_count)
@@ -339,7 +351,7 @@ class SqlAlchemyWorkspaceRepository(WorkspaceRepository):
         rows = await self._session.scalars(
             select(WorkspaceModel.id)
             .where(
-                WorkspaceModel.kind == WorkspaceKind.ORGANIZATION.value,
+                WorkspaceModel.kind == WorkspaceKind.TEAM.value,
                 WorkspaceModel.deleted_at < cutoff,
             )
             .order_by(WorkspaceModel.deleted_at)

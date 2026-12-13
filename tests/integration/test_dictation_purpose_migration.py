@@ -61,7 +61,7 @@ def test_dictation_rows_are_checked_and_the_downgrade_removes_them_and_narrows_t
     try:
         with engine.begin() as connection:
             connection.execute(
-                text("INSERT INTO workspaces (id, kind, name) VALUES (:w, 'organization', 'W')"),
+                text("INSERT INTO workspaces (id, kind, name) VALUES (:w, 'team', 'W')"),
                 {"w": ids["workspace"]},
             )
             connection.execute(

@@ -10,6 +10,7 @@ from src.app.domain.users.value_objects.user_id import UserId
 
 if TYPE_CHECKING:
     from src.app.domain.users.value_objects.email import Email
+    from src.app.domain.users.value_objects.onboarding_intent import OnboardingIntent
     from src.app.domain.users.value_objects.password import PasswordHash
     from src.app.domain.users.value_objects.username import Username
 
@@ -24,6 +25,7 @@ class User(Entity[UserId]):
     email_verified_at: datetime | None = None
     username_claimed_at: datetime | None = None
     deleted_at: datetime | None = None
+    onboarding_intent: OnboardingIntent | None = None
 
     @classmethod
     def register(
@@ -89,6 +91,12 @@ class User(Entity[UserId]):
             raise UsernameAlreadyClaimedError
         self.username = username
         self.username_claimed_at = self.updated_at = claimed_at or datetime.now(UTC)
+
+    def set_onboarding_intent(
+        self, intent: OnboardingIntent, set_at: datetime | None = None
+    ) -> None:
+        self.onboarding_intent = intent
+        self.updated_at = set_at or datetime.now(UTC)
 
     def change_password(
         self, password_hash: PasswordHash, changed_at: datetime | None = None

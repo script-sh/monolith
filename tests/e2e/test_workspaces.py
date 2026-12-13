@@ -278,8 +278,9 @@ async def test_the_workspace_list_puts_personal_first(
 
     assert [(item["kind"], item["role"]) for item in listed] == [
         ("personal", "owner"),
-        ("organization", "owner"),
+        ("team", "owner"),
     ]
+    assert [item["organization"] for item in listed] == [None, None]
 
 
 async def test_a_deleted_organisation_takes_no_reports_from_its_members(
