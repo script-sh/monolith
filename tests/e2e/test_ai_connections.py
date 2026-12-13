@@ -14,6 +14,7 @@ from src.app.core.config.settings import AiSettings, GenerationSettings
 from src.app.infrastructure.ai.probe import LangChainProviderProbe
 from tests.ai_doubles import fake_chat_model
 from tests.conftest import settings_for
+from tests.e2e.chat_model_setup import allowed
 from tests.e2e.test_ai_assignments import CANNED, assign, open_transactions, probing, provider_in
 from tests.e2e.test_ai_providers import SEALING_KEY
 from tests.e2e.test_assistant_gate import chat, crew_of
@@ -133,9 +134,15 @@ async def test_the_model_gateway_holds_no_connection_while_the_model_answers_and
     team = await crew_of(client, mailbox, migrated_url)
     monkeypatch.setattr(LangChainProviderProbe, "probe", probing(ProbeOutcome.OK))
     provider = await provider_in(client, team.owner.headers, team.workspace)
-    assert (
-        await assign(client, team.owner.headers, team.workspace, provider, "agent")
-    ).status_code == 200
+    await allowed(
+        client,
+        team.owner.headers,
+        team.workspace,
+        provider,
+        migrated_url,
+        input_usd_per_mtok="1",
+        output_usd_per_mtok="2",
+    )
     budget = await client.put(
         f"{WORKSPACES}/{team.workspace}/ai/budget",
         headers=team.owner.headers,

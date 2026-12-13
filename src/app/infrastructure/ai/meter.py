@@ -218,6 +218,8 @@ class CallMeter:
             session_id=self._caller.session_id,
             agent=self._caller.agent,
             audio_ms=audio_ms,
+            input_usd_per_mtok=route.input_usd_per_mtok,
+            output_usd_per_mtok=route.output_usd_per_mtok,
         )
         reservation = flight.reservation
         await self._ledger.settle(entry, None if reservation is None else reservation.id)

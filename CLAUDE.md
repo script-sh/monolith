@@ -628,6 +628,16 @@ marks the unlisted `missing_since`** (M12); rows missing 30 days are pruned. `in
 outage or rate limit is a counted retry. `forced_tools` false marks models that 400 on a forced `tool_choice`. Nothing in chat
 reads the catalogue yet.
 
+Chat models (stage 2b.1): the assistant's models are a per-workspace allow-list, `ai_chat_models` (platform row =
+`provider_id NULL`; one `is_default`; at most 30; composite FK to the provider, so a listed provider cannot be deleted).
+`WorkspaceRepository.add` inserts the platform row as the default; the migration gave every workspace one and copied an
+`agent` assignment in as the default with its prices as the override. `ResolveModel.resolve(AGENT)` is `resolve_chat(ref=None)`:
+the default entry, the provider refusals first, then `unusable()` (missing per M12, or no tool calling) ->
+`ai_model_unavailable`, which pauses the chat (both pausing lists). Adding a provider model needs it in the catalogue,
+known tool calling (a stated one is proven by `probe_agent`, one paid call) and a known price. `PUT …/assignments/agent` is
+`422 ai_purpose_moved`; legacy `agent` rows are ignored by routing and the budget rule, and go with their provider.
+`ai_usage` rows carry the price pair the call was costed at.
+
 Short ids (`docs/FRONTEND_INTEGRATION.md`, batch 2026-11-27): every playbook and version has `short_id`, 8 base62
 characters from `secrets`, one namespace across both tables (`issue_short_id` checks both and redraws; the unique
 index per table is the backstop; the column default `scriptsh_short_id()` exists for the backfill and the previous

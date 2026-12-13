@@ -6,6 +6,7 @@ from src.app.core.errors.base import (
     PaymentRequiredError,
     ServiceUnavailableError,
     TooManyRequestsError,
+    ValidationError,
 )
 from src.app.domain.ai.providers import ProviderFailure
 from src.app.domain.playbooks.errors.generation_errors import GenerationUnavailableError
@@ -95,3 +96,26 @@ class AiUnassignedError(ServiceUnavailableError):
 
     def __init__(self) -> None:
         super().__init__("This workspace has no model for the assistant.")
+
+
+class ModelNotAllowedError(ValidationError):
+    code = "ai_model_not_allowed"
+    field = "model"
+
+    def __init__(self) -> None:
+        super().__init__("This model is not on the workspace's list of chat models.")
+
+
+class ModelUnavailableError(ValidationError):
+    code = "ai_model_unavailable"
+    field = "model"
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(
+            "This chat model cannot be used now: "
+            + {
+                "missing": "the provider no longer lists it.",
+                "no_tools": "it does not call tools.",
+            }.get(reason, reason)
+        )
+        self.reason = reason

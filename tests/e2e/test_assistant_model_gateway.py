@@ -19,8 +19,9 @@ from src.app.core.config.settings import AiSettings, AssistantSettings, Generati
 from src.app.infrastructure.ai.probe import LangChainProviderProbe
 from src.app.mcp.app import create as mcp_app
 from tests.ai_doubles import fake_chat_model
+from tests.e2e.chat_model_setup import allowed
 from tests.e2e.test_access_tokens import sql
-from tests.e2e.test_ai_assignments import assign, probing, provider_in
+from tests.e2e.test_ai_assignments import probing, provider_in
 from tests.e2e.test_ai_providers import SEALING_KEY
 from tests.e2e.test_assistant_gate import Crew, chat, crew_of
 from tests.e2e.test_mcp_transport import Running, mcp_settings
@@ -366,9 +367,7 @@ async def test_a_workspace_with_its_own_agent_assignment_is_not_charged_against_
     session = await chat(migrated_url, team.workspace, team.owner.id, team.operator)
     monkeypatch.setattr(LangChainProviderProbe, "probe", probing(ProbeOutcome.OK))
     owned = await provider_in(client, team.owner.headers, team.workspace)
-    assert (
-        await assign(client, team.owner.headers, team.workspace, owned, "agent")
-    ).status_code == 200
+    await allowed(client, team.owner.headers, team.workspace, owned, migrated_url)
     monkeypatch.setattr(
         "src.app.infrastructure.ai.model_clients.chat_model", fake_chat_model({"ok": True})
     )
@@ -502,13 +501,13 @@ async def test_the_assistant_status_shows_the_persons_allowance_only_on_the_plat
     after = (await client.get(url, headers=team.owner.headers)).json()
     monkeypatch.setattr(LangChainProviderProbe, "probe", probing(ProbeOutcome.OK))
     owned = await provider_in(client, team.owner.headers, team.workspace)
-    await assign(client, team.owner.headers, team.workspace, owned, "agent")
+    await allowed(client, team.owner.headers, team.workspace, owned, migrated_url)
     own = (await client.get(url, headers=team.owner.headers)).json()
 
     assert before["source"] == "platform"
     assert before["allowance"] == {"limit_usd": 0.5, "spent_usd": 0.0}
     assert after["allowance"] == {"limit_usd": 0.5, "spent_usd": 0.0002}
-    assert (own["source"], own["allowance"]) == ("workspace", None)
+    assert (own["source"], own["allowance"]["limit_usd"]) == ("workspace", 0.5)
 
 
 async def test_without_its_turns_lease_the_key_reaches_no_model(

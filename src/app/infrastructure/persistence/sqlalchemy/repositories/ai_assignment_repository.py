@@ -3,10 +3,14 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, exists, select
 from sqlalchemy.dialects.postgresql import insert
 
-from src.app.application.common.ports.ai_models import AiRouting, AssignedModel
+from src.app.application.common.ports.ai_models import (
+    AiRouting,
+    AssignedChatModel,
+    AssignedModel,
+)
 from src.app.domain.ai.assignments import (
     Assignment,
     AssignmentListing,
@@ -19,14 +23,23 @@ from src.app.domain.users.value_objects.user_id import UserId
 from src.app.domain.workspaces.value_objects import WorkspaceId
 from src.app.infrastructure.persistence.sqlalchemy.models.ai_model import (
     AiAssignmentModel,
+    AiBudgetModel,
+    AiChatModelModel,
+    AiModelCatalogModel,
     AiProviderModel,
 )
 from src.app.infrastructure.persistence.sqlalchemy.models.policy_model import (
     WorkspacePolicyModel,
 )
+from src.app.infrastructure.persistence.sqlalchemy.repositories.ai_chat_model_repository import (
+    listing_of,
+    ref_matches,
+)
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
+
+    from src.app.domain.ai.chat_models import ModelRef
 
 
 def _assignment(model: AiAssignmentModel) -> Assignment:
@@ -146,3 +159,55 @@ class SqlAlchemyAiRouting(AiRouting):
             if person_daily_usd is None
             else Decimal(person_daily_usd),
         )
+
+    async def chat_model(
+        self, workspace_id: WorkspaceId, ref: ModelRef | None
+    ) -> AssignedChatModel | None:
+        row = (
+            await self._session.execute(
+                select(
+                    AiChatModelModel,
+                    AiProviderModel,
+                    AiModelCatalogModel,
+                    WorkspacePolicyModel.assistant_person_daily_usd,
+                    exists().where(AiBudgetModel.workspace_id == workspace_id.value),
+                )
+                .outerjoin(
+                    AiProviderModel,
+                    (AiProviderModel.id == AiChatModelModel.provider_id)
+                    & (AiProviderModel.workspace_id == AiChatModelModel.workspace_id),
+                )
+                .outerjoin(
+                    AiModelCatalogModel,
+                    (AiModelCatalogModel.provider_id == AiChatModelModel.provider_id)
+                    & (AiModelCatalogModel.model == AiChatModelModel.model),
+                )
+                .outerjoin(
+                    WorkspacePolicyModel,
+                    WorkspacePolicyModel.workspace_id == AiChatModelModel.workspace_id,
+                )
+                .where(AiChatModelModel.workspace_id == workspace_id.value, ref_matches(ref))
+            )
+        ).one_or_none()
+        if row is None:
+            return None
+        entry, provider, listed, person_daily_usd, has_budget = row
+        found = listing_of(entry, provider, listed)
+        assigned = None
+        if provider is not None:
+            prices = found.effective().prices
+            assigned = AssignedModel(
+                provider_id=provider.id,
+                provider_name=provider.name,
+                kind=ProviderKind(provider.kind),
+                status=ProviderStatus(provider.status),
+                disabled=provider.disabled_at is not None,
+                model=entry.model,
+                max_output_tokens=entry.max_output_tokens,
+                input_usd_per_mtok=None if prices is None else prices[0],
+                output_usd_per_mtok=None if prices is None else prices[1],
+                person_daily_usd=DEFAULT_PERSON_DAILY_USD
+                if person_daily_usd is None
+                else Decimal(person_daily_usd),
+            )
+        return AssignedChatModel(found, assigned, bool(has_budget))

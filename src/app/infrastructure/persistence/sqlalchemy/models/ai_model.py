@@ -188,6 +188,8 @@ class AiUsageModel(Base):
     output_tokens: Mapped[int | None] = mapped_column(Integer)
     audio_ms: Mapped[int | None] = mapped_column(Integer)
     cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 6))
+    input_usd_per_mtok: Mapped[Decimal | None] = mapped_column(Numeric(10, 4))
+    output_usd_per_mtok: Mapped[Decimal | None] = mapped_column(Numeric(10, 4))
     cost_estimated: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false")
     )
@@ -225,3 +227,69 @@ class AiModelCatalogModel(Base):
     first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     missing_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AiChatModelModel(Base):
+    __tablename__ = "ai_chat_models"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["provider_id", "workspace_id"], ["ai_providers.id", "ai_providers.workspace_id"]
+        ),
+        CheckConstraint("(provider_id IS NULL) = (model IS NULL)", name="platform_has_no_model"),
+        CheckConstraint(
+            "(input_usd_per_mtok IS NULL) = (output_usd_per_mtok IS NULL)", name="prices_paired"
+        ),
+        CheckConstraint(
+            "input_usd_per_mtok IS NULL OR (input_usd_per_mtok >= 0 AND output_usd_per_mtok >= 0)",
+            name="prices_nonnegative",
+        ),
+        CheckConstraint("max_output_tokens BETWEEN 256 AND 32000", name="max_output_tokens_range"),
+        CheckConstraint(
+            "provider_id IS NOT NULL OR (input_usd_per_mtok IS NULL "
+            "AND NOT tool_calling_confirmed AND NOT effort_confirmed)",
+            name="platform_plain",
+        ),
+        Index(
+            "uq_ai_chat_models_entry",
+            "workspace_id",
+            "provider_id",
+            "model",
+            unique=True,
+            postgresql_nulls_not_distinct=True,
+        ),
+        Index(
+            "uq_ai_chat_models_default",
+            "workspace_id",
+            unique=True,
+            postgresql_where=text("is_default"),
+        ),
+        Index("ix_ai_chat_models_provider", "provider_id", "model"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    workspace_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    provider_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    model: Mapped[str | None] = mapped_column(String(200))
+    label: Mapped[str | None] = mapped_column(String(80))
+    is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    max_output_tokens: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("4096")
+    )
+    input_usd_per_mtok: Mapped[Decimal | None] = mapped_column(Numeric(10, 4))
+    output_usd_per_mtok: Mapped[Decimal | None] = mapped_column(Numeric(10, 4))
+    tool_calling_confirmed: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
+    effort_confirmed: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
+    context_window: Mapped[int | None] = mapped_column(Integer)
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_by: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )

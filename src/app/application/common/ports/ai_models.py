@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from src.app.application.common.ports.version_analyzer import VersionAnalyzer
     from src.app.domain.ai.assignments import Purpose
     from src.app.domain.ai.catalog import Listing
+    from src.app.domain.ai.chat_models import ChatModelListing, ModelRef
     from src.app.domain.ai.providers import ProviderFailure, ProviderKind, ProviderStatus
     from src.app.domain.workspaces.value_objects import WorkspaceId
 
@@ -35,6 +36,7 @@ class ProbeOutcome(StrEnum):
     PROVIDER_DOWN = "provider_down"
     MODEL_REJECTED = "model_rejected"
     NO_STRUCTURED_OUTPUT = "no_structured_output"
+    NO_TOOL_CALLS = "no_tool_calls"
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,6 +63,11 @@ class ProbeResult:
 class ProviderProbe(ABC):
     @abstractmethod
     async def probe(self, target: ProbeTarget, key: str) -> ProbeResult: ...
+
+    @abstractmethod
+    async def probe_agent(
+        self, target: ProbeTarget, key: str, *, forced_tools: bool
+    ) -> ProbeResult: ...
 
 
 class RouteSource(StrEnum):
@@ -111,11 +118,23 @@ class AssignedModel:
     person_daily_usd: Decimal | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class AssignedChatModel:
+    listing: ChatModelListing
+    provider: AssignedModel | None
+    has_budget: bool
+
+
 class AiRouting(ABC):
     @abstractmethod
     async def assignment(
         self, workspace_id: WorkspaceId, purpose: Purpose
     ) -> AssignedModel | None: ...
+
+    @abstractmethod
+    async def chat_model(
+        self, workspace_id: WorkspaceId, ref: ModelRef | None
+    ) -> AssignedChatModel | None: ...
 
 
 class AiAdapters(ABC):

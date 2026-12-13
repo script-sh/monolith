@@ -6,6 +6,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 
 from src.app.application.ai.providers import ProviderInUseError
+from src.app.domain.ai.assignments import Purpose
 from src.app.domain.ai.providers import (
     STATUS_AFTER,
     Provider,
@@ -16,7 +17,10 @@ from src.app.domain.ai.providers import (
 )
 from src.app.domain.users.value_objects.user_id import UserId
 from src.app.domain.workspaces.value_objects import WorkspaceId
-from src.app.infrastructure.persistence.sqlalchemy.models.ai_model import AiProviderModel
+from src.app.infrastructure.persistence.sqlalchemy.models.ai_model import (
+    AiAssignmentModel,
+    AiProviderModel,
+)
 from src.app.infrastructure.persistence.sqlalchemy.models.user_model import UserModel
 
 if TYPE_CHECKING:
@@ -147,6 +151,13 @@ class SqlAlchemyProviderRepository(ProviderRepository):
     async def remove(self, workspace_id: WorkspaceId, provider_id: uuid.UUID) -> Provider | None:
         try:
             async with self._session.begin_nested():
+                await self._session.execute(
+                    delete(AiAssignmentModel).where(
+                        AiAssignmentModel.provider_id == provider_id,
+                        AiAssignmentModel.workspace_id == workspace_id.value,
+                        AiAssignmentModel.purpose == Purpose.AGENT.value,
+                    )
+                )
                 model = await self._session.scalar(
                     delete(AiProviderModel)
                     .where(

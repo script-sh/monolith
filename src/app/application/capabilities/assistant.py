@@ -62,6 +62,8 @@ PAUSING: Final = frozenset(
         "workspace_frozen",
         "operator_paused",
         "turn_message_missing",
+        "ai_model_not_allowed",
+        "ai_model_unavailable",
     }
 )
 

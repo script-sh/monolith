@@ -25,6 +25,15 @@ from src.app.application.ai.budget import (
     UsageDTO,
 )
 from src.app.application.ai.catalog import BrowseCatalog, RequestCatalogRefresh
+from src.app.application.ai.chat_models import (
+    AddChatModel,
+    ChangeChatModel,
+    ChatModelDTO,
+    ListChatModels,
+    NewChatModel,
+    RemoveChatModel,
+    SetDefaultChatModel,
+)
 from src.app.application.ai.providers import (
     AddProvider,
     ChangeProvider,
@@ -35,6 +44,7 @@ from src.app.application.ai.providers import (
 )
 from src.app.domain.ai.assignments import MAX_OUTPUT_TOKENS, MIN_OUTPUT_TOKENS
 from src.app.domain.ai.budget import DEFAULT_USAGE_DAYS, MAX_USAGE_DAYS, MIN_USAGE_DAYS
+from src.app.domain.ai.chat_models import MAX_CHAT_MODEL_ID, MAX_LABEL, ChatModelChange
 from src.app.domain.ai.providers import MAX_BASE_URL, MAX_KEY, MAX_MODEL, MAX_NAME
 from src.app.domain.workspaces.value_objects import WorkspaceId
 from src.app.presentation.api.v1.dependencies.auth import CurrentPrincipal
@@ -52,6 +62,7 @@ router = APIRouter(tags=["ai"], route_class=DishkaRoute, responses=COMMON_ERRORS
 SCOPED = REQUIRES_TOKEN | FORBIDDEN | MAY_BE_MISSING
 PROVIDERS = "/workspaces/{workspace_id}/ai/providers"
 ASSIGNMENTS = "/workspaces/{workspace_id}/ai/assignments"
+CHAT_MODELS = "/workspaces/{workspace_id}/ai/chat-models"
 
 ProviderKindName = Literal["openrouter", "openai", "anthropic", "openai_compatible"]
 PurposeName = Literal["generate", "explain", "analyze", "agent", "transcribe"]
@@ -106,6 +117,7 @@ class ProviderTestResponse(BaseModel):
         "provider_down",
         "model_rejected",
         "no_structured_output",
+        "no_tool_calls",
     ]
     latency_ms: int
     reply: str | None
@@ -207,6 +219,168 @@ async def test_provider(
     `outcome`, never an error status. Ten per minute per workspace."""
     result = await test.execute(actor, WorkspaceId(workspace_id), provider_id, payload.model)
     return ProviderTestResponse.model_validate(result, from_attributes=True)
+
+
+UnavailableReason = Literal["missing", "no_tools", "provider", "price"]
+
+
+class ChatModelChoiceResponse(BaseModel):
+    id: UUID
+    source: Literal["platform", "workspace"]
+    provider_id: UUID | None
+    provider_name: str | None
+    provider_kind: ProviderKindName | None
+    model: str | None
+    name: str | None
+    label: str | None
+    is_default: bool
+    efforts: list[Literal["low", "medium", "high"]]
+    context_window: int | None
+    input_usd_per_mtok: Decimal | None
+    output_usd_per_mtok: Decimal | None
+    price_known: bool
+    usable: bool
+    unavailable_reason: UnavailableReason | None
+
+
+class ChatModelResponse(ChatModelChoiceResponse):
+    max_output_tokens: int
+    price_source: Literal["override", "provider", "table"] | None
+    override: bool
+    tool_calling: bool | None
+    forced_tools: bool
+    missing: bool
+    created_at: datetime
+
+
+class ChatModelListResponse(BaseModel):
+    items: list[ChatModelResponse]
+
+
+class ChatModelRequest(BaseModel):
+    provider_id: UUID | None = None
+    model: str | None = Field(default=None, min_length=1, max_length=MAX_CHAT_MODEL_ID)
+    label: str | None = Field(default=None, max_length=MAX_LABEL)
+    max_output_tokens: int | None = Field(default=None, ge=MIN_OUTPUT_TOKENS, le=MAX_OUTPUT_TOKENS)
+    input_usd_per_mtok: Decimal | None = None
+    output_usd_per_mtok: Decimal | None = None
+    tool_calling: bool | None = None
+    context_window: int | None = Field(default=None, ge=1)
+
+
+class ChatModelChangeRequest(BaseModel):
+    label: str | None = Field(default=None, max_length=MAX_LABEL)
+    context_window: int | None = Field(default=None, ge=1)
+    input_usd_per_mtok: Decimal | None = None
+    output_usd_per_mtok: Decimal | None = None
+
+
+class DefaultChatModelRequest(BaseModel):
+    entry_id: UUID
+
+
+def _chat_model(found: ChatModelDTO) -> ChatModelResponse:
+    return ChatModelResponse.model_validate(found, from_attributes=True)
+
+
+@router.get(CHAT_MODELS, responses=SCOPED, summary="The models a chat may use")
+async def list_chat_models(
+    workspace_id: UUID, actor: CurrentPrincipal, models: FromDishka[ListChatModels]
+) -> ChatModelListResponse:
+    """Admin or owner. The default comes first; `unavailable_reason` says why an entry cannot
+    be used now (`missing`, `no_tools`, `provider`, `price`)."""
+    found = await models.execute(actor, WorkspaceId(workspace_id))
+    return ChatModelListResponse(items=[_chat_model(item) for item in found])
+
+
+@router.post(
+    CHAT_MODELS,
+    responses=SCOPED | CONFLICTS | THROTTLED,
+    status_code=status.HTTP_201_CREATED,
+    summary="Allow a model in chats",
+)
+async def add_chat_model(
+    workspace_id: UUID,
+    actor: CurrentPrincipal,
+    payload: ChatModelRequest,
+    add: FromDishka[AddChatModel],
+) -> ChatModelResponse:
+    """Admin or owner. Without `provider_id`, the script.sh platform model. A provider's model
+    must be in its catalogue (an OpenAI-compatible id may be typed while its catalogue is
+    incomplete), call tools and have a known price; support the catalogue does not state is
+    tested with one paid call (`422 ai_test_failed`). The first entry becomes the default."""
+    found = await add.execute(
+        actor,
+        WorkspaceId(workspace_id),
+        NewChatModel(
+            provider_id=payload.provider_id,
+            model=payload.model,
+            label=payload.label,
+            max_output_tokens=payload.max_output_tokens,
+            input_usd_per_mtok=payload.input_usd_per_mtok,
+            output_usd_per_mtok=payload.output_usd_per_mtok,
+            tool_calling=payload.tool_calling,
+            context_window=payload.context_window,
+        ),
+    )
+    return _chat_model(found)
+
+
+@router.patch(CHAT_MODELS + "/{entry_id}", responses=SCOPED, summary="Change a chat model")
+async def change_chat_model(
+    workspace_id: UUID,
+    entry_id: UUID,
+    actor: CurrentPrincipal,
+    payload: ChatModelChangeRequest,
+    change: FromDishka[ChangeChatModel],
+) -> ChatModelResponse:
+    """Admin or owner. A field sent as `null` is cleared; prices are set and cleared together."""
+    given = payload.model_fields_set
+    prices_given = bool(given & {"input_usd_per_mtok", "output_usd_per_mtok"})
+    prices = (payload.input_usd_per_mtok, payload.output_usd_per_mtok)
+    found = await change.execute(
+        actor,
+        WorkspaceId(workspace_id),
+        entry_id,
+        ChatModelChange(
+            label=payload.label,
+            clear_label="label" in given and payload.label is None,
+            context_window=payload.context_window,
+            clear_context_window="context_window" in given and payload.context_window is None,
+            prices=prices if prices_given and prices != (None, None) else None,
+            clear_prices=prices_given and prices == (None, None),
+        ),
+    )
+    return _chat_model(found)
+
+
+@router.put(CHAT_MODELS + "/default", responses=SCOPED, summary="Choose the default chat model")
+async def set_default_chat_model(
+    workspace_id: UUID,
+    actor: CurrentPrincipal,
+    payload: DefaultChatModelRequest,
+    set_default: FromDishka[SetDefaultChatModel],
+) -> ChatModelResponse:
+    """Admin or owner. A message that names no model uses the default at the time it runs."""
+    found = await set_default.execute(actor, WorkspaceId(workspace_id), payload.entry_id)
+    return _chat_model(found)
+
+
+@router.delete(
+    CHAT_MODELS + "/{entry_id}",
+    responses=SCOPED | CONFLICTS,
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Remove a chat model",
+)
+async def remove_chat_model(
+    workspace_id: UUID,
+    entry_id: UUID,
+    actor: CurrentPrincipal,
+    remove: FromDishka[RemoveChatModel],
+) -> None:
+    """Admin or owner. The default goes last (`409 ai_chat_model_is_default`); removing the
+    last entry leaves the assistant without a model."""
+    await remove.execute(actor, WorkspaceId(workspace_id), entry_id)
 
 
 class CatalogModelResponse(BaseModel):
