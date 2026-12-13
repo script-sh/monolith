@@ -100,6 +100,37 @@ class RefreshTokenReuseError(InvalidRefreshTokenError):
     """Separate type for the security log; inherits code and message so a replay is unobservable."""
 
 
+class InvalidHandoffCodeError(UnauthorizedError):
+    """One answer for a missing binding, an unknown, spent or expired code, a code bound to
+    another browser, a deactivated user and a dead source session (`AUTH_HARDENING.md` D27)."""
+
+    code = "invalid_handoff_code"
+
+    def __init__(self) -> None:
+        super().__init__("This handoff code is invalid or has expired.")
+
+
+class HandoffAccountMismatchError(ConflictError):
+    code = "handoff_account_mismatch"
+
+    def __init__(self) -> None:
+        super().__init__("This browser is signed in as another account.")
+
+
+class ConsoleUnavailableError(ServiceUnavailableError):
+    code = "console_unavailable"
+
+    def __init__(self) -> None:
+        super().__init__("Console is not set up on this deployment.")
+
+
+class HandoffUnavailableError(ServiceUnavailableError):
+    code = "handoff_unavailable"
+
+    def __init__(self) -> None:
+        super().__init__("The handoff is temporarily unavailable.")
+
+
 class InvalidVerificationTokenError(UnauthorizedError):
     code = "invalid_verification_token"
 

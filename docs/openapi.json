@@ -4504,6 +4504,99 @@
         "title": "GroupPayload",
         "type": "object"
       },
+      "HandoffExchangeRequest": {
+        "properties": {
+          "code": {
+            "maxLength": 128,
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "HandoffExchangeRequest",
+        "type": "object"
+      },
+      "HandoffRequest": {
+        "properties": {
+          "organization_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Organization Id"
+          }
+        },
+        "title": "HandoffRequest",
+        "type": "object"
+      },
+      "HandoffResponse": {
+        "description": "The code is also in `url`'s fragment; the `handoff_binding` cookie set with it is what\nmakes it redeemable, and only in this browser.",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "expires_in": {
+            "title": "Expires In",
+            "type": "integer"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "expires_in",
+          "url"
+        ],
+        "title": "HandoffResponse",
+        "type": "object"
+      },
+      "HandoffSessionResponse": {
+        "properties": {
+          "access_token": {
+            "title": "Access Token",
+            "type": "string"
+          },
+          "expires_in": {
+            "title": "Expires In",
+            "type": "integer"
+          },
+          "organization_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Organization Id"
+          },
+          "token_type": {
+            "const": "bearer",
+            "default": "bearer",
+            "title": "Token Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "access_token",
+          "expires_in",
+          "organization_id"
+        ],
+        "title": "HandoffSessionResponse",
+        "type": "object"
+      },
       "HeartbeatRequest": {
         "properties": {
           "agent_version": {
@@ -12873,6 +12966,212 @@
           }
         },
         "summary": "Whether an address already has an account",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/handoff": {
+      "post": {
+        "description": "`AUTH_HARDENING.md` D27: needs the access token **and** this browser's live refresh\ncookie of the same user. The code works once, for 60 seconds, and only with the\n`handoff_binding` cookie set here, which script cannot read.",
+        "operationId": "start_handoff_api_v1_auth_handoff_post",
+        "parameters": [
+          {
+            "in": "cookie",
+            "name": "refresh_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Refresh Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HandoffRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandoffResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired access token."
+          },
+          "404": {
+            "description": "`organization_not_found`: the caller is not in that organisation."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Rate limited; retry after the Retry-After header."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          },
+          "503": {
+            "description": "`console_unavailable`: no Console is configured. `handoff_unavailable`: Redis is down."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Mint a one-time code that opens Console in this browser",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/handoff/exchange": {
+      "post": {
+        "description": "Anonymous. The `handoff_binding` cookie is cleared whatever the outcome; without it the\ncode is refused and left alone. This browser's refresh cookie, if it is the code's source,\nis rotated; another account's is a `409`.",
+        "operationId": "exchange_handoff_api_v1_auth_handoff_exchange_post",
+        "parameters": [
+          {
+            "in": "cookie",
+            "name": "handoff_binding",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Handoff Binding"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "refresh_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Refresh Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HandoffExchangeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandoffSessionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "`invalid_handoff_code`: every way the code cannot be redeemed."
+          },
+          "409": {
+            "description": "`handoff_account_mismatch`: this browser holds another account."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Rate limited; retry after the Retry-After header."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          },
+          "503": {
+            "description": "`handoff_unavailable`: Redis is down."
+          }
+        },
+        "summary": "Redeem a handoff code for a session",
         "tags": [
           "auth"
         ]

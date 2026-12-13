@@ -1,5 +1,6 @@
 from datetime import datetime
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, Field
 
@@ -135,3 +136,24 @@ class OAuthFinishRequest(BaseModel):
 
     code: str = Field(min_length=1, max_length=512)
     state: str = Field(min_length=1, max_length=128)
+
+
+class HandoffRequest(BaseModel):
+    organization_id: UUID | None = None
+
+
+class HandoffResponse(BaseModel):
+    """The code is also in `url`'s fragment; the `handoff_binding` cookie set with it is what
+    makes it redeemable, and only in this browser."""
+
+    code: str
+    expires_in: int
+    url: str
+
+
+class HandoffExchangeRequest(BaseModel):
+    code: str = Field(max_length=128)
+
+
+class HandoffSessionResponse(AccessTokenResponse):
+    organization_id: UUID | None

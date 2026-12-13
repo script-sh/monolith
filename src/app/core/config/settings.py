@@ -137,6 +137,8 @@ class ThrottleSettings(BaseSettings):
     catalog_window_seconds: int = Field(default=60, alias="CATALOG_RATE_LIMIT_WINDOW_SECONDS", gt=0)
     oauth_per_ip: int = Field(default=20, alias="OAUTH_RATE_LIMIT_PER_IP", gt=0)
     oauth_window_seconds: int = Field(default=900, alias="OAUTH_RATE_LIMIT_WINDOW_SECONDS", gt=0)
+    handoff_per_user: int = Field(default=10, alias="HANDOFF_RATE_LIMIT_PER_USER", gt=0)
+    handoff_window_seconds: int = Field(default=60, alias="HANDOFF_RATE_LIMIT_WINDOW_SECONDS", gt=0)
 
     @model_validator(mode="after")
     def _global_failure_cap_must_be_looser(self) -> Self:
@@ -388,6 +390,25 @@ class PlatformSettings(BaseSettings):
     vulnerability_database_url: str = Field(
         default="https://api.osv.dev", alias="VULNERABILITY_DATABASE_URL"
     )
+    # AUTH_HARDENING D27: where `POST /auth/handoff` sends the browser. Unset, the handoff
+    # answers 503 console_unavailable.
+    console_base_url: str | None = Field(default=None, alias="CONSOLE_BASE_URL")
+
+    @field_validator("console_base_url", mode="after")
+    @classmethod
+    def _console_must_be_a_bare_origin(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        origin = value.strip()
+        parsed = urlparse(origin)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc or parsed.path:
+            raise ValueError(
+                f"CONSOLE_BASE_URL {origin!r} is not a bare origin. Expected "
+                "scheme://host[:port], with no trailing slash or path."
+            )
+        if parsed.params or parsed.query or parsed.fragment:
+            raise ValueError(f"CONSOLE_BASE_URL {origin!r} must carry no query or fragment.")
+        return origin
 
     @field_validator("allowed_hosts", "allowed_origins", mode="before")
     @classmethod
@@ -420,6 +441,16 @@ class PlatformSettings(BaseSettings):
             raise ValueError(
                 "ALLOWED_HOSTS must list at least one host: an empty list would reject "
                 "every request, and defaulting to '*' would disable Host validation."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _console_must_be_allowed_to_call(self) -> Self:
+        if self.console_base_url is not None and self.console_base_url not in self.allowed_origins:
+            raise ValueError(
+                "CONSOLE_BASE_URL must also be listed in CORS_ALLOWED_ORIGINS: Console calls "
+                "the API with the refresh cookie, and a browser drops a credentialed response "
+                "from an origin the API does not allow."
             )
         return self
 

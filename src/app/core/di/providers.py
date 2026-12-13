@@ -164,6 +164,7 @@ from src.app.application.users.use_cases.claim_username import ClaimUsername
 from src.app.application.users.use_cases.get_public_profile import GetPublicProfile
 from src.app.application.users.use_cases.get_session import GetSession
 from src.app.application.users.use_cases.get_user import GetUser
+from src.app.application.users.use_cases.handoff import ExchangeHandoff, IssueHandoff
 from src.app.application.users.use_cases.login_with_code import LoginWithCode, RequestLoginCode
 from src.app.application.users.use_cases.logout import Logout
 from src.app.application.users.use_cases.logout_everywhere import LogoutEverywhere
@@ -1329,6 +1330,40 @@ class RequestProvider(Provider):
         unit_of_work: UnitOfWork,
     ) -> RefreshSession:
         return RefreshSession(tokens, refresh_tokens, sessions, throttle, unit_of_work)
+
+    @provide
+    def issue_handoff(
+        self,
+        tokens: TokenService,
+        refresh_tokens: RefreshTokenRepository,
+        organizations: OrganizationRepository,
+        one_time_tokens: OneTimeTokens,
+        throttle: AuthThrottle,
+        settings: Settings,
+    ) -> IssueHandoff:
+        return IssueHandoff(
+            tokens,
+            refresh_tokens,
+            organizations,
+            one_time_tokens,
+            throttle,
+            settings.platform.console_base_url,
+        )
+
+    @provide
+    def exchange_handoff(
+        self,
+        tokens: TokenService,
+        users: UserRepository,
+        refresh_tokens: RefreshTokenRepository,
+        sessions: SessionIssuer,
+        one_time_tokens: OneTimeTokens,
+        throttle: AuthThrottle,
+        unit_of_work: UnitOfWork,
+    ) -> ExchangeHandoff:
+        return ExchangeHandoff(
+            tokens, users, refresh_tokens, sessions, one_time_tokens, throttle, unit_of_work
+        )
 
     @provide
     def logout(

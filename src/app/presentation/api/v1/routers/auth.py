@@ -3,6 +3,7 @@ from typing import Annotated, Final
 
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, Cookie, Request, Response, status
+from fastapi.responses import JSONResponse
 
 from src.app.application.common.ports.oauth_flows import OAuthIntent
 from src.app.application.common.ports.token_service import TokenService
@@ -12,6 +13,7 @@ from src.app.application.users.use_cases.authenticate_user import AuthenticateUs
 from src.app.application.users.use_cases.change_password import ChangePassword
 from src.app.application.users.use_cases.check_email import CheckEmail
 from src.app.application.users.use_cases.get_session import GetSession
+from src.app.application.users.use_cases.handoff import ExchangeHandoff, IssueHandoff
 from src.app.application.users.use_cases.login_with_code import LoginWithCode, RequestLoginCode
 from src.app.application.users.use_cases.logout import Logout
 from src.app.application.users.use_cases.logout_everywhere import LogoutEverywhere
@@ -35,14 +37,20 @@ from src.app.application.users.use_cases.verify_email import (
     RequestEmailVerification,
 )
 from src.app.core.config.settings import Settings
+from src.app.core.errors.base import AppError
 from src.app.domain.users.errors.user_errors import InvalidRefreshTokenError
 from src.app.domain.users.value_objects.token_jti import TokenJti
 from src.app.domain.users.value_objects.user_id import UserId
+from src.app.domain.workspaces.organizations import OrganizationId
 from src.app.presentation.api.client_ip import resolve_client_ip
+from src.app.presentation.api.errors.handlers import app_error_response
 from src.app.presentation.api.v1.cookies import (
+    HANDOFF_BINDING_COOKIE,
     OAUTH_STATE_COOKIE,
+    clear_handoff_binding_cookie,
     clear_oauth_state_cookie,
     clear_refresh_cookie,
+    set_handoff_binding_cookie,
     set_oauth_state_cookie,
     set_refresh_cookie,
 )
@@ -61,6 +69,10 @@ from src.app.presentation.api.v1.schemas.auth_schemas import (
     AccessTokenResponse,
     EmailCheckResponse,
     EmailSubmission,
+    HandoffExchangeRequest,
+    HandoffRequest,
+    HandoffResponse,
+    HandoffSessionResponse,
     LoginCodeSubmission,
     MfaChallengeResponse,
     MfaVerifyRequest,
@@ -86,6 +98,7 @@ router = APIRouter(prefix="/auth", tags=["auth"], route_class=DishkaRoute, respo
 
 RefreshCookie = Annotated[str | None, Cookie(alias="refresh_token")]
 OAuthStateCookie = Annotated[str | None, Cookie(alias=OAUTH_STATE_COOKIE)]
+HandoffBindingCookie = Annotated[str | None, Cookie(alias=HANDOFF_BINDING_COOKIE)]
 
 
 def _respond_with_session(
@@ -261,6 +274,91 @@ async def refresh(
     return _respond_with_session(
         response, settings, session.access_token, session.expires_in, session.refresh_token
     )
+
+
+HANDOFF_FAILURES: Final[Responses] = {
+    404: {"description": "`organization_not_found`: the caller is not in that organisation."},
+    503: {
+        "description": "`console_unavailable`: no Console is configured. "
+        "`handoff_unavailable`: Redis is down."
+    },
+}
+HANDOFF_EXCHANGE_FAILURES: Final[Responses] = {
+    401: {"description": "`invalid_handoff_code`: every way the code cannot be redeemed."},
+    409: {"description": "`handoff_account_mismatch`: this browser holds another account."},
+    503: {"description": "`handoff_unavailable`: Redis is down."},
+}
+
+
+@router.post(
+    "/handoff",
+    responses=REQUIRES_TOKEN | THROTTLED | HANDOFF_FAILURES,
+    summary="Mint a one-time code that opens Console in this browser",
+)
+async def start_handoff(
+    payload: HandoffRequest,
+    response: Response,
+    current_user: CurrentUser,
+    issue: FromDishka[IssueHandoff],
+    settings: FromDishka[Settings],
+    refresh_token: RefreshCookie = None,
+) -> HandoffResponse:
+    """`AUTH_HARDENING.md` D27: needs the access token **and** this browser's live refresh
+    cookie of the same user. The code works once, for 60 seconds, and only with the
+    `handoff_binding` cookie set here, which script cannot read."""
+    issued = await issue.execute(
+        UserId(current_user.id),
+        refresh_token,
+        OrganizationId(payload.organization_id) if payload.organization_id else None,
+    )
+    set_handoff_binding_cookie(response, settings.cookies, issued.binding)
+    return HandoffResponse(code=issued.code, expires_in=issued.expires_in, url=issued.url)
+
+
+@router.post(
+    "/handoff/exchange",
+    response_model=HandoffSessionResponse,
+    responses=THROTTLED | HANDOFF_EXCHANGE_FAILURES,
+    summary="Redeem a handoff code for a session",
+)
+async def exchange_handoff(
+    payload: HandoffExchangeRequest,
+    request: Request,
+    exchange: FromDishka[ExchangeHandoff],
+    settings: FromDishka[Settings],
+    binding: HandoffBindingCookie = None,
+    refresh_token: RefreshCookie = None,
+) -> Response:
+    """Anonymous. The `handoff_binding` cookie is cleared whatever the outcome; without it the
+    code is refused and left alone. This browser's refresh cookie, if it is the code's source,
+    is rotated; another account's is a `409`."""
+    try:
+        redeemed = await exchange.execute(
+            payload.code,
+            binding,
+            refresh_token,
+            client_ip=resolve_client_ip(request, settings.platform.trusted_proxy_hops),
+            user_agent=request.headers.get("user-agent"),
+        )
+    except AppError as error:
+        failure = app_error_response(error)
+        clear_handoff_binding_cookie(failure, settings.cookies)
+        return failure
+    session = redeemed.session
+    body = HandoffSessionResponse(
+        access_token=session.access_token,
+        expires_in=session.expires_in,
+        organization_id=redeemed.organization_id.value if redeemed.organization_id else None,
+    )
+    success = JSONResponse(body.model_dump(mode="json"))
+    clear_handoff_binding_cookie(success, settings.cookies)
+    set_refresh_cookie(
+        success,
+        settings.cookies,
+        session.refresh_token,
+        settings.security.refresh_token_ttl_seconds,
+    )
+    return success
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT, summary="End the current session")

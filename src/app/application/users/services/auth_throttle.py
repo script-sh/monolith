@@ -8,6 +8,7 @@ from src.app.application.common.ports.rate_limiter import RateLimiterUnavailable
 from src.app.application.common.throttle_key import throttle_address
 from src.app.core.errors.base import ServiceUnavailableError, TooManyRequestsError
 from src.app.core.logging.logger import get_logger
+from src.app.domain.users.errors.user_errors import HandoffUnavailableError
 
 if TYPE_CHECKING:
     from src.app.application.common.ports.cache import Cache
@@ -27,6 +28,7 @@ _LOGIN_FAILURES: Final = "authn:login:fail:{}"
 _LOGIN_BLOCK: Final = "authn:login:block:{}"
 _LOGIN_FAILURES_FROM: Final = "authn:login:fail:{}:{}"
 _LOGIN_BLOCK_FROM: Final = "authn:login:block:{}:{}"
+_HANDOFF_USER: Final = "handoff:user:{}"
 _NO_ADDRESS: Final = "-"
 
 _THROTTLED_MESSAGE: Final = "Too many attempts. Try again later."
@@ -110,6 +112,20 @@ class AuthThrottle:
             )
         except _DEPENDENCY_OUTAGES as exc:
             raise ServiceUnavailableError(_UNAVAILABLE_MESSAGE) from exc
+
+    async def check_handoff(self, *, user_id: int) -> None:
+        """`AUTH_HARDENING.md` D27: a code is a credential for a whole session, so minting is
+        budgeted per person and fails closed."""
+        try:
+            decision = await self._limiter.consume(
+                _HANDOFF_USER.format(user_id),
+                limit=self._settings.handoff_per_user,
+                window_seconds=self._settings.handoff_window_seconds,
+            )
+        except _DEPENDENCY_OUTAGES as exc:
+            raise HandoffUnavailableError from exc
+        if not decision.allowed:
+            raise TooManyRequestsError(_THROTTLED_MESSAGE, decision.retry_after_seconds)
 
     async def check_email_dispatch(self, *, client_ip: str | None) -> None:
         """Fails closed: the cooldown that normally bounds these lives in the cache, so an

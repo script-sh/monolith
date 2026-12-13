@@ -206,6 +206,9 @@ recording: subdomains would have been nearly as cheap, since `SameSite` keys on
 the registrable domain, not the origin — `app.` and `api.` are cross-*origin* but
 same-*site*, so only CORS would have been owed. A fully separate domain is the
 only shape that forfeits SameSite and requires a double-submit token.)
+*Amended (D27):* Console is exactly that shape - a second client on `console.` that calls the API
+cross-origin, same-site, with the refresh cookie - so `CORS_ALLOWED_ORIGINS` is no longer empty by
+design and must list `CONSOLE_BASE_URL`; `SameSite=Strict` still holds and still needs no CSRF token.
 
 **D17 — Access tokens are revocable before `exp`, via a Redis `jti` denylist**, on
 logout, logout-all and password-change. *Why:* the marginal cost is near zero —
@@ -295,6 +298,48 @@ address is changed behind the application's back no longer opens when it was sea
 **D26 — `Cache-Control: no-store` on `/api/*`** (audit W12): the security-headers middleware sets it
 unless the route sets its own (modules, signing key, `/pull` and the assistant stream do).
 
+**D27 - Console handoff** (`ORGANIZATIONS_SPEC` r5 D20, D21, §8.8). Console is a second client of the
+same API on a sibling host, and a person moves from the app to it in the same browser, so the
+cookie jar is shared (the refresh cookie is host-only on the API host). What a handoff adds is the
+organisation the person was looking at and a proof that the code goes no further than the browser
+that asked for it.
+
+- `POST /auth/handoff {organization_id?}` needs the access token **and** this browser's live
+  refresh cookie of the same user (it decodes, names an unrevoked, unexpired row, and belongs to
+  the access token's user; otherwise the usual `401 invalid_refresh_token`), so a script that lifted
+  an access token cannot mint one. `organization_id` must be a live organisation the caller is in
+  (`404 organization_not_found`). Limited per person, 10 a minute (`HANDOFF_RATE_LIMIT_PER_USER`,
+  key `handoff:user:<id>`), failing **closed**. Unset `CONSOLE_BASE_URL`: `503 console_unavailable`.
+- The code is 256 bits from `OneTimeTokens` (`TokenPurpose.CONSOLE_HANDOFF`, hash stored, `GETDEL`,
+  60 s). Its subject is `user_id:refresh_jti:organization_id|-:sha256(binding)`.
+- **Browser binding.** The same response sets `handoff_binding`: 32 random bytes, base64url,
+  `HttpOnly`, `Secure` as the refresh cookie, `SameSite=Strict`, `Path=/api/v1/auth/handoff`,
+  `Max-Age=60`, `Domain` as the refresh cookie. Script on the app origin can mint a code but cannot
+  read the binding, so it cannot take the session to another machine. A second mint overwrites the
+  cookie and so kills the first code.
+- `POST /auth/handoff/exchange {code}` is anonymous and **clears `handoff_binding` on every
+  outcome**. Without the cookie: `401 invalid_handoff_code`, **the code is not consumed** (it is
+  useless without its binding, and the real browser's next try still works). Otherwise the code is
+  consumed, then the hash of the cookie is compared with the subject's in constant time
+  (`hmac.compare_digest`); unequal is the same `401`, with the code spent. The user must still load
+  (`deleted_at` filter) and the source refresh row must still be live, else the same `401`.
+- **Mismatch guard.** A refresh cookie of a live session of **another** user in this request is
+  `409 handoff_account_mismatch` and nothing changes (login CSRF: an attacker's code carries no
+  attacker binding, and this is the second barrier).
+- **Session.** The source row's own cookie is rotated exactly as `RefreshSession` does (conditional
+  `UPDATE ... RETURNING`, the browser ends with one live row); any other state gets a new refresh
+  row from `SessionIssuer`. The access token and the cookie come back as for a sign-in, with
+  `organization_id`, which is a hint: Console re-reads permissions through the API.
+- **No MFA re-ask.** A refresh row exists only after `SecondFactor.sign_in`, and the handoff stays
+  inside the browser that holds it, so it carries exactly the authority `/auth/refresh` already
+  grants (`RefreshSession`). Asking again would add a prompt and no barrier.
+- The code travels in the URL **fragment** (`{CONSOLE_BASE_URL}/handoff#code=...&org=...`), which
+  never reaches a server log or a `Referer`; it is in no log line here either. The structured events
+  `auth.handoff_issued` and `auth.handoff` name the user and the organisation only.
+- *Known limit:* the source row is part of the code, so a refresh of that session in the app or
+  another tab between mint and exchange (a rotation) ends it with `401 invalid_handoff_code`; the
+  page mints again.
+
 **D20 — MFA/TOTP deferred.** `SessionIssuer` is already the correct seam to insert
 a second factor, so deferring costs nothing structurally. FEATURES.md Phase 4
 keeps it. **Built** 2026-10-31 (`MFA_SPEC.md`), through `SecondFactor.sign_in` beside
@@ -360,6 +405,7 @@ All via pydantic-settings, following the existing nested-`BaseSettings` shape.
 | Lifecycle | `ACCOUNT_GRACE_PERIOD_DAYS` (30) |
 | JWT keyring | `JWT_KEYS` (`kid:secret` pairs), `JWT_ACTIVE_KID`; `JWT_SECRET_KEY` still accepted as a single-key ring |
 | Platform | `ALLOWED_HOSTS`, `ENABLE_API_DOCS` (default **false**), `MAX_REQUEST_BYTES`, `TRUSTED_PROXY_HOPS` |
+| Console (D27) | `CONSOLE_BASE_URL` (bare origin, unset by default; when set it must also be in `CORS_ALLOWED_ORIGINS` or startup fails), `HANDOFF_RATE_LIMIT_PER_USER` (10), `HANDOFF_RATE_LIMIT_WINDOW_SECONDS` (60) |
 | Database | `POSTGRES_SSLMODE`; separate migrator credentials used only by Alembic |
 | Breach check | `HIBP_ENABLED`, `HIBP_TIMEOUT_SECONDS` |
 
@@ -383,6 +429,8 @@ stays; add one asserting the active `kid` is present in the ring.
 | `DELETE` | `/api/v1/auth/sessions/{jti}` | authenticated; ownership via `assert_can_access` |
 | `POST` | `/api/v1/users/me/deactivate` | authenticated, `{password}` → 204; revokes all sessions |
 | `POST` | `/api/v1/users/me/username` | authenticated; the **one-time claim** (D21); 409 once claimed |
+| `POST` | `/api/v1/auth/handoff` | access token **and** refresh cookie of the same user (D27); `{organization_id?}` -> `{code, expires_in, url}` + `Set-Cookie handoff_binding`; `429`, `503 console_unavailable` / `handoff_unavailable` |
+| `POST` | `/api/v1/auth/handoff/exchange` | anonymous, needs the `handoff_binding` cookie (D27); `{code}` -> session + refresh cookie + `organization_id`; `401 invalid_handoff_code`, `409 handoff_account_mismatch`; clears the binding cookie on every outcome |
 | `GET` | `/api/v1/users/{username}` | public projection: **username + join date only** — never email, never `email_verified_at` |
 
 **Changed**
@@ -434,6 +482,8 @@ deny:at:<jti>                 access-token denylist; TTL = token's remaining lif
 ott:verify:<token_sha256>     -> user_id
 ott:reset:<token_sha256>      -> user_id
 ott:react:<token_sha256>      -> user_id
+ott:handoff:<code_sha256>     -> user_id:refresh_jti:organization_id|-:binding_sha256   (60 s, D27)
+handoff:user:<user_id>        sliding-window counter (10 a minute, fails closed, D27)
 cool:react:<email_sha256>     reactivation send cooldown (D6)
 ```
 
@@ -575,7 +625,8 @@ Structured JSON to stdout (D19a), one shape per event, each carrying
 `password.reset_requested`, `password.reset_completed`, `password.changed`,
 `session.refreshed`, `session.revoked`, `session.replay_detected`,
 `account.deactivated`, `account.reactivation_requested`, `account.reactivated`,
-`account.purged`, `username.claimed`.
+`account.purged`, `username.claimed`, `auth.handoff_issued`, `auth.handoff` (D27; never the code or
+the binding).
 
 `session.replay_detected` replaces the current bare `logger.warning` in
 `RefreshSession._handle_failed_revocation` — which is the only reason
