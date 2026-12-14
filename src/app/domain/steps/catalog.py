@@ -50,7 +50,8 @@ CATALOG: Final[tuple[ModuleInfo, ...]] = (
     ModuleInfo(
         ModuleName.PACKAGE,
         PackagePayload,
-        "Install or remove a package with the target's package manager (apt or apk).",
+        "Install, upgrade (`latest`), pin to a `version`, remove or purge a package with "
+        "the target's package manager (apt or apk).",
         {"module": "package", "name": "nginx", "state": "present"},
     ),
     ModuleInfo(
@@ -82,7 +83,8 @@ CATALOG: Final[tuple[ModuleInfo, ...]] = (
     ModuleInfo(
         ModuleName.SERVICE,
         ServicePayload,
-        "Start or stop a service and enable or disable it at boot (systemd, or OpenRC on Alpine).",
+        "Start, stop, restart or reload a service and enable or disable it at boot (systemd, or "
+        "OpenRC on Alpine). A restart or reload always runs and is never part of a drift check.",
         {"module": "service", "name": "nginx", "state": "started", "enabled": True},
     ),
     ModuleInfo(

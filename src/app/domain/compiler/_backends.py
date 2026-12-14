@@ -70,7 +70,8 @@ def needs_index_refresh(family: Family, payloads: list[StepPayload]) -> bool:
 
 
 def _package(payload: PackagePayload, family: Family) -> str:
-    name = quote(payload.name_for(family))
+    raw_name = payload.name_for(family)
+    name = quote(raw_name)
     if uses_apt(family):
         # Not `dpkg -s`: for a package removed but not purged it exits 0 and reports
         # `deinstall ok config-files`, so a guard built on it skips the install for a package
@@ -80,16 +81,70 @@ def _package(payload: PackagePayload, family: Family) -> str:
         )
         install = f"DEBIAN_FRONTEND=noninteractive apt-get install -y -- {name}"
         remove = f"DEBIAN_FRONTEND=noninteractive apt-get remove -y -- {name}"
+        purge = f"DEBIAN_FRONTEND=noninteractive apt-get purge -y -- {name}"
+        held = (
+            f"dpkg-query -W -f='${{db:Status-Status}}' -- {name} 2>/dev/null"
+            " | grep -Eqx 'installed|config-files'"
+        )
     else:
         # Matched on output rather than exit code: apk-tools has not been consistent about the
         # latter across versions, while the former is empty when absent and the name when present.
         installed = f"apk info -e -- {name} | grep -q ."
         install = f"apk add -- {name}"
         remove = f"apk del -- {name}"
+        purge = remove
+        held = installed
 
     if payload.state == "present":
+        if payload.version is not None:
+            return _pinned(payload.version, raw_name, uses_apt(family))
         return f"if ! {installed}; then {DRIFT}; {install}; fi"
+    if payload.state == "latest":
+        return _latest(name, uses_apt(family), installed, install)
+    if payload.state == "purged":
+        return f"if {held}; then {DRIFT}; {purge}; fi"
     return f"if {installed}; then {DRIFT}; {remove}; fi"
+
+
+def _pinned(version: str, raw_name: str, apt: bool) -> str:
+    name = quote(raw_name)
+    if apt:
+        wanted = quote(f"installed {version}")
+        query = f"dpkg-query -W -f='${{db:Status-Status}} ${{Version}}' -- {name} 2>/dev/null"
+        current = f'[ "$({query})" = {wanted} ]'
+        install = (
+            "DEBIAN_FRONTEND=noninteractive apt-get install -y --allow-downgrades -- "
+            f"{name}={quote(version)}"
+        )
+        return f"if ! {current}; then {DRIFT}; {install}; fi"
+    listed = quote(f"{raw_name}-{version}")
+    current = f"apk info -e -v -- {name} 2>/dev/null | grep -Fqx -- {listed}"
+    return f"if ! {current}; then {DRIFT}; apk add -- {name}={quote(version)}; fi"
+
+
+def _latest(name: str, apt: bool, installed: str, install: str) -> str:
+    """A drift check skips the index refresh, so `latest` is judged against the index the machine
+    already has; the apply branch refreshes first on apk, the script's own refresh covers apt."""
+    if apt:
+        candidate = f"apt-cache policy {name} | awk '/Candidate:/ {{ print $2 }}'"
+        running = f"dpkg-query -W -f='${{Version}}' -- {name}"
+        upgrade = f"DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade -- {name}"
+        return (
+            f"if ! {installed}; then {DRIFT}; {install}; else\n"
+            f"  _cand=$({candidate} || true); _have=$({running})\n"
+            '  if [ -n "$_cand" ] && [ "$_cand" != "(none)" ] && [ "$_cand" != "$_have" ]; then '
+            f"{DRIFT}; {upgrade}; fi\n"
+            "fi"
+        )
+    behind = (
+        f"apk version -- {name} 2>/dev/null"
+        " | awk 'NR > 1 && $2 == \"<\" { found = 1 } END { exit !found }'"
+    )
+    return (
+        f"if ! {installed}; then {DRIFT}; apk update; {install}; else\n"
+        f"  if {behind}; then {DRIFT}; apk update; apk add --upgrade -- {name}; fi\n"
+        "fi"
+    )
 
 
 def _directory(payload: DirectoryPayload) -> str:
@@ -262,6 +317,9 @@ def _service(payload: ServicePayload, family: Family) -> str:
             lines.append(
                 f"if systemctl is-active --quiet {name}; then {DRIFT}; systemctl stop {name}; fi"
             )
+        elif payload.state in ("restarted", "reloaded"):
+            verb = "restart" if payload.state == "restarted" else "reload"
+            lines.append(f"{UNCHECKED}; systemctl {verb} {name}")
         return "\n".join(lines)
 
     # OpenRC. `rc-update show` prints "  name | runlevels"; the first field is compared whole,
@@ -281,6 +339,9 @@ def _service(payload: ServicePayload, family: Family) -> str:
         lines.append(f"if ! {running}; then {DRIFT}; rc-service {name} start; fi")
     elif payload.state == "stopped":
         lines.append(f"if {running}; then {DRIFT}; rc-service {name} stop; fi")
+    elif payload.state in ("restarted", "reloaded"):
+        verb = "restart" if payload.state == "restarted" else "reload"
+        lines.append(f"{UNCHECKED}; rc-service {name} {verb}")
     return "\n".join(lines)
 
 

@@ -8385,10 +8385,23 @@
             "default": "present",
             "enum": [
               "present",
-              "absent"
+              "absent",
+              "latest",
+              "purged"
             ],
             "title": "State",
             "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
           }
         },
         "required": [
@@ -10452,7 +10465,9 @@
               {
                 "enum": [
                   "started",
-                  "stopped"
+                  "stopped",
+                  "restarted",
+                  "reloaded"
                 ],
                 "type": "string"
               },

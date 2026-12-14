@@ -327,7 +327,7 @@ def _family_findings(index: int, payload: StepPayload, targets: Targets) -> list
                         ),
                     )
                 )
-    if isinstance(payload, PackagePayload) and payload.state == "present":
+    if isinstance(payload, PackagePayload) and payload.state in ("present", "latest"):
         for family in targets.families:
             if payload.names is not None and getattr(payload.names, family.value) is not None:
                 continue

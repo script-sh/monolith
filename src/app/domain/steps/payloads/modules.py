@@ -30,6 +30,7 @@ from src.app.domain.steps.payloads._strings import (
 )
 
 _PACKAGE_NAME = re.compile(r"^[a-z0-9][a-z0-9+._-]*$")
+_PACKAGE_VERSION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.+:~_-]{0,127}$")
 _MODE = re.compile(r"^[0-7]{3,4}$")
 _UNIX_NAME = re.compile(r"^[a-z_][a-z0-9_-]{0,31}\$?$")
 
@@ -97,7 +98,21 @@ class PackageNames(_Payload):
 class PackagePayload(_Payload):
     module: Literal["package"]
     name: Annotated[str, Field(min_length=1, max_length=128)]
-    state: Literal["present", "absent"] = "present"
+    state: Literal["present", "absent", "latest", "purged"] = "present"
+    version: str | None = None
+
+    @field_validator("version")
+    @classmethod
+    def _check_version(cls, value: str | None) -> str | None:
+        if value is not None and not _PACKAGE_VERSION.match(value):
+            raise ValueError("A package version may use letters, digits and . + : ~ _ - only.")
+        return value
+
+    @model_validator(mode="after")
+    def _version_needs_present(self) -> Self:
+        if self.version is not None and self.state != "present":
+            raise ValueError("A version pins an installed package: use it with state present.")
+        return self
 
     @field_validator("name")
     @classmethod
@@ -124,6 +139,8 @@ class PackagePayload(_Payload):
             document["names"] = names
         else:
             document.pop("names", None)
+        if document.get("version") is None:
+            document.pop("version", None)
         return document
 
     def name_for(self, family: str) -> str:
@@ -258,7 +275,7 @@ class LineInFilePayload(_Payload):
 class ServicePayload(_Payload):
     module: Literal["service"]
     name: str
-    state: Literal["started", "stopped"] | None = None
+    state: Literal["started", "stopped", "restarted", "reloaded"] | None = None
     enabled: bool | None = None
 
     @field_validator("name")

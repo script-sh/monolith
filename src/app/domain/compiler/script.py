@@ -46,7 +46,7 @@ if TYPE_CHECKING:
 # Bumped by hand when the emitted text changes in any way. Stored beside every compiled script, so
 # a row can always say which compiler produced it; a bump reaches new versions only, because an
 # already-stored script is never rewritten.
-COMPILER_VERSION: Final = 12
+COMPILER_VERSION: Final = 13
 
 _INDENT: Final = "  "
 
@@ -237,7 +237,7 @@ def _packages_query(family: Family, payloads: Sequence[StepPayload]) -> str:
         dict.fromkeys(
             payload.name_for(family)
             for payload in payloads
-            if isinstance(payload, PackagePayload) and payload.state == "present"
+            if isinstance(payload, PackagePayload) and payload.state in ("present", "latest")
         )
     )
     if not names:
