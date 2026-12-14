@@ -37,6 +37,11 @@ PAYLOADS: dict[str, dict[str, object]] = {
         "state": "absent",
     },
     "service": {"module": "service", "name": "nginx", "state": "started", "enabled": True},
+    "package_latest": {"module": "package", "name": "curl", "state": "latest"},
+    "package_purged": {"module": "package", "name": "curl", "state": "purged"},
+    "package_pinned": {"module": "package", "name": "curl", "version": "8.5.0-2ubuntu10.6"},
+    "service_restarted": {"module": "service", "name": "nginx", "state": "restarted"},
+    "service_reloaded": {"module": "service", "name": "nginx", "state": "reloaded"},
     "service_off": {"module": "service", "name": "cron", "state": "stopped", "enabled": False},
     "user": {
         "module": "user",
