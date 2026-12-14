@@ -58,6 +58,13 @@ from src.app.application.common.ports.webhook_sender import WebhookSender
 from src.app.application.common.signals import CommitSignals
 from src.app.application.fleet.alerts import EvaluateAlerts, ManageAlerts
 from src.app.application.fleet.enrol_throttle import EnrolThrottle
+from src.app.application.fleet.inventory import (
+    FleetSearch,
+    InventoryStoredHandler,
+    MachineInventory,
+    RequestScan,
+    StoreInventory,
+)
 from src.app.application.fleet.metrics import MaintainMetrics, MetricsView, RollupMetrics
 from src.app.application.fleet.use_cases import EnrolMachine, Fleet, Heartbeat
 from src.app.application.jobs.deliver_notifications import DeliverNotifications
@@ -79,6 +86,7 @@ from src.app.application.playbooks.services.pull_identity import PullIdentity
 from src.app.application.playbooks.services.pull_throttle import (
     CatalogThrottle,
     HeartbeatThrottle,
+    InventoryThrottle,
     PullThrottle,
 )
 from src.app.application.playbooks.services.validate_throttle import ValidateThrottle
@@ -196,6 +204,7 @@ from src.app.core.config.settings import Settings
 from src.app.domain.catalog.listing import ListingRepository
 from src.app.domain.change_requests.request import ChangeRequestRepository
 from src.app.domain.fleet.alerts import AlertStore
+from src.app.domain.fleet.inventory import InventoryStore
 from src.app.domain.fleet.machine import (
     HEARTBEAT_EVERY_SECONDS,
     MachinePlaybooks,
@@ -1657,6 +1666,43 @@ class RequestProvider(Provider):
     @provide
     def machine_metrics(self, machines: MachineRepository, store: MetricsStore) -> MetricsView:
         return MetricsView(machines, store)
+
+    @provide
+    def inventory_throttle(self, limiter: RateLimiter) -> InventoryThrottle:
+        return InventoryThrottle(limiter, limit=1, window_seconds=300)
+
+    @provide
+    def store_inventory(
+        self,
+        machines: MachineRepository,
+        tokens: MachineTokenRepository,
+        throttle: InventoryThrottle,
+        store: InventoryStore,
+        blobs: BlobStore,
+        queue: TaskQueue,
+        unit_of_work: UnitOfWork,
+    ) -> StoreInventory:
+        return StoreInventory(machines, tokens, throttle, store, blobs, queue, unit_of_work)
+
+    @provide
+    def machine_inventory(
+        self, machines: MachineRepository, store: InventoryStore, blobs: BlobStore
+    ) -> MachineInventory:
+        return MachineInventory(machines, store, blobs)
+
+    @provide
+    def request_scan(self, machines: MachineRepository, unit_of_work: UnitOfWork) -> RequestScan:
+        return RequestScan(machines, unit_of_work)
+
+    @provide
+    def fleet_search(self, store: InventoryStore) -> FleetSearch:
+        return FleetSearch(store)
+
+    @provide
+    def inventory_stored_handler(
+        self, store: InventoryStore, blobs: BlobStore, unit_of_work: UnitOfWork
+    ) -> InventoryStoredHandler:
+        return InventoryStoredHandler(store, blobs, unit_of_work)
 
     @provide
     def manage_alerts(

@@ -19,6 +19,8 @@ REFERENCES: Final = (
     ("machines", "facts_hash"),
     ("compiled_scripts", "content_hash"),
     ("jobs", "log_hash"),
+    ("machine_inventories", "inventory_hash"),
+    ("machine_inventories", "previous_hash"),
 )
 KEY_PENDING: Final = frozenset({("jobs", "log_hash")})
 BATCH: Final = 500

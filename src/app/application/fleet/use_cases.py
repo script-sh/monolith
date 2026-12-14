@@ -235,6 +235,8 @@ class Heartbeat:
         machine.agent_capabilities = tuple(sorted(AGENT_CAPABILITIES & set(report.capabilities)))
         machine.boot_id = report.boot_id
         machine.boot_time = report.boot_time
+        scan_requested = machine.inventory_requested_at is not None
+        machine.inventory_requested_at = None
         if facts is not None:
             await store_facts(self._blobs, machine, facts, now)
         await self._machines.save(machine)
@@ -244,7 +246,7 @@ class Heartbeat:
             return None
         return HeartbeatAnswer(
             facts_schema=FACTS_SCHEMA_ADVERTISED,
-            scan=False,
+            scan=scan_requested,
             live_until=None,
             live_interval_seconds=None,
         )

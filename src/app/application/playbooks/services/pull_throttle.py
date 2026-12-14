@@ -68,3 +68,10 @@ class HeartbeatThrottle(PullThrottle):
 
     _key = "heartbeat:machine"
     _message = "Checked in too recently; wait before the next heartbeat."
+
+
+class InventoryThrottle(PullThrottle):
+    """`MACHINE_INSIGHT_PLAN` 2.2: one inventory per machine per window, keyed by the machine."""
+
+    _key = "inventory:machine"
+    _message = "An inventory was sent a moment ago; wait before the next one."

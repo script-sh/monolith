@@ -1567,6 +1567,23 @@ composer, `POST /api/v1/assistant/transcribe`).
   analysis ends `skipped` on. A provider that answers `401`, `402` or an outage changes its `status` as a
   result of a real call, not only of a test; a success lifts only `down`.
 
+### Machine inventory and fleet search `A`
+
+The agent's deep scan (`MACHINE_INSIGHT_PLAN.md` 4): packages, kernels, Python and Node libraries,
+containers, images and the reboot marker, taken at start, every 6 h, on request and after an apply.
+
+| Method | Path | Who | Answer |
+|---|---|---|---|
+| POST | `/agent/inventory` | machine credential | `202`; gzip or plain JSON, 2 MiB as sent, 8 MiB unpacked (`413 payload_too_large`); one per 5 min per machine (`429`); a document that breaks the shape is `422 invalid_inventory`, whole |
+| GET | `/machines/{id}/inventory?section=` | viewer | `{machine_id, scanned_at, duration_ms, counts, errors, sections}`; `404 inventory_not_found` until a scan arrived; `section` is one of `packages kernels python node containers images reboot_required` |
+| POST | `/machines/{id}/scan` | editor | `202`; the next heartbeat answer carries `scan: true` once |
+| GET | `/workspaces/{id}/fleet/search?q=&kind=&version=&page=` | viewer | `{items: [{kind, name, hits: [{machine_id, machine_name, version, location, detail}]}], total, page, page_size}`; `version` is `=1.2`, `<1.2`, `<=1.2`, `>1.2` or `>=1.2` |
+
+Search rows are written by the worker after the upload, so a search a second behind the machine page
+is normal. A section that failed is named in `errors` (`timeout`, `unavailable`, `failed`) and is
+absent from `sections`; a machine without Docker has neither `containers` nor `images` and no error.
+Two virtualenvs holding one version are two hits with different `location`.
+
 ## 4. Errors — one shape
 
 Every failure, whatever produced it, arrives in the same envelope:
