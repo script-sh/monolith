@@ -3625,6 +3625,27 @@
         "title": "DirectoryPayload",
         "type": "object"
       },
+      "DiskSeriesResponse": {
+        "properties": {
+          "mount": {
+            "title": "Mount",
+            "type": "string"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/MetricsPointResponse"
+            },
+            "title": "Points",
+            "type": "array"
+          }
+        },
+        "required": [
+          "mount",
+          "points"
+        ],
+        "title": "DiskSeriesResponse",
+        "type": "object"
+      },
       "DispatchRequest": {
         "properties": {
           "kind": {
@@ -4712,6 +4733,18 @@
               }
             ],
             "title": "Heartbeat Seconds"
+          },
+          "metrics": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metrics"
           },
           "protocol": {
             "default": 1,
@@ -5804,6 +5837,16 @@
             ],
             "title": "Last Seen At"
           },
+          "metrics_now": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MetricsNowResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -5871,7 +5914,8 @@
           "online",
           "revoked_at",
           "token",
-          "playbooks"
+          "playbooks",
+          "metrics_now"
         ],
         "title": "MachineSummaryResponse",
         "type": "object"
@@ -6314,6 +6358,205 @@
           "text"
         ],
         "title": "MessageRequest",
+        "type": "object"
+      },
+      "MetricSummaryResponse": {
+        "properties": {
+          "avg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg"
+          },
+          "max": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max"
+          },
+          "p95": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P95"
+          }
+        },
+        "required": [
+          "avg",
+          "p95",
+          "max"
+        ],
+        "title": "MetricSummaryResponse",
+        "type": "object"
+      },
+      "MetricsNowResponse": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "cpu": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu"
+          },
+          "disk_max_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disk Max Percent"
+          },
+          "memory_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Percent"
+          }
+        },
+        "required": [
+          "cpu",
+          "memory_percent",
+          "disk_max_percent",
+          "at"
+        ],
+        "title": "MetricsNowResponse",
+        "type": "object"
+      },
+      "MetricsPointResponse": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "values": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Values"
+          }
+        },
+        "required": [
+          "at",
+          "values"
+        ],
+        "title": "MetricsPointResponse",
+        "type": "object"
+      },
+      "MetricsSeriesResponse": {
+        "properties": {
+          "disks": {
+            "items": {
+              "$ref": "#/components/schemas/DiskSeriesResponse"
+            },
+            "title": "Disks",
+            "type": "array"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/MetricsPointResponse"
+            },
+            "title": "Points",
+            "type": "array"
+          },
+          "range": {
+            "enum": [
+              "1h",
+              "6h",
+              "24h",
+              "7d",
+              "30d"
+            ],
+            "title": "Range",
+            "type": "string"
+          },
+          "step_seconds": {
+            "title": "Step Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "range",
+          "step_seconds",
+          "points",
+          "disks"
+        ],
+        "title": "MetricsSeriesResponse",
+        "type": "object"
+      },
+      "MetricsSummaryResponse": {
+        "properties": {
+          "metrics": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MetricSummaryResponse"
+            },
+            "title": "Metrics",
+            "type": "object"
+          },
+          "range": {
+            "enum": [
+              "1h",
+              "6h",
+              "24h",
+              "7d",
+              "30d"
+            ],
+            "title": "Range",
+            "type": "string"
+          }
+        },
+        "required": [
+          "range",
+          "metrics"
+        ],
+        "title": "MetricsSummaryResponse",
         "type": "object"
       },
       "MfaChallengeResponse": {
@@ -9849,6 +10092,51 @@
         "title": "SkippedMachineResponse",
         "type": "object"
       },
+      "SparklinesResponse": {
+        "properties": {
+          "metric": {
+            "enum": [
+              "cpu",
+              "memory",
+              "net",
+              "disk_io"
+            ],
+            "title": "Metric",
+            "type": "string"
+          },
+          "series": {
+            "additionalProperties": {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Series",
+            "type": "object"
+          },
+          "step_seconds": {
+            "title": "Step Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "metric",
+          "step_seconds",
+          "series"
+        ],
+        "title": "SparklinesResponse",
+        "type": "object"
+      },
       "StepContext": {
         "additionalProperties": false,
         "properties": {
@@ -11669,6 +11957,16 @@
             ],
             "title": "Last Seen At"
           },
+          "metrics_now": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MetricsNowResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -11737,6 +12035,7 @@
           "revoked_at",
           "token",
           "playbooks",
+          "metrics_now",
           "facts",
           "facts_at",
           "last_address"
@@ -15957,6 +16256,105 @@
         ]
       }
     },
+    "/api/v1/fleet/metrics/sparklines": {
+      "get": {
+        "description": "Machines outside the workspace are left out of the answer, never reported as missing.",
+        "operationId": "fleet_sparklines_api_v1_fleet_metrics_sparklines_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "machine_ids",
+            "required": true,
+            "schema": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "maxItems": 100,
+              "title": "Machine Ids",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "metric",
+            "required": false,
+            "schema": {
+              "default": "cpu",
+              "enum": [
+                "cpu",
+                "memory",
+                "net",
+                "disk_io"
+              ],
+              "title": "Metric",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SparklinesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Forty-eight half-hour points over a day, for up to 100 machines",
+        "tags": [
+          "metrics"
+        ]
+      }
+    },
     "/api/v1/generation": {
       "get": {
         "description": "`source` says whose model answers: `workspace` (its own provider), `platform` or `none`.\n`daily_limit` and `used` count the caller's last 24 hours, are a read and never a hit, and are\nnull unless the platform answers. Without `workspace` it is the caller's personal one.",
@@ -16777,6 +17175,208 @@
         "summary": "The machine's jobs, newest first",
         "tags": [
           "jobs"
+        ]
+      }
+    },
+    "/api/v1/machines/{machine_id}/metrics": {
+      "get": {
+        "description": "`fields` is a comma-separated subset of cpu, memory, disk_io, net, load, disks; unknown\nnames are ignored. A point whose `values` is null is a gap: no heartbeat covered it.",
+        "operationId": "machine_metrics_api_v1_machines__machine_id__metrics_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "machine_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Machine Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "range",
+            "required": false,
+            "schema": {
+              "default": "24h",
+              "enum": [
+                "1h",
+                "6h",
+                "24h",
+                "7d",
+                "30d"
+              ],
+              "title": "Range",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "fields",
+            "required": false,
+            "schema": {
+              "default": "cpu,memory,disk_io,net,load,disks",
+              "maxLength": 100,
+              "title": "Fields",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MetricsSeriesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such resource."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "A machine's load over time, gaps as null points",
+        "tags": [
+          "metrics"
+        ]
+      }
+    },
+    "/api/v1/machines/{machine_id}/metrics/summary": {
+      "get": {
+        "operationId": "machine_metrics_summary_api_v1_machines__machine_id__metrics_summary_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "machine_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Machine Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "range",
+            "required": false,
+            "schema": {
+              "default": "24h",
+              "enum": [
+                "1h",
+                "6h",
+                "24h",
+                "7d",
+                "30d"
+              ],
+              "title": "Range",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MetricsSummaryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such resource."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Average, 95th percentile and peak of a machine's load",
+        "tags": [
+          "metrics"
         ]
       }
     },

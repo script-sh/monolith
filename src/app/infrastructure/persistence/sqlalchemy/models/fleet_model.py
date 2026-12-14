@@ -3,11 +3,13 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import (
+    REAL,
     BigInteger,
     CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
+    Integer,
     SmallInteger,
     String,
     Uuid,
@@ -68,3 +70,8 @@ class MachineModel(Base):
     )
     boot_id: Mapped[str | None] = mapped_column(String(64))
     boot_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    metrics_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cpu_now: Mapped[float | None] = mapped_column(REAL)
+    mem_used_now_mb: Mapped[int | None] = mapped_column(Integer)
+    mem_total_now_mb: Mapped[int | None] = mapped_column(Integer)
+    disk_max_used_percent: Mapped[float | None] = mapped_column(REAL)

@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import ValidationError
 
 from src.app.application.common.policies.access_policy import Permission, assert_can
+from src.app.application.fleet.metrics import record_metrics
 from src.app.domain.fleet.errors import (
     EnrolmentRefusedError,
     InvalidFactsError,
@@ -53,6 +54,7 @@ if TYPE_CHECKING:
     from src.app.application.fleet.enrol_throttle import EnrolThrottle
     from src.app.application.playbooks.services.pull_throttle import HeartbeatThrottle
     from src.app.domain.fleet.machine import MachinePlaybooks, MachineRepository
+    from src.app.domain.fleet.metrics import MetricsStore
     from src.app.domain.machine_jobs.job import JobRepository
     from src.app.domain.workspaces.machine_tokens import MachineTokenRepository
     from src.app.domain.workspaces.value_objects import WorkspaceId
@@ -202,12 +204,14 @@ class Heartbeat:
         throttle: HeartbeatThrottle,
         blobs: BlobStore,
         unit_of_work: UnitOfWork,
+        metrics: MetricsStore,
     ) -> None:
         self._machines = machines
         self._tokens = tokens
         self._throttle = throttle
         self._blobs = blobs
         self._unit_of_work = unit_of_work
+        self._metrics = metrics
 
     async def execute(
         self,
@@ -217,6 +221,7 @@ class Heartbeat:
         agent_version: str | None,
         facts: dict[str, Any] | None,
         report: AgentReport = AgentReport(),
+        metrics: dict[str, Any] | None = None,
     ) -> HeartbeatAnswer | None:
         machine = await live_machine(self._machines, self._tokens, bearer)
         await self._throttle.check(client_ip=str(machine.id))
@@ -233,6 +238,7 @@ class Heartbeat:
         if facts is not None:
             await store_facts(self._blobs, machine, facts, now)
         await self._machines.save(machine)
+        await record_metrics(self._metrics, machine, metrics, now)
         await self._unit_of_work.commit()
         if report.protocol < 2:
             return None

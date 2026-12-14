@@ -128,6 +128,11 @@ class Machine:
     agent_capabilities: tuple[str, ...] = ()
     boot_id: str | None = None
     boot_time: datetime | None = None
+    metrics_at: datetime | None = None
+    cpu_now: float | None = None
+    mem_used_now_mb: int | None = None
+    mem_total_now_mb: int | None = None
+    disk_max_used_percent: float | None = None
 
     def online(self, now: datetime) -> bool:
         return (

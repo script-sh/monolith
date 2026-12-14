@@ -15,6 +15,7 @@ from src.app.application.change_requests.use_cases import SweepRollouts
 from src.app.application.common.ports.event_bus import Signal
 from src.app.application.common.ports.task_queue import PermanentTaskError
 from src.app.application.common.tasks import TaskPolicy
+from src.app.application.fleet.metrics import MaintainMetrics, RollupMetrics
 from src.app.application.jobs.deliver_notifications import DeliverNotifications
 from src.app.application.machine_jobs.use_cases import ReapJobs
 from src.app.core.logging.logger import get_logger
@@ -50,6 +51,8 @@ class WorkerConfig:
     poll_seconds: float = 5.0
     notifications_seconds: float = 15.0
     reap_jobs_seconds: float = 30.0
+    metrics_seconds: float = 300.0
+    metrics_maintain_seconds: float = 3600.0
     shutdown_seconds: float = 30.0
     health_file: Path | None = None
 
@@ -76,6 +79,7 @@ class Worker:
         loops = [
             asyncio.create_task(self._deliver_loop(stop)),
             asyncio.create_task(self._reap_jobs_loop(stop)),
+            asyncio.create_task(self._metrics_loop(stop)),
         ]
         try:
             await self._task_loop(stop)
@@ -106,6 +110,32 @@ class Worker:
         async with self._container(scope=Scope.REQUEST) as scope:
             reap = await scope.get(ReapJobs)
             return await reap.execute()
+
+    async def rollup_metrics(self) -> int:
+        async with self._container(scope=Scope.REQUEST) as scope:
+            rollup = await scope.get(RollupMetrics)
+            return await rollup.execute()
+
+    async def maintain_metrics(self) -> None:
+        async with self._container(scope=Scope.REQUEST) as scope:
+            maintain = await scope.get(MaintainMetrics)
+            await maintain.execute()
+
+    async def _metrics_loop(self, stop: asyncio.Event) -> None:
+        next_maintenance = 0.0
+        while not stop.is_set():
+            if time.monotonic() >= next_maintenance:
+                try:
+                    await self.maintain_metrics()
+                    next_maintenance = time.monotonic() + self._config.metrics_maintain_seconds
+                except Exception:
+                    logger.exception("Maintaining metrics partitions failed")
+            try:
+                await self.rollup_metrics()
+            except Exception:
+                logger.exception("Rolling up metrics failed")
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(stop.wait(), self._config.metrics_seconds)
 
     async def sweep_rollouts(self) -> int:
         async with self._container(scope=Scope.REQUEST) as scope:

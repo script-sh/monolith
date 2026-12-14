@@ -788,6 +788,7 @@ class InsightSettings(BaseSettings):
     actions: bool = Field(default=True, alias="MACHINE_INSIGHT_ACTIONS")
     updates: bool = Field(default=True, alias="MACHINE_INSIGHT_UPDATES")
     alerts: bool = Field(default=True, alias="MACHINE_INSIGHT_ALERTS")
+    rollup_days: int = Field(default=30, alias="METRICS_ROLLUP_DAYS", ge=7, le=365)
 
 
 class Settings(BaseSettings):
