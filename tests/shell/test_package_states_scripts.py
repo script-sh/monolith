@@ -9,7 +9,15 @@ from typing import TYPE_CHECKING
 import pytest
 
 from src.app.domain.playbooks.value_objects.os_target import OsTarget, Targets
-from tests.shell.test_compiled_scripts import ALPINE, DEBIAN, UBUNTU, Box, box, compile_steps
+from tests.shell.test_compiled_scripts import (
+    ALPINE,
+    DEBIAN,
+    PACKAGE_TIMEOUT_SECONDS,
+    UBUNTU,
+    Box,
+    box,
+    compile_steps,
+)
 from tests.shell.test_drift_check_scripts import CHECK
 from tests.shell.test_module_library_scripts import (
     _RC_SERVICE_STUB,
@@ -39,7 +47,7 @@ def script(os_target: OsTarget, **fields: object) -> str:
 
 def make_behind(target: Box, os_target: OsTarget) -> None:
     if os_target is OsTarget.ALPINE:
-        target.sh("apk update")
+        target.sh("apk update", timeout=PACKAGE_TIMEOUT_SECONDS)
         target.sh(
             "sed -i '/^P:jq$/,/^$/ s/^V:.*/V:0.0.1-r0/' /lib/apk/db/installed"
             ' && awk \'BEGIN { RS = ""; ORS = "\\n\\n" }'
@@ -47,9 +55,9 @@ def make_behind(target: Box, os_target: OsTarget) -> None:
             " /lib/apk/db/installed > /tmp/db && cp /tmp/db /lib/apk/db/installed"
         )
     else:
+        target.sh("apt-get update -qq", timeout=PACKAGE_TIMEOUT_SECONDS)
         target.sh(
-            "apt-get update -qq && sed -i '/^Package: jq$/,/^$/ s/^Version: .*/Version: 0.0.1/' "
-            "/var/lib/dpkg/status"
+            "sed -i '/^Package: jq$/,/^$/ s/^Version: .*/Version: 0.0.1/' /var/lib/dpkg/status"
         )
 
 
@@ -106,12 +114,12 @@ def test_a_pinned_version_installs_that_version_and_a_different_pin_would_change
 ) -> None:
     target = box(image)
     if os_target is OsTarget.ALPINE:
+        target.sh("apk update", timeout=PACKAGE_TIMEOUT_SECONDS)
         wanted = target.sh(
-            f"apk update >/dev/null && apk search -e -v {PACKAGE}"
-            f" | awk '{{ print $1 }}' | sed 's/^{PACKAGE}-//'"
+            f"apk search -e -v {PACKAGE} | awk '{{ print $1 }}' | sed 's/^{PACKAGE}-//'"
         )
     else:
-        target.sh("apt-get update -qq")
+        target.sh("apt-get update -qq", timeout=PACKAGE_TIMEOUT_SECONDS)
         wanted = target.sh(f"apt-cache policy {PACKAGE} | awk '/Candidate:/ {{ print $2 }}'")
     pinned = script(os_target, version=wanted)
     other = script(os_target, version="0.0.1")
