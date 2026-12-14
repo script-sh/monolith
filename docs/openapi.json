@@ -9791,6 +9791,82 @@
         "title": "RecentPlaybookResponse",
         "type": "object"
       },
+      "RecommendationDraftResponse": {
+        "description": "The `generate` draft plus the targets its steps were checked against, so a client can\ncreate the playbook with exactly those.",
+        "properties": {
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/FindingResponse"
+            },
+            "title": "Findings",
+            "type": "array"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "remaining": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remaining"
+          },
+          "required_variables": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Required Variables",
+            "type": "array"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/GeneratedStepResponse"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
+          "targets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Targets",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "title",
+          "steps",
+          "notes",
+          "findings",
+          "required_variables",
+          "attempts",
+          "remaining",
+          "targets"
+        ],
+        "title": "RecommendationDraftResponse",
+        "type": "object"
+      },
       "RecommendationResponse": {
         "properties": {
           "computed_at": {
@@ -18832,7 +18908,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GenerateResponse"
+                  "$ref": "#/components/schemas/RecommendationDraftResponse"
                 }
               }
             },
@@ -33481,7 +33557,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GenerateResponse"
+                  "$ref": "#/components/schemas/RecommendationDraftResponse"
                 }
               }
             },

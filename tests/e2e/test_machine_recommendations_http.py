@@ -141,6 +141,7 @@ async def test_a_draft_carries_the_steps_of_the_chosen_findings_and_refuses_advi
     summary = await client.get(f"{WORKSPACES}/{workspace}/recommendations/summary", headers=owner)
 
     assert drafted.status_code == 200
+    assert drafted.json()["targets"] == ["debian"]
     assert [step["payload"] for step in drafted.json()["steps"]] == [
         {"module": "package", "name": "curl", "state": "latest"},
         {"module": "package", "name": "oldpkg", "state": "purged"},

@@ -87,10 +87,18 @@ class RecommendationSummaryResponse(BaseModel):
     saves_mb: int
 
 
-def _draft_response(draft: RecommendationDraft) -> GenerateResponse:
-    return GenerateResponse(
+class RecommendationDraftResponse(GenerateResponse):
+    """The `generate` draft plus the targets its steps were checked against, so a client can
+    create the playbook with exactly those."""
+
+    targets: list[str]
+
+
+def _draft_response(draft: RecommendationDraft) -> RecommendationDraftResponse:
+    return RecommendationDraftResponse(
         ok=draft.ok,
         title=draft.title,
+        targets=draft.targets,
         steps=[
             GeneratedStepResponse(payload=step.payload.model_dump(mode="json"), context=None)
             for step in draft.steps
@@ -168,7 +176,7 @@ async def draft_for_machine(
     payload: MachineDraftRequest,
     actor: CurrentPrincipal,
     drafts: FromDishka[RecommendationDrafts],
-) -> GenerateResponse:
+) -> RecommendationDraftResponse:
     """The same draft shape as `POST /playbooks/generate`, stored nowhere: the editor opens it.
     Targets are the machine's OS family. Advice without a step is `422
     recommendation_without_step`."""
@@ -214,7 +222,7 @@ async def draft_for_workspace(
     payload: WorkspaceDraftRequest,
     actor: CurrentPrincipal,
     drafts: FromDishka[RecommendationDrafts],
-) -> GenerateResponse:
+) -> RecommendationDraftResponse:
     """Collects the step of `rule` for each of `subjects` on the machines `selector` matches
     (all when absent, at most 200), once per distinct step."""
     draft = await drafts.for_workspace(

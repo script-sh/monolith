@@ -1598,7 +1598,7 @@ offered for removal; an access time is used only when the mount tracks it.
 |---|---|---|---|
 | GET | `/machines/{id}/recommendations?group=&include_dismissed=` | viewer | `{items[{rule, subject, group, confidence, evidence, step, saves_mb, dismissed, computed_at}], saves_mb}`; `group` is `security updates cleanup maybe_unused exposure`; `step` is a typed step payload or `null` for advice; `evidence` is the facts that produced it, shown as is |
 | POST | `/machines/{id}/recommendations/dismiss` `{rule, subject, reason?}` | editor | `204`; holds while the evidence is equal and lapses when it changes; `404 recommendation_not_found` |
-| POST | `/machines/{id}/recommendations/draft` `{items[{rule, subject}]}` | editor | the draft of `POST /playbooks/generate` (`ok`, `steps`, `notes`, `findings`), run through the whole gate, targets from the machine's OS; advice is `422 recommendation_without_step` |
+| POST | `/machines/{id}/recommendations/draft` `{items[{rule, subject}]}` | editor | the draft of `POST /playbooks/generate` (`ok`, `steps`, `notes`, `findings`) plus `targets`, the ones it was checked against, run through the whole gate, targets from the machine's OS; advice is `422 recommendation_without_step` |
 | GET | `/workspaces/{id}/recommendations/summary` | viewer | `{rules[{rule, group, machines, findings, saves_mb}], saves_mb}`, dismissed excluded |
 | POST | `/workspaces/{id}/recommendations/draft` `{rule, subjects, selector?}` | editor | one draft for the same finding on the machines the selector matches (at most 200) |
 

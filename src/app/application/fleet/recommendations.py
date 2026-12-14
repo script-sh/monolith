@@ -169,6 +169,7 @@ class RecommendationSummary:
 class RecommendationDraft:
     ok: bool
     title: str
+    targets: list[str]
     steps: list[NewStepCommand]
     notes: list[str]
     findings: tuple[FieldError, ...]
@@ -251,12 +252,12 @@ class RecommendationDrafts:
         if len(steps) > MAX_DRAFT_ITEMS:
             steps, notes = steps[:MAX_DRAFT_ITEMS], notes[:MAX_DRAFT_ITEMS]
             notes.append(f"Only the first {MAX_DRAFT_ITEMS} findings are in this draft.")
-        result = await self._validate.run(
-            targets=_targets_of(os_ids) or _FALLBACK_TARGETS, context=None, steps=steps
-        )
+        targets = _targets_of(os_ids) or _FALLBACK_TARGETS
+        result = await self._validate.run(targets=targets, context=None, steps=steps)
         return RecommendationDraft(
             ok=result.ok,
             title=title,
+            targets=targets,
             steps=steps,
             notes=notes,
             findings=result.findings,
