@@ -175,7 +175,11 @@ def test_the_migration_matches_the_models(engine: Engine) -> None:
 
 
 def test_the_migration_reverses_and_reapplies(engine: Engine, migrated_url: str) -> None:
+    """Steps are not reached by the users truncate, so whatever an earlier test on this worker
+    minted would stop the module library's downgrade from deleting its modules."""
     config = alembic_config(migrated_url)
+    with engine.begin() as connection:
+        connection.execute(text("TRUNCATE steps CASCADE"))
 
     command.downgrade(config, "base")
     with engine.connect() as connection:
