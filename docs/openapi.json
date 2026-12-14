@@ -3917,6 +3917,37 @@
         "title": "DiskSeriesResponse",
         "type": "object"
       },
+      "DismissRequest": {
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "rule": {
+            "$ref": "#/components/schemas/Rule"
+          },
+          "subject": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule",
+          "subject"
+        ],
+        "title": "DismissRequest",
+        "type": "object"
+      },
       "DispatchRequest": {
         "properties": {
           "kind": {
@@ -4064,6 +4095,25 @@
           "sha256"
         ],
         "title": "DownloadPayload",
+        "type": "object"
+      },
+      "DraftItem": {
+        "properties": {
+          "rule": {
+            "$ref": "#/components/schemas/Rule"
+          },
+          "subject": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule",
+          "subject"
+        ],
+        "title": "DraftItem",
         "type": "object"
       },
       "Effort": {
@@ -6043,6 +6093,24 @@
           "password"
         ],
         "title": "LoginRequest",
+        "type": "object"
+      },
+      "MachineDraftRequest": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DraftItem"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "MachineDraftRequest",
         "type": "object"
       },
       "MachineListResponse": {
@@ -9723,6 +9791,194 @@
         "title": "RecentPlaybookResponse",
         "type": "object"
       },
+      "RecommendationDraftResponse": {
+        "description": "The `generate` draft plus the targets its steps were checked against, so a client can\ncreate the playbook with exactly those.",
+        "properties": {
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/FindingResponse"
+            },
+            "title": "Findings",
+            "type": "array"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "remaining": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remaining"
+          },
+          "required_variables": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Required Variables",
+            "type": "array"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/GeneratedStepResponse"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
+          "targets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Targets",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "title",
+          "steps",
+          "notes",
+          "findings",
+          "required_variables",
+          "attempts",
+          "remaining",
+          "targets"
+        ],
+        "title": "RecommendationDraftResponse",
+        "type": "object"
+      },
+      "RecommendationResponse": {
+        "properties": {
+          "computed_at": {
+            "format": "date-time",
+            "title": "Computed At",
+            "type": "string"
+          },
+          "confidence": {
+            "title": "Confidence",
+            "type": "string"
+          },
+          "dismissed": {
+            "title": "Dismissed",
+            "type": "boolean"
+          },
+          "evidence": {
+            "additionalProperties": true,
+            "title": "Evidence",
+            "type": "object"
+          },
+          "group": {
+            "title": "Group",
+            "type": "string"
+          },
+          "rule": {
+            "title": "Rule",
+            "type": "string"
+          },
+          "saves_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Saves Mb"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule",
+          "subject",
+          "group",
+          "confidence",
+          "evidence",
+          "step",
+          "saves_mb",
+          "dismissed",
+          "computed_at"
+        ],
+        "title": "RecommendationResponse",
+        "type": "object"
+      },
+      "RecommendationSummaryResponse": {
+        "properties": {
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/RuleTotalResponse"
+            },
+            "title": "Rules",
+            "type": "array"
+          },
+          "saves_mb": {
+            "title": "Saves Mb",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rules",
+          "saves_mb"
+        ],
+        "title": "RecommendationSummaryResponse",
+        "type": "object"
+      },
+      "RecommendationsResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RecommendationResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "saves_mb": {
+            "title": "Saves Mb",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "saves_mb"
+        ],
+        "title": "RecommendationsResponse",
+        "type": "object"
+      },
       "RecoveryCodesResponse": {
         "description": "Shown once; only hashes are kept.",
         "properties": {
@@ -10144,6 +10400,59 @@
           "usable"
         ],
         "title": "RouteResponse",
+        "type": "object"
+      },
+      "Rule": {
+        "enum": [
+          "security_update",
+          "fixable_vulnerability",
+          "update",
+          "autoremove",
+          "residual_config",
+          "old_kernel",
+          "reboot_pending",
+          "idle_service",
+          "unused_program",
+          "outdated_library",
+          "duplicate_runtime",
+          "large_unused",
+          "public_database_port",
+          "old_docker_images"
+        ],
+        "title": "Rule",
+        "type": "string"
+      },
+      "RuleTotalResponse": {
+        "properties": {
+          "findings": {
+            "title": "Findings",
+            "type": "integer"
+          },
+          "group": {
+            "title": "Group",
+            "type": "string"
+          },
+          "machines": {
+            "title": "Machines",
+            "type": "integer"
+          },
+          "rule": {
+            "title": "Rule",
+            "type": "string"
+          },
+          "saves_mb": {
+            "title": "Saves Mb",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rule",
+          "group",
+          "machines",
+          "findings",
+          "saves_mb"
+        ],
+        "title": "RuleTotalResponse",
         "type": "object"
       },
       "RunCounts": {
@@ -12145,6 +12454,42 @@
           "items"
         ],
         "title": "VulnerabilitiesResponse",
+        "type": "object"
+      },
+      "WorkspaceDraftRequest": {
+        "properties": {
+          "rule": {
+            "$ref": "#/components/schemas/Rule"
+          },
+          "selector": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selector"
+          },
+          "subjects": {
+            "items": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Subjects",
+            "type": "array"
+          }
+        },
+        "required": [
+          "rule",
+          "subjects"
+        ],
+        "title": "WorkspaceDraftRequest",
         "type": "object"
       },
       "WorkspaceIpRuleListResponse": {
@@ -17960,7 +18305,8 @@
                     "node",
                     "containers",
                     "images",
-                    "reboot_required"
+                    "reboot_required",
+                    "last_used"
                   ],
                   "type": "string"
                 },
@@ -18335,6 +18681,308 @@
         "summary": "Average, 95th percentile and peak of a machine's load",
         "tags": [
           "metrics"
+        ]
+      }
+    },
+    "/api/v1/machines/{machine_id}/recommendations": {
+      "get": {
+        "description": "Recomputed after every inventory. A dismissal holds while the evidence stays the same and\nlapses when it changes; `include_dismissed=1` shows them too.",
+        "operationId": "machine_recommendations_api_v1_machines__machine_id__recommendations_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "machine_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Machine Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "group",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "security",
+                    "updates",
+                    "cleanup",
+                    "maybe_unused",
+                    "exposure"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Group"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_dismissed",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Dismissed",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecommendationsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such resource."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "What could be tidier on a machine",
+        "tags": [
+          "recommendations"
+        ]
+      }
+    },
+    "/api/v1/machines/{machine_id}/recommendations/dismiss": {
+      "post": {
+        "operationId": "dismiss_recommendation_api_v1_machines__machine_id__recommendations_dismiss_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "machine_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Machine Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DismissRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such resource."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Stop showing a recommendation until its evidence changes",
+        "tags": [
+          "recommendations"
+        ]
+      }
+    },
+    "/api/v1/machines/{machine_id}/recommendations/draft": {
+      "post": {
+        "description": "The same draft shape as `POST /playbooks/generate`, stored nowhere: the editor opens it.\nTargets are the machine's OS family. Advice without a step is `422\nrecommendation_without_step`.",
+        "operationId": "draft_for_machine_api_v1_machines__machine_id__recommendations_draft_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "machine_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Machine Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MachineDraftRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecommendationDraftResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such resource."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Rate limited; retry after the Retry-After header."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "A dependency the throttle needs is unavailable."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Draft steps for chosen recommendations",
+        "tags": [
+          "recommendations"
         ]
       }
     },
@@ -32875,6 +33523,183 @@
         "summary": "Replace the workspace policy",
         "tags": [
           "policies"
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/recommendations/draft": {
+      "post": {
+        "description": "Collects the step of `rule` for each of `subjects` on the machines `selector` matches\n(all when absent, at most 200), once per distinct step.",
+        "operationId": "draft_for_workspace_api_v1_workspaces__workspace_id__recommendations_draft_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceDraftRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecommendationDraftResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such resource."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Rate limited; retry after the Retry-After header."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "A dependency the throttle needs is unavailable."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "One draft for the same finding on many machines",
+        "tags": [
+          "recommendations"
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/recommendations/summary": {
+      "get": {
+        "operationId": "recommendation_summary_api_v1_workspaces__workspace_id__recommendations_summary_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecommendationSummaryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Recommendations across the fleet",
+        "tags": [
+          "recommendations"
         ]
       }
     },

@@ -85,6 +85,7 @@ from src.app.domain.fleet.alerts import AlertStore
 from src.app.domain.fleet.inventory import InventoryStore
 from src.app.domain.fleet.machine import MachineRepository
 from src.app.domain.fleet.metrics import MetricsStore
+from src.app.domain.fleet.recommendations import ManagedPackages, RecommendationStore
 from src.app.domain.machine_jobs.job import JobRepository
 from src.app.domain.playbooks.repositories.approval_repository import ApprovalRepository
 from src.app.domain.playbooks.repositories.compiled_script_repository import (
@@ -124,6 +125,10 @@ from src.app.infrastructure.persistence.sqlalchemy.repositories.organization_rep
     SqlAlchemyOrganizationActivityLog,
     SqlAlchemyOrganizationRepository,
     SqlAlchemyOrgInvitationRepository,
+)
+from src.app.infrastructure.persistence.sqlalchemy.repositories.recommendation_store import (
+    SqlAlchemyManagedPackages,
+    SqlAlchemyRecommendationStore,
 )
 from src.app.infrastructure.persistence.sqlalchemy.repositories.workspace_repository import (
     SqlAlchemyInvitationRepository,
@@ -169,6 +174,14 @@ class WorkspaceProvider(Provider):
     @provide
     def inventory_store(self, session: AsyncSession) -> InventoryStore:
         return SqlAlchemyInventoryStore(session)
+
+    @provide
+    def recommendation_store(self, session: AsyncSession) -> RecommendationStore:
+        return SqlAlchemyRecommendationStore(session)
+
+    @provide
+    def managed_packages(self, session: AsyncSession) -> ManagedPackages:
+        return SqlAlchemyManagedPackages(session)
 
     @provide
     def alert_store(self, session: AsyncSession) -> AlertStore:

@@ -112,6 +112,7 @@ async def machine_inventory(
             "containers",
             "images",
             "reboot_required",
+            "last_used",
         ]
         | None,
         Query(),

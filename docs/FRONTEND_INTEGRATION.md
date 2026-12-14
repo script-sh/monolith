@@ -1575,7 +1575,7 @@ containers, images and the reboot marker, taken at start, every 6 h, on request 
 | Method | Path | Who | Answer |
 |---|---|---|---|
 | POST | `/agent/inventory` | machine credential | `202`; gzip or plain JSON, 2 MiB as sent, 8 MiB unpacked (`413 payload_too_large`); one per 5 min per machine (`429`); a document that breaks the shape is `422 invalid_inventory`, whole |
-| GET | `/machines/{id}/inventory?section=` | viewer | `{machine_id, scanned_at, duration_ms, counts, errors, sections}`; `404 inventory_not_found` until a scan arrived; `section` is one of `packages kernels python node containers images reboot_required` |
+| GET | `/machines/{id}/inventory?section=` | viewer | `{machine_id, scanned_at, duration_ms, counts, errors, sections}`; `404 inventory_not_found` until a scan arrived; `section` is one of `packages kernels python node containers images reboot_required last_used` |
 | POST | `/machines/{id}/scan` | editor | `202`; the next heartbeat answer carries `scan: true` once |
 | GET | `/workspaces/{id}/fleet/search?q=&kind=&version=&page=` | viewer | `{items: [{kind, name, hits: [{machine_id, machine_name, version, location, detail}]}], total, page, page_size}`; `version` is `=1.2`, `<1.2`, `<=1.2`, `>1.2` or `>=1.2` |
 
@@ -1583,6 +1583,24 @@ Search rows are written by the worker after the upload, so a search a second beh
 is normal. A section that failed is named in `errors` (`timeout`, `unavailable`, `failed`) and is
 absent from `sections`; a machine without Docker has neither `containers` nor `images` and no error.
 Two virtualenvs holding one version are two hits with different `location`.
+
+### Recommendations: what could be tidier on a machine `A`
+
+Recomputed by the task `fleet.recommend` every time an inventory is stored (not on a schedule yet: an
+idle window only moves when a scan arrives). Rules: `security_update`, `update`, `autoremove`,
+`residual_config`, `old_kernel`, `reboot_pending`, `unused_program`, `large_unused`,
+`duplicate_runtime`, `public_database_port`, `old_docker_images`. `fixable_vulnerability`,
+`idle_service` and `outdated_library` do not exist yet. Nothing the guard list names, no package a
+playbook applied to the machine in 30 days manages, and no package owning a running executable is ever
+offered for removal; an access time is used only when the mount tracks it.
+
+| Method | Path | Role | Notes |
+|---|---|---|---|
+| GET | `/machines/{id}/recommendations?group=&include_dismissed=` | viewer | `{items[{rule, subject, group, confidence, evidence, step, saves_mb, dismissed, computed_at}], saves_mb}`; `group` is `security updates cleanup maybe_unused exposure`; `step` is a typed step payload or `null` for advice; `evidence` is the facts that produced it, shown as is |
+| POST | `/machines/{id}/recommendations/dismiss` `{rule, subject, reason?}` | editor | `204`; holds while the evidence is equal and lapses when it changes; `404 recommendation_not_found` |
+| POST | `/machines/{id}/recommendations/draft` `{items[{rule, subject}]}` | editor | the draft of `POST /playbooks/generate` (`ok`, `steps`, `notes`, `findings`) plus `targets`, the ones it was checked against, run through the whole gate, targets from the machine's OS; advice is `422 recommendation_without_step` |
+| GET | `/workspaces/{id}/recommendations/summary` | viewer | `{rules[{rule, group, machines, findings, saves_mb}], saves_mb}`, dismissed excluded |
+| POST | `/workspaces/{id}/recommendations/draft` `{rule, subjects, selector?}` | editor | one draft for the same finding on the machines the selector matches (at most 200) |
 
 ## 4. Errors — one shape
 
