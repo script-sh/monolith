@@ -75,6 +75,7 @@ def _entity(model: MachineModel) -> Machine:
         mem_used_now_mb=model.mem_used_now_mb,
         mem_total_now_mb=model.mem_total_now_mb,
         disk_max_used_percent=model.disk_max_used_percent,
+        inventory_requested_at=model.inventory_requested_at,
     )
 
 
@@ -208,6 +209,7 @@ class SqlAlchemyMachineRepository(MachineRepository):
         model.agent_capabilities = list(machine.agent_capabilities)
         model.boot_id = machine.boot_id
         model.boot_time = machine.boot_time
+        model.inventory_requested_at = machine.inventory_requested_at
         await self._session.flush()
 
     async def facts_of(self, machine: Machine) -> dict[str, Any] | None:

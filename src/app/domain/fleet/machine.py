@@ -133,6 +133,7 @@ class Machine:
     mem_used_now_mb: int | None = None
     mem_total_now_mb: int | None = None
     disk_max_used_percent: float | None = None
+    inventory_requested_at: datetime | None = None
 
     def online(self, now: datetime) -> bool:
         return (

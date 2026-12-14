@@ -5177,6 +5177,102 @@
         "title": "IdentityResponse",
         "type": "object"
       },
+      "InventoryCountsResponse": {
+        "properties": {
+          "autoremovable": {
+            "title": "Autoremovable",
+            "type": "integer"
+          },
+          "containers": {
+            "title": "Containers",
+            "type": "integer"
+          },
+          "images": {
+            "title": "Images",
+            "type": "integer"
+          },
+          "node": {
+            "title": "Node",
+            "type": "integer"
+          },
+          "packages": {
+            "title": "Packages",
+            "type": "integer"
+          },
+          "python": {
+            "title": "Python",
+            "type": "integer"
+          },
+          "reboot_required": {
+            "title": "Reboot Required",
+            "type": "boolean"
+          },
+          "security_upgradable": {
+            "title": "Security Upgradable",
+            "type": "integer"
+          },
+          "upgradable": {
+            "title": "Upgradable",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "packages",
+          "upgradable",
+          "security_upgradable",
+          "autoremovable",
+          "python",
+          "node",
+          "containers",
+          "images",
+          "reboot_required"
+        ],
+        "title": "InventoryCountsResponse",
+        "type": "object"
+      },
+      "InventoryResponse": {
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/InventoryCountsResponse"
+          },
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "errors": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Errors",
+            "type": "object"
+          },
+          "machine_id": {
+            "format": "uuid",
+            "title": "Machine Id",
+            "type": "string"
+          },
+          "scanned_at": {
+            "format": "date-time",
+            "title": "Scanned At",
+            "type": "string"
+          },
+          "sections": {
+            "additionalProperties": true,
+            "title": "Sections",
+            "type": "object"
+          }
+        },
+        "required": [
+          "machine_id",
+          "scanned_at",
+          "duration_ms",
+          "counts",
+          "errors",
+          "sections"
+        ],
+        "title": "InventoryResponse",
+        "type": "object"
+      },
       "InvitationListResponse": {
         "properties": {
           "items": {
@@ -10236,6 +10332,98 @@
         "title": "ScriptResponse",
         "type": "object"
       },
+      "SearchGroupResponse": {
+        "properties": {
+          "hits": {
+            "items": {
+              "$ref": "#/components/schemas/SearchHitResponse"
+            },
+            "title": "Hits",
+            "type": "array"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "hits"
+        ],
+        "title": "SearchGroupResponse",
+        "type": "object"
+      },
+      "SearchHitResponse": {
+        "properties": {
+          "detail": {
+            "additionalProperties": true,
+            "title": "Detail",
+            "type": "object"
+          },
+          "location": {
+            "title": "Location",
+            "type": "string"
+          },
+          "machine_id": {
+            "format": "uuid",
+            "title": "Machine Id",
+            "type": "string"
+          },
+          "machine_name": {
+            "title": "Machine Name",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "machine_id",
+          "machine_name",
+          "version",
+          "location",
+          "detail"
+        ],
+        "title": "SearchHitResponse",
+        "type": "object"
+      },
+      "SearchResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SearchGroupResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          },
+          "page_size": {
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size"
+        ],
+        "title": "SearchResponse",
+        "type": "object"
+      },
       "ServicePayload": {
         "additionalProperties": false,
         "properties": {
@@ -12732,6 +12920,56 @@
         "summary": "Tell the platform this server is alive, and what it is",
         "tags": [
           "fleet"
+        ]
+      }
+    },
+    "/api/v1/agent/inventory": {
+      "post": {
+        "description": "One gzip (or plain) JSON document, at most 2 MiB as sent and 8 MiB unpacked. The\n`Authorization: Bearer ssmc_\u2026` credential of the machine; one per 5 minutes.",
+        "operationId": "store_inventory_api_v1_agent_inventory_post",
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired access token."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "summary": "Send what is installed on this server",
+        "tags": [
+          "inventory"
         ]
       }
     },
@@ -17679,6 +17917,109 @@
         ]
       }
     },
+    "/api/v1/machines/{machine_id}/inventory": {
+      "get": {
+        "operationId": "machine_inventory_api_v1_machines__machine_id__inventory_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "machine_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Machine Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "section",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "packages",
+                    "kernels",
+                    "python",
+                    "node",
+                    "containers",
+                    "images",
+                    "reboot_required"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Section"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InventoryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such resource."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "What the last deep scan found on a machine",
+        "tags": [
+          "inventory"
+        ]
+      }
+    },
     "/api/v1/machines/{machine_id}/jobs": {
       "get": {
         "operationId": "list_machine_jobs_api_v1_machines__machine_id__jobs_get",
@@ -17979,6 +18320,82 @@
         "summary": "Average, 95th percentile and peak of a machine's load",
         "tags": [
           "metrics"
+        ]
+      }
+    },
+    "/api/v1/machines/{machine_id}/scan": {
+      "post": {
+        "operationId": "request_scan_api_v1_machines__machine_id__scan_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "machine_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Machine Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such resource."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Ask the agent for a deep scan at its next heartbeat",
+        "tags": [
+          "inventory"
         ]
       }
     },
@@ -30346,6 +30763,139 @@
         "summary": "The delivery log",
         "tags": [
           "policies"
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/fleet/search": {
+      "get": {
+        "operationId": "search_fleet_api_v1_workspaces__workspace_id__fleet_search_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "maxLength": 100,
+              "minLength": 1,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "package",
+                    "python",
+                    "node",
+                    "container",
+                    "image"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "description": "`=1.2`, `<1.2`, `<=1.2`, `>1.2` or `>=1.2`",
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 210,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`=1.2`, `<1.2`, `<=1.2`, `>1.2` or `>=1.2`",
+              "title": "Version"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Which machines have a package, library or container",
+        "tags": [
+          "inventory"
         ]
       }
     },

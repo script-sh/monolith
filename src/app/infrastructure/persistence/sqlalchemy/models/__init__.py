@@ -35,6 +35,10 @@ from src.app.infrastructure.persistence.sqlalchemy.models.insight_models import 
 )
 from src.app.infrastructure.persistence.sqlalchemy.models.ip_rule_model import IpRuleModel
 from src.app.infrastructure.persistence.sqlalchemy.models.job_model import JobModel
+from src.app.infrastructure.persistence.sqlalchemy.models.machine_inventory_model import (
+    MachineInventoryItemModel,
+    MachineInventoryModel,
+)
 from src.app.infrastructure.persistence.sqlalchemy.models.machine_metrics_model import (
     MachineMetrics5mModel,
     MachineMetricsModel,
@@ -113,6 +117,8 @@ __all__ = [
     "CompiledScriptModel",
     "IpRuleModel",
     "JobModel",
+    "MachineInventoryItemModel",
+    "MachineInventoryModel",
     "MachineMetrics5mModel",
     "MachineMetricsModel",
     "MachineModel",

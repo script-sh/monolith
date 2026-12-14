@@ -75,3 +75,4 @@ class MachineModel(Base):
     mem_used_now_mb: Mapped[int | None] = mapped_column(Integer)
     mem_total_now_mb: Mapped[int | None] = mapped_column(Integer)
     disk_max_used_percent: Mapped[float | None] = mapped_column(REAL)
+    inventory_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
