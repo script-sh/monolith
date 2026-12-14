@@ -57,6 +57,7 @@ from src.app.application.common.ports.vulnerability_database import Vulnerabilit
 from src.app.application.common.ports.webhook_sender import WebhookSender
 from src.app.application.common.signals import CommitSignals
 from src.app.application.fleet.enrol_throttle import EnrolThrottle
+from src.app.application.fleet.metrics import MaintainMetrics, MetricsView, RollupMetrics
 from src.app.application.fleet.use_cases import EnrolMachine, Fleet, Heartbeat
 from src.app.application.jobs.deliver_notifications import DeliverNotifications
 from src.app.application.jobs.prune_activity import PruneActivity
@@ -198,6 +199,7 @@ from src.app.domain.fleet.machine import (
     MachinePlaybooks,
     MachineRepository,
 )
+from src.app.domain.fleet.metrics import MetricsStore
 from src.app.domain.machine_jobs.job import JobRepository
 from src.app.domain.packages.advisories import PackageScanRepository
 from src.app.domain.playbooks.repositories.analysis_repository import AnalysisRepository
@@ -1646,8 +1648,23 @@ class RequestProvider(Provider):
         throttle: HeartbeatThrottle,
         blobs: BlobStore,
         unit_of_work: UnitOfWork,
+        metrics: MetricsStore,
     ) -> Heartbeat:
-        return Heartbeat(machines, tokens, throttle, blobs, unit_of_work)
+        return Heartbeat(machines, tokens, throttle, blobs, unit_of_work, metrics)
+
+    @provide
+    def machine_metrics(self, machines: MachineRepository, store: MetricsStore) -> MetricsView:
+        return MetricsView(machines, store)
+
+    @provide
+    def rollup_metrics(self, store: MetricsStore, unit_of_work: UnitOfWork) -> RollupMetrics:
+        return RollupMetrics(store, unit_of_work)
+
+    @provide
+    def maintain_metrics(
+        self, store: MetricsStore, unit_of_work: UnitOfWork, settings: Settings
+    ) -> MaintainMetrics:
+        return MaintainMetrics(store, unit_of_work, settings.insight.rollup_days)
 
     @provide
     def fleet(

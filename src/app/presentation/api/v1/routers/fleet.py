@@ -16,6 +16,7 @@ from src.app.domain.fleet.machine import (
     MAX_LABELS,
     MAX_NAME,
     MIN_HEARTBEAT_SECONDS,
+    Machine,
     MachineDetail,
     MachineListing,
     MachineQuery,
@@ -62,6 +63,7 @@ class EnrolResponse(BaseModel):
 class HeartbeatRequest(BaseModel):
     agent_version: Annotated[str | None, Field(max_length=64)] = None
     facts: dict[str, Any] | None = None
+    metrics: dict[str, Any] | None = None
     protocol: Annotated[int, Field(ge=1, le=100)] = 1
     heartbeat_seconds: Annotated[
         int | None, Field(ge=MIN_HEARTBEAT_SECONDS, le=MAX_HEARTBEAT_SECONDS)
@@ -93,6 +95,13 @@ class MachinePlaybookResponse(BaseModel):
     via: Literal["pull", "apply"]
 
 
+class MetricsNowResponse(BaseModel):
+    cpu: float | None
+    memory_percent: float | None
+    disk_max_percent: float | None
+    at: datetime
+
+
 class MachineSummaryResponse(BaseModel):
     id: UUID
     workspace_id: UUID
@@ -107,6 +116,7 @@ class MachineSummaryResponse(BaseModel):
     revoked_at: datetime | None
     token: MachineTokenRef | None
     playbooks: list[MachinePlaybookResponse]
+    metrics_now: MetricsNowResponse | None
 
 
 class MachineResponse(MachineSummaryResponse):
@@ -123,6 +133,22 @@ class MachinePageResponse(BaseModel):
 class MachineUpdateRequest(BaseModel):
     name: Annotated[str | None, Field(min_length=1, max_length=MAX_NAME)] = None
     labels: Annotated[list[_Label] | None, Field(max_length=MAX_LABELS)] = None
+
+
+def _metrics_now(machine: Machine) -> MetricsNowResponse | None:
+    if machine.metrics_at is None:
+        return None
+    memory = (
+        machine.mem_used_now_mb * 100 / machine.mem_total_now_mb
+        if machine.mem_used_now_mb is not None and machine.mem_total_now_mb
+        else None
+    )
+    return MetricsNowResponse(
+        cpu=machine.cpu_now,
+        memory_percent=memory,
+        disk_max_percent=machine.disk_max_used_percent,
+        at=machine.metrics_at,
+    )
 
 
 def _summary_fields(listing: MachineListing) -> dict[str, Any]:
@@ -143,6 +169,7 @@ def _summary_fields(listing: MachineListing) -> dict[str, Any]:
         "token": None
         if machine.token_id is None or listing.token_name is None
         else MachineTokenRef(id=machine.token_id, name=listing.token_name),
+        "metrics_now": _metrics_now(machine),
         "playbooks": [
             MachinePlaybookResponse(
                 playbook_id=item.playbook_id,
@@ -221,6 +248,7 @@ async def heartbeat(
         client_ip=resolve_client_ip(request, settings.platform.trusted_proxy_hops),
         agent_version=payload.agent_version,
         facts=payload.facts,
+        metrics=payload.metrics,
         report=AgentReport(
             protocol=payload.protocol,
             heartbeat_seconds=payload.heartbeat_seconds,

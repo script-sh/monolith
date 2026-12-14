@@ -1,7 +1,9 @@
 import re
 from typing import Final
 
-PARTITION: Final = re.compile(r"^(operator_events|ai_usage|messages)_\d{4}_\d{2}$")
+PARTITION: Final = re.compile(
+    r"^(operator_events|ai_usage|messages|machine_metrics_5m)_\d{4}_\d{2}$|^machine_metrics_\d{8}$"
+)
 CHECKPOINT: Final = re.compile(r"^checkpoint(s|_blobs|_writes|_migrations)$")
 
 

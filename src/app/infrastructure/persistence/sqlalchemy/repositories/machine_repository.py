@@ -70,6 +70,11 @@ def _entity(model: MachineModel) -> Machine:
         agent_capabilities=tuple(model.agent_capabilities),
         boot_id=model.boot_id,
         boot_time=model.boot_time,
+        metrics_at=model.metrics_at,
+        cpu_now=model.cpu_now,
+        mem_used_now_mb=model.mem_used_now_mb,
+        mem_total_now_mb=model.mem_total_now_mb,
+        disk_max_used_percent=model.disk_max_used_percent,
     )
 
 
