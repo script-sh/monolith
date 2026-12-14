@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Final
 from src.app.application.common.policies.access_policy import Permission, assert_can
 from src.app.application.common.ports.task_queue import PermanentTaskError, Task
 from src.app.application.common.tasks import Registration, TaskPolicy
+from src.app.application.fleet.recommendations import RecommendTask
 from src.app.application.fleet.use_cases import live_machine
 from src.app.domain.fleet.errors import MachineNotFoundError
 from src.app.domain.fleet.inventory import (
@@ -141,10 +142,12 @@ class InventoryStoredHandler:
         self,
         store: InventoryStore,
         blobs: BlobStore,
+        queue: TaskQueue,
         unit_of_work: UnitOfWork,
     ) -> None:
         self._store = store
         self._blobs = blobs
+        self._queue = queue
         self._unit_of_work = unit_of_work
 
     async def handle(self, task: Task) -> None:
@@ -160,6 +163,11 @@ class InventoryStoredHandler:
         document = await asyncio.to_thread(parse_stored, raw)
         items = await asyncio.to_thread(items_of, document)
         await self._store.replace_items(record.machine_id, record.workspace_id, items)
+        await self._queue.enqueue(
+            RecommendTask(machine_id=record.machine_id),
+            dedupe_key=f"recommend:{record.machine_id}",
+            workspace_id=record.workspace_id,
+        )
         await self._unit_of_work.commit()
 
 

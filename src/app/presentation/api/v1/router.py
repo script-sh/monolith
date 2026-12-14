@@ -27,6 +27,7 @@ from src.app.presentation.api.v1.routers.organizations import router as organiza
 from src.app.presentation.api.v1.routers.overview import router as overview_router
 from src.app.presentation.api.v1.routers.playbooks import router as playbooks_router
 from src.app.presentation.api.v1.routers.policies import router as policies_router
+from src.app.presentation.api.v1.routers.recommendations import router as recommendations_router
 from src.app.presentation.api.v1.routers.short_ids import router as short_ids_router
 from src.app.presentation.api.v1.routers.signing import router as signing_router
 from src.app.presentation.api.v1.routers.tags import router as tags_router
@@ -67,6 +68,7 @@ v1_router.include_router(fleet_router)
 v1_router.include_router(metrics_router)
 v1_router.include_router(alerts_router)
 v1_router.include_router(inventory_router)
+v1_router.include_router(recommendations_router)
 v1_router.include_router(jobs_router)
 v1_router.include_router(operators_router)
 v1_router.include_router(change_requests_router)

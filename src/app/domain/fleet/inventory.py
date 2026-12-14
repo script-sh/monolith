@@ -44,6 +44,7 @@ SECTIONS: Final = (
     "containers",
     "images",
     "reboot_required",
+    "last_used",
 )
 KINDS: Final = ("package", "python", "node", "container", "image")
 
@@ -172,6 +173,22 @@ class RebootRequired(_Strict):
     packages: Annotated[list[PackageName], Field(max_length=200)] = []
 
 
+class LastUsedItem(_Strict):
+    atime: datetime | None = None
+    files: Annotated[int, Field(ge=0, le=100_000)] = 0
+    running: bool = False
+
+
+class LastUsedSection(_Strict):
+    items: Annotated[dict[PackageName, LastUsedItem], Field(max_length=MAX_ITEMS)] = {}
+    dependents: Annotated[
+        dict[PackageName, Annotated[list[PackageName], Field(max_length=50)]],
+        Field(max_length=MAX_ITEMS),
+    ] = {}
+    atime_tracked: bool = False
+    truncated: bool = False
+
+
 class InventorySections(_Strict):
     packages: PackagesSection | None = None
     kernels: Kernels | None = None
@@ -180,6 +197,7 @@ class InventorySections(_Strict):
     containers: ContainersSection | None = None
     images: ImagesSection | None = None
     reboot_required: RebootRequired | None = None
+    last_used: LastUsedSection | None = None
 
 
 class InventoryDocument(_Strict):

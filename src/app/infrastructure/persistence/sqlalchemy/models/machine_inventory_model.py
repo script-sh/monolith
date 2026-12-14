@@ -3,6 +3,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import (
+    BigInteger,
     DateTime,
     ForeignKey,
     Index,
@@ -61,3 +62,40 @@ class MachineInventoryItemModel(Base):
     detail: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, server_default=text("'{}'::jsonb")
     )
+
+
+class MachineRecommendationModel(Base):
+    __tablename__ = "machine_recommendations"
+    __table_args__ = (
+        PrimaryKeyConstraint("machine_id", "rule", "subject"),
+        Index("ix_machine_recommendations_workspace_rule", "workspace_id", "rule"),
+    )
+
+    machine_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("machines.id", ondelete="CASCADE"), nullable=False
+    )
+    workspace_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    rule: Mapped[str] = mapped_column(String(32), nullable=False)
+    subject: Mapped[str] = mapped_column(String(200), nullable=False)
+    grp: Mapped[str] = mapped_column(String(16), nullable=False)
+    confidence: Mapped[str] = mapped_column(String(8), nullable=False)
+    evidence: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    step: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    saves_mb: Mapped[int | None] = mapped_column(Integer)
+    evidence_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    computed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class RecommendationDismissalModel(Base):
+    __tablename__ = "recommendation_dismissals"
+    __table_args__ = (PrimaryKeyConstraint("machine_id", "rule", "subject"),)
+
+    machine_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("machines.id", ondelete="CASCADE"), nullable=False
+    )
+    rule: Mapped[str] = mapped_column(String(32), nullable=False)
+    subject: Mapped[str] = mapped_column(String(200), nullable=False)
+    evidence_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    dismissed_by: Mapped[int | None] = mapped_column(BigInteger)
+    reason: Mapped[str | None] = mapped_column(String(500))
+    dismissed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

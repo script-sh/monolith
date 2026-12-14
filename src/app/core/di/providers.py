@@ -66,6 +66,13 @@ from src.app.application.fleet.inventory import (
     StoreInventory,
 )
 from src.app.application.fleet.metrics import MaintainMetrics, MetricsView, RollupMetrics
+from src.app.application.fleet.recommendations import (
+    DismissRecommendation,
+    MachineRecommendations,
+    RecommendationDrafts,
+    RecommendationSummary,
+    RecommendHandler,
+)
 from src.app.application.fleet.use_cases import EnrolMachine, Fleet, Heartbeat
 from src.app.application.jobs.deliver_notifications import DeliverNotifications
 from src.app.application.jobs.prune_activity import PruneActivity
@@ -211,6 +218,7 @@ from src.app.domain.fleet.machine import (
     MachineRepository,
 )
 from src.app.domain.fleet.metrics import MetricsStore
+from src.app.domain.fleet.recommendations import ManagedPackages, RecommendationStore
 from src.app.domain.machine_jobs.job import JobRepository
 from src.app.domain.packages.advisories import PackageScanRepository
 from src.app.domain.playbooks.repositories.analysis_repository import AnalysisRepository
@@ -1700,9 +1708,43 @@ class RequestProvider(Provider):
 
     @provide
     def inventory_stored_handler(
-        self, store: InventoryStore, blobs: BlobStore, unit_of_work: UnitOfWork
+        self, store: InventoryStore, blobs: BlobStore, queue: TaskQueue, unit_of_work: UnitOfWork
     ) -> InventoryStoredHandler:
-        return InventoryStoredHandler(store, blobs, unit_of_work)
+        return InventoryStoredHandler(store, blobs, queue, unit_of_work)
+
+    @provide
+    def recommend_handler(
+        self,
+        machines: MachineRepository,
+        inventories: InventoryStore,
+        blobs: BlobStore,
+        managed: ManagedPackages,
+        store: RecommendationStore,
+        unit_of_work: UnitOfWork,
+    ) -> RecommendHandler:
+        return RecommendHandler(machines, inventories, blobs, managed, store, unit_of_work)
+
+    @provide
+    def machine_recommendations(
+        self, machines: MachineRepository, store: RecommendationStore
+    ) -> MachineRecommendations:
+        return MachineRecommendations(machines, store)
+
+    @provide
+    def dismiss_recommendation(
+        self, machines: MachineRepository, store: RecommendationStore, unit_of_work: UnitOfWork
+    ) -> DismissRecommendation:
+        return DismissRecommendation(machines, store, unit_of_work)
+
+    @provide
+    def recommendation_summary(self, store: RecommendationStore) -> RecommendationSummary:
+        return RecommendationSummary(store)
+
+    @provide
+    def recommendation_drafts(
+        self, machines: MachineRepository, store: RecommendationStore, validate: ValidateSteps
+    ) -> RecommendationDrafts:
+        return RecommendationDrafts(machines, store, validate)
 
     @provide
     def manage_alerts(
