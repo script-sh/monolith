@@ -5,14 +5,17 @@ from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
-from fastapi import APIRouter, Query, Request, status
+from fastapi import APIRouter, Query, Request, Response, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from src.app.application.fleet.use_cases import EnrolMachine, Fleet, Heartbeat
+from src.app.application.fleet.use_cases import AgentReport, EnrolMachine, Fleet, Heartbeat
 from src.app.core.config.settings import Settings
 from src.app.domain.fleet.machine import (
+    MAX_HEARTBEAT_SECONDS,
     MAX_LABELS,
     MAX_NAME,
+    MIN_HEARTBEAT_SECONDS,
     MachineDetail,
     MachineListing,
     MachineQuery,
@@ -59,6 +62,20 @@ class EnrolResponse(BaseModel):
 class HeartbeatRequest(BaseModel):
     agent_version: Annotated[str | None, Field(max_length=64)] = None
     facts: dict[str, Any] | None = None
+    protocol: Annotated[int, Field(ge=1, le=100)] = 1
+    heartbeat_seconds: Annotated[
+        int | None, Field(ge=MIN_HEARTBEAT_SECONDS, le=MAX_HEARTBEAT_SECONDS)
+    ] = None
+    boot_id: Annotated[str | None, Field(max_length=64)] = None
+    boot_time: datetime | None = None
+    capabilities: Annotated[list[Annotated[str, Field(max_length=32)]], Field(max_length=32)] = []
+
+
+class HeartbeatAnswerResponse(BaseModel):
+    facts_schema: int
+    scan: bool
+    live_until: datetime | None
+    live_interval_seconds: int | None
 
 
 class MachineTokenRef(BaseModel):
@@ -183,8 +200,12 @@ async def enroll(
 
 @router.post(
     "/agent/heartbeat",
-    responses=REQUIRES_TOKEN,
-    status_code=status.HTTP_204_NO_CONTENT,
+    status_code=status.HTTP_200_OK,
+    response_model=HeartbeatAnswerResponse,
+    responses={
+        **REQUIRES_TOKEN,
+        status.HTTP_204_NO_CONTENT: {"description": "An agent below protocol 2: no body."},
+    },
     summary="Tell the platform this server is alive, and what it is",
 )
 async def heartbeat(
@@ -192,13 +213,31 @@ async def heartbeat(
     payload: HeartbeatRequest,
     beat: FromDishka[Heartbeat],
     settings: FromDishka[Settings],
-) -> None:
-    """E7: `Authorization: Bearer ssmc_…`. Facts only when they changed or six hours passed."""
-    await beat.execute(
+) -> Response:
+    """E7: `Authorization: Bearer ssmc_…`. Facts only when they changed or six hours passed.
+    A protocol 2 agent gets the answer body; an older one the `204` it always got."""
+    answer = await beat.execute(
         _bearer(request),
         client_ip=resolve_client_ip(request, settings.platform.trusted_proxy_hops),
         agent_version=payload.agent_version,
         facts=payload.facts,
+        report=AgentReport(
+            protocol=payload.protocol,
+            heartbeat_seconds=payload.heartbeat_seconds,
+            boot_id=payload.boot_id,
+            boot_time=payload.boot_time,
+            capabilities=tuple(payload.capabilities),
+        ),
+    )
+    if answer is None:
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+    return JSONResponse(
+        HeartbeatAnswerResponse(
+            facts_schema=answer.facts_schema,
+            scan=answer.scan,
+            live_until=answer.live_until,
+            live_interval_seconds=answer.live_interval_seconds,
+        ).model_dump(mode="json")
     )
 
 

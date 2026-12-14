@@ -13,6 +13,8 @@ MAX_FACTS_BYTES: Final = 2 * 1024 * 1024
 MAX_PACKAGES: Final = 10_000
 MAX_SERVICES: Final = 1_000
 MAX_DISKS: Final = 20
+MAX_LISTENING: Final = 500
+MAX_USERS: Final = 500
 
 _Short = Annotated[str, Field(max_length=200)]
 
@@ -50,10 +52,29 @@ class ServiceFacts(_Strict):
     name: _Short
     active: bool
     enabled: bool
+    failed: bool | None = None
+
+
+class ListeningFacts(_Strict):
+    proto: Literal["tcp", "tcp6", "udp", "udp6"]
+    address: Annotated[str, Field(max_length=64)]
+    port: Annotated[int, Field(ge=0, le=65535)]
+    public: bool
+    process: Annotated[str, Field(max_length=100)] = ""
+    user: Annotated[str, Field(max_length=64)] = ""
+
+
+class UserFacts(_Strict):
+    name: Annotated[str, Field(max_length=64)]
+    uid: Annotated[int, Field(ge=0)]
+    shell: Annotated[str, Field(max_length=200)] = ""
+    home: Annotated[str, Field(max_length=200)] = ""
+    groups: Annotated[list[Annotated[str, Field(max_length=64)]], Field(max_length=100)] = []
+    sudo: bool = False
 
 
 class Facts(_Strict):
-    schema_: Annotated[Literal[1], Field(alias="schema")]
+    schema_: Annotated[Literal[1, 2], Field(alias="schema")]
     hostname: _Short
     os: OsFacts
     kernel: _Short = ""
@@ -63,6 +84,8 @@ class Facts(_Strict):
     disks: Annotated[list[DiskFacts], Field(max_length=MAX_DISKS)] = []
     packages: PackageFacts | None = None
     services: Annotated[list[ServiceFacts], Field(max_length=MAX_SERVICES)] = []
+    listening: Annotated[list[ListeningFacts], Field(max_length=MAX_LISTENING)] | None = None
+    users: Annotated[list[UserFacts], Field(max_length=MAX_USERS)] | None = None
     uptime_seconds: Annotated[int, Field(ge=0)] = 0
     collected_at: datetime
 
@@ -82,8 +105,21 @@ def canonical_bytes(stable: dict[str, Any]) -> bytes:
     return json.dumps(stable, sort_keys=True, separators=(",", ":")).encode()
 
 
+def dumped(facts: Facts) -> dict[str, Any]:
+    """Schema 1 documents keep their exact bytes: a section or flag a machine did not send is
+    absent, not null, so the stable hash of every machine enrolled before schema 2 is unchanged."""
+    document = facts.model_dump(mode="json", by_alias=True)
+    for key in ("listening", "users"):
+        if document[key] is None:
+            del document[key]
+    for service in document["services"]:
+        if service["failed"] is None:
+            del service["failed"]
+    return document
+
+
 def merged_document(stable: dict[str, Any], volatile: dict[str, Any]) -> dict[str, Any]:
-    return Facts.model_validate({**stable, **volatile}).model_dump(mode="json", by_alias=True)
+    return dumped(Facts.model_validate({**stable, **volatile}))
 
 
 CHAT_PACKAGES: Final = 500

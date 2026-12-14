@@ -160,6 +160,93 @@ async def test_a_heartbeat_records_the_machine_and_is_throttled(
     assert detail["facts"]["packages"]["items"] == {"nginx": "1.22.1-9"}
 
 
+async def test_a_protocol_2_heartbeat_gets_an_answer_and_an_old_one_still_gets_204(
+    client: httpx.AsyncClient, mailbox: Mailbox, migrated_url: str
+) -> None:
+    owner, workspace = await team(client, mailbox)
+    token = await machine_token(client, owner, workspace)
+    old = await enrol(client, token["token"], "old-1")
+    new = await enrol(client, token["token"], "new-1")
+
+    legacy = await client.post(HEARTBEAT, headers=bearer(old["credential"]), json={})
+    answered = await client.post(
+        HEARTBEAT,
+        headers=bearer(new["credential"]),
+        json={
+            "protocol": 2,
+            "heartbeat_seconds": 30,
+            "boot_id": "0b1c2d3e-0000-4000-8000-000000000001",
+            "capabilities": ["metrics", "teleport", "metrics", "reboot"],
+            "facts": facts(
+                schema=2,
+                listening=[{"proto": "tcp", "address": "0.0.0.0", "port": 22, "public": True}],
+            ),
+        },
+    )
+    stored = await sql(
+        migrated_url,
+        "SELECT agent_protocol, heartbeat_seconds, agent_capabilities, boot_id "
+        f"FROM machines WHERE id = '{new['machine_id']}'",
+    )
+
+    assert legacy.status_code == 204 and legacy.content == b""
+    assert answered.status_code == 200, answered.text
+    assert answered.json()["facts_schema"] == 2
+    assert stored == [(2, 30, ["metrics", "reboot"], "0b1c2d3e-0000-4000-8000-000000000001")]
+
+
+async def test_online_in_the_list_follows_the_same_rule_as_the_machine(
+    client: httpx.AsyncClient, mailbox: Mailbox, migrated_url: str
+) -> None:
+    owner, workspace = await team(client, mailbox)
+    token = await machine_token(client, owner, workspace)
+    quick = await enrol(client, token["token"], "quick-1")
+    slow = await enrol(client, token["token"], "slow-1")
+    await sql(
+        migrated_url,
+        "UPDATE machines SET heartbeat_seconds = 30, last_seen_at = now() - interval '2 minutes' "
+        f"WHERE id = '{quick['machine_id']}'",
+    )
+    await sql(
+        migrated_url,
+        "UPDATE machines SET heartbeat_seconds = NULL, last_seen_at = now() - interval '2 minutes' "
+        f"WHERE id = '{slow['machine_id']}'",
+    )
+
+    async def names(status: str) -> list[str]:
+        listed = await client.get(
+            f"{WORKSPACES}/{workspace}/machines?status={status}", headers=owner
+        )
+        return [item["name"] for item in listed.json()["items"]]
+
+    detail = {
+        name: (await client.get(f"/api/v1/machines/{m['machine_id']}", headers=owner)).json()[
+            "online"
+        ]
+        for name, m in (("quick-1", quick), ("slow-1", slow))
+    }
+
+    assert await names("online") == ["slow-1"]
+    assert await names("offline") == ["quick-1"]
+    assert detail == {"quick-1": False, "slow-1": True}
+
+
+async def test_a_heartbeat_cadence_that_would_stretch_the_window_is_refused(
+    client: httpx.AsyncClient, mailbox: Mailbox
+) -> None:
+    owner, workspace = await team(client, mailbox)
+    token = await machine_token(client, owner, workspace)
+    machine = await enrol(client, token["token"], "web-1")
+
+    refused = await client.post(
+        HEARTBEAT,
+        headers=bearer(machine["credential"]),
+        json={"protocol": 2, "heartbeat_seconds": 86400},
+    )
+
+    assert refused.status_code == 422
+
+
 async def test_facts_outside_the_schema_are_refused(
     client: httpx.AsyncClient, mailbox: Mailbox
 ) -> None:

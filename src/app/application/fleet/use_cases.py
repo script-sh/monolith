@@ -22,10 +22,13 @@ from src.app.domain.fleet.facts import (
     MAX_FACTS_BYTES,
     Facts,
     canonical_bytes,
+    dumped,
     stable_part,
     volatile_part,
 )
 from src.app.domain.fleet.machine import (
+    AGENT_CAPABILITIES,
+    FACTS_SCHEMA_ADVERTISED,
     MACHINE_PLAYBOOKS_WINDOW,
     MAX_MACHINES,
     Machine,
@@ -80,7 +83,7 @@ def facts_document(raw: dict[str, Any]) -> FactsDocument:
     if len(json.dumps(raw).encode()) > MAX_FACTS_BYTES:
         raise InvalidFactsError("Facts are larger than 2 MiB.")
     try:
-        document = Facts.model_validate(raw).model_dump(mode="json", by_alias=True)
+        document = dumped(Facts.model_validate(raw))
     except ValidationError as invalid:
         first = invalid.errors()[0]
         where = ".".join(str(part) for part in first["loc"])
@@ -172,6 +175,25 @@ class EnrolMachine:
         return Enrolled(machine.id, credential, dict(machine.labels))
 
 
+@dataclass(frozen=True, slots=True)
+class AgentReport:
+    """What a protocol 2 agent says about itself on every beat (`MACHINE_INSIGHT_PLAN` 2.0-2.1)."""
+
+    protocol: int = 1
+    heartbeat_seconds: int | None = None
+    boot_id: str | None = None
+    boot_time: datetime | None = None
+    capabilities: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class HeartbeatAnswer:
+    facts_schema: int
+    scan: bool
+    live_until: datetime | None
+    live_interval_seconds: int | None
+
+
 class Heartbeat:
     def __init__(
         self,
@@ -194,7 +216,8 @@ class Heartbeat:
         client_ip: str | None,
         agent_version: str | None,
         facts: dict[str, Any] | None,
-    ) -> None:
+        report: AgentReport = AgentReport(),
+    ) -> HeartbeatAnswer | None:
         machine = await live_machine(self._machines, self._tokens, bearer)
         await self._throttle.check(client_ip=str(machine.id))
         now = datetime.now(UTC)
@@ -202,10 +225,23 @@ class Heartbeat:
         machine.last_address = client_ip
         if agent_version is not None:
             machine.agent_version = agent_version[:MAX_AGENT_VERSION]
+        machine.agent_protocol = report.protocol
+        machine.heartbeat_seconds = report.heartbeat_seconds
+        machine.agent_capabilities = tuple(sorted(AGENT_CAPABILITIES & set(report.capabilities)))
+        machine.boot_id = report.boot_id
+        machine.boot_time = report.boot_time
         if facts is not None:
             await store_facts(self._blobs, machine, facts, now)
         await self._machines.save(machine)
         await self._unit_of_work.commit()
+        if report.protocol < 2:
+            return None
+        return HeartbeatAnswer(
+            facts_schema=FACTS_SCHEMA_ADVERTISED,
+            scan=False,
+            live_until=None,
+            live_interval_seconds=None,
+        )
 
 
 async def live_machine(

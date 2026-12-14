@@ -24,10 +24,23 @@ MAX_LABELS: Final = 20
 MAX_NAME: Final = 100
 ONLINE_WINDOW: Final = timedelta(minutes=15)
 HEARTBEAT_EVERY_SECONDS: Final = 20
+SILENT_AFTER_BEATS: Final = 3
+MIN_HEARTBEAT_SECONDS: Final = 10
+MAX_HEARTBEAT_SECONDS: Final = ONLINE_WINDOW.seconds // SILENT_AFTER_BEATS
+AGENT_CAPABILITIES: Final = frozenset({"metrics", "inventory", "live", "inspect", "reboot"})
+FACTS_SCHEMA_ADVERTISED: Final = 2
 
 _KEY: Final = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,62}$")
 _VALUE: Final = re.compile(r"^[A-Za-z0-9_.-]{0,63}$")
 _NAME: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
+
+
+def online_window(heartbeat_seconds: int | None) -> timedelta:
+    """One rule for "silent" everywhere: three missed beats, or the old fixed window for an agent
+    that never said how often it beats."""
+    if heartbeat_seconds is None:
+        return ONLINE_WINDOW
+    return timedelta(seconds=SILENT_AFTER_BEATS * heartbeat_seconds)
 
 
 def new_machine_credential() -> str:
@@ -110,12 +123,17 @@ class Machine:
     facts_arch: str | None = None
     facts_at: datetime | None = None
     revoked_at: datetime | None = None
+    agent_protocol: int = 1
+    heartbeat_seconds: int | None = None
+    agent_capabilities: tuple[str, ...] = ()
+    boot_id: str | None = None
+    boot_time: datetime | None = None
 
     def online(self, now: datetime) -> bool:
         return (
             self.revoked_at is None
             and self.last_seen_at is not None
-            and now - self.last_seen_at <= ONLINE_WINDOW
+            and now - self.last_seen_at <= online_window(self.heartbeat_seconds)
         )
 
 

@@ -4597,6 +4597,49 @@
         "title": "HandoffSessionResponse",
         "type": "object"
       },
+      "HeartbeatAnswerResponse": {
+        "properties": {
+          "facts_schema": {
+            "title": "Facts Schema",
+            "type": "integer"
+          },
+          "live_interval_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live Interval Seconds"
+          },
+          "live_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live Until"
+          },
+          "scan": {
+            "title": "Scan",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "facts_schema",
+          "scan",
+          "live_until",
+          "live_interval_seconds"
+        ],
+        "title": "HeartbeatAnswerResponse",
+        "type": "object"
+      },
       "HeartbeatRequest": {
         "properties": {
           "agent_version": {
@@ -4611,6 +4654,40 @@
             ],
             "title": "Agent Version"
           },
+          "boot_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Boot Id"
+          },
+          "boot_time": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Boot Time"
+          },
+          "capabilities": {
+            "default": [],
+            "items": {
+              "maxLength": 32,
+              "type": "string"
+            },
+            "maxItems": 32,
+            "title": "Capabilities",
+            "type": "array"
+          },
           "facts": {
             "anyOf": [
               {
@@ -4622,6 +4699,26 @@
               }
             ],
             "title": "Facts"
+          },
+          "heartbeat_seconds": {
+            "anyOf": [
+              {
+                "maximum": 300.0,
+                "minimum": 10.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heartbeat Seconds"
+          },
+          "protocol": {
+            "default": 1,
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Protocol",
+            "type": "integer"
           }
         },
         "title": "HeartbeatRequest",
@@ -11920,7 +12017,7 @@
     },
     "/api/v1/agent/heartbeat": {
       "post": {
-        "description": "E7: `Authorization: Bearer ssmc_\u2026`. Facts only when they changed or six hours passed.",
+        "description": "E7: `Authorization: Bearer ssmc_\u2026`. Facts only when they changed or six hours passed.\nA protocol 2 agent gets the answer body; an older one the `204` it always got.",
         "operationId": "heartbeat_api_v1_agent_heartbeat_post",
         "requestBody": {
           "content": {
@@ -11933,8 +12030,18 @@
           "required": true
         },
         "responses": {
-          "204": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HeartbeatAnswerResponse"
+                }
+              }
+            },
             "description": "Successful Response"
+          },
+          "204": {
+            "description": "An agent below protocol 2: no body."
           },
           "401": {
             "content": {
