@@ -45,7 +45,7 @@ it is alive, and **facts** that say what it is.
 | Method | Path | Needs | Answers |
 |---|---|---|---|
 | `POST` | `/api/v1/agent/enroll` | machine token | `201 {machine_id, credential}`; `409 machine_limit`; `422` for a bad name, labels or facts |
-| `POST` | `/api/v1/agent/heartbeat` | machine credential | `204`; `401` revoked; `429` |
+| `POST` | `/api/v1/agent/heartbeat` | machine credential | `204` (protocol 1), `200 {facts_schema, scan, live_until, live_interval_seconds}` (protocol 2, `MACHINE_INSIGHT_PLAN.md` 2.0-2.1); `401` revoked; `429` |
 | `GET` | `/api/v1/workspaces/{id}/machines?selector=&q=&status=online\|offline\|revoked&limit=&offset=` | view | `{items: [MachineSummary], total}` |
 | `GET` | `/api/v1/machines/{id}` | view | `Machine` with its facts |
 | `PATCH` | `/api/v1/machines/{id}` `{name?, labels?}` | manage | `Machine` |

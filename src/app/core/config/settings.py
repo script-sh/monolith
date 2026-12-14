@@ -780,6 +780,16 @@ class McpSettings(BaseSettings):
         return value
 
 
+class InsightSettings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
+
+    live: bool = Field(default=True, alias="MACHINE_INSIGHT_LIVE")
+    inspect: bool = Field(default=True, alias="MACHINE_INSIGHT_INSPECT")
+    actions: bool = Field(default=True, alias="MACHINE_INSIGHT_ACTIONS")
+    updates: bool = Field(default=True, alias="MACHINE_INSIGHT_UPDATES")
+    alerts: bool = Field(default=True, alias="MACHINE_INSIGHT_ALERTS")
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", secrets_dir=_SECRETS_DIR)
 
@@ -803,6 +813,7 @@ class Settings(BaseSettings):
     oauth: OAuthSettings = Field(default_factory=OAuthSettings)
     worker: WorkerSettings = Field(default_factory=WorkerSettings)
     mcp: McpSettings = Field(default_factory=McpSettings)
+    insight: InsightSettings = Field(default_factory=InsightSettings)
 
     @model_validator(mode="after")
     def _production_mail_is_not_logged(self) -> Self:

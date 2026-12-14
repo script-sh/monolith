@@ -30,6 +30,9 @@ _RUNS_PLAYBOOK: Final = (
 )
 
 
+ONLINE_SECONDS: Final = int(ONLINE_WINDOW.total_seconds())
+
+
 class MissingFactsBlobError(RuntimeError):
     pass
 
@@ -62,6 +65,11 @@ def _entity(model: MachineModel) -> Machine:
         facts_arch=model.facts_arch,
         facts_at=model.facts_at,
         revoked_at=model.revoked_at,
+        agent_protocol=model.agent_protocol,
+        heartbeat_seconds=model.heartbeat_seconds,
+        agent_capabilities=tuple(model.agent_capabilities),
+        boot_id=model.boot_id,
+        boot_time=model.boot_time,
     )
 
 
@@ -150,15 +158,13 @@ class SqlAlchemyMachineRepository(MachineRepository):
             conditions.append(MachineModel.revoked_at.is_not(None))
         else:
             conditions.append(MachineModel.revoked_at.is_(None))
+            heard_within = MachineModel.last_seen_at >= now - func.make_interval(
+                0, 0, 0, 0, 0, 0, func.coalesce(MachineModel.heartbeat_seconds * 3, ONLINE_SECONDS)
+            )
             if query.status == "online":
-                conditions.append(MachineModel.last_seen_at >= now - ONLINE_WINDOW)
+                conditions.append(heard_within)
             elif query.status == "offline":
-                conditions.append(
-                    or_(
-                        MachineModel.last_seen_at.is_(None),
-                        MachineModel.last_seen_at < now - ONLINE_WINDOW,
-                    )
-                )
+                conditions.append(or_(MachineModel.last_seen_at.is_(None), ~heard_within))
         total = int(
             await self._session.scalar(
                 select(func.count()).select_from(MachineModel).where(*conditions)
@@ -192,6 +198,11 @@ class SqlAlchemyMachineRepository(MachineRepository):
         model.facts_arch = machine.facts_arch
         model.facts_at = machine.facts_at
         model.revoked_at = machine.revoked_at
+        model.agent_protocol = machine.agent_protocol
+        model.heartbeat_seconds = machine.heartbeat_seconds
+        model.agent_capabilities = list(machine.agent_capabilities)
+        model.boot_id = machine.boot_id
+        model.boot_time = machine.boot_time
         await self._session.flush()
 
     async def facts_of(self, machine: Machine) -> dict[str, Any] | None:

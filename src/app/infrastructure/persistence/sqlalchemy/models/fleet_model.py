@@ -2,8 +2,19 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Index, String, Uuid, func
-from sqlalchemy.dialects.postgresql import INET, JSONB
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    SmallInteger,
+    String,
+    Uuid,
+    func,
+    text,
+)
+from sqlalchemy.dialects.postgresql import ARRAY, INET, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.app.infrastructure.persistence.sqlalchemy.database import Base
@@ -48,3 +59,12 @@ class MachineModel(Base):
     facts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     jobs_polled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    agent_protocol: Mapped[int] = mapped_column(
+        SmallInteger, nullable=False, server_default=text("1")
+    )
+    heartbeat_seconds: Mapped[int | None] = mapped_column(SmallInteger)
+    agent_capabilities: Mapped[list[str]] = mapped_column(
+        ARRAY(String(32)), nullable=False, server_default=text("'{}'")
+    )
+    boot_id: Mapped[str | None] = mapped_column(String(64))
+    boot_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
