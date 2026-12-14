@@ -180,3 +180,27 @@ def test_env_key_order_does_not_change_the_canonical_context() -> None:
     assert canonical_json_bytes(one.model_dump(mode="json")) == canonical_json_bytes(
         other.model_dump(mode="json")
     )
+
+
+def test_a_package_step_written_before_states_and_versions_existed_keeps_its_hash() -> None:
+    import hashlib
+
+    step = canonical_step(PackagePayload(module="package", name="nginx"))
+
+    assert (
+        step.hash_id.value
+        == hashlib.sha256(b'{"module":"package","name":"nginx","state":"present"}').hexdigest()
+    )
+    assert "version" not in step.document
+
+
+def test_a_version_pins_only_an_installed_package_and_is_part_of_the_hash() -> None:
+    pinned = canonical_step(PackagePayload(module="package", name="nginx", version="1.22.1-9"))
+    bare = canonical_step(PackagePayload(module="package", name="nginx"))
+
+    assert pinned.hash_id != bare.hash_id
+    for state in ("absent", "latest", "purged"):
+        with pytest.raises(ValidationError):
+            PackagePayload(module="package", name="nginx", state=state, version="1")
+    with pytest.raises(ValidationError):
+        PackagePayload(module="package", name="nginx", version="1; rm -rf /")
