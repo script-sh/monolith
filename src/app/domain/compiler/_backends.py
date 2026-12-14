@@ -131,7 +131,7 @@ def _latest(name: str, apt: bool, installed: str, install: str) -> str:
         upgrade = f"DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade -- {name}"
         return (
             f"if ! {installed}; then {DRIFT}; {install}; else\n"
-            f"  _cand=$({candidate} || true); _have=$({running})\n"
+            f"  _cand=$({candidate}) || _cand=''; _have=$({running})\n"
             '  if [ -n "$_cand" ] && [ "$_cand" != "(none)" ] && [ "$_cand" != "$_have" ]; then '
             f"{DRIFT}; {upgrade}; fi\n"
             "fi"

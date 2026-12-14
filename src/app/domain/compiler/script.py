@@ -46,7 +46,7 @@ if TYPE_CHECKING:
 # Bumped by hand when the emitted text changes in any way. Stored beside every compiled script, so
 # a row can always say which compiler produced it; a bump reaches new versions only, because an
 # already-stored script is never rewritten.
-COMPILER_VERSION: Final = 13
+COMPILER_VERSION: Final = 14
 
 _INDENT: Final = "  "
 
