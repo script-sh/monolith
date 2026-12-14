@@ -81,6 +81,7 @@ from src.app.core.config.settings import Settings
 from src.app.domain.ai.providers import ProviderRepository
 from src.app.domain.catalog.listing import ListingRepository
 from src.app.domain.change_requests.request import ChangeRequestRepository
+from src.app.domain.fleet.alerts import AlertStore
 from src.app.domain.fleet.machine import MachineRepository
 from src.app.domain.fleet.metrics import MetricsStore
 from src.app.domain.machine_jobs.job import JobRepository
@@ -103,6 +104,9 @@ from src.app.domain.workspaces.organizations import (
 )
 from src.app.domain.workspaces.policy import WorkspacePolicyRepository
 from src.app.domain.workspaces.repositories import InvitationRepository, WorkspaceRepository
+from src.app.infrastructure.persistence.sqlalchemy.repositories.alert_store import (
+    SqlAlchemyAlertStore,
+)
 from src.app.infrastructure.persistence.sqlalchemy.repositories.machine_metrics_store import (
     SqlAlchemyMetricsStore,
 )
@@ -157,6 +161,10 @@ class WorkspaceProvider(Provider):
     @provide
     def machines(self, session: AsyncSession) -> MachineRepository:
         return SqlAlchemyMachineRepository(session)
+
+    @provide
+    def alert_store(self, session: AsyncSession) -> AlertStore:
+        return SqlAlchemyAlertStore(session)
 
     @provide
     def metrics_store(self, session: AsyncSession) -> MetricsStore:

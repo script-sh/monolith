@@ -4,6 +4,10 @@ from src.app.infrastructure.persistence.sqlalchemy.models.ai_model import (
     AiAssignmentModel,
     AiProviderModel,
 )
+from src.app.infrastructure.persistence.sqlalchemy.models.alert_model import (
+    AlertRuleModel,
+    AlertStateModel,
+)
 from src.app.infrastructure.persistence.sqlalchemy.models.analysis_model import (
     VersionAnalysisModel,
 )
@@ -96,6 +100,8 @@ from src.app.infrastructure.persistence.sqlalchemy.models.workspace_model import
 __all__ = [
     "AiAssignmentModel",
     "AiProviderModel",
+    "AlertRuleModel",
+    "AlertStateModel",
     "ApiTokenModel",
     "AssistantMessageModel",
     "AssistantOperatorKeyModel",

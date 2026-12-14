@@ -15,6 +15,7 @@ from src.app.application.change_requests.use_cases import SweepRollouts
 from src.app.application.common.ports.event_bus import Signal
 from src.app.application.common.ports.task_queue import PermanentTaskError
 from src.app.application.common.tasks import TaskPolicy
+from src.app.application.fleet.alerts import EvaluateAlerts
 from src.app.application.fleet.metrics import MaintainMetrics, RollupMetrics
 from src.app.application.jobs.deliver_notifications import DeliverNotifications
 from src.app.application.machine_jobs.use_cases import ReapJobs
@@ -52,6 +53,7 @@ class WorkerConfig:
     notifications_seconds: float = 15.0
     reap_jobs_seconds: float = 30.0
     metrics_seconds: float = 300.0
+    alerts_seconds: float = 60.0
     metrics_maintain_seconds: float = 3600.0
     shutdown_seconds: float = 30.0
     health_file: Path | None = None
@@ -80,6 +82,7 @@ class Worker:
             asyncio.create_task(self._deliver_loop(stop)),
             asyncio.create_task(self._reap_jobs_loop(stop)),
             asyncio.create_task(self._metrics_loop(stop)),
+            asyncio.create_task(self._alerts_loop(stop)),
         ]
         try:
             await self._task_loop(stop)
@@ -120,6 +123,20 @@ class Worker:
         async with self._container(scope=Scope.REQUEST) as scope:
             maintain = await scope.get(MaintainMetrics)
             await maintain.execute()
+
+    async def evaluate_alerts(self) -> None:
+        async with self._container(scope=Scope.REQUEST) as scope:
+            evaluate = await scope.get(EvaluateAlerts)
+            await evaluate.execute()
+
+    async def _alerts_loop(self, stop: asyncio.Event) -> None:
+        while not stop.is_set():
+            try:
+                await self.evaluate_alerts()
+            except Exception:
+                logger.exception("Evaluating alerts failed")
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(stop.wait(), self._config.alerts_seconds)
 
     async def _metrics_loop(self, stop: asyncio.Event) -> None:
         next_maintenance = 0.0

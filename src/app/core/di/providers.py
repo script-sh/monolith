@@ -56,6 +56,7 @@ from src.app.application.common.ports.unit_of_work import UnitOfWork
 from src.app.application.common.ports.vulnerability_database import VulnerabilityDatabase
 from src.app.application.common.ports.webhook_sender import WebhookSender
 from src.app.application.common.signals import CommitSignals
+from src.app.application.fleet.alerts import EvaluateAlerts, ManageAlerts
 from src.app.application.fleet.enrol_throttle import EnrolThrottle
 from src.app.application.fleet.metrics import MaintainMetrics, MetricsView, RollupMetrics
 from src.app.application.fleet.use_cases import EnrolMachine, Fleet, Heartbeat
@@ -194,6 +195,7 @@ from src.app.application.workspaces.notifications import Notifier, NotifyingActi
 from src.app.core.config.settings import Settings
 from src.app.domain.catalog.listing import ListingRepository
 from src.app.domain.change_requests.request import ChangeRequestRepository
+from src.app.domain.fleet.alerts import AlertStore
 from src.app.domain.fleet.machine import (
     HEARTBEAT_EVERY_SECONDS,
     MachinePlaybooks,
@@ -1655,6 +1657,26 @@ class RequestProvider(Provider):
     @provide
     def machine_metrics(self, machines: MachineRepository, store: MetricsStore) -> MetricsView:
         return MetricsView(machines, store)
+
+    @provide
+    def manage_alerts(
+        self,
+        store: AlertStore,
+        activity: ActivityLog,
+        unit_of_work: UnitOfWork,
+        settings: Settings,
+    ) -> ManageAlerts:
+        return ManageAlerts(store, activity, unit_of_work, enabled=settings.insight.alerts)
+
+    @provide
+    def evaluate_alerts(
+        self,
+        store: AlertStore,
+        notifier: Notifier,
+        unit_of_work: UnitOfWork,
+        settings: Settings,
+    ) -> EvaluateAlerts:
+        return EvaluateAlerts(store, notifier, unit_of_work, enabled=settings.insight.alerts)
 
     @provide
     def rollup_metrics(self, store: MetricsStore, unit_of_work: UnitOfWork) -> RollupMetrics:
