@@ -3,6 +3,7 @@ from fastapi import APIRouter
 from src.app.presentation.api.install.router import router as install_router
 from src.app.presentation.api.pull.router import router as pull_router
 from src.app.presentation.api.v1.routers.ai import router as ai_router
+from src.app.presentation.api.v1.routers.alerts import router as alerts_router
 from src.app.presentation.api.v1.routers.api_tokens import router as api_tokens_router
 from src.app.presentation.api.v1.routers.assistant import router as assistant_router
 from src.app.presentation.api.v1.routers.auth import router as auth_router
@@ -63,6 +64,7 @@ v1_router.include_router(organization_invitations_router)
 v1_router.include_router(machines_router)
 v1_router.include_router(fleet_router)
 v1_router.include_router(metrics_router)
+v1_router.include_router(alerts_router)
 v1_router.include_router(jobs_router)
 v1_router.include_router(operators_router)
 v1_router.include_router(change_requests_router)

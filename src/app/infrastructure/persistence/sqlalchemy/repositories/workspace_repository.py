@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import case, delete, func, literal, select, union_all, update
 
 from src.app.domain.ai.chat_models import platform_entry
+from src.app.domain.fleet.alerts import default_rules
 from src.app.domain.operators.operator import new_assistant
 from src.app.domain.users.value_objects.user_id import UserId
 from src.app.domain.workspaces.activity import Action
@@ -36,6 +37,9 @@ from src.app.infrastructure.persistence.sqlalchemy.models.workspace_model import
 )
 from src.app.infrastructure.persistence.sqlalchemy.repositories.ai_chat_model_repository import (
     SqlAlchemyChatModelRepository,
+)
+from src.app.infrastructure.persistence.sqlalchemy.repositories.alert_store import (
+    SqlAlchemyAlertStore,
 )
 from src.app.infrastructure.persistence.sqlalchemy.repositories.operator_repository import (
     SqlAlchemyOperatorRepository,
@@ -117,6 +121,9 @@ class SqlAlchemyWorkspaceRepository(WorkspaceRepository):
         await self.add_member(owner)
         assistant = new_assistant(workspace.id, workspace.created_at)
         await SqlAlchemyOperatorRepository(self._session).add(assistant)
+        alerts = SqlAlchemyAlertStore(self._session)
+        for rule in default_rules(workspace.id):
+            await alerts.add(rule)
         await SqlAlchemyChatModelRepository(self._session).add(
             platform_entry(workspace.id, workspace.created_at, is_default=True)
         )

@@ -42,6 +42,8 @@ class NotificationEvent(StrEnum):
     MACHINE_TOKEN_CREATED = "machine_token.created"
     CHANGE_REQUEST_OPENED = "change_request.opened"
     CHANGE_REQUEST_DECIDED = "change_request.decided"
+    ALERT_FIRING = "alert.firing"
+    ALERT_RESOLVED = "alert.resolved"
     TEST = "test"
 
 
