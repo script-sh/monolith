@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 from sqlalchemy import text
 
+from src.app.domain.fleet.consistency import MAX_MACHINES, MAX_ROWS, ConsistencyData, GroupSize
 from src.app.domain.fleet.inventory import (
     InventoryCounts,
     InventoryItem,
@@ -46,6 +47,45 @@ _ITEM: Final = text(
     "INSERT INTO machine_inventory_items (machine_id, workspace_id, kind, name, version, location, "
     "detail) VALUES (:machine, :workspace, :kind, :name, :version, :location, "
     "CAST(:detail AS jsonb)) ON CONFLICT DO NOTHING"
+)
+_GROUPS: Final = text(
+    """
+SELECT m.labels ->> :label AS value, count(*) AS machines
+FROM machines m
+JOIN machine_inventories v ON v.machine_id = m.id
+WHERE m.workspace_id = :workspace AND m.revoked_at IS NULL AND m.labels ? :label
+GROUP BY 1 ORDER BY 2 DESC, 1
+"""
+)
+_MEMBERS: Final = text(
+    """
+SELECT m.id, m.name
+FROM machines m
+JOIN machine_inventories v ON v.machine_id = m.id
+WHERE m.workspace_id = :workspace AND m.revoked_at IS NULL AND m.labels ->> :label = :value
+ORDER BY m.name, m.id LIMIT :limit
+"""
+)
+_WITHOUT: Final = text(
+    """
+SELECT count(*) FROM machines m
+WHERE m.workspace_id = :workspace AND m.revoked_at IS NULL AND m.labels ->> :label = :value
+  AND NOT EXISTS (SELECT 1 FROM machine_inventories v WHERE v.machine_id = m.id)
+"""
+)
+_SPREAD: Final = text(
+    """
+WITH spread AS (
+  SELECT name FROM machine_inventory_items
+  WHERE kind = 'package' AND machine_id = ANY(:machines)
+  GROUP BY name
+  HAVING count(DISTINCT version) > 1 OR count(DISTINCT machine_id) < :size
+  ORDER BY name LIMIT :limit
+)
+SELECT i.name, i.machine_id, i.version
+FROM machine_inventory_items i JOIN spread s ON s.name = i.name
+WHERE i.kind = 'package' AND i.machine_id = ANY(:machines)
+"""
 )
 _SEARCH: Final = text(
     """
@@ -132,6 +172,43 @@ class SqlAlchemyInventoryStore(InventoryStore):
                     for item in items[start : start + _BATCH]
                 ],
             )
+
+    async def consistency(
+        self, workspace_id: WorkspaceId, label: str, value: str | None
+    ) -> ConsistencyData:
+        workspace = {"workspace": workspace_id.value, "label": label}
+        groups = [
+            GroupSize(found, int(count))
+            for found, count in (await self._session.execute(_GROUPS, workspace)).all()
+        ]
+        chosen = value if value is not None else (groups[0].value if groups else None)
+        if chosen is None or all(group.value != chosen for group in groups):
+            return ConsistencyData(groups, None, [], 0, {}, more_rows=False)
+        picked = {**workspace, "value": chosen}
+        members = [
+            (machine_id, name)
+            for machine_id, name in (
+                await self._session.execute(_MEMBERS, {**picked, "limit": MAX_MACHINES})
+            ).all()
+        ]
+        without = int((await self._session.execute(_WITHOUT, picked)).scalar_one())
+        cells: dict[str, dict[uuid.UUID, str]] = defaultdict(dict)
+        more = False
+        if len(members) > 1:
+            found = (
+                await self._session.execute(
+                    _SPREAD,
+                    {
+                        "machines": [machine_id for machine_id, _ in members],
+                        "size": len(members),
+                        "limit": MAX_ROWS + 1,
+                    },
+                )
+            ).all()
+            for name, machine_id, version in found:
+                cells[name][machine_id] = version
+            more = len(cells) > MAX_ROWS
+        return ConsistencyData(groups, chosen, members, without, dict(cells), more_rows=more)
 
     async def search(
         self,

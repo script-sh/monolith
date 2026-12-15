@@ -67,6 +67,7 @@ from src.app.application.fleet.health import (
     MachineHealth,
 )
 from src.app.application.fleet.inventory import (
+    FleetConsistency,
     FleetSearch,
     InventoryStoredHandler,
     MachineInventory,
@@ -1717,6 +1718,10 @@ class RequestProvider(Provider):
     @provide
     def request_scan(self, machines: MachineRepository, unit_of_work: UnitOfWork) -> RequestScan:
         return RequestScan(machines, unit_of_work)
+
+    @provide
+    def fleet_consistency(self, store: InventoryStore) -> FleetConsistency:
+        return FleetConsistency(store)
 
     @provide
     def fleet_search(self, store: InventoryStore) -> FleetSearch:

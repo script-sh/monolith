@@ -3442,6 +3442,150 @@
         "title": "CommandPayload",
         "type": "object"
       },
+      "ConsistencyGroupResponse": {
+        "properties": {
+          "machines": {
+            "title": "Machines",
+            "type": "integer"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "machines"
+        ],
+        "title": "ConsistencyGroupResponse",
+        "type": "object"
+      },
+      "ConsistencyMachineResponse": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "ConsistencyMachineResponse",
+        "type": "object"
+      },
+      "ConsistencyResponse": {
+        "properties": {
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/ConsistencyGroupResponse"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "machines": {
+            "items": {
+              "$ref": "#/components/schemas/ConsistencyMachineResponse"
+            },
+            "title": "Machines",
+            "type": "array"
+          },
+          "more_rows": {
+            "title": "More Rows",
+            "type": "boolean"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/ConsistencyRowResponse"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          },
+          "without_inventory": {
+            "title": "Without Inventory",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "label",
+          "groups",
+          "value",
+          "machines",
+          "without_inventory",
+          "rows",
+          "more_rows"
+        ],
+        "title": "ConsistencyResponse",
+        "type": "object"
+      },
+      "ConsistencyRowResponse": {
+        "properties": {
+          "majority": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Majority"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "off_majority": {
+            "title": "Off Majority",
+            "type": "integer"
+          },
+          "versions": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Versions",
+            "type": "object"
+          }
+        },
+        "required": [
+          "name",
+          "majority",
+          "off_majority",
+          "versions"
+        ],
+        "title": "ConsistencyRowResponse",
+        "type": "object"
+      },
       "ContextRequest": {
         "properties": {
           "destination": {
@@ -33219,6 +33363,104 @@
         "summary": "The delivery log",
         "tags": [
           "policies"
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/fleet/consistency": {
+      "get": {
+        "description": "Machines that carry `label` and have sent an inventory, grouped by its value;\nfor `value` (the largest group when none) the packages whose version differs between machines or\nthat some machine lacks, most disagreement first. `versions` is null where a machine lacks the\npackage; `majority` is the version most machines hold.",
+        "operationId": "fleet_consistency_api_v1_workspaces__workspace_id__fleet_consistency_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "label",
+            "required": true,
+            "schema": {
+              "maxLength": 63,
+              "minLength": 1,
+              "title": "Label",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "value",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 63,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Value"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsistencyResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Which packages differ between the machines of one label value",
+        "tags": [
+          "inventory"
         ]
       }
     },

@@ -21,6 +21,7 @@ from pydantic import (
 if TYPE_CHECKING:
     import uuid
 
+    from src.app.domain.fleet.consistency import ConsistencyData
     from src.app.domain.workspaces.value_objects import WorkspaceId
 
 from src.app.core.errors.base import (
@@ -363,6 +364,12 @@ class InventoryStore(ABC):
     async def replace_items(
         self, machine_id: uuid.UUID, workspace_id: WorkspaceId, items: list[InventoryItem]
     ) -> None: ...
+
+    @abstractmethod
+    async def consistency(
+        self, workspace_id: WorkspaceId, label: str, value: str | None
+    ) -> ConsistencyData:
+        """The label's groups and, for `value` (else the largest), who holds which packages."""
 
     @abstractmethod
     async def search(

@@ -16,6 +16,7 @@ from src.app.application.common.tasks import Registration, TaskPolicy
 from src.app.application.fleet.changes import ChangesTask
 from src.app.application.fleet.recommendations import RecommendTask
 from src.app.application.fleet.use_cases import live_machine
+from src.app.domain.fleet.consistency import ConsistencyData, ConsistencyRow, rows_of
 from src.app.domain.fleet.errors import MachineNotFoundError
 from src.app.domain.fleet.inventory import (
     MAX_PACKED_BYTES,
@@ -223,6 +224,18 @@ class RequestScan:
         found.machine.inventory_requested_at = datetime.now(UTC)
         await self._machines.save(found.machine)
         await self._unit_of_work.commit()
+
+
+class FleetConsistency:
+    def __init__(self, store: InventoryStore) -> None:
+        self._store = store
+
+    async def compare(
+        self, actor: Principal, workspace_id: WorkspaceId, label: str, value: str | None
+    ) -> tuple[ConsistencyData, list[ConsistencyRow]]:
+        assert_can(actor, workspace_id, Permission.VIEW)
+        data = await self._store.consistency(workspace_id, label, value)
+        return data, rows_of(data.members, data.cells)
 
 
 class FleetSearch:
