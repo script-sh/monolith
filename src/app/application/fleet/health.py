@@ -195,8 +195,13 @@ class FleetHealth:
         assert_can(actor, workspace_id, Permission.VIEW)
         return await self.summary(workspace_id, days)
 
-    async def summary(self, workspace_id: WorkspaceId, days: int) -> FleetHealthView:
-        now = datetime.now(UTC)
+    async def machines(self, workspace_id: WorkspaceId) -> list[tuple[Machine, MachineHealthView]]:
+        views, _ = await self._views(workspace_id, datetime.now(UTC))
+        return views
+
+    async def _views(
+        self, workspace_id: WorkspaceId, now: datetime
+    ) -> tuple[list[tuple[Machine, MachineHealthView]], int]:
         listing, total = await self._machines.browse(
             workspace_id, MachineQuery(limit=MACHINES_PER_FLEET), now
         )
@@ -206,6 +211,11 @@ class FleetHealth:
         for machine in live:
             assert machine.id is not None
             views.append((machine, await self._reader.of(machine, checks.get(machine.id), now)))
+        return views, total
+
+    async def summary(self, workspace_id: WorkspaceId, days: int) -> FleetHealthView:
+        now = datetime.now(UTC)
+        views, total = await self._views(workspace_id, now)
         scored = [(m, v) for m, v in views if v.health.score is not None]
         grades: dict[str, int] = {}
         for _, view in views:

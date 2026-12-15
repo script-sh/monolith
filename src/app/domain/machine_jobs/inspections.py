@@ -14,7 +14,7 @@ from src.app.domain.machine_jobs.errors import InvalidJobParamsError
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-INSPECTIONS: Final = ("top_processes", "process_tree", "service_log", "disk_usage")
+INSPECTIONS: Final = ("top_processes", "process_tree", "service_log", "disk_usage", "connections")
 PRIVATE_INSPECTIONS: Final = frozenset({"service_log"})
 
 _UNIT: Final = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9@._:-]{0,254}$")
@@ -98,7 +98,13 @@ def _disk_usage(params: Mapping[str, Any], facts: Mapping[str, Any] | None) -> d
     return {"path": path, "depth": _integer(params, "depth", 2, 1, MAX_DEPTH)}
 
 
+def _connections(params: Mapping[str, Any], _facts: Mapping[str, Any] | None) -> dict[str, Any]:
+    _allowed(params, set())
+    return {}
+
+
 _VALIDATORS: Final = {
+    "connections": _connections,
     "top_processes": _top_processes,
     "process_tree": _process_tree,
     "service_log": _service_log,

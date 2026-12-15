@@ -126,3 +126,64 @@ async def test_the_seventh_inspection_in_a_minute_is_throttled(
     answers = [(await asked(client, owner, machine, "top_processes")).status_code for _ in range(7)]
 
     assert answers == [201] * 6 + [429]
+
+
+async def test_the_service_map_joins_what_two_machines_said_about_each_other(
+    client: httpx.AsyncClient, mailbox: Mailbox, redis_endpoint: tuple[str, int]
+) -> None:
+    owner, workspace = await team(client, mailbox)
+    viewer = await verified(client, mailbox, "viewer@example.com", "viewer")
+    await invite_and_accept(
+        client, mailbox, workspace, owner, viewer, email="viewer@example.com", role="viewer"
+    )
+    token = await machine_token(client, owner, workspace)
+    web = await ready_machine(client, token["token"], "web-1")
+    db = await ready_machine(client, token["token"], "db-1")
+    for machine, boot in ((web, "boot-1"), (db, "boot-2")):
+        await beat(client, redis_endpoint, machine, CAPABLE, boot)
+    base = f"/api/v1/workspaces/{workspace}/fleet/topology"
+
+    by_viewer = await client.post(f"{base}/refresh", headers=viewer)
+    empty = await client.get(base, headers=viewer)
+    refreshed = await client.post(f"{base}/refresh", headers=owner)
+    answers = {
+        web["machine_id"]: {
+            "addresses": ["10.0.0.5"],
+            "listening": [],
+            "incoming": [],
+            "outgoing": [{"peer": "10.0.0.9", "port": 5432, "count": 3}],
+        },
+        db["machine_id"]: {
+            "addresses": ["10.0.0.9"],
+            "listening": [5432],
+            "outgoing": [],
+            "incoming": [
+                {"peer": "10.0.0.5", "port": 5432, "count": 3},
+                {"peer": "8.8.4.4", "port": 5432, "count": 1},
+            ],
+        },
+    }
+    for machine in (web, db):
+        claimed = (await claim(client, redis_endpoint, machine)).json()
+        await finish(
+            client,
+            machine["credential"],
+            claimed,
+            exit_code=0,
+            result=answers[machine["machine_id"]],
+        )
+    read = await client.get(base, headers=viewer)
+
+    assert by_viewer.status_code == 403
+    assert (
+        empty.status_code == 200 and empty.json()["observed"] == 0 and empty.json()["edges"] == []
+    )
+    assert refreshed.status_code == 202 and refreshed.json() == {"requested": 2}
+    body = read.json()
+    names = {node["id"]: node["label"] for node in body["nodes"]}
+    drawn = {
+        (names[edge["source"]], names[edge["target"]], edge["port"], edge["count"])
+        for edge in body["edges"]
+    }
+    assert body["observed"] == 2 and body["total"] == 2
+    assert drawn == {("web-1", "db-1", 5432, 3), ("internet :5432", "db-1", 5432, 1)}

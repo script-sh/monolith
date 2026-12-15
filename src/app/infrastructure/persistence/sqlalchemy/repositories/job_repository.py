@@ -21,6 +21,7 @@ from src.app.domain.machine_jobs.job import (
     SUPERSEDED,
     Candidate,
     ClaimedJob,
+    FinishedInspection,
     Job,
     JobKind,
     JobRepository,
@@ -130,6 +131,31 @@ def _job(row: RowMapping) -> Job:
 class SqlAlchemyJobRepository(JobRepository):
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
+
+    async def latest_inspections(
+        self, workspace_id: WorkspaceId, inspection: str
+    ) -> list[FinishedInspection]:
+        rows = (
+            await self._session.execute(
+                text(
+                    "SELECT DISTINCT ON (machine_id) machine_id, result_hash, finished_at "
+                    "FROM jobs WHERE workspace_id = :workspace AND kind = 'inspect' "
+                    "AND state = 'finished' AND outcome = 'ok' AND result_hash IS NOT NULL "
+                    "AND (params::jsonb)->>'inspection' = :inspection "
+                    "AND finished_at > now() - :retention "
+                    "ORDER BY machine_id, finished_at DESC"
+                ),
+                {
+                    "workspace": workspace_id.value,
+                    "inspection": inspection,
+                    "retention": RESULT_RETENTION,
+                },
+            )
+        ).mappings()
+        return [
+            FinishedInspection(row["machine_id"], row["result_hash"], row["finished_at"])
+            for row in rows
+        ]
 
     async def candidates(
         self,

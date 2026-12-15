@@ -22,7 +22,9 @@ from src.app.presentation.api.v1.routers.jobs import JobResponse, _response
 
 router = APIRouter(tags=["inspections"], route_class=DishkaRoute, responses=COMMON_ERRORS)
 
-InspectionName = Literal["top_processes", "process_tree", "service_log", "disk_usage"]
+InspectionName = Literal[
+    "top_processes", "process_tree", "service_log", "disk_usage", "connections"
+]
 
 
 class InspectionRequest(BaseModel):
@@ -51,7 +53,8 @@ class InspectionResponse(BaseModel):
         "KiB. The parameters are checked here against what the machine reported, completed with "
         "their defaults and signed as they are: `top_processes {sort: cpu|memory, limit <= 30}`, "
         "`process_tree {}`, `service_log {unit (a reported service), lines <= 500, priority: "
-        "err|warning|info}`, `disk_usage {path (under a reported mount), depth <= 3}`. One "
+        "err|warning|info}`, `disk_usage {path (under a reported mount), depth <= 3}`, "
+        "`connections {}`. One "
         "inspection of each kind waits per machine, and a new request replaces the waiting one. "
         "`409 agent_too_old` when the machine's agent cannot inspect, `422 no_machines` when it is "
         "revoked or has never polled for jobs, `429` after 6 requests a minute."

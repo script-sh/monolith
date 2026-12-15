@@ -35,6 +35,7 @@ from src.app.presentation.api.v1.routers.recommendations import router as recomm
 from src.app.presentation.api.v1.routers.short_ids import router as short_ids_router
 from src.app.presentation.api.v1.routers.signing import router as signing_router
 from src.app.presentation.api.v1.routers.tags import router as tags_router
+from src.app.presentation.api.v1.routers.topology import router as topology_router
 from src.app.presentation.api.v1.routers.users import router as users_router
 from src.app.presentation.api.v1.routers.versions import router as versions_router
 from src.app.presentation.api.v1.routers.workspaces import invitations_router
@@ -76,6 +77,7 @@ v1_router.include_router(alerts_router)
 v1_router.include_router(inventory_router)
 v1_router.include_router(recommendations_router)
 v1_router.include_router(inspections_router)
+v1_router.include_router(topology_router)
 v1_router.include_router(jobs_router)
 v1_router.include_router(live_router)
 v1_router.include_router(operators_router)

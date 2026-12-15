@@ -5940,7 +5940,8 @@
               "top_processes",
               "process_tree",
               "service_log",
-              "disk_usage"
+              "disk_usage",
+              "connections"
             ],
             "title": "Inspection",
             "type": "string"
@@ -5966,7 +5967,8 @@
               "top_processes",
               "process_tree",
               "service_log",
-              "disk_usage"
+              "disk_usage",
+              "connections"
             ],
             "title": "Inspection",
             "type": "string"
@@ -10917,6 +10919,19 @@
         "title": "RefreshRequest",
         "type": "object"
       },
+      "RefreshResponse": {
+        "properties": {
+          "requested": {
+            "title": "Requested",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "requested"
+        ],
+        "title": "RefreshResponse",
+        "type": "object"
+      },
       "RegisterRequest": {
         "properties": {
           "email": {
@@ -12699,6 +12714,161 @@
           "token"
         ],
         "title": "TokenSubmission",
+        "type": "object"
+      },
+      "TopologyEdgeResponse": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "port": {
+            "title": "Port",
+            "type": "integer"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "target",
+          "port",
+          "count"
+        ],
+        "title": "TopologyEdgeResponse",
+        "type": "object"
+      },
+      "TopologyNodeResponse": {
+        "properties": {
+          "grade": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grade"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "labels": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Labels",
+            "type": "object"
+          },
+          "machine_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Machine Id"
+          },
+          "observed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed At"
+          },
+          "online": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Online"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "label",
+          "machine_id",
+          "online",
+          "score",
+          "grade",
+          "labels",
+          "observed_at"
+        ],
+        "title": "TopologyNodeResponse",
+        "type": "object"
+      },
+      "TopologyResponse": {
+        "properties": {
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/TopologyEdgeResponse"
+            },
+            "title": "Edges",
+            "type": "array"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/TopologyNodeResponse"
+            },
+            "title": "Nodes",
+            "type": "array"
+          },
+          "observed": {
+            "title": "Observed",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "nodes",
+          "edges",
+          "observed",
+          "total"
+        ],
+        "title": "TopologyResponse",
         "type": "object"
       },
       "TranscriptionResponse": {
@@ -19860,7 +20030,7 @@
     },
     "/api/v1/machines/{machine_id}/inspections": {
       "post": {
-        "description": "Editor. The agent runs it at its next job poll and answers with a result of at most 256 KiB. The parameters are checked here against what the machine reported, completed with their defaults and signed as they are: `top_processes {sort: cpu|memory, limit <= 30}`, `process_tree {}`, `service_log {unit (a reported service), lines <= 500, priority: err|warning|info}`, `disk_usage {path (under a reported mount), depth <= 3}`. One inspection of each kind waits per machine, and a new request replaces the waiting one. `409 agent_too_old` when the machine's agent cannot inspect, `422 no_machines` when it is revoked or has never polled for jobs, `429` after 6 requests a minute.",
+        "description": "Editor. The agent runs it at its next job poll and answers with a result of at most 256 KiB. The parameters are checked here against what the machine reported, completed with their defaults and signed as they are: `top_processes {sort: cpu|memory, limit <= 30}`, `process_tree {}`, `service_log {unit (a reported service), lines <= 500, priority: err|warning|info}`, `disk_usage {path (under a reported mount), depth <= 3}`, `connections {}`. One inspection of each kind waits per machine, and a new request replaces the waiting one. `409 agent_too_old` when the machine's agent cannot inspect, `422 no_machines` when it is revoked or has never polled for jobs, `429` after 6 requests a minute.",
         "operationId": "request_inspection_api_v1_machines__machine_id__inspections_post",
         "parameters": [
           {
@@ -33774,6 +33944,144 @@
         "summary": "Which machines have a package, library or container",
         "tags": [
           "inventory"
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/fleet/topology": {
+      "get": {
+        "description": "Built from each machine's latest `connections` inspection (kept 24 hours). A peer address\nthat exactly one machine claims is that machine; an address two machines claim names nobody;\nthe rest is drawn as the internet per port or an unknown internal network per /24. `observed`\ncounts machines whose answer is in the graph, out of `total`.",
+        "operationId": "fleet_topology_api_v1_workspaces__workspace_id__fleet_topology_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopologyResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Which machines talk to which",
+        "tags": [
+          "topology"
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/fleet/topology/refresh": {
+      "post": {
+        "description": "Editor. Queues one `connections` inspection on every machine that can run one; the agents\nanswer at their next job poll, so the map fills in within seconds. `429` after 6 requests a\nminute, `422 no_machines` when none can.",
+        "operationId": "refresh_topology_api_v1_workspaces__workspace_id__fleet_topology_refresh_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefreshResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Ask every machine for its connections",
+        "tags": [
+          "topology"
         ]
       }
     },
