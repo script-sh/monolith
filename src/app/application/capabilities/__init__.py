@@ -18,7 +18,9 @@ from src.app.application.capabilities.machine_insight import (
     GetChangeImpact,
     GetInspection,
     GetMachineHealth,
+    GetMachineMetrics,
     ListMachineChanges,
+    ListRecommendations,
 )
 from src.app.application.capabilities.proposals import (
     GetChangeRequest,
@@ -75,6 +77,8 @@ CAPABILITIES: Final = registry(
         ListMachineChanges,
         GetInspection,
         GetChangeImpact,
+        GetMachineMetrics,
+        ListRecommendations,
         GetAnalysis,
         ListModules,
         ValidateStepsCapability,

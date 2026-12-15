@@ -21,7 +21,9 @@ from src.app.application.capabilities.machine_insight import (
     GetChangeImpact,
     GetInspection,
     GetMachineHealth,
+    GetMachineMetrics,
     ListMachineChanges,
+    ListRecommendations,
 )
 from src.app.application.capabilities.pipeline import InvokeCapability
 from src.app.application.capabilities.proposals import (
@@ -78,6 +80,7 @@ from src.app.domain.change_requests.request import ChangeRequestRepository
 from src.app.domain.fleet.changes import ChangeStore
 from src.app.domain.fleet.machine import MachinePlaybooks, MachineRepository
 from src.app.domain.fleet.metrics import MetricsStore
+from src.app.domain.fleet.recommendations import RecommendationStore
 from src.app.domain.machine_jobs.job import JobRepository
 from src.app.domain.operators.operator import OperatorEventLog, OperatorRepository
 from src.app.domain.packages.advisories import PackageScanRepository
@@ -277,6 +280,18 @@ class OperatorProvider(Provider):
         steps: StepRepository,
     ) -> GetChangeImpact:
         return GetChangeImpact(machines, changes, metrics, versions, steps)
+
+    @provide
+    def machine_metrics(
+        self, machines: MachineRepository, metrics: MetricsStore
+    ) -> GetMachineMetrics:
+        return GetMachineMetrics(machines, metrics)
+
+    @provide
+    def recommendations(
+        self, machines: MachineRepository, store: RecommendationStore
+    ) -> ListRecommendations:
+        return ListRecommendations(machines, store)
 
     @provide
     def get_inspection(
