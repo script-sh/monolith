@@ -1602,6 +1602,18 @@ offered for removal; an access time is used only when the mount tracks it.
 | GET | `/workspaces/{id}/recommendations/summary` | viewer | `{rules[{rule, group, machines, findings, saves_mb}], saves_mb}`, dismissed excluded |
 | POST | `/workspaces/{id}/recommendations/draft` `{rule, subjects, selector?}` | editor | one draft for the same finding on the machines the selector matches (at most 200) |
 
+### Health: one number per machine `A`
+
+Read from what the platform holds now, never from a stored number; a check whose input is missing deducts nothing and lowers `coverage` (`MACHINE_INSIGHT_PLAN` 7.1). Five categories (security 30, reliability 25, performance 15, hygiene 15, compliance 15), grade `good` >= 90, `fair` >= 70, `poor` >= 50, else `critical`. A machine that is silent (no heartbeat inside the window) has `score: null`, grade `unknown`.
+
+| Method | Path | Role | Returns |
+|---|---|---|---|
+| GET | `/machines/{id}/health` | viewer | `{score, grade, categories{security, reliability, performance, hygiene, compliance}, deductions[{check, category, points, evidence}], coverage, computed_at}`; deductions are sorted by points; `evidence` is a sentence |
+| GET | `/machines/{id}/health/history?days=` | viewer | `{days[{day, score, categories}]}`, one snapshot per day written by the task after each inventory scan; `days` 1-90, default 30 |
+| GET | `/workspaces/{id}/health?days=` | viewer | `{machines, scored, average, grades{grade: count}, categories, worst[{machine_id, name, score}], trend[{day, score, categories}]}`; every machine weighs the same, at most 200 are read |
+
+Checks today: pending security updates, fixable vulnerabilities, a database port open to everyone, failed units, a pending reboot, a full disk, memory and CPU at the 95th percentile over 24 h, cleanup items, unused software, a pile of updates and drift on the last check. The rest of the plan's table waits for its inputs.
+
 ## 4. Errors — one shape
 
 Every failure, whatever produced it, arrives in the same envelope:
