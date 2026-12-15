@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Final
 from src.app.application.common.policies.access_policy import Permission, assert_can
 from src.app.application.common.ports.task_queue import PermanentTaskError, Task
 from src.app.application.common.tasks import Registration, TaskPolicy
+from src.app.application.fleet.changes import ChangesTask
 from src.app.application.fleet.recommendations import RecommendTask
 from src.app.application.fleet.use_cases import live_machine
 from src.app.domain.fleet.errors import MachineNotFoundError
@@ -111,10 +112,13 @@ class StoreInventory:
         digest = await self._blobs.put(stable)
         current = await self._store.get(machine.id)
         previous = None
+        previous_at = None
         if current is not None and current.inventory_hash != digest:
             previous = current.inventory_hash
+            previous_at = current.scanned_at
         elif current is not None:
             previous = current.previous_hash
+            previous_at = current.previous_scanned_at
         await self._store.save(
             InventoryRecord(
                 machine_id=machine.id,
@@ -125,6 +129,7 @@ class StoreInventory:
                 duration_ms=document.duration_ms,
                 counts=counts,
                 errors=document.errors,
+                previous_scanned_at=previous_at,
             )
         )
         machine.inventory_requested_at = None
@@ -163,6 +168,11 @@ class InventoryStoredHandler:
         document = await asyncio.to_thread(parse_stored, raw)
         items = await asyncio.to_thread(items_of, document)
         await self._store.replace_items(record.machine_id, record.workspace_id, items)
+        await self._queue.enqueue(
+            ChangesTask(machine_id=record.machine_id),
+            dedupe_key=f"changes:{record.machine_id}",
+            workspace_id=record.workspace_id,
+        )
         await self._queue.enqueue(
             RecommendTask(machine_id=record.machine_id),
             dedupe_key=f"recommend:{record.machine_id}",

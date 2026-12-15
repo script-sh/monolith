@@ -23,19 +23,22 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
 _GET: Final = text(
-    "SELECT workspace_id, inventory_hash, previous_hash, scanned_at, duration_ms, counts, errors "
+    "SELECT workspace_id, inventory_hash, previous_hash, scanned_at, duration_ms, counts, errors, "
+    "previous_scanned_at "
     "FROM machine_inventories WHERE machine_id = :machine"
 )
 _UPSERT: Final = text(
     """
 INSERT INTO machine_inventories
-  (machine_id, workspace_id, inventory_hash, previous_hash, scanned_at, duration_ms, counts, errors)
+  (machine_id, workspace_id, inventory_hash, previous_hash, scanned_at, duration_ms, counts, errors,
+   previous_scanned_at)
 VALUES (:machine, :workspace, :hash, :previous, :scanned_at, :duration, CAST(:counts AS jsonb),
-        CAST(:errors AS jsonb))
+        CAST(:errors AS jsonb), :previous_at)
 ON CONFLICT (machine_id) DO UPDATE SET
   workspace_id = EXCLUDED.workspace_id, inventory_hash = EXCLUDED.inventory_hash,
   previous_hash = EXCLUDED.previous_hash, scanned_at = EXCLUDED.scanned_at,
-  duration_ms = EXCLUDED.duration_ms, counts = EXCLUDED.counts, errors = EXCLUDED.errors
+  duration_ms = EXCLUDED.duration_ms, counts = EXCLUDED.counts, errors = EXCLUDED.errors,
+  previous_scanned_at = EXCLUDED.previous_scanned_at
 """
 )
 _CLEAR: Final = text("DELETE FROM machine_inventory_items WHERE machine_id = :machine")
@@ -71,7 +74,16 @@ class SqlAlchemyInventoryStore(InventoryStore):
         row = (await self._session.execute(_GET, {"machine": machine_id})).first()
         if row is None:
             return None
-        workspace_id, inventory_hash, previous_hash, scanned_at, duration_ms, counts, errors = row
+        (
+            workspace_id,
+            inventory_hash,
+            previous_hash,
+            scanned_at,
+            duration_ms,
+            counts,
+            errors,
+            previous_scanned_at,
+        ) = row
         return InventoryRecord(
             machine_id=machine_id,
             workspace_id=WorkspaceId(workspace_id),
@@ -81,6 +93,7 @@ class SqlAlchemyInventoryStore(InventoryStore):
             duration_ms=duration_ms,
             counts=InventoryCounts(**counts),
             errors=errors,
+            previous_scanned_at=previous_scanned_at,
         )
 
     async def save(self, record: InventoryRecord) -> None:
@@ -95,6 +108,7 @@ class SqlAlchemyInventoryStore(InventoryStore):
                 "duration": record.duration_ms,
                 "counts": json.dumps(_counts(record.counts)),
                 "errors": json.dumps(record.errors),
+                "previous_at": record.previous_scanned_at,
             },
         )
 

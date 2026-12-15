@@ -333,6 +333,7 @@ class InventoryRecord:
     duration_ms: int
     counts: InventoryCounts
     errors: dict[str, str]
+    previous_scanned_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)

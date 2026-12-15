@@ -57,6 +57,7 @@ from src.app.application.common.ports.vulnerability_database import Vulnerabilit
 from src.app.application.common.ports.webhook_sender import WebhookSender
 from src.app.application.common.signals import CommitSignals
 from src.app.application.fleet.alerts import EvaluateAlerts, ManageAlerts
+from src.app.application.fleet.changes import ChangesHandler, FleetChanges, MachineChanges
 from src.app.application.fleet.enrol_throttle import EnrolThrottle
 from src.app.application.fleet.health import (
     FleetHealth,
@@ -217,6 +218,7 @@ from src.app.core.config.settings import Settings
 from src.app.domain.catalog.listing import ListingRepository
 from src.app.domain.change_requests.request import ChangeRequestRepository
 from src.app.domain.fleet.alerts import AlertStore
+from src.app.domain.fleet.changes import ChangeStore
 from src.app.domain.fleet.health import HealthStore
 from src.app.domain.fleet.inventory import InventoryStore
 from src.app.domain.fleet.machine import (
@@ -1731,6 +1733,24 @@ class RequestProvider(Provider):
         unit_of_work: UnitOfWork,
     ) -> RecommendHandler:
         return RecommendHandler(machines, inventories, blobs, managed, store, queue, unit_of_work)
+
+    @provide
+    def changes_handler(
+        self,
+        inventories: InventoryStore,
+        blobs: BlobStore,
+        store: ChangeStore,
+        unit_of_work: UnitOfWork,
+    ) -> ChangesHandler:
+        return ChangesHandler(inventories, blobs, store, unit_of_work)
+
+    @provide
+    def machine_changes(self, machines: MachineRepository, store: ChangeStore) -> MachineChanges:
+        return MachineChanges(machines, store)
+
+    @provide
+    def fleet_changes(self, store: ChangeStore) -> FleetChanges:
+        return FleetChanges(store)
 
     @provide
     def health_reader(

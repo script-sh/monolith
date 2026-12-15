@@ -4,13 +4,16 @@ from uuid import UUID
 
 from sqlalchemy import (
     BigInteger,
+    CheckConstraint,
     Date,
     DateTime,
     ForeignKey,
+    Identity,
     Index,
     Integer,
     PrimaryKeyConstraint,
     String,
+    UniqueConstraint,
     Uuid,
     text,
 )
@@ -30,6 +33,7 @@ class MachineInventoryModel(Base):
     inventory_hash: Mapped[str] = mapped_column(
         String(64), ForeignKey("blobs.hash", ondelete="RESTRICT"), nullable=False, index=True
     )
+    previous_scanned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     previous_hash: Mapped[str | None] = mapped_column(
         String(64), ForeignKey("blobs.hash", ondelete="RESTRICT"), index=True
     )
@@ -116,3 +120,36 @@ class MachineHealthDailyModel(Base):
     day: Mapped[date] = mapped_column(Date, nullable=False)
     score: Mapped[int] = mapped_column(Integer, nullable=False)
     categories: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+
+
+class MachineChangeModel(Base):
+    __tablename__ = "machine_changes"
+    __table_args__ = (
+        UniqueConstraint(
+            "machine_id", "inventory_hash", "kind", "subject", name="uq_machine_changes_scan"
+        ),
+        CheckConstraint(
+            "attribution IN ('managed', 'managed_indirect', 'unmanaged')",
+            name="ck_machine_changes_attribution",
+        ),
+        Index("ix_machine_changes_machine_at", "machine_id", "at"),
+        Index("ix_machine_changes_workspace_at", "workspace_id", "at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    machine_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("machines.id", ondelete="CASCADE"), nullable=False
+    )
+    workspace_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    inventory_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    subject: Mapped[str] = mapped_column(String(300), nullable=False)
+    before: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    after: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    attribution: Mapped[str] = mapped_column(String(16), nullable=False)
+    job_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    version_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    approved_by: Mapped[int | None] = mapped_column(BigInteger)
+    severity: Mapped[str] = mapped_column(String(10), nullable=False, server_default="info")

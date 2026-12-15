@@ -15,6 +15,7 @@ from src.app.presentation.api.v1.routers.health import ready_router
 from src.app.presentation.api.v1.routers.health import router as health_router
 from src.app.presentation.api.v1.routers.inventory import router as inventory_router
 from src.app.presentation.api.v1.routers.jobs import router as jobs_router
+from src.app.presentation.api.v1.routers.machine_changes import router as machine_changes_router
 from src.app.presentation.api.v1.routers.machine_health import router as machine_health_router
 from src.app.presentation.api.v1.routers.machines import router as machines_router
 from src.app.presentation.api.v1.routers.metrics import router as metrics_router
@@ -66,6 +67,7 @@ v1_router.include_router(organizations_router)
 v1_router.include_router(organization_invitations_router)
 v1_router.include_router(machines_router)
 v1_router.include_router(fleet_router)
+v1_router.include_router(machine_changes_router)
 v1_router.include_router(machine_health_router)
 v1_router.include_router(metrics_router)
 v1_router.include_router(alerts_router)
