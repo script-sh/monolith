@@ -1614,6 +1614,18 @@ Read from what the platform holds now, never from a stored number; a check whose
 
 Checks today: pending security updates, fixable vulnerabilities, a database port open to everyone, failed units, a pending reboot, a full disk, memory and CPU at the 95th percentile over 24 h, cleanup items, unused software, a pile of updates and drift on the last check. The rest of the plan's table waits for its inputs.
 
+### Changes: what changed on a machine between scans `A`
+
+A task diffs the inventory the moment a scan changes it (`MACHINE_INSIGHT_PLAN` 9). The first scan of a machine lists nothing, and a section the agent did not report before (a newer agent, a first deep scan) is a baseline: one `inventory_extended` event, never a wave of installs. More than 200 changes of one kind become one `bulk` event (`subject` is the kind, `after: {count, subjects[first 20]}`). Two scans stored before the task ran are compared as one step.
+
+| Method | Path | Role | Returns |
+|---|---|---|---|
+| GET | `/machines/{id}/changes?since=&kinds=&attribution=&cursor=` | viewer | `{items[{id, machine_id, at, since, kind, subject, before, after, attribution, job_id, version_id, approved_by, severity}], next_cursor}`, newest first, 50 a page |
+| GET | `/workspaces/{id}/changes?...` | viewer | the same feed for the whole fleet |
+| GET | `/workspaces/{id}/changes/calendar?days=` | viewer | `{days[{day, managed, unmanaged}]}`, only days with changes; `managed` includes `managed_indirect` |
+
+`kind` is one of `package_installed`, `package_removed`, `package_upgraded`, `python_*`, `node_*` (same three suffixes), `kernel_changed`, `container_added`, `container_removed`, `container_updated`, `inventory_extended`, `bulk`. `before` / `after` carry `{version}`, `{image}` or `{running}`. `at` is the time of the scan that saw the change and `since` the scan before it: the change happened in between. `attribution`: `managed` - a playbook run on that machine in that interval names the package (`job_id`, `version_id`, `approved_by` filled: the four-eyes approver, else who ran it); `managed_indirect` - a run ended within 15 minutes of the scan (or was still running) without naming it, so a dependency or a config a package rewrote; `unmanaged` - nobody the platform knows. Facts-based kinds (users, sudo, ports, services, reboots) and watch rules are not built yet.
+
 ## 4. Errors — one shape
 
 Every failure, whatever produced it, arrives in the same envelope:

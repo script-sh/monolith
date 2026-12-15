@@ -82,6 +82,7 @@ from src.app.domain.ai.providers import ProviderRepository
 from src.app.domain.catalog.listing import ListingRepository
 from src.app.domain.change_requests.request import ChangeRequestRepository
 from src.app.domain.fleet.alerts import AlertStore
+from src.app.domain.fleet.changes import ChangeStore
 from src.app.domain.fleet.health import HealthStore
 from src.app.domain.fleet.inventory import InventoryStore
 from src.app.domain.fleet.machine import MachineRepository
@@ -109,6 +110,9 @@ from src.app.domain.workspaces.policy import WorkspacePolicyRepository
 from src.app.domain.workspaces.repositories import InvitationRepository, WorkspaceRepository
 from src.app.infrastructure.persistence.sqlalchemy.repositories.alert_store import (
     SqlAlchemyAlertStore,
+)
+from src.app.infrastructure.persistence.sqlalchemy.repositories.change_store import (
+    SqlAlchemyChangeStore,
 )
 from src.app.infrastructure.persistence.sqlalchemy.repositories.health_store import (
     SqlAlchemyHealthStore,
@@ -182,6 +186,10 @@ class WorkspaceProvider(Provider):
     @provide
     def recommendation_store(self, session: AsyncSession) -> RecommendationStore:
         return SqlAlchemyRecommendationStore(session)
+
+    @provide
+    def change_store(self, session: AsyncSession) -> ChangeStore:
+        return SqlAlchemyChangeStore(session)
 
     @provide
     def health_store(self, session: AsyncSession) -> HealthStore:
