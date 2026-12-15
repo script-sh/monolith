@@ -58,6 +58,12 @@ from src.app.application.common.ports.webhook_sender import WebhookSender
 from src.app.application.common.signals import CommitSignals
 from src.app.application.fleet.alerts import EvaluateAlerts, ManageAlerts
 from src.app.application.fleet.enrol_throttle import EnrolThrottle
+from src.app.application.fleet.health import (
+    FleetHealth,
+    HealthHandler,
+    HealthReader,
+    MachineHealth,
+)
 from src.app.application.fleet.inventory import (
     FleetSearch,
     InventoryStoredHandler,
@@ -211,6 +217,7 @@ from src.app.core.config.settings import Settings
 from src.app.domain.catalog.listing import ListingRepository
 from src.app.domain.change_requests.request import ChangeRequestRepository
 from src.app.domain.fleet.alerts import AlertStore
+from src.app.domain.fleet.health import HealthStore
 from src.app.domain.fleet.inventory import InventoryStore
 from src.app.domain.fleet.machine import (
     HEARTBEAT_EVERY_SECONDS,
@@ -1720,9 +1727,43 @@ class RequestProvider(Provider):
         blobs: BlobStore,
         managed: ManagedPackages,
         store: RecommendationStore,
+        queue: TaskQueue,
         unit_of_work: UnitOfWork,
     ) -> RecommendHandler:
-        return RecommendHandler(machines, inventories, blobs, managed, store, unit_of_work)
+        return RecommendHandler(machines, inventories, blobs, managed, store, queue, unit_of_work)
+
+    @provide
+    def health_reader(
+        self,
+        machines: MachineRepository,
+        inventories: InventoryStore,
+        recommendations: RecommendationStore,
+        metrics: MetricsStore,
+        store: HealthStore,
+    ) -> HealthReader:
+        return HealthReader(machines, inventories, recommendations, metrics, store)
+
+    @provide
+    def health_handler(
+        self,
+        machines: MachineRepository,
+        reader: HealthReader,
+        store: HealthStore,
+        unit_of_work: UnitOfWork,
+    ) -> HealthHandler:
+        return HealthHandler(machines, reader, store, unit_of_work)
+
+    @provide
+    def machine_health(
+        self, machines: MachineRepository, reader: HealthReader, store: HealthStore
+    ) -> MachineHealth:
+        return MachineHealth(machines, reader, store)
+
+    @provide
+    def fleet_health(
+        self, machines: MachineRepository, reader: HealthReader, store: HealthStore
+    ) -> FleetHealth:
+        return FleetHealth(machines, reader, store)
 
     @provide
     def machine_recommendations(

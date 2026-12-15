@@ -16,6 +16,7 @@ from pydantic import TypeAdapter
 from src.app.application.common.policies.access_policy import Permission, assert_can
 from src.app.application.common.ports.task_queue import PermanentTaskError, Task
 from src.app.application.common.tasks import Registration, TaskPolicy
+from src.app.application.fleet.health import HealthTask
 from src.app.application.playbooks.dto.commands import NewStepCommand
 from src.app.domain.fleet.errors import MachineNotFoundError
 from src.app.domain.fleet.hygiene import HygieneInputs, Listening, recommend
@@ -32,6 +33,7 @@ from src.app.domain.steps.payloads.modules import StepPayload
 if TYPE_CHECKING:
     from src.app.application.common.policies.access_policy import Principal
     from src.app.application.common.ports.blob_store import BlobStore
+    from src.app.application.common.ports.task_queue import TaskQueue
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.application.playbooks.use_cases.validate_steps import ValidateSteps
     from src.app.core.errors.base import FieldError
@@ -62,8 +64,10 @@ class RecommendHandler:
         blobs: BlobStore,
         managed: ManagedPackages,
         store: RecommendationStore,
+        queue: TaskQueue,
         unit_of_work: UnitOfWork,
     ) -> None:
+        self._queue = queue
         self._machines = machines
         self._inventories = inventories
         self._blobs = blobs
@@ -101,6 +105,11 @@ class RecommendHandler:
         )
         recommendations = await asyncio.to_thread(recommend, inputs)
         await self._store.replace(task.machine_id, record.workspace_id, recommendations, now)
+        await self._queue.enqueue(
+            HealthTask(machine_id=task.machine_id),
+            dedupe_key=f"health:{task.machine_id}",
+            workspace_id=record.workspace_id,
+        )
         await self._unit_of_work.commit()
 
 

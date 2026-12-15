@@ -3539,6 +3539,33 @@
         "title": "CronPayload",
         "type": "object"
       },
+      "DayResponse": {
+        "properties": {
+          "categories": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Categories",
+            "type": "object"
+          },
+          "day": {
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "score": {
+            "title": "Score",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "day",
+          "score",
+          "categories"
+        ],
+        "title": "DayResponse",
+        "type": "object"
+      },
       "DayStatsResponse": {
         "properties": {
           "day": {
@@ -3628,6 +3655,34 @@
           "username"
         ],
         "title": "Decider",
+        "type": "object"
+      },
+      "DeductionResponse": {
+        "properties": {
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "check": {
+            "title": "Check",
+            "type": "string"
+          },
+          "evidence": {
+            "title": "Evidence",
+            "type": "string"
+          },
+          "points": {
+            "title": "Points",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "check",
+          "category",
+          "points",
+          "evidence"
+        ],
+        "title": "DeductionResponse",
         "type": "object"
       },
       "DefaultChatModelRequest": {
@@ -4526,6 +4581,68 @@
           "fixed"
         ],
         "title": "FixResponse",
+        "type": "object"
+      },
+      "FleetHealthResponse": {
+        "properties": {
+          "average": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Average"
+          },
+          "categories": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Categories",
+            "type": "object"
+          },
+          "grades": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Grades",
+            "type": "object"
+          },
+          "machines": {
+            "title": "Machines",
+            "type": "integer"
+          },
+          "scored": {
+            "title": "Scored",
+            "type": "integer"
+          },
+          "trend": {
+            "items": {
+              "$ref": "#/components/schemas/DayResponse"
+            },
+            "title": "Trend",
+            "type": "array"
+          },
+          "worst": {
+            "items": {
+              "$ref": "#/components/schemas/WorstResponse"
+            },
+            "title": "Worst",
+            "type": "array"
+          }
+        },
+        "required": [
+          "machines",
+          "scored",
+          "average",
+          "grades",
+          "categories",
+          "worst",
+          "trend"
+        ],
+        "title": "FleetHealthResponse",
         "type": "object"
       },
       "ForkPlaybookRequest": {
@@ -6111,6 +6228,74 @@
           "items"
         ],
         "title": "MachineDraftRequest",
+        "type": "object"
+      },
+      "MachineHealthHistoryResponse": {
+        "properties": {
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/DayResponse"
+            },
+            "title": "Days",
+            "type": "array"
+          }
+        },
+        "required": [
+          "days"
+        ],
+        "title": "MachineHealthHistoryResponse",
+        "type": "object"
+      },
+      "MachineHealthResponse": {
+        "properties": {
+          "categories": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Categories",
+            "type": "object"
+          },
+          "computed_at": {
+            "format": "date-time",
+            "title": "Computed At",
+            "type": "string"
+          },
+          "coverage": {
+            "title": "Coverage",
+            "type": "number"
+          },
+          "deductions": {
+            "items": {
+              "$ref": "#/components/schemas/DeductionResponse"
+            },
+            "title": "Deductions",
+            "type": "array"
+          },
+          "grade": {
+            "title": "Grade",
+            "type": "string"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          }
+        },
+        "required": [
+          "score",
+          "grade",
+          "categories",
+          "deductions",
+          "coverage",
+          "computed_at"
+        ],
+        "title": "MachineHealthResponse",
         "type": "object"
       },
       "MachineListResponse": {
@@ -12678,6 +12863,30 @@
         "title": "WorkspaceResponse",
         "type": "object"
       },
+      "WorstResponse": {
+        "properties": {
+          "machine_id": {
+            "format": "uuid",
+            "title": "Machine Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "score": {
+            "title": "Score",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "machine_id",
+          "name",
+          "score"
+        ],
+        "title": "WorstResponse",
+        "type": "object"
+      },
       "src__app__presentation__api__v1__routers__assistant__SessionResponse": {
         "properties": {
           "created_at": {
@@ -18274,6 +18483,175 @@
         "summary": "Rename a machine or replace its labels",
         "tags": [
           "fleet"
+        ]
+      }
+    },
+    "/api/v1/machines/{machine_id}/health": {
+      "get": {
+        "description": "Read from the inputs held now. A silent machine has `score: null` and grade `unknown`;\na check whose input is missing deducts nothing and lowers `coverage`.",
+        "operationId": "machine_health_api_v1_machines__machine_id__health_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "machine_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Machine Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineHealthResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such resource."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "The health score of a machine and what lowers it",
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/api/v1/machines/{machine_id}/health/history": {
+      "get": {
+        "operationId": "machine_health_history_api_v1_machines__machine_id__health_history_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "machine_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Machine Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 90,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineHealthHistoryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such resource."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "One score per day",
+        "tags": [
+          "health"
         ]
       }
     },
@@ -31559,6 +31937,87 @@
         "summary": "Which machines have a package, library or container",
         "tags": [
           "inventory"
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/health": {
+      "get": {
+        "description": "Every machine weighs the same; at most 200 machines are read. `worst` holds the five\nlowest scores, `trend` the average per day.",
+        "operationId": "fleet_health_api_v1_workspaces__workspace_id__health_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 90,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FleetHealthResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Health across the fleet",
+        "tags": [
+          "health"
         ]
       }
     },

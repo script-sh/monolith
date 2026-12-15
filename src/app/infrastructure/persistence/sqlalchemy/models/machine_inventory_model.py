@@ -1,9 +1,10 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy import (
     BigInteger,
+    Date,
     DateTime,
     ForeignKey,
     Index,
@@ -99,3 +100,19 @@ class RecommendationDismissalModel(Base):
     dismissed_by: Mapped[int | None] = mapped_column(BigInteger)
     reason: Mapped[str | None] = mapped_column(String(500))
     dismissed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class MachineHealthDailyModel(Base):
+    __tablename__ = "machine_health_daily"
+    __table_args__ = (
+        PrimaryKeyConstraint("machine_id", "day"),
+        Index("ix_machine_health_daily_workspace_day", "workspace_id", "day"),
+    )
+
+    machine_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("machines.id", ondelete="CASCADE"), nullable=False
+    )
+    workspace_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    day: Mapped[date] = mapped_column(Date, nullable=False)
+    score: Mapped[int] = mapped_column(Integer, nullable=False)
+    categories: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
