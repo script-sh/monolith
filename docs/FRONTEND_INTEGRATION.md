@@ -1129,6 +1129,21 @@ Specified in [`COMMAND_CHANNEL_SPEC.md`](./COMMAND_CHANNEL_SPEC.md).
     did not come back` after 10 minutes. An inspection's result is kept 24 hours. A skipped
     machine may now carry the reason `agent_too_old`. No endpoint dispatches these yet: the
     inspections API comes with the live-mode work.
+  - **Inspections.** `POST /api/v1/machines/{id}/inspections {inspection, params}` (editor+) →
+    `201 {job_id}`; `inspection` is `top_processes {sort: cpu|memory, limit ≤ 30}`, `process_tree {}`,
+    `service_log {unit, lines ≤ 500, priority: err|warning|info}` or `disk_usage {path, depth ≤ 3}`.
+    `unit` must be a service the machine reported in its facts and `path` must lie under a reported
+    mount; anything else is `422`. The server fills the defaults, so `GET` shows the completed
+    params. `409 agent_too_old` (the agent cannot inspect: offer to update it), `422 no_machines`
+    (revoked or never polled for jobs), `429` after 6 a minute, `503 signing_off`. One inspection of
+    each kind waits per machine; asking again replaces the waiting one. `GET /api/v1/inspections/{job_id}`
+    (viewer+) → `{job: Job, inspection, result | null, result_expired}`; poll it while `job.state` is
+    `queued` or `running` (the agent answers at its next job poll, seconds). The result is kept 24
+    hours. **A `service_log` is readable only by whoever asked for it and by admins** (`403`
+    otherwise); show the other results to any viewer. Result shapes: `top_processes {sort, processes:
+    [{pid, comm, user, cpu_percent, rss_mb, threads, started}]}`, `process_tree {nodes: [{pid, ppid,
+    comm, rss_kb, total_rss_kb}], truncated}`, `service_log {unit, lines: [{time, priority, message}]}`,
+    `disk_usage {path, entries: [{path, bytes}], truncated, complete}`.
   - Step `status`: `ok` (already so), `changed`, `ran` (a command - whether it changed anything is
     unknowable), `drift`, `unchecked`, `failed`. `steps_reported: false` means the version was
     compiled before per-step status (compiler < 9): show the outcome only.

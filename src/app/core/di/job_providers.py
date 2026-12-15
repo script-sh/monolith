@@ -7,6 +7,11 @@ from src.app.application.common.ports.rate_limiter import RateLimiter
 from src.app.application.common.ports.script_signer import ScriptSigner
 from src.app.application.common.ports.unit_of_work import UnitOfWork
 from src.app.application.common.signals import CommitSignals
+from src.app.application.machine_jobs.inspections import (
+    InspectionThrottle,
+    ReadInspection,
+    RequestInspection,
+)
 from src.app.application.machine_jobs.machine_tasks import DispatchMachineTask
 from src.app.application.machine_jobs.use_cases import (
     CancelJob,
@@ -84,6 +89,23 @@ class JobProvider(Provider):
         signer: ScriptSigner,
     ) -> DispatchMachineTask:
         return DispatchMachineTask(tokens, jobs, activity, unit_of_work, signals, signer)
+
+    @provide
+    def inspection_throttle(self, limiter: RateLimiter) -> InspectionThrottle:
+        return InspectionThrottle(limiter, limit=6, window_seconds=60)
+
+    @provide
+    def request_inspection(
+        self,
+        machines: MachineRepository,
+        dispatch: DispatchMachineTask,
+        throttle: InspectionThrottle,
+    ) -> RequestInspection:
+        return RequestInspection(machines, dispatch, throttle)
+
+    @provide
+    def read_inspection(self, jobs: JobRepository, blobs: BlobStore) -> ReadInspection:
+        return ReadInspection(jobs, blobs)
 
     @provide
     def next_job(
