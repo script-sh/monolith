@@ -5,8 +5,8 @@ on:
 
 jobs:
   check:
-    # Static checks only. The test suite is `make check` on the author's machine before every push, and the
-    # compiled-script layer has its own workflow (shell.yml).
+    # Static checks only. The test suite is `make check` on the author's machine before every push; the
+    # compiled-script layer is `make test-shell`, run by hand when the compiler or a step changes.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
