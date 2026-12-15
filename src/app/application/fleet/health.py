@@ -193,6 +193,9 @@ class FleetHealth:
 
     async def of(self, actor: Principal, workspace_id: WorkspaceId, days: int) -> FleetHealthView:
         assert_can(actor, workspace_id, Permission.VIEW)
+        return await self.summary(workspace_id, days)
+
+    async def summary(self, workspace_id: WorkspaceId, days: int) -> FleetHealthView:
         now = datetime.now(UTC)
         listing, total = await self._machines.browse(
             workspace_id, MachineQuery(limit=MACHINES_PER_FLEET), now

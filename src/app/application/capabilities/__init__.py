@@ -3,6 +3,11 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Final
 
 from src.app.application.capabilities.ai import ExplainVersionCapability, GenerateStepsCapability
+from src.app.application.capabilities.fleet_reads import (
+    GetFleetConsistency,
+    GetFleetHealth,
+    SearchInventory,
+)
 from src.app.application.capabilities.insights import (
     GetAnalysis,
     GetJob,
@@ -91,5 +96,8 @@ CAPABILITIES: Final = registry(
         WithdrawChangeRequest,
         RequestDriftCheck,
         SearchWeb,
+        GetFleetHealth,
+        SearchInventory,
+        GetFleetConsistency,
     )
 )
