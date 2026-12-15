@@ -32,7 +32,8 @@ class DiskForecast:
 
 def forecast(hourly: list[tuple[datetime, float]], now: datetime) -> DiskForecast:
     if len(hourly) < MIN_HOURS:
-        return DiskForecast("not_enough_data", None, None, None, None, None)
+        latest = hourly[-1][1] if hourly else None
+        return DiskForecast("not_enough_data", latest, None, None, None, None)
     origin = hourly[0][0]
     xs = [(at - origin).total_seconds() / 86400 for at, _ in hourly]
     ys = [used for _, used in hourly]
