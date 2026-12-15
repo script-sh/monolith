@@ -5573,6 +5573,87 @@
         "title": "IdentityResponse",
         "type": "object"
       },
+      "InspectionQueuedResponse": {
+        "properties": {
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "title": "InspectionQueuedResponse",
+        "type": "object"
+      },
+      "InspectionRequest": {
+        "properties": {
+          "inspection": {
+            "enum": [
+              "top_processes",
+              "process_tree",
+              "service_log",
+              "disk_usage"
+            ],
+            "title": "Inspection",
+            "type": "string"
+          },
+          "params": {
+            "additionalProperties": true,
+            "default": {},
+            "maxProperties": 8,
+            "title": "Params",
+            "type": "object"
+          }
+        },
+        "required": [
+          "inspection"
+        ],
+        "title": "InspectionRequest",
+        "type": "object"
+      },
+      "InspectionResponse": {
+        "properties": {
+          "inspection": {
+            "enum": [
+              "top_processes",
+              "process_tree",
+              "service_log",
+              "disk_usage"
+            ],
+            "title": "Inspection",
+            "type": "string"
+          },
+          "job": {
+            "$ref": "#/components/schemas/JobResponse"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result"
+          },
+          "result_expired": {
+            "title": "Result Expired",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "job",
+          "inspection",
+          "result",
+          "result_expired"
+        ],
+        "title": "InspectionResponse",
+        "type": "object"
+      },
       "InventoryCountsResponse": {
         "properties": {
           "autoremovable": {
@@ -18122,6 +18203,85 @@
         ]
       }
     },
+    "/api/v1/inspections/{job_id}": {
+      "get": {
+        "description": "Viewer. The result is kept 24 hours (`result_expired`). A service log is readable only by whoever asked for it and by admins: journal lines can carry what the agent's redactor did not recognise.",
+        "operationId": "get_inspection_api_v1_inspections__job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InspectionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such resource."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "An inspection and, once the agent has answered, its result",
+        "tags": [
+          "inspections"
+        ]
+      }
+    },
     "/api/v1/invitations/accept": {
       "post": {
         "description": "Only for the account whose verified address the invitation was sent to\n(`403 invitation_mismatch`).",
@@ -19078,6 +19238,105 @@
         "summary": "One score per day",
         "tags": [
           "health"
+        ]
+      }
+    },
+    "/api/v1/machines/{machine_id}/inspections": {
+      "post": {
+        "description": "Editor. The agent runs it at its next job poll and answers with a result of at most 256 KiB. The parameters are checked here against what the machine reported, completed with their defaults and signed as they are: `top_processes {sort: cpu|memory, limit <= 30}`, `process_tree {}`, `service_log {unit (a reported service), lines <= 500, priority: err|warning|info}`, `disk_usage {path (under a reported mount), depth <= 3}`. One inspection of each kind waits per machine, and a new request replaces the waiting one. `409 agent_too_old` when the machine's agent cannot inspect, `422 no_machines` when it is revoked or has never polled for jobs, `429` after 6 requests a minute.",
+        "operationId": "request_inspection_api_v1_machines__machine_id__inspections_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "machine_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Machine Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InspectionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InspectionQueuedResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such resource."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "A field is already taken."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Ask a machine to inspect itself",
+        "tags": [
+          "inspections"
         ]
       }
     },
