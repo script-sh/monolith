@@ -4262,6 +4262,91 @@
         "title": "DirectoryPayload",
         "type": "object"
       },
+      "DiskForecastResponse": {
+        "properties": {
+          "days_until_full": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days Until Full"
+          },
+          "full_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Full At"
+          },
+          "mount": {
+            "title": "Mount",
+            "type": "string"
+          },
+          "outlook": {
+            "enum": [
+              "filling",
+              "steady",
+              "unclear",
+              "not_enough_data"
+            ],
+            "title": "Outlook",
+            "type": "string"
+          },
+          "r_squared": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "R Squared"
+          },
+          "slope_per_day": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slope Per Day"
+          },
+          "used_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used Percent"
+          }
+        },
+        "required": [
+          "mount",
+          "outlook",
+          "used_percent",
+          "slope_per_day",
+          "r_squared",
+          "days_until_full",
+          "full_at"
+        ],
+        "title": "DiskForecastResponse",
+        "type": "object"
+      },
       "DiskSeriesResponse": {
         "properties": {
           "mount": {
@@ -4973,6 +5058,22 @@
           "trend"
         ],
         "title": "FleetHealthResponse",
+        "type": "object"
+      },
+      "ForecastResponse": {
+        "properties": {
+          "disks": {
+            "items": {
+              "$ref": "#/components/schemas/DiskForecastResponse"
+            },
+            "title": "Disks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "disks"
+        ],
+        "title": "ForecastResponse",
         "type": "object"
       },
       "ForkPlaybookRequest": {
@@ -19362,6 +19463,85 @@
         "summary": "What changed on a machine between scans",
         "tags": [
           "changes"
+        ]
+      }
+    },
+    "/api/v1/machines/{machine_id}/forecast": {
+      "get": {
+        "description": "A least-squares line through the hourly maximum of the last week. `filling` carries the days\nleft and the date; `steady` is flat or more than a year away; `unclear` rises but the line does\nnot explain the data (R\u00b2 under 0.8) and so gets no date; `not_enough_data` is under 48 hours.",
+        "operationId": "machine_forecast_api_v1_machines__machine_id__forecast_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "machine_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Machine Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForecastResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such resource."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "When each disk of a machine will be full",
+        "tags": [
+          "metrics"
         ]
       }
     },

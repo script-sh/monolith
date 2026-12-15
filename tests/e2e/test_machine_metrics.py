@@ -318,3 +318,31 @@ async def test_availability_counts_buckets_per_day_and_leaves_unknown_days_null(
     assert days[0]["up_percent"] is None and days[-12]["up_percent"] is None
     assert days[-10]["up_percent"] == 0.0
     assert anonymous.status_code == 401 and too_long.status_code == 422
+
+
+async def test_forecast_dates_a_filling_disk_and_leaves_a_flat_one_without_a_date(
+    client: httpx.AsyncClient, mailbox: Mailbox, migrated_url: str
+) -> None:
+    owner, workspace, enrolled = await machine(client, mailbox)
+    await sql(migrated_url, "SELECT machine_metrics_maintain(30)")
+    await sql(
+        migrated_url,
+        "INSERT INTO machine_metrics_5m (machine_id, workspace_id, bucket, samples, cpu_avg, "
+        "mem_used_avg_mb, mem_total_mb, disks_max) "
+        f"SELECT '{enrolled['machine_id']}', '{workspace}', "
+        "to_timestamp(floor(extract(epoch FROM now()) / 3600) * 3600) - g * interval '1 hour', "
+        "12, 10, 100, 1000, "
+        "jsonb_build_object('/', 60 - g * 0.1, '/data', 20.0) "
+        "FROM generate_series(0, 95) AS g",
+    )
+    url = f"/api/v1/machines/{enrolled['machine_id']}/forecast"
+
+    found = await client.get(url, headers=owner)
+    anonymous = await client.get(url)
+
+    assert found.status_code == 200, found.text
+    disks = {item["mount"]: item for item in found.json()["disks"]}
+    assert disks["/"]["outlook"] == "filling"
+    assert 10 < disks["/"]["days_until_full"] < 20 and disks["/"]["full_at"] is not None
+    assert disks["/data"]["outlook"] == "steady" and disks["/data"]["full_at"] is None
+    assert anonymous.status_code == 401

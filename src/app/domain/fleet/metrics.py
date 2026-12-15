@@ -157,6 +157,12 @@ class MetricsStore(ABC):
         """Rolled-up buckets in [start, end): how many there are and their summary."""
 
     @abstractmethod
+    async def disk_hourly(
+        self, machine_id: uuid.UUID, since: datetime
+    ) -> dict[str, list[tuple[datetime, float]]]:
+        """Per mount, the hourly maximum of used percent (rolled-up buckets), oldest first."""
+
+    @abstractmethod
     async def buckets_per_day(self, machine_id: uuid.UUID, since: datetime) -> dict[date, int]:
         """Distinct five-minute buckets with a sample, per UTC day, rolled up or still raw."""
 

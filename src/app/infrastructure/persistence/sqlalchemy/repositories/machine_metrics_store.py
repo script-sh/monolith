@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections import defaultdict
 from typing import TYPE_CHECKING, Any, Final
 
 from sqlalchemy import text
@@ -321,6 +322,22 @@ class SqlAlchemyMetricsStore(MetricsStore):
             name: MetricSummary(_number(avg), _number(p95), _number(peak))
             for name, avg, p95, peak in found.all()
         }
+
+    async def disk_hourly(
+        self, machine_id: uuid.UUID, since: datetime
+    ) -> dict[str, list[tuple[datetime, float]]]:
+        result = await self._session.execute(
+            text(
+                "SELECT d.key, date_trunc('hour', bucket) AS hour, max(d.value::real) "
+                "FROM machine_metrics_5m, jsonb_each_text(disks_max) d "
+                "WHERE machine_id = :machine AND bucket >= :since GROUP BY 1, 2 ORDER BY 1, 2"
+            ),
+            {"machine": machine_id, "since": since},
+        )
+        found: dict[str, list[tuple[datetime, float]]] = defaultdict(list)
+        for mount, hour, used in result.all():
+            found[mount].append((hour, float(used)))
+        return dict(found)
 
     async def buckets_per_day(self, machine_id: uuid.UUID, since: datetime) -> dict[date, int]:
         result = await self._session.execute(
