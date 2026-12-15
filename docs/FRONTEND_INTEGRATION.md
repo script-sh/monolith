@@ -1129,6 +1129,16 @@ Specified in [`COMMAND_CHANNEL_SPEC.md`](./COMMAND_CHANNEL_SPEC.md).
     did not come back` after 10 minutes. An inspection's result is kept 24 hours. A skipped
     machine may now carry the reason `agent_too_old`. No endpoint dispatches these yet: the
     inspections API comes with the live-mode work.
+  - **Live metrics.** `POST /api/v1/machines/{id}/live` (viewer+) → `{live_until, interval_seconds: 2}`:
+    call it when a machine page opens and again every 60 s while `document.visibilityState` is
+    `visible`; the agent is woken at once. `GET /api/v1/machines/{id}/live/stream` is server-sent
+    events: `id: <stream id>`, `event: sample`, `data: {"at", "metrics": {…the heartbeat sample's
+    shape, incl. `cpu_per_core`…}}`; a comment line every 15 s; it closes after 5 minutes (reconnect
+    with `Last-Event-ID`; without it the stream starts with what is kept, about the last five
+    minutes). Use `fetch` with the bearer header, not `EventSource`. Errors: `404` revoked machine,
+    `429 live_limit_reached` (20 live machines per workspace, 100 per deployment), `429
+    too_many_streams` (4 per person), `429` after 10 requests a minute, `503 live_unavailable`. An agent
+    too old to stream sends nothing: keep showing the last heartbeat sample with a "waiting" hint.
   - **Inspections.** `POST /api/v1/machines/{id}/inspections {inspection, params}` (editor+) →
     `201 {job_id}`; `inspection` is `top_processes {sort: cpu|memory, limit ≤ 30}`, `process_tree {}`,
     `service_log {unit, lines ≤ 500, priority: err|warning|info}` or `disk_usage {path, depth ≤ 3}`.
