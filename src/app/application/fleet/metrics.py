@@ -14,6 +14,7 @@ from src.app.application.common.policies.access_policy import Permission, assert
 from src.app.core.logging.logger import get_logger
 from src.app.domain.fleet.availability import Availability, availability
 from src.app.domain.fleet.errors import MachineNotFoundError
+from src.app.domain.fleet.forecast import DiskForecast, forecast
 from src.app.domain.fleet.metrics import (
     GROUP_FIELDS,
     MAX_SPARKLINE_MACHINES,
@@ -131,6 +132,14 @@ class MetricsView:
     ) -> dict[str, MetricSummary]:
         await self._machine(actor, machine_id)
         return await self.store.summary(machine_id, RANGES[range_], datetime.now(UTC))
+
+    async def forecasts(
+        self, actor: Principal, machine_id: uuid.UUID, now: datetime | None = None
+    ) -> dict[str, DiskForecast]:
+        await self._machine(actor, machine_id)
+        at = now or datetime.now(UTC)
+        found = await self.store.disk_hourly(machine_id, at - timedelta(days=7))
+        return {mount: forecast(hourly, at) for mount, hourly in sorted(found.items())}
 
     async def availability(
         self, actor: Principal, machine_id: uuid.UUID, days: int, now: datetime | None = None

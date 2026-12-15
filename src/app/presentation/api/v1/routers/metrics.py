@@ -59,6 +59,20 @@ class DayAvailabilityResponse(BaseModel):
     up_percent: float | None
 
 
+class DiskForecastResponse(BaseModel):
+    mount: str
+    outlook: Literal["filling", "steady", "unclear", "not_enough_data"]
+    used_percent: float | None
+    slope_per_day: float | None
+    r_squared: float | None
+    days_until_full: float | None
+    full_at: datetime | None
+
+
+class ForecastResponse(BaseModel):
+    disks: list[DiskForecastResponse]
+
+
 class AvailabilityResponse(BaseModel):
     days: list[DayAvailabilityResponse]
     overall_percent: float | None
@@ -152,4 +166,32 @@ async def machine_availability(
             DayAvailabilityResponse(day=item.day, up_percent=item.up_percent) for item in found.days
         ],
         overall_percent=found.overall_percent,
+    )
+
+
+@router.get(
+    "/machines/{machine_id}/forecast",
+    responses={**FORBIDDEN, **MAY_BE_MISSING},
+    summary="When each disk of a machine will be full",
+)
+async def machine_forecast(
+    machine_id: UUID, actor: CurrentPrincipal, view: FromDishka[MetricsView]
+) -> ForecastResponse:
+    """A least-squares line through the hourly maximum of the last week. `filling` carries the days
+    left and the date; `steady` is flat or more than a year away; `unclear` rises but the line does
+    not explain the data (R² under 0.8) and so gets no date; `not_enough_data` is under 48 hours."""
+    found = await view.forecasts(actor, machine_id)
+    return ForecastResponse(
+        disks=[
+            DiskForecastResponse(
+                mount=mount,
+                outlook=item.outlook,
+                used_percent=item.used_percent,
+                slope_per_day=item.slope_per_day,
+                r_squared=item.r_squared,
+                days_until_full=item.days_until_full,
+                full_at=item.full_at,
+            )
+            for mount, item in found.items()
+        ]
     )

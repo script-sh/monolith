@@ -87,8 +87,10 @@ def test_dictation_rows_are_checked_and_the_downgrade_removes_them_and_narrows_t
         with engine.connect() as connection:
             kept = connection.execute(
                 text(
-                    "SELECT (SELECT count(*) FROM ai_assignments), (SELECT count(*) FROM ai_usage)"
-                )
+                    "SELECT (SELECT count(*) FROM ai_assignments WHERE workspace_id = :w), "
+                    "(SELECT count(*) FROM ai_usage WHERE workspace_id = :w)"
+                ),
+                {"w": ids["workspace"]},
             ).one()
             columns = {
                 (table, column["name"])
