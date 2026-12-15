@@ -5,6 +5,11 @@ from src.app.application.ai.agent_route import AgentRoute, DictationRoute
 from src.app.application.ai.chat_models import ChatModelChoices
 from src.app.application.ai.resolve import ResolveModel
 from src.app.application.capabilities.ai import ExplainVersionCapability, GenerateStepsCapability
+from src.app.application.capabilities.fleet_reads import (
+    GetFleetConsistency,
+    GetFleetHealth,
+    SearchInventory,
+)
 from src.app.application.capabilities.gate import CapabilityGate
 from src.app.application.capabilities.insights import (
     GetAnalysis,
@@ -66,7 +71,8 @@ from src.app.application.common.ports.task_queue import TaskQueue
 from src.app.application.common.ports.unit_of_work import UnitOfWork
 from src.app.application.common.ports.web_search import WebSearch
 from src.app.application.common.signals import CommitSignals
-from src.app.application.fleet.health import HealthReader
+from src.app.application.fleet.health import FleetHealth, HealthReader
+from src.app.application.fleet.inventory import FleetConsistency, FleetSearch
 from src.app.application.machine_jobs.use_cases import DispatchJobs
 from src.app.application.operators.use_cases import ManageAssistant, ManageOperators
 from src.app.application.playbooks.services.version_holds import VersionHolds
@@ -304,6 +310,18 @@ class OperatorProvider(Provider):
     @provide
     def get_job(self, playbooks: PlaybookRepository, jobs: JobRepository) -> GetJob:
         return GetJob(playbooks, jobs)
+
+    @provide
+    def fleet_health(self, health: FleetHealth) -> GetFleetHealth:
+        return GetFleetHealth(health)
+
+    @provide
+    def search_inventory(self, search: FleetSearch) -> SearchInventory:
+        return SearchInventory(search)
+
+    @provide
+    def fleet_consistency(self, compare: FleetConsistency) -> GetFleetConsistency:
+        return GetFleetConsistency(compare)
 
     @provide
     def search_web(self, search: WebSearch) -> SearchWeb:

@@ -234,6 +234,11 @@ class FleetConsistency:
         self, actor: Principal, workspace_id: WorkspaceId, label: str, value: str | None
     ) -> tuple[ConsistencyData, list[ConsistencyRow]]:
         assert_can(actor, workspace_id, Permission.VIEW)
+        return await self.compare_in(workspace_id, label, value)
+
+    async def compare_in(
+        self, workspace_id: WorkspaceId, label: str, value: str | None
+    ) -> tuple[ConsistencyData, list[ConsistencyRow]]:
         data = await self._store.consistency(workspace_id, label, value)
         return data, rows_of(data.members, data.cells)
 
@@ -252,6 +257,16 @@ class FleetSearch:
         page: int,
     ) -> tuple[list[SearchGroup], int]:
         assert_can(actor, workspace_id, Permission.VIEW)
+        return await self.find(workspace_id, query, kind, version, page)
+
+    async def find(
+        self,
+        workspace_id: WorkspaceId,
+        query: str,
+        kind: str | None,
+        version: tuple[str, str] | None,
+        page: int,
+    ) -> tuple[list[SearchGroup], int]:
         return await self._store.search(
             workspace_id, query, kind, version, SEARCH_PAGE, (page - 1) * SEARCH_PAGE
         )

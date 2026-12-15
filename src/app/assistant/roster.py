@@ -83,6 +83,23 @@ ROSTER: Final = (
         local_tools=("show", "chart", "table"),
     ),
     Specialist(
+        name="overview",
+        summary=(
+            "the whole fleet at once: overall health and the worst machines, which machines "
+            "have a package or container, and which packages differ between machines of a role"
+        ),
+        prompt="overview.md",
+        capabilities=(
+            "get_fleet_health",
+            "search_inventory",
+            "get_fleet_consistency",
+            "list_machines",
+            "get_machine_health",
+            "list_recommendations",
+        ),
+        local_tools=("show", "chart", "table"),
+    ),
+    Specialist(
         name="insights",
         summary="usage, safety findings and vulnerabilities of playbooks",
         prompt="insights.md",

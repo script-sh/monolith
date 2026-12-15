@@ -306,7 +306,15 @@ async def test_the_graph_builds_from_a_roster_with_a_sixth_specialist() -> None:
 
     assert [m.get("name") for m in result["conversation"]] == [None, "billing"]
     supervisor_tools = seen[0].tools[0]["function"]["parameters"]["properties"]["agent"]["enum"]
-    assert supervisor_tools == ["navigator", "playbooks", "fleet", "insights", "audit", "billing"]
+    assert supervisor_tools == [
+        "navigator",
+        "playbooks",
+        "fleet",
+        "overview",
+        "insights",
+        "audit",
+        "billing",
+    ]
     assert [h["to"] for h in store.of("handoff")] == ["billing"]
 
 
