@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 from pydantic import BaseModel
 
 from src.app.application.capabilities import CAPABILITIES
+from src.app.application.capabilities.assistant import Agent
 from src.app.application.common.ports.event_bus import Signal
 from src.app.assistant import destinations as process_destinations
 from src.app.assistant import keys, signals
@@ -24,6 +25,10 @@ def test_every_capability_is_in_an_entry_and_every_entry_names_a_capability() ->
     assert named == set(CAPABILITIES)
     assert all(len(entry.capabilities) <= MAX_CAPABILITIES for entry in ROSTER)
     assert all(len(name) <= 20 for name in names(ROSTER))
+
+
+def test_the_gateway_accepts_every_specialist_of_the_roster() -> None:
+    assert {"supervisor", *names(ROSTER)} == set(get_args(Agent))
 
 
 def test_the_navigation_table_equals_the_one_the_api_validates_context_against() -> None:
