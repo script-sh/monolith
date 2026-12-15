@@ -404,6 +404,9 @@ class JobOut(CapabilityModel):
 
 
 def _job(job: Job, *, steps: bool) -> JobOut:
+    assert job.playbook_id is not None
+    assert job.version_id is not None
+    assert job.version_number is not None
     return JobOut(
         id=job.id,
         kind="check" if job.kind is JobKind.CHECK else "apply",
@@ -466,6 +469,7 @@ class ListJobs(Capability[ListJobsInput, ListJobsOutput]):
                 kind=None if request.kind is None else JobKind(request.kind),
                 within_labels=caller.selector,
                 playbook_ids=caller.playbook_ids,
+                versioned_only=True,
                 limit=request.limit,
             )
         )
@@ -493,7 +497,13 @@ class GetJob(Capability[JobInput, JobOut]):
 
     async def __call__(self, caller: OperatorPrincipal, request: JobInput) -> JobOut:
         job = await self._jobs.get(request.job_id)
-        if job is None or await self._playbooks.get(PlaybookId(job.playbook_id)) is None:
+        if (
+            job is None
+            or job.playbook_id is None
+            or job.version_id is None
+            or job.version_number is None
+            or await self._playbooks.get(PlaybookId(job.playbook_id)) is None
+        ):
             raise _not_found("job")
         hosts = await self._jobs.candidates(
             job.workspace_id, selector=None, machine_ids=frozenset({job.machine_id})

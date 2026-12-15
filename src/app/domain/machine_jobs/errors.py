@@ -110,6 +110,39 @@ class InvalidFinishError(ValidationError):
         super().__init__("Send exactly one of exit_code and error.")
 
 
+class ResultTooLargeError(ValidationError):
+    code = "result_too_large"
+    field = "result"
+
+    def __init__(self, limit: int) -> None:
+        super().__init__(f"An inspection result is at most {limit} bytes.")
+
+
+class InvalidResultError(ValidationError):
+    code = "invalid_result"
+    field = "result"
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+
+
+class InvalidJobParamsError(ValidationError):
+    code = "invalid_params"
+    field = "params"
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+
+
+class AgentTooOldError(ConflictError):
+    code = "agent_too_old"
+
+    def __init__(self, kind: str) -> None:
+        super().__init__(
+            f"This machine's agent cannot run a {kind} yet; update the agent on it first."
+        )
+
+
 class ConcurrentDispatchError(ConflictError):
     code = "concurrent_dispatch"
 

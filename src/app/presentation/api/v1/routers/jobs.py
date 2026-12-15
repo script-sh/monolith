@@ -1,5 +1,6 @@
+import json
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
@@ -58,7 +59,7 @@ class DispatchedJobResponse(BaseModel):
 class SkippedMachineResponse(BaseModel):
     machine_id: UUID
     machine_name: str
-    reason: Literal["revoked", "out_of_scope", "no_job_channel"]
+    reason: Literal["revoked", "out_of_scope", "no_job_channel", "agent_too_old"]
 
 
 class DispatchResponse(BaseModel):
@@ -92,11 +93,11 @@ class JobResponse(BaseModel):
     id: UUID
     dispatch_id: UUID
     machine: MachineRef
-    playbook_id: UUID
-    version_id: UUID
-    version_number: int
+    playbook_id: UUID | None
+    version_id: UUID | None
+    version_number: int | None
     kind: JobKind
-    state: Literal["queued", "running", "finished", "cancelled", "expired"]
+    state: Literal["queued", "running", "awaiting_reboot", "finished", "cancelled", "expired"]
     outcome: Literal["ok", "failed", "clean", "drift"] | None
     error: str | None
     attempt: int
@@ -112,6 +113,8 @@ class JobResponse(BaseModel):
     steps_rejected: int
     steps_reported: bool
     has_log: bool
+    params: dict[str, Any] | None
+    has_result: bool
 
 
 class JobPageResponse(BaseModel):
@@ -122,8 +125,12 @@ class JobPageResponse(BaseModel):
 class AgentJob(BaseModel):
     id: UUID
     kind: JobKind
-    version_id: UUID
-    playbook_id: UUID
+    version_id: UUID | None
+    playbook_id: UUID | None
+    params: str = Field(
+        description="Inspect and reboot only: the exact string whose SHA-256 the job signature "
+        "binds (`params_sha256`). Check the hash before parsing it; `{}` for apply and check."
+    )
 
 
 class ClaimResponse(BaseModel):
@@ -132,7 +139,9 @@ class ClaimResponse(BaseModel):
     job_signature: str = Field(
         description="minisign signature of the job line, which is also its trusted comment: "
         "`script.sh-job 1 job=<uuid> machine=<uuid> kind=<apply|check> version=<uuid> "
-        "not_after=<unix> key=<key id>`. The agent runs nothing it cannot verify."
+        "not_after=<unix> key=<key id>`, or for inspect and reboot `script.sh-job 2 job=<uuid> "
+        "machine=<uuid> kind=<inspect|reboot> version= params_sha256=<hex> not_after=<unix> "
+        "key=<key id>`. The agent runs nothing it cannot verify."
     )
 
 
@@ -156,10 +165,24 @@ class FinishRequest(BaseModel):
     error: Annotated[str | None, Field(min_length=1, max_length=MAX_ERROR)] = None
     steps: _Steps = []
     log: str | None = None
+    rebooting: bool = Field(
+        default=False,
+        description="Reboot only, with `exit_code` 0: the machine is about to go down. The job "
+        "waits (`awaiting_reboot`) until the next boot id is reported, 10 minutes at most.",
+    )
+    result: dict[str, Any] | None = Field(
+        default=None,
+        description="Inspect only: the inspection's result, at most 256 KiB serialised.",
+    )
 
 
 def _reported(lines: list[StepLine]) -> list[ReportedStep]:
     return [ReportedStep(line.index, line.status, line.seconds) for line in lines]
+
+
+def _params_of(job: Job) -> dict[str, Any]:
+    parsed = json.loads(job.params)
+    return parsed if isinstance(parsed, dict) else {}
 
 
 async def _response(job: Job, read: ReadJobs) -> JobResponse:
@@ -198,6 +221,8 @@ async def _response(job: Job, read: ReadJobs) -> JobResponse:
         steps_rejected=job.steps_rejected,
         steps_reported=job.steps_reported,
         has_log=await read.has_log(job),
+        params=None if job.kind.needs_version else _params_of(job),
+        has_result=job.result_hash is not None,
     )
 
 
@@ -330,6 +355,7 @@ async def next_job(
             kind=claimed.kind,
             version_id=claimed.version_id,
             playbook_id=claimed.playbook_id,
+            params=claimed.params,
         ),
         lease=claimed.lease,
         job_signature=claimed.signature,
@@ -365,4 +391,6 @@ async def finish_job(
         error=payload.error,
         steps=_reported(payload.steps),
         log=payload.log,
+        rebooting=payload.rebooting,
+        result=payload.result,
     )

@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Final
 
 if TYPE_CHECKING:
     import uuid
-    from collections.abc import Iterable, Mapping, Sequence
+    from collections.abc import Collection, Iterable, Mapping, Sequence
     from datetime import datetime
 
     from src.app.domain.fleet.machine import Selector
@@ -27,20 +27,32 @@ JOB_RETENTION: Final = timedelta(days=90)
 STEPS_SCHEMA: Final = 1
 STATUS_LINES_SINCE: Final = 9
 CHECK_SINCE: Final = 6
+MAX_RESULT_BYTES: Final = 256 * 1024
+MAX_PARAMS_BYTES: Final = 4096
+REBOOT_WAIT: Final = timedelta(minutes=10)
+RESULT_RETENTION: Final = timedelta(hours=24)
 
 SUPERSEDED: Final = "superseded"
 MACHINE_REVOKED: Final = "machine revoked"
 STOPPED_REPORTING: Final = "the machine stopped reporting"
+NOT_COMING_BACK: Final = "the machine did not come back"
 
 
 class JobKind(StrEnum):
     APPLY = "apply"
     CHECK = "check"
+    INSPECT = "inspect"
+    REBOOT = "reboot"
+
+    @property
+    def needs_version(self) -> bool:
+        return self in {JobKind.APPLY, JobKind.CHECK}
 
 
 class JobState(StrEnum):
     QUEUED = "queued"
     RUNNING = "running"
+    AWAITING_REBOOT = "awaiting_reboot"
     FINISHED = "finished"
     CANCELLED = "cancelled"
     EXPIRED = "expired"
@@ -67,6 +79,7 @@ class SkipReason(StrEnum):
     OUT_OF_SCOPE = "out_of_scope"
     NO_JOB_CHANNEL = "no_job_channel"
     ALREADY_QUEUED = "already_queued"
+    AGENT_TOO_OLD = "agent_too_old"
 
 
 _ONLY_IN: Final = {
@@ -80,7 +93,7 @@ _ONLY_IN: Final = {
 def outcome_of(kind: JobKind, exit_code: int | None) -> Outcome:
     if exit_code is None:
         return Outcome.FAILED
-    if kind is JobKind.APPLY:
+    if kind is not JobKind.CHECK:
         return Outcome.OK if exit_code == 0 else Outcome.FAILED
     if exit_code == 0:
         return Outcome.CLEAN
@@ -132,6 +145,7 @@ class Candidate:
     token_id: int | None
     polled: bool
     labels: dict[str, str] = field(default_factory=dict)
+    capabilities: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,8 +160,8 @@ class NewJob:
     id: uuid.UUID
     workspace_id: WorkspaceId
     machine_id: uuid.UUID
-    playbook_id: uuid.UUID
-    version_id: uuid.UUID
+    playbook_id: uuid.UUID | None
+    version_id: uuid.UUID | None
     dispatch_id: uuid.UUID
     kind: JobKind
     requested_by_user_id: int | None
@@ -155,16 +169,18 @@ class NewJob:
     requested_by_operator_id: uuid.UUID | None = None
     change_request_id: uuid.UUID | None = None
     signature: str | None = field(default=None, repr=False)
+    params: str = "{}"
 
 
 @dataclass(frozen=True, slots=True)
 class ClaimedJob:
     id: uuid.UUID
     kind: JobKind
-    version_id: uuid.UUID
-    playbook_id: uuid.UUID
+    version_id: uuid.UUID | None
+    playbook_id: uuid.UUID | None
     lease: uuid.UUID
     signature: str = field(repr=False)
+    params: str = "{}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,9 +190,9 @@ class Job:
     dispatch_id: uuid.UUID
     machine_id: uuid.UUID
     machine_name: str
-    playbook_id: uuid.UUID
-    version_id: uuid.UUID
-    version_number: int
+    playbook_id: uuid.UUID | None
+    version_id: uuid.UUID | None
+    version_number: int | None
     kind: JobKind
     state: JobState
     outcome: Outcome | None
@@ -199,6 +215,8 @@ class Job:
     change_request_id: uuid.UUID | None = None
     lease_token: uuid.UUID | None = field(default=None, repr=False)
     signature: str | None = field(default=None, repr=False)
+    params: str = "{}"
+    result_hash: str | None = None
 
     @property
     def steps_reported(self) -> bool:
@@ -214,6 +232,7 @@ class JobQuery:
     kind: JobKind | None = None
     within_labels: Mapping[str, str] | None = None
     playbook_ids: frozenset[uuid.UUID] | None = None
+    versioned_only: bool = False
     limit: int = 50
     offset: int = 0
 
@@ -225,6 +244,7 @@ class Finish:
     outcome: Outcome
     steps: Accepted
     log_hash: str | None
+    result_hash: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -232,6 +252,7 @@ class Reaped:
     expired: int = 0
     requeued: tuple[uuid.UUID, ...] = ()
     failed: int = 0
+    rebooted: int = 0
 
 
 class JobRepository(ABC):
@@ -257,8 +278,10 @@ class JobRepository(ABC):
         """The database clock: the transaction's own `now()`, constant within it."""
 
     @abstractmethod
-    async def claim(self, machine_id: uuid.UUID) -> ClaimedJob | None:
-        """Never an unsigned row."""
+    async def claim(
+        self, machine_id: uuid.UUID, capabilities: Collection[str]
+    ) -> ClaimedJob | None:
+        """Never an unsigned row, and never a kind the machine's agent has not advertised."""
 
     @abstractmethod
     async def many(self, job_ids: Sequence[uuid.UUID]) -> list[Job]: ...
@@ -275,6 +298,12 @@ class JobRepository(ABC):
 
     @abstractmethod
     async def page(self, query: JobQuery) -> tuple[list[Job], int]: ...
+
+    @abstractmethod
+    async def await_reboot(
+        self, job_id: uuid.UUID, lease: uuid.UUID, exit_code: int, log_hash: str | None
+    ) -> bool:
+        """Conditional on the lease; the outcome stays NULL until the reaper sees the new boot."""
 
     @abstractmethod
     async def record_steps(self, job_id: uuid.UUID, lease: uuid.UUID, steps: Accepted) -> bool: ...

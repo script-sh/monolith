@@ -7,6 +7,7 @@ from src.app.application.common.ports.rate_limiter import RateLimiter
 from src.app.application.common.ports.script_signer import ScriptSigner
 from src.app.application.common.ports.unit_of_work import UnitOfWork
 from src.app.application.common.signals import CommitSignals
+from src.app.application.machine_jobs.machine_tasks import DispatchMachineTask
 from src.app.application.machine_jobs.use_cases import (
     CancelJob,
     DispatchJobs,
@@ -71,6 +72,18 @@ class JobProvider(Provider):
             signals,
             signer,
         )
+
+    @provide
+    def dispatch_machine_task(
+        self,
+        tokens: MachineTokenRepository,
+        jobs: JobRepository,
+        activity: ActivityLog,
+        unit_of_work: UnitOfWork,
+        signals: CommitSignals,
+        signer: ScriptSigner,
+    ) -> DispatchMachineTask:
+        return DispatchMachineTask(tokens, jobs, activity, unit_of_work, signals, signer)
 
     @provide
     def next_job(
