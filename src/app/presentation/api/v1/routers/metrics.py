@@ -1,6 +1,6 @@
 """Machine metrics (`MACHINE_INSIGHT_PLAN` 3.2): series with gaps, a summary, sparklines."""
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -9,6 +9,7 @@ from fastapi import APIRouter, Query
 from pydantic import BaseModel
 
 from src.app.application.fleet.metrics import MetricsView
+from src.app.domain.fleet.availability import MAX_DAYS
 from src.app.domain.fleet.metrics import MAX_SPARKLINE_MACHINES, Metric, Range
 from src.app.presentation.api.v1.dependencies.auth import CurrentPrincipal
 from src.app.presentation.api.v1.responses import COMMON_ERRORS, FORBIDDEN, MAY_BE_MISSING
@@ -51,6 +52,16 @@ class SparklinesResponse(BaseModel):
     metric: Metric
     step_seconds: int
     series: dict[UUID, list[float | None]]
+
+
+class DayAvailabilityResponse(BaseModel):
+    day: date
+    up_percent: float | None
+
+
+class AvailabilityResponse(BaseModel):
+    days: list[DayAvailabilityResponse]
+    overall_percent: float | None
 
 
 def _points(points: list[Any]) -> list[MetricsPointResponse]:
@@ -120,3 +131,25 @@ async def fleet_sparklines(
     """Machines outside the workspace are left out of the answer, never reported as missing."""
     found = await view.sparklines(actor, workspace_id, machine_ids, metric)
     return SparklinesResponse(metric=metric, step_seconds=1800, series=found)
+
+
+@router.get(
+    "/machines/{machine_id}/availability",
+    responses={**FORBIDDEN, **MAY_BE_MISSING},
+    summary="The share of each day a machine was reporting",
+)
+async def machine_availability(
+    machine_id: UUID,
+    actor: CurrentPrincipal,
+    view: FromDishka[MetricsView],
+    days: Annotated[int, Query(ge=1, le=MAX_DAYS)] = MAX_DAYS,
+) -> AvailabilityResponse:
+    """A five-minute bucket with a sample counts as up. A day before the machine enrolled, or a day
+    not started, is `null`, never 0. UTC days; the oldest first."""
+    found = await view.availability(actor, machine_id, days)
+    return AvailabilityResponse(
+        days=[
+            DayAvailabilityResponse(day=item.day, up_percent=item.up_percent) for item in found.days
+        ],
+        overall_percent=found.overall_percent,
+    )

@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 if TYPE_CHECKING:
     import uuid
-    from datetime import datetime
+    from datetime import date, datetime
 
 _Short = Annotated[str, Field(max_length=200)]
 _Percent = Annotated[float, Field(ge=0, le=100)]
@@ -155,6 +155,10 @@ class MetricsStore(ABC):
         self, machine_id: uuid.UUID, start: datetime, end: datetime
     ) -> tuple[int, dict[str, MetricSummary]]:
         """Rolled-up buckets in [start, end): how many there are and their summary."""
+
+    @abstractmethod
+    async def buckets_per_day(self, machine_id: uuid.UUID, since: datetime) -> dict[date, int]:
+        """Distinct five-minute buckets with a sample, per UTC day, rolled up or still raw."""
 
     @abstractmethod
     async def trend(

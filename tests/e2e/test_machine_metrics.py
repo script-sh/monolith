@@ -285,3 +285,36 @@ async def test_sparklines_hold_48_points_and_leave_out_foreign_machines(
     assert list(series) == [enrolled["machine_id"]]
     assert len(series[enrolled["machine_id"]]) == 48
     assert [v for v in series[enrolled["machine_id"]] if v is not None] == [25.0]
+
+
+async def test_availability_counts_buckets_per_day_and_leaves_unknown_days_null(
+    client: httpx.AsyncClient, mailbox: Mailbox, migrated_url: str
+) -> None:
+    owner, workspace, enrolled = await machine(client, mailbox)
+    await sql(migrated_url, "SELECT machine_metrics_maintain(30)")
+    await sql(
+        migrated_url,
+        "UPDATE machines SET enrolled_at = now() - interval '10 days' "
+        f"WHERE id = '{enrolled['machine_id']}'",
+    )
+    await sql(
+        migrated_url,
+        "INSERT INTO machine_metrics_5m (machine_id, workspace_id, bucket, samples, cpu_avg, "
+        "mem_used_avg_mb, mem_total_mb) "
+        f"SELECT '{enrolled['machine_id']}', '{workspace}', "
+        "(date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') - interval '1 day' "
+        "+ g * interval '5 minutes', 6, 10, 100, 1000 FROM generate_series(0, 143) AS g",
+    )
+    url = f"/api/v1/machines/{enrolled['machine_id']}/availability"
+
+    found = await client.get(f"{url}?days=30", headers=owner)
+    anonymous = await client.get(url)
+    too_long = await client.get(f"{url}?days=31", headers=owner)
+
+    assert found.status_code == 200, found.text
+    days = found.json()["days"]
+    assert len(days) == 30
+    assert days[-2]["up_percent"] == 50.0
+    assert days[0]["up_percent"] is None and days[-12]["up_percent"] is None
+    assert days[-10]["up_percent"] == 0.0
+    assert anonymous.status_code == 401 and too_long.status_code == 422

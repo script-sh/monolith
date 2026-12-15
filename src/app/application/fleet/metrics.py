@@ -5,13 +5,14 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
 
 from src.app.application.common.policies.access_policy import Permission, assert_can
 from src.app.core.logging.logger import get_logger
+from src.app.domain.fleet.availability import Availability, availability
 from src.app.domain.fleet.errors import MachineNotFoundError
 from src.app.domain.fleet.metrics import (
     GROUP_FIELDS,
@@ -130,6 +131,15 @@ class MetricsView:
     ) -> dict[str, MetricSummary]:
         await self._machine(actor, machine_id)
         return await self.store.summary(machine_id, RANGES[range_], datetime.now(UTC))
+
+    async def availability(
+        self, actor: Principal, machine_id: uuid.UUID, days: int, now: datetime | None = None
+    ) -> Availability:
+        machine = await self._machine(actor, machine_id)
+        at = now or datetime.now(UTC)
+        first = datetime.combine((at - timedelta(days=days - 1)).date(), time.min, UTC)
+        counts = await self.store.buckets_per_day(machine_id, first)
+        return availability(counts, machine.enrolled_at, at, days)
 
     async def sparklines(
         self, actor: Principal, workspace_id: uuid.UUID, machine_ids: list[uuid.UUID], metric: str
