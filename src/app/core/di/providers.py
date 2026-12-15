@@ -55,6 +55,7 @@ from src.app.application.common.ports.token_service import TokenService
 from src.app.application.common.ports.token_usage import TokenUsage
 from src.app.application.common.ports.unit_of_work import UnitOfWork
 from src.app.application.common.ports.vulnerability_database import VulnerabilityDatabase
+from src.app.application.common.ports.web_search import WebSearch
 from src.app.application.common.ports.webhook_sender import WebhookSender
 from src.app.application.common.signals import CommitSignals
 from src.app.application.fleet.alerts import EvaluateAlerts, ManageAlerts
@@ -290,6 +291,7 @@ from src.app.infrastructure.external.oauth_providers import (
     GoogleIdentityProvider,
 )
 from src.app.infrastructure.external.osv import OsvClient
+from src.app.infrastructure.external.tavily import DisabledWebSearch, TavilySearch
 from src.app.infrastructure.external.webhook_sender import HttpxWebhookSender
 from src.app.infrastructure.messaging.redis_event_bus import RedisEventBus
 from src.app.infrastructure.persistence.sqlalchemy.advisory_lock import PostgresAdvisoryLock
@@ -930,6 +932,13 @@ class RequestProvider(Provider):
     @provide(scope=Scope.APP)
     def fake_transcriber(self) -> FakeTranscriber:
         return FakeTranscriber()
+
+    @provide(scope=Scope.APP)
+    def web_search(self, settings: Settings) -> WebSearch:
+        key = settings.platform.web_search_api_key
+        if key is None or not key.get_secret_value().strip():
+            return DisabledWebSearch()
+        return TavilySearch(settings.platform.web_search_url, key.get_secret_value().strip())
 
     @provide(scope=Scope.APP)
     def vulnerability_database(self, settings: Settings) -> VulnerabilityDatabase:

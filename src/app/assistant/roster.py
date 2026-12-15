@@ -53,6 +53,7 @@ ROSTER: Final = (
             "withdraw_change_request",
             "list_change_requests",
             "get_change_request",
+            "search_web",
         ),
         local_tools=("show",),
     ),

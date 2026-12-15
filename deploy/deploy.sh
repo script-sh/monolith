@@ -28,7 +28,7 @@ done
 # Issued by GitHub and Google, so `make secrets` creates them empty rather than random; a server set
 # up before they existed gets them here, empty, which leaves that sign-in off (docs/OAUTH_SETUP.md).
 # The model provider's key is issued the same way (docs/GENERATION_SETUP.md).
-for name in github_client_secret google_client_secret generation_api_key; do
+for name in github_client_secret google_client_secret generation_api_key web_search_api_key; do
   [ -e "secrets/$name" ] || { : > "secrets/$name"; chmod 644 "secrets/$name"; }
 done
 

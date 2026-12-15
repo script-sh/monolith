@@ -26,7 +26,13 @@ MOUNTED = {
         "generation_api_key",
         "assistant_key",
     },
-    "mcp": {"postgres_app_password", "redis_password", "provider_key", "generation_api_key"},
+    "mcp": {
+        "postgres_app_password",
+        "redis_password",
+        "provider_key",
+        "generation_api_key",
+        "web_search_api_key",
+    },
     "worker": {
         "postgres_app_password",
         "redis_password",

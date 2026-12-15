@@ -390,6 +390,9 @@ class PlatformSettings(BaseSettings):
     vulnerability_database_url: str = Field(
         default="https://api.osv.dev", alias="VULNERABILITY_DATABASE_URL"
     )
+    # WEB_SEARCH_SPEC W3: unset or empty leaves the assistant's web search off.
+    web_search_api_key: SecretStr | None = Field(default=None, alias="WEB_SEARCH_API_KEY")
+    web_search_url: str = Field(default="https://api.tavily.com/search", alias="WEB_SEARCH_URL")
     # AUTH_HARDENING D27: where `POST /auth/handoff` sends the browser. Unset, the handoff
     # answers 503 console_unavailable.
     console_base_url: str | None = Field(default=None, alias="CONSOLE_BASE_URL")
