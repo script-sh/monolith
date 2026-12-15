@@ -61,6 +61,7 @@ FieldGroup = Literal["cpu", "memory", "disk_io", "net", "load", "disks"]
 Metric = Literal["cpu", "memory", "net", "disk_io"]
 
 ROLLUP_BUCKET_SECONDS: Final = 300
+LIVE_INTERVAL_SECONDS: Final = 2
 SPARKLINE_POINTS: Final = 48
 SPARKLINE_STEP_SECONDS: Final = 1800
 MAX_SPARKLINE_MACHINES: Final = 100

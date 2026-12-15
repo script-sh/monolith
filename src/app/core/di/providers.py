@@ -36,6 +36,7 @@ from src.app.application.common.ports.identity_provider import (
     IdentityProvider,
     IdentityProviders,
 )
+from src.app.application.common.ports.live_samples import LiveSamples
 from src.app.application.common.ports.login_code import LoginCodes
 from src.app.application.common.ports.mfa_challenges import MfaChallenges
 from src.app.application.common.ports.oauth_flows import OAuthFlows
@@ -274,6 +275,7 @@ from src.app.infrastructure.blobs.cached_blob_store import CachedBlobStore
 from src.app.infrastructure.blobs.postgres_blob_store import PostgresBlobStore
 from src.app.infrastructure.blobs.postgres_blob_sweep import PostgresBlobSweep
 from src.app.infrastructure.cache.redis_cache import RedisCache
+from src.app.infrastructure.cache.redis_live_samples import RedisLiveSamples
 from src.app.infrastructure.cache.redis_login_codes import RedisLoginCodes
 from src.app.infrastructure.cache.redis_mfa_challenges import RedisMfaChallenges
 from src.app.infrastructure.cache.redis_oauth_flows import RedisOAuthFlows
@@ -477,6 +479,10 @@ class AppProvider(Provider):
     @provide
     def cache(self, client: Redis) -> Cache:
         return RedisCache(client)
+
+    @provide
+    def live_samples(self, client: Redis) -> LiveSamples:
+        return RedisLiveSamples(client)
 
     @provide
     def rate_limiter(self, client: Redis) -> RateLimiter:
@@ -1677,8 +1683,9 @@ class RequestProvider(Provider):
         blobs: BlobStore,
         unit_of_work: UnitOfWork,
         metrics: MetricsStore,
+        samples: LiveSamples,
     ) -> Heartbeat:
-        return Heartbeat(machines, tokens, throttle, blobs, unit_of_work, metrics)
+        return Heartbeat(machines, tokens, throttle, blobs, unit_of_work, metrics, samples)
 
     @provide
     def machine_metrics(self, machines: MachineRepository, store: MetricsStore) -> MetricsView:

@@ -18,6 +18,7 @@ PROCESS_WIDE = {
     "EventBus",
     "FakeTranscriber",
     "IdentityProviders",
+    "LiveSamples",
     "LoginCodeMailer",
     "LoginCodes",
     "MfaChallenges",

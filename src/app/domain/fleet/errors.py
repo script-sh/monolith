@@ -1,6 +1,8 @@
 from src.app.core.errors.base import (
     ConflictError,
     NotFoundError,
+    ServiceUnavailableError,
+    TooManyRequestsError,
     UnauthorizedError,
     ValidationError,
 )
@@ -49,3 +51,38 @@ class EnrolmentRefusedError(UnauthorizedError):
 
     def __init__(self) -> None:
         super().__init__("Enrolment needs a live machine token of the workspace.")
+
+
+class LiveLimitReachedError(TooManyRequestsError):
+    code = "live_limit_reached"
+
+    def __init__(self, scope: str) -> None:
+        super().__init__(f"Too many machines are live {scope}; try again in a minute.", 60)
+
+
+class LiveUnavailableError(ServiceUnavailableError):
+    code = "live_unavailable"
+
+    def __init__(self) -> None:
+        super().__init__("Live metrics are unavailable right now.")
+
+
+class LiveSampleTooLargeError(ValidationError):
+    code = "live_sample_too_large"
+
+    def __init__(self) -> None:
+        super().__init__("A live sample is at most 4 KiB.")
+
+
+class TooManyLiveStreamsError(TooManyRequestsError):
+    code = "too_many_streams"
+
+    def __init__(self, limit: int) -> None:
+        super().__init__(f"At most {limit} live streams may be open at once; close one first.", 30)
+
+
+class InvalidLiveSampleError(ValidationError):
+    code = "invalid_live_sample"
+
+    def __init__(self) -> None:
+        super().__init__("The live sample does not match the metrics schema.")
