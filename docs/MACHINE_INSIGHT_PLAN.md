@@ -881,6 +881,37 @@ In `application/capabilities/machine_insight.py` (all `read` except `run_inspect
 | `run_inspection` | machine_id, inspection, params | **propose**, `machine_action = True` (Playbook mode refuses it). Inserts the job **unsigned** - the `mcp` process has no signing key - and returns its `job_id` at once; a **new worker task `machine_jobs.sign_inspections`** re-authorises it without a version (operator state, key, freeze, selector, `inspect` capability, machine scope) and signs it with the v2 comment, or cancels it. The existing `sign_checks` cannot be reused: it cancels every job that is not a `check` and authorises through a version. Never waits inside the capability's transaction |
 | `get_inspection` | job_id | **read**: state and, when finished, the result (service logs: counts per priority only) |
 
+### 8.1 Impact of a change (asked for by the owner, 2026-12-15)
+
+The assistant must be able to say "metrics were fine, then package X went in, then the machine
+degraded" and propose the fix. `get_change_impact(machine_id, change_id | at, window)` (read):
+
+- `before` and `after` windows of equal length (default 6 h each, at most 24 h; the rollup's 5-minute
+  buckets, so no window below 30 min): average, p95 and max of CPU, memory, load, disk I/O and
+  network, the health score and its deductions at both ends, units that failed in the window.
+- `confounders`: every other `machine_changes` row inside either window, with its attribution. A
+  window with other changes is reported as such, never as a clean cause.
+- `verdict` is computed, not asked of the model: `regressed` only when a metric's p95 grew by more
+  than 1.5x **and** by more than a floor (10 points of CPU or memory), over at least a third of the
+  after-window, else `no_clear_change`; with fewer than 12 buckets on either side `insufficient_data`.
+- `origin`: for a managed change the job, version, playbook and **step index** that installed it
+  (`machine_changes.job_id` / `version_id` joined to the version's steps by package name), so the
+  fix can name the step; for an unmanaged change `null`.
+- Cross-machine evidence: the same package change on other machines of the workspace and whether they
+  regressed too (`also_changed`, `also_regressed`), the strongest signal there is.
+
+The fix goes through what exists: an `open_change_request` that removes or replaces the step, or for
+an unmanaged change a `package: absent` step; an admin approves; the rollout follows; the assistant
+then calls `get_change_impact` again with `at` = the rollout and reports whether it helped. Its prompt
+says: this is correlation; name the confounders; never claim a cause when the verdict is not
+`regressed`; never propose a removal for a change the numbers do not implicate.
+
+Tests: a series with a step at the change is `regressed`; the same step with a second change in the
+window lists it as a confounder; a noisy flat series is `no_clear_change`; two buckets are
+`insufficient_data`; a machine outside the operator's selector is `out_of_scope`; the origin step
+index matches the version's steps. UI: a before/after chart card in the chat and on the Timeline
+tab's change row ("Impact").
+
 Free text from machines (package, process, container, unit names, log lines) is untrusted.
 `chat_view` today is a facts-shaped projection applied only to `fact_fields` and only in a chat, so it
 cannot cover these outputs. Each new capability declares a **`sanitise(output)`** hook (strict charset

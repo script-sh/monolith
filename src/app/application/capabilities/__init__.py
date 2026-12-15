@@ -14,6 +14,11 @@ from src.app.application.capabilities.insights import (
     ListVersions,
     ListVulnerabilities,
 )
+from src.app.application.capabilities.machine_insight import (
+    GetInspection,
+    GetMachineHealth,
+    ListMachineChanges,
+)
 from src.app.application.capabilities.proposals import (
     GetChangeRequest,
     ListChangeRequests,
@@ -65,6 +70,9 @@ CAPABILITIES: Final = registry(
         ListJobs,
         GetJob,
         ListVulnerabilities,
+        GetMachineHealth,
+        ListMachineChanges,
+        GetInspection,
         GetAnalysis,
         ListModules,
         ValidateStepsCapability,
