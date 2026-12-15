@@ -69,6 +69,7 @@ ROSTER: Final = (
             "get_machine_health",
             "list_machine_changes",
             "get_inspection",
+            "get_change_impact",
             "request_drift_check",
             "list_change_requests",
             "get_change_request",

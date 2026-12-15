@@ -151,6 +151,12 @@ class MetricsStore(ABC):
     ) -> dict[str, MetricSummary]: ...
 
     @abstractmethod
+    async def window(
+        self, machine_id: uuid.UUID, start: datetime, end: datetime
+    ) -> tuple[int, dict[str, MetricSummary]]:
+        """Rolled-up buckets in [start, end): how many there are and their summary."""
+
+    @abstractmethod
     async def sparklines(
         self, machine_ids: list[uuid.UUID], metric: str, now: datetime
     ) -> dict[uuid.UUID, list[float | None]]: ...

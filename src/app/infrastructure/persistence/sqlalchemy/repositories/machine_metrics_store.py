@@ -125,7 +125,7 @@ _SPARK_RAW: Final = {
 }
 
 
-def _summary_query(*, rollup: bool) -> str:
+def _summary_query(*, rollup: bool, bounded: bool = False) -> str:
     table, time = ("machine_metrics_5m", "bucket") if rollup else ("machine_metrics", "at")
     cpu = ("cpu_avg", "cpu_avg", "cpu_max")
     memory_used = "mem_used_avg_mb" if rollup else "mem_used_mb"
@@ -144,6 +144,7 @@ def _summary_query(*, rollup: bool) -> str:
     return " UNION ALL ".join(
         f"SELECT '{name}', avg({mean}), percentile_cont(0.95) WITHIN GROUP (ORDER BY {ranked}), "
         f"max({top}) FROM {table} WHERE machine_id = :machine AND {time} >= :since"
+        + (f" AND {time} < :until" if bounded else "")
         for name, mean, ranked, top in rows
     )
 
@@ -302,6 +303,23 @@ class SqlAlchemyMetricsStore(MetricsStore):
         return {
             name: MetricSummary(_number(avg), _number(p95), _number(peak))
             for name, avg, p95, peak in result.all()
+        }
+
+    async def window(
+        self, machine_id: uuid.UUID, start: datetime, end: datetime
+    ) -> tuple[int, dict[str, MetricSummary]]:
+        params = {"machine": machine_id, "since": start, "until": end}
+        counted = await self._session.execute(
+            text(
+                "SELECT count(*) FROM machine_metrics_5m "
+                "WHERE machine_id = :machine AND bucket >= :since AND bucket < :until"
+            ),
+            params,
+        )
+        found = await self._session.execute(text(_summary_query(rollup=True, bounded=True)), params)
+        return int(counted.scalar_one()), {
+            name: MetricSummary(_number(avg), _number(p95), _number(peak))
+            for name, avg, p95, peak in found.all()
         }
 
     async def sparklines(
