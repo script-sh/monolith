@@ -21,3 +21,10 @@ SSH ports are `127.0.0.1:2201` (web-1) to `2208` (app-5); the key is `demo/id_ed
 (created on first run, never committed). The agent comes from `../cli/bin/scriptsh`
 (`make build` in `cli/`); override with `SCRIPTSH_BIN`. Containers have no systemd, so a
 `service` step cannot run here; package, file, user and command steps can.
+
+## Catalog
+
+`LIBRARY_EMAIL=... LIBRARY_PASSWORD=... python3 demo/seed_catalog.py` publishes 26 playbooks (web servers,
+databases, hardening, dev workstations, monitoring, tuning, backups) into the team
+`script.sh Library` of that account and lists them in the catalog; running it again skips the
+titles that exist. Publishing is throttled to 30 versions per 10 minutes per person.
