@@ -17,7 +17,7 @@ from src.app.domain.fleet.metrics import (
 
 if TYPE_CHECKING:
     import uuid
-    from datetime import datetime
+    from datetime import date, datetime
 
     from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -321,6 +321,21 @@ class SqlAlchemyMetricsStore(MetricsStore):
             name: MetricSummary(_number(avg), _number(p95), _number(peak))
             for name, avg, p95, peak in found.all()
         }
+
+    async def buckets_per_day(self, machine_id: uuid.UUID, since: datetime) -> dict[date, int]:
+        result = await self._session.execute(
+            text(
+                "SELECT (bucket AT TIME ZONE 'UTC')::date AS day, count(*) FROM ("
+                "SELECT bucket FROM machine_metrics_5m "
+                "WHERE machine_id = :machine AND bucket >= :since "
+                "UNION "
+                "SELECT date_bin('5 minutes', at, TIMESTAMPTZ '2000-01-01 00:00:00+00') "
+                "FROM machine_metrics WHERE machine_id = :machine AND at >= :since"
+                ") AS up GROUP BY 1"
+            ),
+            {"machine": machine_id, "since": since},
+        )
+        return {day: int(count) for day, count in result.all()}
 
     async def trend(
         self, machine_id: uuid.UUID, start: datetime, end: datetime

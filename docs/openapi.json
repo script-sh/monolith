@@ -1153,6 +1153,34 @@
         "title": "AssistantResponse",
         "type": "object"
       },
+      "AvailabilityResponse": {
+        "properties": {
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/DayAvailabilityResponse"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "overall_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overall Percent"
+          }
+        },
+        "required": [
+          "days",
+          "overall_percent"
+        ],
+        "title": "AvailabilityResponse",
+        "type": "object"
+      },
       "BudgetRequest": {
         "properties": {
           "daily_usd": {
@@ -3794,6 +3822,32 @@
           "command"
         ],
         "title": "CronPayload",
+        "type": "object"
+      },
+      "DayAvailabilityResponse": {
+        "properties": {
+          "day": {
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "up_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Up Percent"
+          }
+        },
+        "required": [
+          "day",
+          "up_percent"
+        ],
+        "title": "DayAvailabilityResponse",
         "type": "object"
       },
       "DayResponse": {
@@ -19063,6 +19117,97 @@
         "summary": "Rename a machine or replace its labels",
         "tags": [
           "fleet"
+        ]
+      }
+    },
+    "/api/v1/machines/{machine_id}/availability": {
+      "get": {
+        "description": "A five-minute bucket with a sample counts as up. A day before the machine enrolled, or a day\nnot started, is `null`, never 0. UTC days; the oldest first.",
+        "operationId": "machine_availability_api_v1_machines__machine_id__availability_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "machine_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Machine Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 30,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AvailabilityResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such resource."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "The share of each day a machine was reporting",
+        "tags": [
+          "metrics"
         ]
       }
     },
