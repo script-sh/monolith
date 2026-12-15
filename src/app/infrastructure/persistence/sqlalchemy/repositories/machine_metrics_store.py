@@ -322,6 +322,21 @@ class SqlAlchemyMetricsStore(MetricsStore):
             for name, avg, p95, peak in found.all()
         }
 
+    async def trend(
+        self, machine_id: uuid.UUID, start: datetime, end: datetime
+    ) -> list[tuple[datetime, float | None, float | None]]:
+        result = await self._session.execute(
+            text(
+                "SELECT bucket, cpu_avg, "
+                "CASE WHEN mem_total_mb > 0 THEN mem_used_avg_mb * 100.0 / mem_total_mb END "
+                "FROM machine_metrics_5m "
+                "WHERE machine_id = :machine AND bucket >= :since AND bucket < :until "
+                "ORDER BY bucket"
+            ),
+            {"machine": machine_id, "since": start, "until": end},
+        )
+        return [(at, _number(cpu), _number(memory)) for at, cpu, memory in result.all()]
+
     async def sparklines(
         self, machine_ids: list[uuid.UUID], metric: str, now: datetime
     ) -> dict[uuid.UUID, list[float | None]]:

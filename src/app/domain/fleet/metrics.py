@@ -157,6 +157,12 @@ class MetricsStore(ABC):
         """Rolled-up buckets in [start, end): how many there are and their summary."""
 
     @abstractmethod
+    async def trend(
+        self, machine_id: uuid.UUID, start: datetime, end: datetime
+    ) -> list[tuple[datetime, float | None, float | None]]:
+        """Rolled-up buckets in [start, end), oldest first: CPU and memory percent."""
+
+    @abstractmethod
     async def sparklines(
         self, machine_ids: list[uuid.UUID], metric: str, now: datetime
     ) -> dict[uuid.UUID, list[float | None]]: ...
