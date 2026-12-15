@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import TYPE_CHECKING, Final
 
@@ -255,7 +255,20 @@ class Reaped:
     rebooted: int = 0
 
 
+@dataclass(frozen=True, slots=True)
+class FinishedInspection:
+    machine_id: uuid.UUID
+    result_hash: str
+    finished_at: datetime
+
+
 class JobRepository(ABC):
+    @abstractmethod
+    async def latest_inspections(
+        self, workspace_id: WorkspaceId, inspection: str
+    ) -> list[FinishedInspection]:
+        """The newest successful run of `inspection` on each machine whose result is still kept."""
+
     @abstractmethod
     async def candidates(
         self,

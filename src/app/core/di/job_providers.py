@@ -9,6 +9,7 @@ from src.app.application.common.ports.rate_limiter import RateLimiter
 from src.app.application.common.ports.script_signer import ScriptSigner
 from src.app.application.common.ports.unit_of_work import UnitOfWork
 from src.app.application.common.signals import CommitSignals
+from src.app.application.fleet.health import FleetHealth
 from src.app.application.fleet.live import (
     STREAM_SECONDS,
     STREAMS_PER_PERSON,
@@ -19,6 +20,7 @@ from src.app.application.fleet.live import (
     StartLive,
     StreamLive,
 )
+from src.app.application.fleet.topology import FleetTopology, RefreshTopology
 from src.app.application.machine_jobs.inspections import (
     InspectionThrottle,
     ReadInspection,
@@ -114,6 +116,18 @@ class JobProvider(Provider):
         throttle: InspectionThrottle,
     ) -> RequestInspection:
         return RequestInspection(machines, dispatch, throttle)
+
+    @provide
+    def fleet_topology(
+        self, jobs: JobRepository, blobs: BlobStore, health: FleetHealth
+    ) -> FleetTopology:
+        return FleetTopology(jobs, blobs, health)
+
+    @provide
+    def refresh_topology(
+        self, dispatch: DispatchMachineTask, throttle: InspectionThrottle
+    ) -> RefreshTopology:
+        return RefreshTopology(dispatch, throttle)
 
     @provide
     def read_inspection(self, jobs: JobRepository, blobs: BlobStore) -> ReadInspection:
