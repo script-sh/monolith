@@ -33,7 +33,11 @@ def test_a_noisy_rise_is_unclear_not_a_guessed_date() -> None:
 
 
 def test_under_two_days_of_history_is_not_enough_to_say_anything() -> None:
-    assert forecast(hours(47, lambda index: index), NOW).outlook == "not_enough_data"
+    short = forecast(hours(47, lambda index: 60 + index * 0.1), NOW)
+
+    assert short.outlook == "not_enough_data" and short.days_until_full is None
+    assert short.used_percent is not None and 64 < short.used_percent < 65
+    assert forecast([], NOW).used_percent is None
 
 
 def test_a_disk_already_full_is_due_now_and_one_filling_in_years_is_steady() -> None:
