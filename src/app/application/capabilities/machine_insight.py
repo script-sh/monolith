@@ -19,6 +19,7 @@ from pydantic import Field
 from src.app.application.capabilities.base import Capability, CapabilityModel
 from src.app.application.common.policies.access_policy import ScopedMachine, assert_operator_can
 from src.app.domain.fleet.impact import Judgement, WindowStats, judge
+from src.app.domain.fleet.metrics import RANGES
 from src.app.domain.machine_jobs.job import JobKind
 from src.app.domain.operators.errors import OperatorRefusedError
 from src.app.domain.operators.operator import RiskClass
@@ -31,6 +32,7 @@ if TYPE_CHECKING:
     from src.app.domain.fleet.changes import ChangeStore
     from src.app.domain.fleet.machine import MachineRepository
     from src.app.domain.fleet.metrics import MetricsStore, MetricSummary
+    from src.app.domain.fleet.recommendations import RecommendationStore
     from src.app.domain.machine_jobs.job import JobRepository
     from src.app.domain.playbooks.repositories.version_repository import VersionRepository
     from src.app.domain.steps.repositories.step_repository import StepRepository
@@ -505,4 +507,136 @@ class GetChangeImpact(Capability[ImpactInput, ImpactOut]):
             playbook_id=playbook.id.value,
             playbook_title=safe(playbook.title.value),
             step_indexes=indexes,
+        )
+
+
+MAX_POINTS: Final = 48
+
+
+class MetricsInput(CapabilityModel):
+    machine_id: uuid.UUID
+    range: Literal["6h", "24h", "7d", "30d"] = "24h"
+
+
+class PointOut(CapabilityModel):
+    at: datetime
+    cpu_percent: float | None
+    memory_percent: float | None
+
+
+class MetricsOut(CapabilityModel):
+    machine_id: uuid.UUID
+    range: str
+    summary: dict[str, SummaryOut]
+    points: list[PointOut]
+
+
+def _percent(used: object, total: object) -> float | None:
+    if isinstance(used, int | float) and isinstance(total, int | float) and total:
+        return round(float(used) / float(total) * 100, 1)
+    return None
+
+
+class GetMachineMetrics(Capability[MetricsInput, MetricsOut]):
+    name: ClassVar[str] = "get_machine_metrics"
+    summary: ClassVar[str] = (
+        "A machine's CPU, memory, load and network over 6 hours, a day, a week or a month: "
+        "average, p95 and maximum, and at most 48 points of CPU and memory use to see the shape."
+    )
+    risk: ClassVar[RiskClass] = RiskClass.READ
+    input_model: ClassVar[type[CapabilityModel]] = MetricsInput
+    output_model: ClassVar[type[CapabilityModel]] = MetricsOut
+    machine_paths: ClassVar[tuple[tuple[str, ...], ...]] = (("machine_id",),)
+
+    def __init__(self, machines: MachineRepository, metrics: MetricsStore) -> None:
+        self._machines = machines
+        self._metrics = metrics
+
+    async def __call__(self, caller: OperatorPrincipal, request: MetricsInput) -> MetricsOut:
+        await _scoped_machine(self._machines, caller, request.machine_id)
+        spec = RANGES[request.range]
+        now = datetime.now(UTC)
+        found = await self._metrics.summary(request.machine_id, spec, now)
+        rows, _ = await self._metrics.series(
+            request.machine_id, spec, frozenset({"cpu", "memory"}), now
+        )
+        stride = max(1, -(-len(rows) // MAX_POINTS))
+        return MetricsOut(
+            machine_id=request.machine_id,
+            range=request.range,
+            summary=_summaries(found),
+            points=[
+                PointOut(
+                    at=at,
+                    cpu_percent=_round(values.get("cpu_avg")),
+                    memory_percent=_percent(values.get("mem_used_mb"), values.get("mem_total_mb")),
+                )
+                for at, values in rows[::stride]
+            ][:MAX_POINTS],
+        )
+
+
+def _round(value: object) -> float | None:
+    return round(float(value), 1) if isinstance(value, int | float) else None
+
+
+class RecommendationsInput(CapabilityModel):
+    machine_id: uuid.UUID
+    group: Literal["security", "updates", "cleanup", "maybe_unused", "exposure"] | None = None
+
+
+class RecommendationOut(CapabilityModel):
+    rule: str
+    subject: str
+    group: str
+    confidence: str
+    evidence: dict[str, str]
+    suggested_step: dict[str, Any] | None
+    saves_mb: int | None
+
+
+class RecommendationsOut(CapabilityModel):
+    recommendations: list[RecommendationOut]
+
+
+class ListRecommendations(Capability[RecommendationsInput, RecommendationsOut]):
+    name: ClassVar[str] = "list_recommendations"
+    summary: ClassVar[str] = (
+        "What could be improved on a machine, from its inventory: pending security updates, "
+        "unused packages, old kernels, with the evidence for each and the playbook step that "
+        "would fix it. Dismissed findings are left out."
+    )
+    risk: ClassVar[RiskClass] = RiskClass.READ
+    input_model: ClassVar[type[CapabilityModel]] = RecommendationsInput
+    output_model: ClassVar[type[CapabilityModel]] = RecommendationsOut
+    machine_paths: ClassVar[tuple[tuple[str, ...], ...]] = (("recommendations", "machine_id"),)
+
+    def __init__(self, machines: MachineRepository, store: RecommendationStore) -> None:
+        self._machines = machines
+        self._store = store
+
+    async def __call__(
+        self, caller: OperatorPrincipal, request: RecommendationsInput
+    ) -> RecommendationsOut:
+        await _scoped_machine(self._machines, caller, request.machine_id)
+        found = await self._store.of_machine(
+            request.machine_id, request.group, include_dismissed=False
+        )
+        return RecommendationsOut(
+            recommendations=[
+                RecommendationOut(
+                    rule=safe(item.rule, 60),
+                    subject=safe(item.subject),
+                    group=safe(item.group, 20),
+                    confidence=safe(item.confidence, 20),
+                    evidence={
+                        safe(key, 40): safe(value, 200)
+                        for key, value in list(item.evidence.items())[:12]
+                        if isinstance(value, str | int | float | bool)
+                    },
+                    suggested_step=item.step,
+                    saves_mb=item.saves_mb,
+                )
+                for item in found[:100]
+            ]
         )
