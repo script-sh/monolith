@@ -43,6 +43,7 @@ PUBLIC = frozenset(
         f"GET {V1}/catalog/{{playbook_id}}",
         f"POST {V1}/agent/enroll",
         f"POST {V1}/agent/heartbeat",
+        f"POST {V1}/agent/live",
         f"GET {V1}/agent/jobs/next",
         f"POST {V1}/agent/jobs/{{job_id}}/progress",
         f"POST {V1}/agent/jobs/{{job_id}}/finish",

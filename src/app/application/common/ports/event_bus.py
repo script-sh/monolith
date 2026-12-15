@@ -14,6 +14,7 @@ class Signal(StrEnum):
     JOBS = "jobs"
     ASSISTANT = "assistant"
     ASSISTANT_SESSION = "assistant_session"
+    MACHINE_LIVE = "machine_live"
 
 
 class EventBus(ABC):

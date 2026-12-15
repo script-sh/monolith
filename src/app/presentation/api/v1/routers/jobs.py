@@ -346,9 +346,13 @@ async def next_job(
     take: FromDishka[NextJob],
     wait: Annotated[int, Query(ge=0, le=MAX_POLL_WAIT)] = MAX_POLL_WAIT,
 ) -> ClaimResponse | Response:
-    claimed = await take.execute(_bearer(request), wait, request.is_disconnected)
+    polled = await take.poll(_bearer(request), wait, request.is_disconnected)
+    claimed = polled.job
     if claimed is None:
-        return Response(status_code=status.HTTP_204_NO_CONTENT)
+        empty = Response(status_code=status.HTTP_204_NO_CONTENT)
+        if polled.live_until is not None:
+            empty.headers["X-Scriptsh-Live-Until"] = polled.live_until.isoformat()
+        return empty
     return ClaimResponse(
         job=AgentJob(
             id=claimed.id,

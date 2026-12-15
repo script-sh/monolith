@@ -72,6 +72,7 @@ if TYPE_CHECKING:
     from src.app.application.common.policies.access_policy import Principal
     from src.app.application.common.ports.blob_store import BlobStore
     from src.app.application.common.ports.event_bus import EventBus
+    from src.app.application.common.ports.live_samples import LiveSamples
     from src.app.application.common.ports.script_signer import ScriptSigner
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.application.common.signals import CommitSignals
@@ -373,6 +374,12 @@ def _attribution(requester: Requester) -> dict[str, str]:
     return details
 
 
+@dataclass(frozen=True, slots=True)
+class Polled:
+    job: ClaimedJob | None
+    live_until: datetime | None
+
+
 class NextJob:
     def __init__(
         self,
@@ -382,7 +389,9 @@ class NextJob:
         throttle: JobPollThrottle,
         bus: EventBus,
         unit_of_work: UnitOfWork,
+        samples: LiveSamples | None = None,
     ) -> None:
+        self._samples = samples
         self._machines = machines
         self._tokens = tokens
         self._jobs = jobs
@@ -393,19 +402,30 @@ class NextJob:
     async def execute(
         self, bearer: str | None, wait: int, gone: Callable[[], Awaitable[bool]] | None = None
     ) -> ClaimedJob | None:
+        return (await self.poll(bearer, wait, gone)).job
+
+    async def poll(
+        self, bearer: str | None, wait: int, gone: Callable[[], Awaitable[bool]] | None = None
+    ) -> Polled:
         """`gone` tells whether the agent hung up while it waited: a job claimed for a closed
-        connection would be leased to nobody and sit until the lease lapsed."""
+        connection would be leased to nobody and sit until the lease lapsed. An empty answer
+        still tells the agent whether a page wants live metrics (`live_until`)."""
         machine = await live_machine(self._machines, self._tokens, bearer)
         await self._throttle.check(client_ip=str(machine.id))
         await self._jobs.stamp_polled(machine.id, POLLED_STAMP_EVERY)
         claimed = await self._attempt(machine)
-        if claimed is not None or wait <= 0:
-            return claimed
-        await self._bus.wait([Signal.JOBS], min(wait, MAX_POLL_WAIT), key=str(machine.id))
-        if gone is not None and await gone():
-            return None
-        machine = await live_machine(self._machines, self._tokens, bearer)
-        return await self._attempt(machine)
+        if claimed is not None:
+            return Polled(claimed, None)
+        if wait > 0:
+            await self._bus.wait([Signal.JOBS], min(wait, MAX_POLL_WAIT), key=str(machine.id))
+            if gone is not None and await gone():
+                return Polled(None, None)
+            machine = await live_machine(self._machines, self._tokens, bearer)
+            claimed = await self._attempt(machine)
+        live_until = None
+        if claimed is None and self._samples is not None:
+            live_until = await self._samples.until(machine.id, datetime.now(UTC))
+        return Polled(claimed, live_until)
 
     async def _attempt(self, machine: Machine) -> ClaimedJob | None:
         claimed = await self._jobs.claim(machine.id, machine.agent_capabilities)

@@ -41,6 +41,7 @@ from src.app.domain.fleet.machine import (
     machine_name,
     new_machine_credential,
 )
+from src.app.domain.fleet.metrics import LIVE_INTERVAL_SECONDS
 from src.app.domain.users.entities.api_token import hash_secret
 from src.app.domain.workspaces.machine_tokens import looks_like_a_machine_token
 
@@ -50,6 +51,7 @@ if TYPE_CHECKING:
 
     from src.app.application.common.policies.access_policy import Principal
     from src.app.application.common.ports.blob_store import BlobStore
+    from src.app.application.common.ports.live_samples import LiveSamples
     from src.app.application.common.ports.unit_of_work import UnitOfWork
     from src.app.application.fleet.enrol_throttle import EnrolThrottle
     from src.app.application.playbooks.services.pull_throttle import HeartbeatThrottle
@@ -205,6 +207,7 @@ class Heartbeat:
         blobs: BlobStore,
         unit_of_work: UnitOfWork,
         metrics: MetricsStore,
+        samples: LiveSamples,
     ) -> None:
         self._machines = machines
         self._tokens = tokens
@@ -212,6 +215,7 @@ class Heartbeat:
         self._blobs = blobs
         self._unit_of_work = unit_of_work
         self._metrics = metrics
+        self._samples = samples
 
     async def execute(
         self,
@@ -244,11 +248,12 @@ class Heartbeat:
         await self._unit_of_work.commit()
         if report.protocol < 2:
             return None
+        live_until = await self._samples.until(machine.id, now)
         return HeartbeatAnswer(
             facts_schema=FACTS_SCHEMA_ADVERTISED,
             scan=scan_requested,
-            live_until=None,
-            live_interval_seconds=None,
+            live_until=live_until,
+            live_interval_seconds=LIVE_INTERVAL_SECONDS if live_until is not None else None,
         )
 
 

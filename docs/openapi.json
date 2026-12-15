@@ -138,6 +138,53 @@
         "title": "AgentJob",
         "type": "object"
       },
+      "AgentLiveRequest": {
+        "properties": {
+          "metrics": {
+            "additionalProperties": true,
+            "title": "Metrics",
+            "type": "object"
+          }
+        },
+        "required": [
+          "metrics"
+        ],
+        "title": "AgentLiveRequest",
+        "type": "object"
+      },
+      "AgentLiveResponse": {
+        "properties": {
+          "interval_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interval Seconds"
+          },
+          "live_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live Until"
+          }
+        },
+        "required": [
+          "live_until",
+          "interval_seconds"
+        ],
+        "title": "AgentLiveResponse",
+        "type": "object"
+      },
       "AlertMetric": {
         "enum": [
           "cpu",
@@ -6522,6 +6569,25 @@
           "listed_at"
         ],
         "title": "ListingResponse",
+        "type": "object"
+      },
+      "LiveResponse": {
+        "properties": {
+          "interval_seconds": {
+            "default": 2,
+            "title": "Interval Seconds",
+            "type": "integer"
+          },
+          "live_until": {
+            "format": "date-time",
+            "title": "Live Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "live_until"
+        ],
+        "title": "LiveResponse",
         "type": "object"
       },
       "LoginCodeSubmission": {
@@ -14136,6 +14202,88 @@
         ]
       }
     },
+    "/api/v1/agent/live": {
+      "post": {
+        "description": "Machine credential. Answers `live_until: null` when nobody is watching any more; the agent then stops. A sample is at most 4 KiB; nothing is stored in the database.",
+        "operationId": "agent_live_api_v1_agent_live_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentLiveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentLiveResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing, invalid or expired access token."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Rate limited; retry after the Retry-After header."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "A dependency the throttle needs is unavailable."
+          }
+        },
+        "summary": "Post one live sample",
+        "tags": [
+          "live"
+        ]
+      }
+    },
     "/api/v1/alert-rules/{rule_id}": {
       "delete": {
         "operationId": "delete_alert_rule_api_v1_alert_rules__rule_id__delete",
@@ -19542,6 +19690,219 @@
         "summary": "The machine's jobs, newest first",
         "tags": [
           "jobs"
+        ]
+      }
+    },
+    "/api/v1/machines/{machine_id}/live": {
+      "post": {
+        "description": "Viewer. The page repeats this every 60 s while it is visible. The machine's agent is woken at once and posts a sample every 2 s until `live_until`. At most 20 machines per workspace and 100 per deployment are live; `429 live_limit_reached` past that, `429` after 10 requests a minute.",
+        "operationId": "start_live_api_v1_machines__machine_id__live_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "machine_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Machine Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LiveResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such resource."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Rate limited; retry after the Retry-After header."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "A dependency the throttle needs is unavailable."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Ask a machine for live metrics for the next five minutes",
+        "tags": [
+          "live"
+        ]
+      }
+    },
+    "/api/v1/machines/{machine_id}/live/stream": {
+      "get": {
+        "description": "Each event is `id: <stream id>`, `event: sample`, `data: {\"at\", \"metrics\"}`; a comment\nevery 15 s; the stream closes after 5 minutes, and `Last-Event-ID` resumes it. Without it the\nstream starts with what is kept (about the last five minutes). A person holds at most 4.",
+        "operationId": "stream_live_api_v1_machines__machine_id__live_stream_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "machine_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Machine Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Last-Event-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Last-Event-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "text/event-stream": {}
+            },
+            "description": "Server-sent events."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "This resource belongs to someone else."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No such resource."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request failed validation."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Rate limited; retry after the Retry-After header."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Something went wrong."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "A dependency the throttle needs is unavailable."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Follow a machine's live samples (server-sent events)",
+        "tags": [
+          "live"
         ]
       }
     },

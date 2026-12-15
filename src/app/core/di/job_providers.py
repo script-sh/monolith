@@ -2,11 +2,23 @@ from dishka import Provider, Scope, provide
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.app.application.common.ports.blob_store import BlobStore
+from src.app.application.common.ports.cache import Cache
 from src.app.application.common.ports.event_bus import EventBus
+from src.app.application.common.ports.live_samples import LiveSamples
 from src.app.application.common.ports.rate_limiter import RateLimiter
 from src.app.application.common.ports.script_signer import ScriptSigner
 from src.app.application.common.ports.unit_of_work import UnitOfWork
 from src.app.application.common.signals import CommitSignals
+from src.app.application.fleet.live import (
+    STREAM_SECONDS,
+    STREAMS_PER_PERSON,
+    AcceptLiveSample,
+    LiveRequestThrottle,
+    LiveSampleThrottle,
+    LiveSlots,
+    StartLive,
+    StreamLive,
+)
 from src.app.application.machine_jobs.inspections import (
     InspectionThrottle,
     ReadInspection,
@@ -116,8 +128,54 @@ class JobProvider(Provider):
         throttle: JobPollThrottle,
         bus: EventBus,
         unit_of_work: UnitOfWork,
+        samples: LiveSamples,
     ) -> NextJob:
-        return NextJob(machines, tokens, jobs, throttle, bus, unit_of_work)
+        return NextJob(machines, tokens, jobs, throttle, bus, unit_of_work, samples)
+
+    @provide
+    def live_request_throttle(self, limiter: RateLimiter) -> LiveRequestThrottle:
+        return LiveRequestThrottle(limiter, limit=10, window_seconds=60)
+
+    @provide
+    def live_sample_throttle(self, limiter: RateLimiter) -> LiveSampleThrottle:
+        return LiveSampleThrottle(limiter, limit=1, window_seconds=1)
+
+    @provide
+    def live_slots(self, cache: Cache) -> LiveSlots:
+        return LiveSlots(cache, limit=STREAMS_PER_PERSON, ttl_seconds=int(STREAM_SECONDS) + 60)
+
+    @provide
+    def start_live(
+        self,
+        machines: MachineRepository,
+        samples: LiveSamples,
+        bus: EventBus,
+        throttle: LiveRequestThrottle,
+    ) -> StartLive:
+        return StartLive(machines, samples, bus, throttle)
+
+    @provide
+    def accept_live_sample(
+        self,
+        machines: MachineRepository,
+        tokens: MachineTokenRepository,
+        samples: LiveSamples,
+        bus: EventBus,
+        throttle: LiveSampleThrottle,
+        unit_of_work: UnitOfWork,
+    ) -> AcceptLiveSample:
+        return AcceptLiveSample(machines, tokens, samples, bus, throttle, unit_of_work)
+
+    @provide
+    def stream_live(
+        self,
+        machines: MachineRepository,
+        samples: LiveSamples,
+        bus: EventBus,
+        slots: LiveSlots,
+        unit_of_work: UnitOfWork,
+    ) -> StreamLive:
+        return StreamLive(machines, samples, bus, slots, unit_of_work)
 
     @provide
     def progress(
