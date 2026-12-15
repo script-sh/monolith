@@ -4,7 +4,7 @@
 SECRETS_DIR := secrets
 SECRET_FILES := postgres_superuser_password postgres_password postgres_app_password redis_password jwt_secret_key smtp_password signing_key mfa_key provider_key postgres_assistant_password redis_assistant_password assistant_key
 # Issued by GitHub and Google, never generated: created empty, which leaves that sign-in off.
-PROVIDER_SECRET_FILES := github_client_secret google_client_secret generation_api_key
+PROVIDER_SECRET_FILES := github_client_secret google_client_secret generation_api_key web_search_api_key
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \

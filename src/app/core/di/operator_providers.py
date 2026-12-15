@@ -42,6 +42,7 @@ from src.app.application.capabilities.reads import (
     ListMachines,
     ListPlaybooks,
 )
+from src.app.application.capabilities.web import SearchWeb
 from src.app.application.change_requests.check_signing import (
     SignChecksHandler,
     SignOperatorChecks,
@@ -63,6 +64,7 @@ from src.app.application.common.ports.rate_limiter import RateLimiter
 from src.app.application.common.ports.script_signer import ScriptSigner
 from src.app.application.common.ports.task_queue import TaskQueue
 from src.app.application.common.ports.unit_of_work import UnitOfWork
+from src.app.application.common.ports.web_search import WebSearch
 from src.app.application.common.signals import CommitSignals
 from src.app.application.fleet.health import HealthReader
 from src.app.application.machine_jobs.use_cases import DispatchJobs
@@ -302,6 +304,10 @@ class OperatorProvider(Provider):
     @provide
     def get_job(self, playbooks: PlaybookRepository, jobs: JobRepository) -> GetJob:
         return GetJob(playbooks, jobs)
+
+    @provide
+    def search_web(self, search: WebSearch) -> SearchWeb:
+        return SearchWeb(search)
 
     @provide
     def vulnerabilities(

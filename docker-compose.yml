@@ -36,6 +36,8 @@ secrets:
     file: ./secrets/redis_assistant_password
   assistant_key:
     file: ./secrets/assistant_key
+  web_search_api_key:
+    file: ./secrets/web_search_api_key
 
 services:
   db:
@@ -307,6 +309,8 @@ services:
         target: PROVIDER_KEY
       - source: generation_api_key
         target: GENERATION_API_KEY
+      - source: web_search_api_key
+        target: WEB_SEARCH_API_KEY
     healthcheck:
       test:
         - CMD

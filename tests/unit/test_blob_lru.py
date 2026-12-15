@@ -39,6 +39,7 @@ PROCESS_WIDE = {
     "TokenService",
     "TokenUsage",
     "VulnerabilityDatabase",
+    "WebSearch",
     "WebhookSender",
     "async_sessionmaker",
 }

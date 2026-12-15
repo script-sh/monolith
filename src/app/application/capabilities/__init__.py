@@ -38,6 +38,7 @@ from src.app.application.capabilities.reads import (
     ListMachines,
     ListPlaybooks,
 )
+from src.app.application.capabilities.web import SearchWeb
 
 if TYPE_CHECKING:
     from src.app.application.capabilities.base import Capability
@@ -89,5 +90,6 @@ CAPABILITIES: Final = registry(
         ListChangeRequests,
         WithdrawChangeRequest,
         RequestDriftCheck,
+        SearchWeb,
     )
 )
