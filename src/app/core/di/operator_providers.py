@@ -17,6 +17,11 @@ from src.app.application.capabilities.insights import (
     ListVersions,
     ListVulnerabilities,
 )
+from src.app.application.capabilities.machine_insight import (
+    GetInspection,
+    GetMachineHealth,
+    ListMachineChanges,
+)
 from src.app.application.capabilities.pipeline import InvokeCapability
 from src.app.application.capabilities.proposals import (
     GetChangeRequest,
@@ -49,12 +54,14 @@ from src.app.application.change_requests.use_cases import (
 )
 from src.app.application.common.ports.ai_allowance import AiAllowance
 from src.app.application.common.ports.assistant_sessions import AssistantSessions
+from src.app.application.common.ports.blob_store import BlobStore
 from src.app.application.common.ports.capability_resolver import CapabilityResolver
 from src.app.application.common.ports.rate_limiter import RateLimiter
 from src.app.application.common.ports.script_signer import ScriptSigner
 from src.app.application.common.ports.task_queue import TaskQueue
 from src.app.application.common.ports.unit_of_work import UnitOfWork
 from src.app.application.common.signals import CommitSignals
+from src.app.application.fleet.health import HealthReader
 from src.app.application.machine_jobs.use_cases import DispatchJobs
 from src.app.application.operators.use_cases import ManageAssistant, ManageOperators
 from src.app.application.playbooks.services.version_holds import VersionHolds
@@ -67,6 +74,7 @@ from src.app.application.playbooks.use_cases.validate_steps import ValidateSteps
 from src.app.application.workspaces.notifications import Notifier
 from src.app.core.config.settings import Settings
 from src.app.domain.change_requests.request import ChangeRequestRepository
+from src.app.domain.fleet.changes import ChangeStore
 from src.app.domain.fleet.machine import MachinePlaybooks, MachineRepository
 from src.app.domain.machine_jobs.job import JobRepository
 from src.app.domain.operators.operator import OperatorEventLog, OperatorRepository
@@ -246,6 +254,22 @@ class OperatorProvider(Provider):
     @provide
     def list_jobs(self, playbooks: PlaybookRepository, jobs: JobRepository) -> ListJobs:
         return ListJobs(playbooks, jobs)
+
+    @provide
+    def machine_health(self, machines: MachineRepository, reader: HealthReader) -> GetMachineHealth:
+        return GetMachineHealth(machines, reader)
+
+    @provide
+    def machine_changes(
+        self, machines: MachineRepository, store: ChangeStore
+    ) -> ListMachineChanges:
+        return ListMachineChanges(machines, store)
+
+    @provide
+    def get_inspection(
+        self, machines: MachineRepository, jobs: JobRepository, blobs: BlobStore
+    ) -> GetInspection:
+        return GetInspection(machines, jobs, blobs)
 
     @provide
     def get_job(self, playbooks: PlaybookRepository, jobs: JobRepository) -> GetJob:
