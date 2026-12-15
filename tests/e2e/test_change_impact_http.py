@@ -109,6 +109,9 @@ async def test_the_verdict_follows_the_metrics_and_names_the_other_changes_in_th
         worse["before"]["metrics"]["cpu"]["p95"] == 20
         and worse["after"]["metrics"]["cpu"]["p95"] == 80
     )
+    cpu = [point["cpu_percent"] for point in worse["points"]]
+    assert 0 < len(cpu) <= 48 and cpu == sorted(cpu) and cpu[0] == 20 and cpu[-1] == 80
+    assert worse["changed_at"] is not None
     assert flat["verdict"] == "no_clear_change" and flat["confounders"] == []
     assert short["verdict"] == "insufficient_data"
 

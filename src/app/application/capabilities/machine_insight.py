@@ -354,6 +354,15 @@ class OriginOut(CapabilityModel):
     step_indexes: list[int]
 
 
+MAX_POINTS: Final = 48
+
+
+class PointOut(CapabilityModel):
+    at: datetime
+    cpu_percent: float | None
+    memory_percent: float | None
+
+
 class ImpactOut(CapabilityModel):
     machine_id: uuid.UUID
     subject: str | None
@@ -361,6 +370,8 @@ class ImpactOut(CapabilityModel):
     attribution: str | None
     before: WindowOut
     after: WindowOut
+    changed_at: datetime
+    points: list[PointOut]
     verdict: Literal["regressed", "no_clear_change", "insufficient_data"]
     regressed_metrics: list[str]
     confounders: list[ConfounderOut]
@@ -443,7 +454,16 @@ class GetChangeImpact(Capability[ImpactInput, ImpactOut]):
         confounders = await self._confounders(
             request.machine_id, before_end - span, after_start + span, subject
         )
+        trend = await self._metrics.trend(
+            request.machine_id, before_end - span, min(after_start + span, now)
+        )
+        stride = max(1, -(-len(trend) // MAX_POINTS))
         return ImpactOut(
+            changed_at=after_start,
+            points=[
+                PointOut(at=at, cpu_percent=_round(cpu), memory_percent=_round(memory))
+                for at, cpu, memory in trend[::stride]
+            ][:MAX_POINTS],
             machine_id=machine.id if machine.id is not None else request.machine_id,
             subject=None if subject is None else safe(subject.subject),
             kind=None if subject is None else safe(subject.kind, 40),
@@ -510,18 +530,9 @@ class GetChangeImpact(Capability[ImpactInput, ImpactOut]):
         )
 
 
-MAX_POINTS: Final = 48
-
-
 class MetricsInput(CapabilityModel):
     machine_id: uuid.UUID
     range: Literal["6h", "24h", "7d", "30d"] = "24h"
-
-
-class PointOut(CapabilityModel):
-    at: datetime
-    cpu_percent: float | None
-    memory_percent: float | None
 
 
 class MetricsOut(CapabilityModel):
