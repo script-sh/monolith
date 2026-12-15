@@ -1,0 +1,134 @@
+name: demo
+
+x-environment: &environment
+  SERVER: http://api:8000
+  SCRIPTSH_TOKEN: ${MACHINE_TOKEN:?run make demo-up}
+
+x-node: &node
+  image: scriptsh-demo-node:latest
+  build:
+    context: .
+    network: host
+  networks: [fleet]
+  restart: unless-stopped
+
+services:
+  web-1:
+    <<: *node
+    hostname: web-1
+    ports: ["127.0.0.1:2201:22"]
+    environment:
+      <<: *environment
+      NODE_NAME: web-1
+      ROLE: web
+      UPSTREAMS: "app-1 app-2 app-3"
+      PULSE_CPU: "1"
+    volumes:
+      - web-1-state:/state
+      - ${SCRIPTSH_BIN:-../../cli/bin/scriptsh}:/usr/local/bin/scriptsh:ro
+      - ./id_ed25519.pub:/keys/id_ed25519.pub:ro
+  web-2:
+    <<: *node
+    hostname: web-2
+    ports: ["127.0.0.1:2202:22"]
+    environment:
+      <<: *environment
+      NODE_NAME: web-2
+      ROLE: web
+      UPSTREAMS: "app-3 app-4 app-5"
+    volumes:
+      - web-2-state:/state
+      - ${SCRIPTSH_BIN:-../../cli/bin/scriptsh}:/usr/local/bin/scriptsh:ro
+      - ./id_ed25519.pub:/keys/id_ed25519.pub:ro
+  db-1:
+    <<: *node
+    hostname: db-1
+    ports: ["127.0.0.1:2203:22"]
+    environment:
+      <<: *environment
+      NODE_NAME: db-1
+      ROLE: db
+    volumes:
+      - db-1-state:/state
+      - ${SCRIPTSH_BIN:-../../cli/bin/scriptsh}:/usr/local/bin/scriptsh:ro
+      - ./id_ed25519.pub:/keys/id_ed25519.pub:ro
+  app-1:
+    <<: *node
+    hostname: app-1
+    ports: ["127.0.0.1:2204:22"]
+    environment:
+      <<: *environment
+      NODE_NAME: app-1
+      ROLE: app
+      DB_CONNECTIONS: "1"
+    volumes:
+      - app-1-state:/state
+      - ${SCRIPTSH_BIN:-../../cli/bin/scriptsh}:/usr/local/bin/scriptsh:ro
+      - ./id_ed25519.pub:/keys/id_ed25519.pub:ro
+  app-2:
+    <<: *node
+    hostname: app-2
+    ports: ["127.0.0.1:2205:22"]
+    environment:
+      <<: *environment
+      NODE_NAME: app-2
+      ROLE: app
+      DB_CONNECTIONS: "2"
+    volumes:
+      - app-2-state:/state
+      - ${SCRIPTSH_BIN:-../../cli/bin/scriptsh}:/usr/local/bin/scriptsh:ro
+      - ./id_ed25519.pub:/keys/id_ed25519.pub:ro
+  app-3:
+    <<: *node
+    hostname: app-3
+    ports: ["127.0.0.1:2206:22"]
+    environment:
+      <<: *environment
+      NODE_NAME: app-3
+      ROLE: app
+      DB_CONNECTIONS: "3"
+    volumes:
+      - app-3-state:/state
+      - ${SCRIPTSH_BIN:-../../cli/bin/scriptsh}:/usr/local/bin/scriptsh:ro
+      - ./id_ed25519.pub:/keys/id_ed25519.pub:ro
+  app-4:
+    <<: *node
+    hostname: app-4
+    ports: ["127.0.0.1:2207:22"]
+    environment:
+      <<: *environment
+      NODE_NAME: app-4
+      ROLE: app
+      DB_CONNECTIONS: "4"
+    volumes:
+      - app-4-state:/state
+      - ${SCRIPTSH_BIN:-../../cli/bin/scriptsh}:/usr/local/bin/scriptsh:ro
+      - ./id_ed25519.pub:/keys/id_ed25519.pub:ro
+  app-5:
+    <<: *node
+    hostname: app-5
+    ports: ["127.0.0.1:2208:22"]
+    environment:
+      <<: *environment
+      NODE_NAME: app-5
+      ROLE: app
+      DB_CONNECTIONS: "5"
+    volumes:
+      - app-5-state:/state
+      - ${SCRIPTSH_BIN:-../../cli/bin/scriptsh}:/usr/local/bin/scriptsh:ro
+      - ./id_ed25519.pub:/keys/id_ed25519.pub:ro
+
+volumes:
+  web-1-state:
+  web-2-state:
+  db-1-state:
+  app-1-state:
+  app-2-state:
+  app-3-state:
+  app-4-state:
+  app-5-state:
+
+networks:
+  fleet:
+    name: monolith_default
+    external: true

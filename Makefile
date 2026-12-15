@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: owner-role assistant-role help install run test test-shell lint format typecheck openapi openapi-check check migrate revision up down secrets analyze purge prune prune-pulls prune-activity notify
+.PHONY: demo-up demo-down demo-reset demo-ssh owner-role assistant-role help install run test test-shell lint format typecheck openapi openapi-check check migrate revision up down secrets analyze purge prune prune-pulls prune-activity notify
 
 SECRETS_DIR := secrets
 SECRET_FILES := postgres_superuser_password postgres_password postgres_app_password redis_password jwt_secret_key smtp_password signing_key mfa_key provider_key postgres_assistant_password redis_assistant_password assistant_key
@@ -96,6 +96,32 @@ prune-activity: ## Remove workspace activity older than a year, notifications af
 
 notify: ## Deliver due notifications (webhooks and email)
 	docker compose run --rm jobs deliver-notifications
+
+demo-up: ## Start the demo fleet (needs MACHINE_TOKEN the first time)
+	./demo/up.sh
+
+demo-down: ## Stop the demo fleet, keeping its enrolment
+	docker compose --env-file demo/.env -f demo/compose.yml down
+
+demo-reset: ## Stop the demo fleet and forget its machines
+	docker compose --env-file demo/.env -f demo/compose.yml down -v
+
+demo-ssh: ## SSH into a demo machine: make demo-ssh m=web-1
+	@port=$$(case "$(m)" in web-1) echo 2201;; web-2) echo 2202;; db-1) echo 2203;; app-1) echo 2204;; app-2) echo 2205;; app-3) echo 2206;; app-4) echo 2207;; app-5) echo 2208;; *) echo "m= web-1|web-2|db-1|app-1..app-5" >&2; exit 1;; esac); \
+	ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i demo/id_ed25519 -p $$port demo@127.0.0.1
+
+demo-up: ## Start the demo fleet (MACHINE_TOKEN=ssmt_... the first time)
+	./demo/up.sh
+
+demo-down: ## Stop the demo fleet, keeping its enrolment
+	docker compose --env-file demo/.env -f demo/compose.yml down
+
+demo-reset: ## Stop the demo fleet and forget its machines
+	docker compose --env-file demo/.env -f demo/compose.yml down -v
+
+demo-ssh: ## SSH into a demo machine: make demo-ssh m=web-1
+	@port=$$(case "$(m)" in web-1) echo 2201;; web-2) echo 2202;; db-1) echo 2203;; app-1) echo 2204;; app-2) echo 2205;; app-3) echo 2206;; app-4) echo 2207;; app-5) echo 2208;; *) echo "m= web-1|web-2|db-1|app-1..app-5" >&2; exit 1;; esac); \
+	ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i demo/id_ed25519 -p $$port demo@127.0.0.1
 
 up: secrets ## Start the Docker Compose stack
 	docker compose up -d --wait db
