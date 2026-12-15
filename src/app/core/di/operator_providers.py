@@ -18,6 +18,7 @@ from src.app.application.capabilities.insights import (
     ListVulnerabilities,
 )
 from src.app.application.capabilities.machine_insight import (
+    GetChangeImpact,
     GetInspection,
     GetMachineHealth,
     ListMachineChanges,
@@ -76,6 +77,7 @@ from src.app.core.config.settings import Settings
 from src.app.domain.change_requests.request import ChangeRequestRepository
 from src.app.domain.fleet.changes import ChangeStore
 from src.app.domain.fleet.machine import MachinePlaybooks, MachineRepository
+from src.app.domain.fleet.metrics import MetricsStore
 from src.app.domain.machine_jobs.job import JobRepository
 from src.app.domain.operators.operator import OperatorEventLog, OperatorRepository
 from src.app.domain.packages.advisories import PackageScanRepository
@@ -264,6 +266,17 @@ class OperatorProvider(Provider):
         self, machines: MachineRepository, store: ChangeStore
     ) -> ListMachineChanges:
         return ListMachineChanges(machines, store)
+
+    @provide
+    def change_impact(
+        self,
+        machines: MachineRepository,
+        changes: ChangeStore,
+        metrics: MetricsStore,
+        versions: VersionRepository,
+        steps: StepRepository,
+    ) -> GetChangeImpact:
+        return GetChangeImpact(machines, changes, metrics, versions, steps)
 
     @provide
     def get_inspection(

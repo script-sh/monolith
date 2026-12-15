@@ -15,6 +15,7 @@ from src.app.application.capabilities.insights import (
     ListVulnerabilities,
 )
 from src.app.application.capabilities.machine_insight import (
+    GetChangeImpact,
     GetInspection,
     GetMachineHealth,
     ListMachineChanges,
@@ -73,6 +74,7 @@ CAPABILITIES: Final = registry(
         GetMachineHealth,
         ListMachineChanges,
         GetInspection,
+        GetChangeImpact,
         GetAnalysis,
         ListModules,
         ValidateStepsCapability,

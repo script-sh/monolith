@@ -11,16 +11,18 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Final, Literal
 
 from pydantic import Field
 
 from src.app.application.capabilities.base import Capability, CapabilityModel
 from src.app.application.common.policies.access_policy import ScopedMachine, assert_operator_can
+from src.app.domain.fleet.impact import Judgement, WindowStats, judge
 from src.app.domain.machine_jobs.job import JobKind
 from src.app.domain.operators.errors import OperatorRefusedError
 from src.app.domain.operators.operator import RiskClass
+from src.app.domain.playbooks.value_objects.identifiers import VersionId
 
 if TYPE_CHECKING:
     from src.app.application.common.policies.access_policy import OperatorPrincipal
@@ -28,7 +30,10 @@ if TYPE_CHECKING:
     from src.app.application.fleet.health import HealthReader
     from src.app.domain.fleet.changes import ChangeStore
     from src.app.domain.fleet.machine import MachineRepository
+    from src.app.domain.fleet.metrics import MetricsStore, MetricSummary
     from src.app.domain.machine_jobs.job import JobRepository
+    from src.app.domain.playbooks.repositories.version_repository import VersionRepository
+    from src.app.domain.steps.repositories.step_repository import StepRepository
 
 _UNSAFE: Final = re.compile(r"[^A-Za-z0-9 ._:/@+~=,-]")
 MAX_NAME: Final = 120
@@ -306,4 +311,198 @@ class GetInspection(Capability[InspectionInput, InspectionOut]):
             state=job.state.value,
             outcome=job.outcome.value if job.outcome is not None else None,
             result=result,
+        )
+
+
+IMPACT_METRICS: Final = ("cpu", "memory", "load1", "net_rx", "net_tx")
+MAX_CONFOUNDERS: Final = 20
+
+
+class ImpactInput(CapabilityModel):
+    machine_id: uuid.UUID
+    change_id: int | None = None
+    at: datetime | None = None
+    window_hours: Annotated[int, Field(ge=1, le=24)] = 6
+
+
+class SummaryOut(CapabilityModel):
+    avg: float | None
+    p95: float | None
+    max: float | None
+
+
+class WindowOut(CapabilityModel):
+    start: datetime
+    end: datetime
+    buckets: int
+    metrics: dict[str, SummaryOut]
+
+
+class ConfounderOut(CapabilityModel):
+    at: datetime
+    kind: str
+    subject: str
+    attribution: str
+
+
+class OriginOut(CapabilityModel):
+    version_id: uuid.UUID
+    playbook_id: uuid.UUID
+    playbook_title: str
+    step_indexes: list[int]
+
+
+class ImpactOut(CapabilityModel):
+    machine_id: uuid.UUID
+    subject: str | None
+    kind: str | None
+    attribution: str | None
+    before: WindowOut
+    after: WindowOut
+    verdict: Literal["regressed", "no_clear_change", "insufficient_data"]
+    regressed_metrics: list[str]
+    confounders: list[ConfounderOut]
+    origin: OriginOut | None
+
+
+def _summaries(found: dict[str, MetricSummary]) -> dict[str, SummaryOut]:
+    return {
+        name: SummaryOut(avg=found[name].avg, p95=found[name].p95, max=found[name].max)
+        for name in IMPACT_METRICS
+        if name in found
+    }
+
+
+def _mentions(value: object, subject: str) -> bool:
+    if isinstance(value, str):
+        return value == subject
+    if isinstance(value, dict):
+        return any(_mentions(item, subject) for item in value.values())
+    if isinstance(value, list | tuple):
+        return any(_mentions(item, subject) for item in value)
+    return False
+
+
+class GetChangeImpact(Capability[ImpactInput, ImpactOut]):
+    name: ClassVar[str] = "get_change_impact"
+    summary: ClassVar[str] = (
+        "Whether a machine got worse after a change: CPU, memory, load and network in equal "
+        "windows before and after it, a verdict computed from them (regressed, no_clear_change or "
+        "insufficient_data), the other changes in those windows, and for a change made by a "
+        "playbook the version and steps that made it. Correlation, not proof: say which other "
+        "changes could explain it, and never name a cause unless the verdict is regressed."
+    )
+    risk: ClassVar[RiskClass] = RiskClass.READ
+    input_model: ClassVar[type[CapabilityModel]] = ImpactInput
+    output_model: ClassVar[type[CapabilityModel]] = ImpactOut
+    machine_paths: ClassVar[tuple[tuple[str, ...], ...]] = (("machine_id",),)
+
+    def __init__(
+        self,
+        machines: MachineRepository,
+        changes: ChangeStore,
+        metrics: MetricsStore,
+        versions: VersionRepository,
+        steps: StepRepository,
+    ) -> None:
+        self._machines = machines
+        self._changes = changes
+        self._metrics = metrics
+        self._versions = versions
+        self._steps = steps
+
+    async def __call__(self, caller: OperatorPrincipal, request: ImpactInput) -> ImpactOut:
+        machine = await _scoped_machine(self._machines, caller, request.machine_id)
+        if (request.change_id is None) == (request.at is None):
+            raise OperatorRefusedError("invalid_input", "Give exactly one of change_id and at.")
+        subject = None
+        if request.change_id is not None:
+            found = await self._changes.of_machine(
+                request.machine_id,
+                since=None,
+                kinds=[],
+                attribution=None,
+                before_id=request.change_id + 1,
+                limit=1,
+            )
+            if not found or found[0].id != request.change_id:
+                raise _not_found("change on this machine")
+            subject = found[0]
+            after_start = subject.at
+            before_end = subject.since or subject.at
+        else:
+            assert request.at is not None
+            after_start = before_end = request.at
+        span = timedelta(hours=request.window_hours)
+        now = datetime.now(UTC)
+        before = await self._window(request.machine_id, before_end - span, before_end)
+        after = await self._window(request.machine_id, after_start, min(after_start + span, now))
+        judgement: Judgement = judge(before[1], after[1])
+        confounders = await self._confounders(
+            request.machine_id, before_end - span, after_start + span, subject
+        )
+        return ImpactOut(
+            machine_id=machine.id if machine.id is not None else request.machine_id,
+            subject=None if subject is None else safe(subject.subject),
+            kind=None if subject is None else safe(subject.kind, 40),
+            attribution=None if subject is None else subject.attribution,
+            before=before[0],
+            after=after[0],
+            verdict=judgement.verdict,
+            regressed_metrics=list(judgement.regressed),
+            confounders=confounders,
+            origin=None if subject is None else await self._origin(caller, subject),
+        )
+
+    async def _window(
+        self, machine_id: uuid.UUID, start: datetime, end: datetime
+    ) -> tuple[WindowOut, WindowStats]:
+        buckets, found = await self._metrics.window(machine_id, start, end)
+        return (
+            WindowOut(start=start, end=end, buckets=buckets, metrics=_summaries(found)),
+            WindowStats(buckets, found),
+        )
+
+    async def _confounders(
+        self, machine_id: uuid.UUID, start: datetime, end: datetime, subject: Any
+    ) -> list[ConfounderOut]:
+        nearby = await self._changes.of_machine(
+            machine_id, since=start, kinds=[], attribution=None, before_id=None, limit=200
+        )
+        return [
+            ConfounderOut(
+                at=item.at,
+                kind=safe(item.kind, 40),
+                subject=safe(item.subject),
+                attribution=item.attribution,
+            )
+            for item in nearby
+            if item.at <= end and (subject is None or item.id != subject.id)
+        ][:MAX_CONFOUNDERS]
+
+    async def _origin(self, caller: OperatorPrincipal, subject: Any) -> OriginOut | None:
+        if subject.version_id is None:
+            return None
+        found = await self._versions.get_with_playbook(VersionId(subject.version_id))
+        if found is None:
+            return None
+        version, playbook = found
+        try:
+            assert_operator_can(
+                caller, workspace_id=playbook.workspace_id, playbook_id=playbook.id.value
+            )
+        except OperatorRefusedError:
+            return None
+        stored = await self._steps.get_many([step.step_hash for step in version.steps])
+        indexes = [
+            step.index
+            for step in sorted(version.steps, key=lambda each: each.index)
+            if step.step_hash in stored
+            and _mentions(dict(stored[step.step_hash].payload), subject.subject)
+        ]
+        return OriginOut(
+            version_id=version.id.value,
+            playbook_id=playbook.id.value,
+            playbook_title=safe(playbook.title.value),
+            step_indexes=indexes,
         )
