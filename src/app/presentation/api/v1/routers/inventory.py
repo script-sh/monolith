@@ -10,6 +10,7 @@ from fastapi import APIRouter, Query, Request, Response, status
 from pydantic import BaseModel
 
 from src.app.application.fleet.inventory import (
+    FleetConsistency,
     FleetSearch,
     MachineInventory,
     RequestScan,
@@ -68,6 +69,33 @@ class SearchGroupResponse(BaseModel):
     kind: str
     name: str
     hits: list[SearchHitResponse]
+
+
+class ConsistencyGroupResponse(BaseModel):
+    value: str
+    machines: int
+
+
+class ConsistencyMachineResponse(BaseModel):
+    id: UUID
+    name: str
+
+
+class ConsistencyRowResponse(BaseModel):
+    name: str
+    majority: str | None
+    off_majority: int
+    versions: dict[UUID, str | None]
+
+
+class ConsistencyResponse(BaseModel):
+    label: str
+    groups: list[ConsistencyGroupResponse]
+    value: str | None
+    machines: list[ConsistencyMachineResponse]
+    without_inventory: int
+    rows: list[ConsistencyRowResponse]
+    more_rows: bool
 
 
 class SearchResponse(BaseModel):
@@ -184,4 +212,47 @@ async def search_fleet(
         total=total,
         page=page,
         page_size=SEARCH_PAGE,
+    )
+
+
+@router.get(
+    "/workspaces/{workspace_id}/fleet/consistency",
+    response_model=ConsistencyResponse,
+    responses=FORBIDDEN,
+    summary="Which packages differ between the machines of one label value",
+)
+async def fleet_consistency(
+    workspace_id: UUID,
+    actor: CurrentPrincipal,
+    compare: FromDishka[FleetConsistency],
+    label: Annotated[str, Query(min_length=1, max_length=63)],
+    value: Annotated[str | None, Query(min_length=1, max_length=63)] = None,
+) -> ConsistencyResponse:
+    """Machines that carry `label` and have sent an inventory, grouped by its value;
+    for `value` (the largest group when none) the packages whose version differs between machines or
+    that some machine lacks, most disagreement first. `versions` is null where a machine lacks the
+    package; `majority` is the version most machines hold."""
+    data, rows = await compare.compare(actor, WorkspaceId(workspace_id), label, value)
+    return ConsistencyResponse(
+        label=label,
+        groups=[
+            ConsistencyGroupResponse(value=item.value, machines=item.machines)
+            for item in data.groups
+        ],
+        value=data.value,
+        machines=[
+            ConsistencyMachineResponse(id=machine_id, name=name)
+            for machine_id, name in data.members
+        ],
+        without_inventory=data.without_inventory,
+        rows=[
+            ConsistencyRowResponse(
+                name=row.name,
+                majority=row.majority,
+                off_majority=row.off_majority,
+                versions=row.cells,
+            )
+            for row in rows
+        ],
+        more_rows=data.more_rows,
     )
