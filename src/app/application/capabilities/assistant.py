@@ -41,7 +41,7 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
-Agent = Literal["supervisor", "navigator", "playbooks", "fleet", "insights"]
+Agent = Literal["supervisor", "navigator", "playbooks", "fleet", "overview", "insights"]
 
 AGENTS: Final = get_args(Agent)
 MAX_TOOLS: Final = 64
