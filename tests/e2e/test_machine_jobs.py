@@ -201,7 +201,7 @@ async def test_two_dispatches_at_once_leave_one_queued_job_and_two_claims_take_o
 
     async def claim() -> object:
         async with app.state.dishka_container(scope=Scope.REQUEST) as scope:
-            claimed = await (await scope.get(JobRepository)).claim(machine["machine_id"])
+            claimed = await (await scope.get(JobRepository)).claim(machine["machine_id"], ())
             await (await scope.get(UnitOfWork)).commit()
             return claimed
 
@@ -226,7 +226,7 @@ async def test_a_cancel_racing_a_claim_has_exactly_one_winner(
         async with app.state.dishka_container(scope=Scope.REQUEST) as scope:
             jobs = await scope.get(JobRepository)
             outcome = (
-                await jobs.claim(machine["machine_id"])
+                await jobs.claim(machine["machine_id"], ())
                 if action == "claim"
                 else await jobs.cancel(job_id, None)
             )

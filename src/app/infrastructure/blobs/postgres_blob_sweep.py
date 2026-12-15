@@ -19,10 +19,11 @@ REFERENCES: Final = (
     ("machines", "facts_hash"),
     ("compiled_scripts", "content_hash"),
     ("jobs", "log_hash"),
+    ("jobs", "result_hash"),
     ("machine_inventories", "inventory_hash"),
     ("machine_inventories", "previous_hash"),
 )
-KEY_PENDING: Final = frozenset({("jobs", "log_hash")})
+KEY_PENDING: Final = frozenset({("jobs", "log_hash"), ("jobs", "result_hash")})
 BATCH: Final = 500
 
 SWEEP: Final = text("SELECT prune_blobs(:grace, :batch)")

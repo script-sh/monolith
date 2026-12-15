@@ -7,12 +7,15 @@ from typing import TYPE_CHECKING, Any, Final
 from sqlalchemy import bindparam, text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.types import Uuid
+from sqlalchemy.types import String, Uuid
 
 from src.app.domain.machine_jobs.errors import ConcurrentDispatchError
 from src.app.domain.machine_jobs.job import (
     LEASE,
     MACHINE_REVOKED,
+    NOT_COMING_BACK,
+    REBOOT_WAIT,
+    RESULT_RETENTION,
     STEPS_SCHEMA,
     STOPPED_REPORTING,
     SUPERSEDED,
@@ -30,7 +33,7 @@ from src.app.domain.machine_jobs.job import (
 from src.app.domain.workspaces.value_objects import WorkspaceId
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Collection, Sequence
     from datetime import datetime, timedelta
 
     from sqlalchemy.engine import RowMapping
@@ -54,11 +57,18 @@ _SELECT: Final = (
     "c.compiler_version, (SELECT count(*) FROM playbook_version_steps s "
     "WHERE s.version_id = j.version_id) AS step_count FROM jobs j "
     "JOIN machines m ON m.id = j.machine_id "
-    "JOIN playbook_versions v ON v.id = j.version_id "
+    "LEFT JOIN playbook_versions v ON v.id = j.version_id "
     "LEFT JOIN users u ON u.id = j.requested_by_user_id "
     "LEFT JOIN operators o ON o.id = j.requested_by_operator_id "
     "LEFT JOIN compiled_scripts c ON c.version_id = j.version_id "
 )
+
+
+def _inspection_of(job: NewJob) -> str | None:
+    if job.kind is not JobKind.INSPECT:
+        return None
+    named = json.loads(job.params).get("inspection")
+    return named if isinstance(named, str) else None
 
 
 def _steps_document(steps: Sequence[StepResult]) -> dict[str, Any]:
@@ -112,6 +122,8 @@ def _job(row: RowMapping) -> Job:
         change_request_id=row["change_request_id"],
         lease_token=row["lease_token"],
         signature=row["signature"],
+        params=row["params"],
+        result_hash=row["result_hash"],
     )
 
 
@@ -128,7 +140,8 @@ class SqlAlchemyJobRepository(JobRepository):
     ) -> list[Candidate]:
         base = (
             "SELECT id, name, revoked_at IS NOT NULL AS revoked, token_id, labels, "
-            "jobs_polled_at IS NOT NULL AS polled FROM machines WHERE workspace_id = :workspace "
+            "jobs_polled_at IS NOT NULL AS polled, agent_capabilities FROM machines "
+            "WHERE workspace_id = :workspace "
         )
         if machine_ids is not None:
             statement = text(base + "AND id = ANY(:ids) ORDER BY name").bindparams(_IDS)
@@ -148,6 +161,7 @@ class SqlAlchemyJobRepository(JobRepository):
                 row["token_id"],
                 row["polled"],
                 dict(row["labels"]),
+                tuple(row["agent_capabilities"]),
             )
             for row in rows
         ]
@@ -159,14 +173,17 @@ class SqlAlchemyJobRepository(JobRepository):
         replaced = await self._session.execute(
             text(
                 "UPDATE jobs SET state = 'cancelled', error = :error, finished_at = now() "
-                "WHERE state = 'queued' AND playbook_id = :playbook AND kind = :kind "
-                "AND machine_id = ANY(:ids) RETURNING id"
+                "WHERE state = 'queued' AND playbook_id IS NOT DISTINCT FROM :playbook "
+                "AND kind = :kind AND machine_id = ANY(:ids) "
+                "AND (kind <> 'inspect' OR (params::jsonb)->>'inspection' "
+                "= CAST(:inspection AS text)) RETURNING id"
             ).bindparams(_IDS),
             {
                 "error": SUPERSEDED,
                 "playbook": first.playbook_id,
                 "kind": first.kind.value,
                 "ids": [job.machine_id for job in jobs],
+                "inspection": _inspection_of(first),
             },
         )
         cancelled = [row[0] for row in replaced]
@@ -182,9 +199,10 @@ class SqlAlchemyJobRepository(JobRepository):
             text(
                 "INSERT INTO jobs (id, workspace_id, machine_id, playbook_id, version_id, "
                 "dispatch_id, requested_by_user_id, requested_by_operator_id, "
-                "change_request_id, kind, state, created_at, expires_at, signature) "
+                "change_request_id, kind, state, created_at, expires_at, signature, params) "
                 "VALUES (:id, :workspace, :machine, :playbook, :version, :dispatch, :user, "
-                ":operator, :change_request, :kind, 'queued', now(), :expires_at, :signature)"
+                ":operator, :change_request, :kind, 'queued', now(), :expires_at, :signature, "
+                ":params)"
             ),
             [
                 {
@@ -200,6 +218,7 @@ class SqlAlchemyJobRepository(JobRepository):
                     "kind": job.kind.value,
                     "expires_at": job.expires_at,
                     "signature": job.signature,
+                    "params": job.params,
                 }
                 for job in jobs
             ],
@@ -244,8 +263,12 @@ class SqlAlchemyJobRepository(JobRepository):
         ).first()
         return row is not None
 
-    async def claim(self, machine_id: uuid.UUID) -> ClaimedJob | None:
+    async def claim(
+        self, machine_id: uuid.UUID, capabilities: Collection[str]
+    ) -> ClaimedJob | None:
         lease = uuid.uuid4()
+        kinds = [JobKind.APPLY.value, JobKind.CHECK.value]
+        kinds += [kind.value for kind in (JobKind.INSPECT, JobKind.REBOOT) if kind in capabilities]
         try:
             async with self._session.begin_nested():
                 row = (
@@ -254,24 +277,30 @@ class SqlAlchemyJobRepository(JobRepository):
                             "UPDATE jobs SET state = 'running', attempt = attempt + 1, "
                             "lease_token = :lease, lease_until = now() + :lease_for, "
                             "started_at = now(), steps = NULL, exit_code = NULL, error = NULL, "
-                            "log_hash = NULL, steps_rejected = 0 "
+                            "log_hash = NULL, result_hash = NULL, steps_rejected = 0, "
+                            "claim_boot_id = (SELECT boot_id FROM machines WHERE id = :machine) "
                             "WHERE id = (SELECT id FROM jobs WHERE machine_id = :machine "
                             "AND state = 'queued' AND expires_at > now() "
-                            "AND signature IS NOT NULL "
+                            "AND signature IS NOT NULL AND kind = ANY(:kinds) "
                             "AND NOT EXISTS (SELECT 1 FROM jobs r WHERE r.machine_id = :machine "
-                            "AND r.state = 'running') "
+                            "AND r.state IN ('running', 'awaiting_reboot')) "
                             "ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED) "
                             "AND state = 'queued' "
-                            "RETURNING id, kind, version_id, playbook_id, signature"
-                        ),
-                        {"lease": lease, "lease_for": LEASE, "machine": machine_id},
+                            "RETURNING id, kind, version_id, playbook_id, signature, params"
+                        ).bindparams(bindparam("kinds", type_=ARRAY(String))),
+                        {
+                            "lease": lease,
+                            "lease_for": LEASE,
+                            "machine": machine_id,
+                            "kinds": kinds,
+                        },
                     )
                 ).first()
         except IntegrityError:
             return None
         if row is None:
             return None
-        return ClaimedJob(row[0], JobKind(row[1]), row[2], row[3], lease, row[4])
+        return ClaimedJob(row[0], JobKind(row[1]), row[2], row[3], lease, row[4], row[5])
 
     async def stamp_polled(self, machine_id: uuid.UUID, older_than: timedelta) -> None:
         await self._session.execute(
@@ -304,6 +333,8 @@ class SqlAlchemyJobRepository(JobRepository):
         if query.kind is not None:
             conditions.append("j.kind = :kind")
             parameters["kind"] = query.kind.value
+        if query.versioned_only:
+            conditions.append("j.version_id IS NOT NULL")
         if query.playbook_ids is not None:
             conditions.append("j.playbook_id = ANY(:playbook_ids)")
             parameters["playbook_ids"] = list(query.playbook_ids)
@@ -351,7 +382,8 @@ class SqlAlchemyJobRepository(JobRepository):
                     "UPDATE jobs SET state = 'finished', outcome = :outcome, "
                     "exit_code = :exit_code, error = :error, steps = :steps, "
                     "steps_rejected = steps_rejected + :rejected, log_hash = :log_hash, "
-                    "finished_at = now(), lease_token = NULL, lease_until = NULL "
+                    "result_hash = :result_hash, finished_at = now(), lease_token = NULL, "
+                    "lease_until = NULL "
                     "WHERE id = :id AND state = 'running' AND lease_token = :lease RETURNING id"
                 ).bindparams(bindparam("steps", type_=JSONB)),
                 {
@@ -361,6 +393,29 @@ class SqlAlchemyJobRepository(JobRepository):
                     "steps": _steps_document(finish.steps.steps),
                     "rejected": finish.steps.rejected,
                     "log_hash": finish.log_hash,
+                    "result_hash": finish.result_hash,
+                    "id": job_id,
+                    "lease": lease,
+                },
+            )
+        ).first()
+        return row is not None
+
+    async def await_reboot(
+        self, job_id: uuid.UUID, lease: uuid.UUID, exit_code: int, log_hash: str | None
+    ) -> bool:
+        row = (
+            await self._session.execute(
+                text(
+                    "UPDATE jobs SET state = 'awaiting_reboot', exit_code = :exit_code, "
+                    "log_hash = :log_hash, lease_token = NULL, lease_until = now() + :wait "
+                    "WHERE id = :id AND state = 'running' AND lease_token = :lease "
+                    "AND kind = 'reboot' RETURNING id"
+                ),
+                {
+                    "exit_code": exit_code,
+                    "log_hash": log_hash,
+                    "wait": REBOOT_WAIT,
                     "id": job_id,
                     "lease": lease,
                 },
@@ -396,7 +451,7 @@ class SqlAlchemyJobRepository(JobRepository):
             text(
                 "UPDATE jobs SET state = 'finished', outcome = 'failed', error = :error, "
                 "finished_at = now(), lease_token = NULL, lease_until = NULL "
-                "WHERE machine_id = ANY(:ids) AND state = 'running'"
+                "WHERE machine_id = ANY(:ids) AND state IN ('running', 'awaiting_reboot')"
             ).bindparams(_IDS),
             parameters,
         )
@@ -465,7 +520,40 @@ class SqlAlchemyJobRepository(JobRepository):
             if requeued_on is not None:
                 requeued.append(requeued_on)
             failed += closed
-        return Reaped(expired=expired_count, requeued=tuple(requeued), failed=failed)
+        rebooted, gave_up = await self._settle_reboots()
+        await self._session.execute(
+            text(
+                "UPDATE jobs SET result_hash = NULL WHERE result_hash IS NOT NULL "
+                "AND finished_at < now() - :retention"
+            ),
+            {"retention": RESULT_RETENTION},
+        )
+        return Reaped(
+            expired=expired_count,
+            requeued=tuple(requeued),
+            failed=failed + gave_up,
+            rebooted=rebooted,
+        )
+
+    async def _settle_reboots(self) -> tuple[int, int]:
+        came_back = await self._session.execute(
+            text(
+                "UPDATE jobs SET state = 'finished', outcome = 'ok', finished_at = now(), "
+                "lease_until = NULL WHERE state = 'awaiting_reboot' "
+                "AND claim_boot_id IS NOT NULL AND EXISTS (SELECT 1 FROM machines m "
+                "WHERE m.id = jobs.machine_id AND m.boot_id IS NOT NULL "
+                "AND m.boot_id <> jobs.claim_boot_id) RETURNING id"
+            )
+        )
+        gave_up = await self._session.execute(
+            text(
+                "UPDATE jobs SET state = 'finished', outcome = 'failed', error = :error, "
+                "finished_at = now(), lease_until = NULL "
+                "WHERE state = 'awaiting_reboot' AND lease_until < now() RETURNING id"
+            ),
+            {"error": NOT_COMING_BACK},
+        )
+        return len(came_back.all()), len(gave_up.all())
 
     async def _settle_lapsed(self, job_id: uuid.UUID) -> tuple[uuid.UUID | None, int]:
         try:

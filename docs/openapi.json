@@ -98,22 +98,42 @@
           "kind": {
             "$ref": "#/components/schemas/JobKind"
           },
-          "playbook_id": {
-            "format": "uuid",
-            "title": "Playbook Id",
+          "params": {
+            "description": "Inspect and reboot only: the exact string whose SHA-256 the job signature binds (`params_sha256`). Check the hash before parsing it; `{}` for apply and check.",
+            "title": "Params",
             "type": "string"
           },
+          "playbook_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Playbook Id"
+          },
           "version_id": {
-            "format": "uuid",
-            "title": "Version Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Id"
           }
         },
         "required": [
           "id",
           "kind",
           "version_id",
-          "playbook_id"
+          "playbook_id",
+          "params"
         ],
         "title": "AgentJob",
         "type": "object"
@@ -3304,7 +3324,7 @@
             "$ref": "#/components/schemas/AgentJob"
           },
           "job_signature": {
-            "description": "minisign signature of the job line, which is also its trusted comment: `script.sh-job 1 job=<uuid> machine=<uuid> kind=<apply|check> version=<uuid> not_after=<unix> key=<key id>`. The agent runs nothing it cannot verify.",
+            "description": "minisign signature of the job line, which is also its trusted comment: `script.sh-job 1 job=<uuid> machine=<uuid> kind=<apply|check> version=<uuid> not_after=<unix> key=<key id>`, or for inspect and reboot `script.sh-job 2 job=<uuid> machine=<uuid> kind=<inspect|reboot> version= params_sha256=<hex> not_after=<unix> key=<key id>`. The agent runs nothing it cannot verify.",
             "title": "Job Signature",
             "type": "string"
           },
@@ -4722,6 +4742,25 @@
             ],
             "title": "Log"
           },
+          "rebooting": {
+            "default": false,
+            "description": "Reboot only, with `exit_code` 0: the machine is about to go down. The job waits (`awaiting_reboot`) until the next boot id is reported, 10 minutes at most.",
+            "title": "Rebooting",
+            "type": "boolean"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Inspect only: the inspection's result, at most 256 KiB serialised.",
+            "title": "Result"
+          },
           "steps": {
             "default": [],
             "items": {
@@ -5880,7 +5919,9 @@
       "JobKind": {
         "enum": [
           "apply",
-          "check"
+          "check",
+          "inspect",
+          "reboot"
         ],
         "title": "JobKind",
         "type": "string"
@@ -5977,6 +6018,10 @@
             "title": "Has Log",
             "type": "boolean"
           },
+          "has_result": {
+            "title": "Has Result",
+            "type": "boolean"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -6005,10 +6050,29 @@
             ],
             "title": "Outcome"
           },
+          "params": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Params"
+          },
           "playbook_id": {
-            "format": "uuid",
-            "title": "Playbook Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Playbook Id"
           },
           "requested_by": {
             "anyOf": [
@@ -6046,6 +6110,7 @@
             "enum": [
               "queued",
               "running",
+              "awaiting_reboot",
               "finished",
               "cancelled",
               "expired"
@@ -6076,13 +6141,27 @@
             "type": "boolean"
           },
           "version_id": {
-            "format": "uuid",
-            "title": "Version Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Id"
           },
           "version_number": {
-            "title": "Version Number",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Number"
           }
         },
         "required": [
@@ -6108,7 +6187,9 @@
           "steps",
           "steps_rejected",
           "steps_reported",
-          "has_log"
+          "has_log",
+          "params",
+          "has_result"
         ],
         "title": "JobResponse",
         "type": "object"
@@ -11321,7 +11402,8 @@
             "enum": [
               "revoked",
               "out_of_scope",
-              "no_job_channel"
+              "no_job_channel",
+              "agent_too_old"
             ],
             "title": "Reason",
             "type": "string"

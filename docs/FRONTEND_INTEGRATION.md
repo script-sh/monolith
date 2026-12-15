@@ -1120,6 +1120,15 @@ Specified in [`COMMAND_CHANNEL_SPEC.md`](./COMMAND_CHANNEL_SPEC.md).
     signing_off` when the worker has no key). With signing off a person's dispatch is `503
     signing_off`, an operator's drift check is refused (`conflict`, reason `signing_off`), and a
     change request's rollout is `cancelled` with reason `signing off`.
+  - **Jobs without a version (`MACHINE_INSIGHT_PLAN` 2.2).** `kind` may also be `inspect` or
+    `reboot`; such a job has `playbook_id`, `version_id` and `version_number` all `null`
+    (the Jobs tab must not assume a version: show "Inspection: <params.inspection>" or "Reboot"),
+    `params` (an object, `null` for apply and check) and `has_result`. A reboot goes `running` →
+    **`awaiting_reboot`** (`outcome` and `finished_at` stay `null`; the machine takes no other job)
+    → `finished` `ok` when the machine reports a new boot, or `failed` with `error` `the machine
+    did not come back` after 10 minutes. An inspection's result is kept 24 hours. A skipped
+    machine may now carry the reason `agent_too_old`. No endpoint dispatches these yet: the
+    inspections API comes with the live-mode work.
   - Step `status`: `ok` (already so), `changed`, `ran` (a command - whether it changed anything is
     unknowable), `drift`, `unchecked`, `failed`. `steps_reported: false` means the version was
     compiled before per-step status (compiler < 9): show the outcome only.

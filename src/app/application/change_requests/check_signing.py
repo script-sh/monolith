@@ -79,7 +79,11 @@ class SignOperatorChecks:
             return
         groups: dict[tuple[uuid.UUID, uuid.UUID], list[Job]] = defaultdict(list)
         for job in waiting:
-            if job.kind is not JobKind.CHECK or job.requested_by_operator_id is None:
+            if (
+                job.kind is not JobKind.CHECK
+                or job.requested_by_operator_id is None
+                or job.version_id is None
+            ):
                 await self._cancel(job, NOT_A_CHECK)
             else:
                 groups[job.requested_by_operator_id, job.version_id].append(job)

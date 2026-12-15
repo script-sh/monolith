@@ -23,11 +23,16 @@ from src.app.infrastructure.persistence.sqlalchemy.database import Base
 class JobModel(Base):
     __tablename__ = "jobs"
     __table_args__ = (
-        CheckConstraint("kind IN ('apply', 'check')", name="kind"),
+        CheckConstraint("kind IN ('apply', 'check', 'inspect', 'reboot')", name="kind"),
         CheckConstraint(
-            "state IN ('queued', 'running', 'finished', 'cancelled', 'expired')", name="state"
+            "state IN ('queued', 'running', 'awaiting_reboot', 'finished', 'cancelled', 'expired')",
+            name="state",
         ),
         CheckConstraint("outcome IN ('ok', 'failed', 'clean', 'drift')", name="outcome"),
+        CheckConstraint(
+            "(kind IN ('apply', 'check')) = (version_id IS NOT NULL AND playbook_id IS NOT NULL)",
+            name="version_by_kind",
+        ),
         CheckConstraint("attempt BETWEEN 0 AND 2", name="attempt"),
         CheckConstraint("exit_code BETWEEN 0 AND 255", name="exit_code"),
         CheckConstraint(
@@ -39,8 +44,28 @@ class JobModel(Base):
         ),
         Index("ix_jobs_operator", "requested_by_operator_id", "created_at"),
         Index(
-            "uq_jobs_running", "machine_id", unique=True, postgresql_where=text("state = 'running'")
+            "uq_jobs_running",
+            "machine_id",
+            unique=True,
+            postgresql_where=text("state IN ('running', 'awaiting_reboot')"),
         ),
+        Index(
+            "uq_jobs_queued_inspect",
+            "machine_id",
+            text("((params::jsonb)->>'inspection')"),
+            unique=True,
+            postgresql_where=text("kind = 'inspect' AND state = 'queued'"),
+        ),
+        Index(
+            "uq_jobs_queued_reboot",
+            "machine_id",
+            unique=True,
+            postgresql_where=text("kind = 'reboot' AND state = 'queued'"),
+        ),
+        Index(
+            "ix_jobs_awaiting", "lease_until", postgresql_where=text("state = 'awaiting_reboot'")
+        ),
+        Index("ix_jobs_result_hash", "result_hash"),
         Index(
             "uq_jobs_queued",
             "machine_id",
@@ -68,11 +93,11 @@ class JobModel(Base):
     machine_id: Mapped[UUID] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("machines.id", ondelete="CASCADE"), nullable=False
     )
-    playbook_id: Mapped[UUID] = mapped_column(
-        Uuid(as_uuid=True), ForeignKey("playbooks.id", ondelete="CASCADE"), nullable=False
+    playbook_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("playbooks.id", ondelete="CASCADE"), nullable=True
     )
-    version_id: Mapped[UUID] = mapped_column(
-        Uuid(as_uuid=True), ForeignKey("playbook_versions.id", ondelete="CASCADE"), nullable=False
+    version_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("playbook_versions.id", ondelete="CASCADE"), nullable=True
     )
     dispatch_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     requested_by_user_id: Mapped[int | None] = mapped_column(
@@ -100,3 +125,6 @@ class JobModel(Base):
     steps_rejected: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="0")
     log_hash: Mapped[str | None] = mapped_column(String(64))
     signature: Mapped[str | None] = mapped_column(Text)
+    params: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'{}'"))
+    result_hash: Mapped[str | None] = mapped_column(String(64))
+    claim_boot_id: Mapped[str | None] = mapped_column(String(64))

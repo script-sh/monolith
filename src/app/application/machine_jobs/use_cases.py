@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import json
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from src.app.application.common.policies.access_policy import Permission, assert_can
 from src.app.application.common.ports.event_bus import Signal
@@ -17,6 +18,7 @@ from src.app.domain.machine_jobs.errors import (
     CheckUnsupportedError,
     ConcurrentDispatchError,
     InvalidFinishError,
+    InvalidResultError,
     InvalidTargetError,
     JobLogNotFoundError,
     JobNotFoundError,
@@ -24,6 +26,7 @@ from src.app.domain.machine_jobs.errors import (
     LeaseLostError,
     LogTooLargeError,
     NoMachinesError,
+    ResultTooLargeError,
     SigningOffError,
     UnknownMachinesError,
     VersionRejectedError,
@@ -35,6 +38,7 @@ from src.app.domain.machine_jobs.job import (
     MAX_ERROR,
     MAX_LOG_BYTES,
     MAX_POLL_WAIT,
+    MAX_RESULT_BYTES,
     POLLED_STAMP_EVERY,
     SUPERSEDED,
     Accepted,
@@ -93,7 +97,7 @@ class JobPollThrottle(PullThrottle):
 
 
 def _permission_for(kind: JobKind) -> Permission:
-    return Permission.MANAGE if kind is JobKind.APPLY else Permission.EDIT
+    return Permission.MANAGE if kind in {JobKind.APPLY, JobKind.REBOOT} else Permission.EDIT
 
 
 @dataclass(frozen=True, slots=True)
@@ -404,7 +408,7 @@ class NextJob:
         return await self._attempt(machine)
 
     async def _attempt(self, machine: Machine) -> ClaimedJob | None:
-        claimed = await self._jobs.claim(machine.id)
+        claimed = await self._jobs.claim(machine.id, machine.agent_capabilities)
         await self._unit_of_work.commit()
         return claimed
 
@@ -473,15 +477,26 @@ class FinishJob(_AgentJobs):
         error: str | None,
         steps: Sequence[ReportedStep],
         log: str | None,
+        rebooting: bool = False,
+        result: dict[str, Any] | None = None,
     ) -> None:
         if (exit_code is None) == (error is None):
             raise InvalidFinishError
         data = None if log is None else log.encode()
         if data is not None and len(data) > MAX_LOG_BYTES:
             raise LogTooLargeError(MAX_LOG_BYTES)
+        encoded = None if result is None else _encode_result(result)
         job = await self._running(bearer, job_id, lease)
+        _check_extras(job.kind, exit_code, rebooting=rebooting, result=result)
         accepted = self._accept(job, steps)
         log_hash = None if not data else await self._blobs.put(data)
+        if rebooting:
+            assert exit_code is not None
+            if not await self._jobs.await_reboot(job_id, lease, exit_code, log_hash):
+                raise LeaseLostError
+            await self._unit_of_work.commit()
+            return
+        result_hash = None if encoded is None else await self._blobs.put(encoded)
         finished = await self._jobs.finish(
             job_id,
             lease,
@@ -491,11 +506,28 @@ class FinishJob(_AgentJobs):
                 outcome=outcome_of(job.kind, exit_code),
                 steps=accepted,
                 log_hash=log_hash,
+                result_hash=result_hash,
             ),
         )
         if not finished:
             raise LeaseLostError
         await self._unit_of_work.commit()
+
+
+def _encode_result(result: dict[str, Any]) -> bytes:
+    encoded = json.dumps(result, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    if len(encoded) > MAX_RESULT_BYTES:
+        raise ResultTooLargeError(MAX_RESULT_BYTES)
+    return encoded
+
+
+def _check_extras(
+    kind: JobKind, exit_code: int | None, *, rebooting: bool, result: dict[str, Any] | None
+) -> None:
+    if rebooting and (kind is not JobKind.REBOOT or exit_code != 0):
+        raise InvalidFinishError
+    if result is not None and kind is not JobKind.INSPECT:
+        raise InvalidResultError("Only an inspection carries a result.")
 
 
 class ReadJobs:
@@ -605,7 +637,7 @@ class ReapJobs:
         for machine_id in reaped.requeued:
             self._signals.after_commit(Signal.JOBS, str(machine_id))
         await self._unit_of_work.commit()
-        return reaped.expired + len(reaped.requeued) + reaped.failed
+        return reaped.expired + len(reaped.requeued) + reaped.failed + reaped.rebooted
 
 
 class PruneJobs:
