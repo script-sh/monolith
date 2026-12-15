@@ -58,7 +58,10 @@ ROSTER: Final = (
     ),
     Specialist(
         name="fleet",
-        summary="machines, jobs, drift checks and rollouts",
+        summary=(
+            "machines: health, CPU, memory and disk metrics, what changed on a machine and "
+            "its impact before and after, recommendations, jobs, drift checks and rollouts"
+        ),
         prompt="fleet.md",
         capabilities=(
             "list_machines",
