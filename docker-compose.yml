@@ -42,7 +42,7 @@ secrets:
 services:
   db:
     <<: *hardening
-    image: postgres:17-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
     cap_drop: [ALL]
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
     environment:
@@ -97,7 +97,7 @@ services:
 
   pgbouncer:
     <<: *hardening
-    image: edoburu/pgbouncer:v1.24.1-p1@sha256:3db3d7223e93af52b4116f642951a1a5fa44702a88c2a59cf7562cac19320c9e
+    image: edoburu/pgbouncer:v1.26.1-p1@sha256:9a5a4be613e56b8f6aebe3af91bab83b730108832fa902b82e4c3ff534842680
     entrypoint:
       - /bin/sh
       - -c
